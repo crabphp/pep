@@ -111,6 +111,7 @@ final class Parser
             if ($this->at(TokenKind::End) || $this->at(TokenKind::CloseBlock)) {
                 return $statements;
             }
+            $start = $this->index;
             try {
                 $statements[] = $this->statement();
                 $this->endStatement();
@@ -118,15 +119,22 @@ final class Parser
                 $this->problems[] = $problem;
                 $this->depth = $depth;
                 $this->open = 0;
-                $this->skipStatement();
+                $this->skipStatement($start);
             }
         }
     }
 
-    /** To the end of the line, or of a block that starts on it. */
-    private function skipStatement(): void
+    /** To the end of a statement with a mistake in it: the end of its line, or of the braces that it has opened. */
+    private function skipStatement(int $start): void
     {
         $blocks = 0;
+        for ($index = $start; $index < $this->index; $index++) {
+            $blocks += match ($this->tokens[$index]->kind) {
+                TokenKind::OpenBlock => 1,
+                TokenKind::CloseBlock => -1,
+                default => 0,
+            };
+        }
         while (!$this->at(TokenKind::End)) {
             if ($blocks === 0 && ($this->at(TokenKind::Newline) || $this->at(TokenKind::CloseBlock))) {
                 return;
@@ -950,12 +958,15 @@ final class Parser
             $this->take();
             $this->skipNewlines();
             $fields[] = [$field->position, $field->text, $this->expression()];
+            // Between two fields stands a comma or a new line, as where the struct is declared.
             $this->skipNewlines();
-            if (!$this->at(TokenKind::Comma)) {
+            $isNewLine = $this->tokens[$this->index - 1]->kind === TokenKind::Newline;
+            if ($this->at(TokenKind::Comma)) {
+                $this->take();
+                $this->skipNewlines();
+            } elseif (!$isNewLine) {
                 break;
             }
-            $this->take();
-            $this->skipNewlines();
         }
         $this->open--;
         $this->close($open, TokenKind::CloseBlock);

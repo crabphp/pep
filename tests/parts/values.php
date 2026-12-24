@@ -56,6 +56,8 @@ foreach ([
     'pop' => ["var l: list<int> = []\nfor i in 0..100 { l.push(i) }\nvar sum = 0\nwhile l.len > 0 { sum += l.pop() ?? 0\n if l.len % 10 == 5 { l.push(1000)\n sum -= l.pop() ?? 0 } }\nprint(sum)\nprint(l.pop() == none)\nstruct P { l: list<string> }\nvar p = P { l: [\"a{1}\", \"b{1}\"] }\nlet q = p\nlet x = p.l.pop()\nprint((x ?? \"\") + \"{p.l.len}{q.l.len}\")\nvar deep = [[\"a\"], [\"b\", \"c\"]]\nlet c = deep[1].pop() ?? \"\"\nprint(c + \"{deep[1].len}\")\nlet row = deep.pop() ?? []\nprint(row.len + deep.len)", null],
     'JSON' => [$todo . "let t: Todo = json.read(\"\\{\\\"title\\\":\\\"a\\\",\\\"count\\\":0,\\\"status\\\":\\\"Late\\\",\\\"note\\\":null\\}\")?\nprint(json.write(t))\nprint(t.note == none && t.count != none)\nlet all: list<int?> = json.read(\"[1,null,0]\")?\nprint(json.write(all))\nlet n: list<Todo?> = json.read(\"[null,\\{\\\"title\\\":\\\"n\\\"\\}]\")?\nprint(json.write(n))\nfn last() {\nlet s: Todo = json.read(\"\\{\\\"title\\\":\\\"\\\",\\\"status\\\":\\\"late\\\"\\}\") catch { json.Invalid { field, problem } -> { print(field + \" \" + problem)\n return } }\nprint(s.title)\n}\nlast()", "{\"title\":\"a\",\"note\":null,\"count\":0,\"status\":\"Late\"}\ntrue\n[1,null,0]\n[null,{\"title\":\"n\",\"note\":null,\"count\":null,\"status\":\"Open\"}]\nstatus is none of Open, Done, Late\n"],
 
+    'fields on their own lines' => ["struct P { x: int, y: string, z: int = 3 }\nlet p = P {\n  x: 1 +\n    2\n  y: \"a\"\n\n  z: 5, }\nprint(\"{p.x}{p.y}{p.z}\")", "3a5\n"],
+
     // Maps.
     'a map' => ["var m = [\"b\": 1, \"a\": 2, \"b\": 3]\nprint(\"{m.len} {m[\"b\"] ?? 0} {m[\"c\"] ?? 9} {m.has(\"a\")} {m.has(\"c\")}\")\nm[\"c\"] = 4\nlet old = m\nm[\"a\"] = 5\nprint(m.remove(\"b\") ?? 0)\nprint(m.remove(\"b\") ?? 0)\nm[\"b\"] = 6\nfor k, v in m { print(\"{k}{v}\") }\nfor k, v in old { print(\"{k}{v}\") }\nprint(m.keys().join(\"\"))\nprint(m.values()[1])", "2 3 9 true false\n3\n0\na5\nc4\nb6\nb3\na2\nc4\nacb\n4\n"],
     'an empty map' => ["var m: map<string, int> = []\nprint(m.len)\nfor k, v in m { print(k) }\nprint(m.remove(\"a\") == none)\nvar n = m\nn[\"\"] = 1\nprint(\"{m.len}{n.len}{n[\"\"] ?? 0}\")\nn.remove(\"\")\nprint(n.keys().len)\nfn f(): map<int, string> { [] }\nprint(f().len)", "0\ntrue\n011\n0\n0\n"],
@@ -167,6 +169,9 @@ foreach ([
     'print([1].join(","))' => '1:11 A `list<int>` has no `join(...)`.',
     'print("a".nothing())' => '1:11 A `string` has no `nothing(...)`.',
     'print("a".trim(1))' => '1:11 `trim` takes 0 values, and got 1.',
+    "enum S { open, done }\nstruct P { x: int }\nlet p = P {\n x 1\n}\nfn f() {\n match 1 {\n  1 -> print(\n  _ -> print(2)\n }\n}\nprint(zz +)" => "1:10 The name of a variant starts with a capital. Write: Open + 4:4 The field `x` needs a value. Write: x: ... + 9:5 Expected `)`, found `->`. + 12:11 Expected a value, found `)`.",
+    'struct P { x: int, y: int }
+let p = P { x: 1 y: 2 }' => '2:18 Expected `}`, found `y`.',
     'switch 1 { }' => '1:1 Ceb has no `switch`. Write: match status {',
     'enum E { A, A }' => '1:13 `E` already has a variant `A`.',
     'enum E { }' => '1:6 An enum needs at least one variant.',

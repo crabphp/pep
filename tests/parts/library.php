@@ -162,6 +162,30 @@ foreach ($examples[1] as $example) {
 preg_match_all('/```ceb server\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);
 same('the servers in the guide', [[], [], []], [(new Compiler($examples[1][0], 'guide.ceb'))->check(), (new Compiler($examples[1][1], 'guide.ceb'))->check(), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.ceb'), 'server.ceb'))->check()]);
 
+// Values in a query, against PHP.
+$source = $expected = '';
+for ($i = 0; $i < 300; $i++) {
+    $text = '';
+    for ($j = mt_rand(0, 12); $j > 0; $j--) {
+        $text .= ['a', 'b', '=', '&', '+', '%20', '%C3%A9', '%c3%a9', '%', '%2', '%zz', '1', 'é', '%3D', '%26'][mt_rand(0, 14)];
+    }
+    $values = [];
+    foreach (explode('&', $text) as $part) {
+        if ($part !== '') {
+            [$name, $value] = explode('=', $part, 2) + [1 => ''];
+            [$name, $value] = [urldecode($name), urldecode($value)];
+            if (mb_check_encoding($name . ' ' . $value, 'UTF-8')) {
+                $values[$name] = $value;
+            }
+        }
+    }
+    $source .= "print(json.write(http.values(\"{$text}\")))\n";
+    // PHP makes numbers of keys such as "1", which is the same in JSON.
+    $expected .= json_encode((object) $values, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+}
+same('values in a query', [$expected, '', 0], program($source));
+same('values that are no text', ["{\"b\":\"1\"}\n", '', 0], program('print(json.write(http.values("a=%FF&%C3=2&b=1")))'));
+
 // The first example of the README.
 preg_match('/```\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../README.md'), $example);
 same('README', ["Hello Dau\nHello Bang\n", '', 0], program($example[1]));

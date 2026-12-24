@@ -140,7 +140,7 @@ A list can give the place as well: `for i, name in names {`.
 
 ## Structs
 
-Names of types start with a capital, all other names do not. A field with a default may be left out.
+Names of types start with a capital, all other names do not. A field with a default may be left out. Fields stand on their own lines or have commas between them.
 
 ```ceb
 struct User {
@@ -427,7 +427,7 @@ http.serve("127.0.0.1:8080", handle)?
 
 - `http.Request` has `method`, `path`, `query` (what comes after the `?`) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`.
 - `http.Response` has `status` (200), `type` (plain text), `body` and `headers`, a `list<http.Header>` with `name` and `value`.
-- `path` and `query` are as they were sent, with `%20` for a space.
+- `path` and `query` are as they were sent, with `%20` for a space. `http.values(request.query)` makes a `map<string, string>` of `page=2&search=red+crab`. HTML forms send their body in the same form.
 - A request can have 64 KB of headers and 1 MB of body. Text that is not UTF-8 is refused.
 
 ## MySQL

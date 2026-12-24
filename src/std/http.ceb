@@ -26,6 +26,52 @@ fn http.json(body: string): http.Response { http.Response { type: "application/j
 // What the client said in a header, or "" when it is not there.
 fn http.header(request: http.Request, name: string): string? { @value(@http_header(@word(request.head), @word(name))) }
 
+// What comes after the `?`, by name: `page=2&q=a+b` is `["page": "2", "q": "a b"]`. The same
+// form is in the body of a request that an HTML form sends. Of a name that is there twice
+// the last counts, and what is no text after decoding is left out.
+fn http.values(text: string): map<string, string> {
+    var values: map<string, string> = []
+    for part in text.split("&") {
+        if part == "" { continue }
+        let from = @word(part) + 16
+        let length = @find_byte(from, 61, part.len)
+        let name = @http_decode(from, length)
+        let value = if length == part.len { @word("") } else { @http_decode(from + length + 1, part.len - length - 1) }
+        if name == 0 || value == 0 { continue }
+        let key: string = @value(name)
+        values[key] = @value(value)
+    }
+    values
+}
+
+// A `+` is a space, and `%C3%A9` two bytes. Gives 0 when that makes no text.
+fn @http_decode(from: int, length: int): int {
+    let text = @scratch(16 + length)
+    var to = text + 16
+    var at = from
+    let end = from + length
+    while at < end {
+        let byte = @load_byte(at)
+        let high = if byte == 37 && at + 2 < end { @http_hex(@load_byte(at + 1)) } else { -1 }
+        let low = if high >= 0 { @http_hex(@load_byte(at + 2)) } else { -1 }
+        if low >= 0 {
+            @store_byte(to, high * 16 + low)
+            at += 3
+        } else {
+            @store_byte(to, if byte == 43 { 32 } else { byte })
+            at += 1
+        }
+        to += 1
+    }
+    @store(text, 0)
+    @store(text + 8, to - text - 16)
+    if @is_utf8(text + 16, to - text - 16) { text } else { 0 }
+}
+
+fn @http_hex(byte: int): int {
+    if byte >= 48 && byte <= 57 { byte - 48 } else if byte >= 65 && byte <= 70 { byte - 55 } else if byte >= 97 && byte <= 102 { byte - 87 } else { -1 }
+}
+
 // Answers requests until it is told to stop, with Ctrl+C or a TERM signal.
 fn http.serve(address: string, handle: http.Handler) fails http.CannotListen {
     let place = @http_address(@word(address))

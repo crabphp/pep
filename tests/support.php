@@ -44,6 +44,14 @@ function same(string $name, mixed $expected, mixed $actual): void
     global $checks, $failed;
     $checks++;
     if ($expected !== $actual) {
+        if (is_array($expected) && is_array($actual)) {
+            // Only what differs, as the rest can be long.
+            $isOther = static fn(mixed $value, int|string $key): bool => !array_key_exists($key, $expected) || $expected[$key] !== $value;
+            [$expected, $actual] = [
+                array_filter($expected, static fn(mixed $value, int|string $key): bool => !array_key_exists($key, $actual) || $actual[$key] !== $value, ARRAY_FILTER_USE_BOTH),
+                array_filter($actual, $isOther, ARRAY_FILTER_USE_BOTH),
+            ];
+        }
         $failed++;
         echo "FAILED {$name}\n  expected ", substr(var_export($expected, true), 0, 600), "\n  got      ", substr(var_export($actual, true), 0, 600), "\n";
     }

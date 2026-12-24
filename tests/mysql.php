@@ -248,6 +248,12 @@ foreach (array_keys($users) as $user) {
     $pdo->exec("drop user {$user}");
 }
 
+// The example application, with the tests that are in its file.
+$process = proc_open([PHP_BINARY, '-n', __DIR__ . '/../bin/ceb', 'test', __DIR__ . '/../examples/todos.ceb'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['DATABASE_URL' => $address] + getenv());
+same('the example application', ["ok      make, change and delete a todo\nok      what is wrong is said\nok      pages, search and tags\n3 of 3 tests passed\n", ''], [stream_get_contents($pipes[1]), stream_get_contents($pipes[2])]);
+proc_close($process);
+$pdo->exec('drop table todos');
+
 // The server: many requests that wait at the same time.
 $pdo->exec('drop table if exists ceb_rows');
 $pdo->exec('create table ceb_rows (id int primary key, text varchar(200) not null)');

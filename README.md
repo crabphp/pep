@@ -19,14 +19,14 @@ for user in users {
 }
 ```
 
-**Status: all steps of v0.1 in the [plan](docs/plan.md).** Ceb is an experiment. The program above runs, and memory without a GC [works](docs/memory.md#results). Failures, JSON, a web server and MySQL work too, and in [a comparison](bench/web/README.md) with Go, Bun, Rust and PHP it answered the most requests. Next is a small but complete application, to find out what is missing. The [guide](docs/guide.md) shows all that works today.
+**Status: all steps of v0.1 in the [plan](docs/plan.md).** Ceb is an experiment. The program above runs, and memory without a GC [works](docs/memory.md#results). Failures, JSON, a web server and MySQL work too, and in [a comparison](bench/web/README.md) with Go, Bun, Rust and PHP it answered the most requests. [An application](examples/todos.ceb) with its own tests shows how it fits together. The [guide](docs/guide.md) shows all that works today.
 
 ```sh
 bin/ceb run examples/users.ceb
 bin/ceb run examples/server.ceb           # a small API on http://127.0.0.1:8080
 bin/ceb build examples/fib.ceb -o fib     # one small file that needs nothing else
 bin/ceb check examples/fib.ceb --json
-bin/ceb test app.ceb                      # run the tests in a file
+bin/ceb test examples/todos.ceb           # run the tests in a file, here with a MySQL database
 bin/ceb guide
 php tests/run.php
 php tests/http.php
