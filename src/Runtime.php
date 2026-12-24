@@ -49,6 +49,11 @@ final class Runtime
         return self::name('free', $type);
     }
 
+    public static function isKeep(string $function): bool
+    {
+        return str_starts_with($function, '@keep_');
+    }
+
     /** Copies into scratch memory. */
     public static function copy(Type $type): string
     {
@@ -151,6 +156,8 @@ final class Runtime
                     $calls['@release'] = true;
                 } elseif ($step instanceof Ir\Build) {
                     $calls['@scratch'] = true;
+                } elseif ($step instanceof Ir\BuildOwned) {
+                    $calls[$step->isList ? '@own_growing' : '@own'] = true;
                 }
             }
         }
@@ -191,7 +198,7 @@ final class Runtime
                 . ($work === 'keep' ? '' : "@store(new, 0)\n")
                 . "@store(new + 8, length)\n{$items}\n{$result}\n}\n";
         }
-        $this->source .= 'fn ' . self::free($type) . "(list: int) {\n"
+        $this->source .= 'fn ' . self::free($type) . "(list: int) {\nif list == 0 { return }\n"
             . ($item->isInMemory() ? 'for i in 0..@load(list + 8) { ' . self::free($item) . "(@load(list + 16 + i * 8)) }\n" : '')
             . "@disown(list, @load(list))\n}\n";
     }
@@ -215,7 +222,7 @@ final class Runtime
             }
             $this->source .= "{$result}\n}\n";
         }
-        $this->source .= 'fn ' . self::free($type) . "(old: int) {\n";
+        $this->source .= 'fn ' . self::free($type) . "(old: int) {\nif old == 0 { return }\n";
         foreach (array_values($type->fields) as $index => $field) {
             if ($field['type']->isInMemory()) {
                 $this->source .= self::free($field['type']) . '(@load(old + ' . $index * 8 . "))\n";

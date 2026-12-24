@@ -665,6 +665,13 @@ foreach ([
     'a variable grows by itself' => ["var s = \"ab\"\nfor i in 0..5 { s += s }\nprint(s.len)\ns = s + s\nprint(s.len)", "64\n128\n"],
     'an argument changes later in the same call' => ["fn f(a: string, b: string): string { a + b }\nvar s = \"old\"\nprint(f(s, if true { s = \"new\"\n s } else { \"\" }))", "oldnew\n"],
     'both sides of a join' => ["var s = \"old\"\nprint(s + if true { s = \"new\"\n s } else { \"\" } + s)", "oldnewnew\n"],
+    'a variable gives its memory away' => [$user . "var all: list<User> = []\nfor i in 0..3 { var tags = [\"t{i}\"]\n tags.push(\"u\")\n var u = User { name: \"n{i}\", tags: tags }\n u.name += \"!\"\n all.push(u) }\nfor u in all { print(u.name + u.tags[0] + u.tags[1]) }", "n0!t0u\nn1!t1u\nn2!t2u\n"],
+    'given away in one branch' => ["var out = \"\"\nfor i in 0..4 { var s = \"s{i}\"\n if i % 2 == 0 { out = s } else { s += \"x\"\n print(s) }\n if i == 2 { continue }\n print(out) }", "s0\ns1x\ns0\ns3x\ns2\n"],
+    'given away in a loop, needed in the next round' => ["var s = \"a\"\nvar out = [\"\"]\nfor i in 0..3 { out.push(s) }\nprint(out[1] + out[2] + out[3])", "aaa\n"],
+    'given away and set again' => ["var s = \"a\"\nvar out: list<string> = []\nfor i in 0..3 { out.push(s)\n s = \"b{i}\" }\nprint(out[0] + out[1] + out[2] + s)", "ab0b1b2\n"],
+    'given twice at once' => ["var s = \"a{1}\"\nvar both = [s, s]\nboth[0] += \"x\"\nprint(both[0] + both[1])", "a1xa1\n"],
+    'given while something reads a part' => [$user . "var u = User { name: \"n{1}\" }\nlet name = u.name\nvar all = [u]\nall[0].name = \"other\"\nprint(name + all[0].name)", "n1other\n"],
+    'given to itself' => ["struct Node { name: string, inside: list<Node> = [] }\nvar n = Node { name: \"a\" }\nn.inside.push(n)\nn.inside.push(n)\nn = n\nprint(n.inside.len + n.inside[1].inside.len)", "3\n"],
     'copies are apart' => [$user . "var a = [User { name: \"a\" }]\nvar b = a\nb[0].name = \"b\"\nb[0].tags.push(\"t\")\nprint(a[0].name + b[0].name + \"{a[0].tags.len}{b[0].tags.len}\")", "ab01\n"],
     'a list of its own kind' => ["struct Node { name: string, inside: list<Node> = [] }\nvar root = Node { name: \"r\" }\nfor i in 0..3 { root = Node { name: \"n{i}\", inside: [root, root] } }\nfn count(n: Node): int { var c = 1\n for i in n.inside { c += count(i) }\n c }\nprint(count(root))", "15\n"],
     'a list built in a function' => ["fn make(n: int): list<string> { var l: list<string> = []\n for i in 0..n { l.push(\"i{i}\") }\n l }\nvar a = make(3)\na.push(make(2)[1])\nfor x in a { print(x) }", "i0\ni1\ni2\ni1\n"],
@@ -691,6 +698,7 @@ for ($i = 0; $i < $memoryPrograms; $i++) {
 
 // Growing does not copy everything each time: 100,000 letters, and far less than their square.
 modes('text grows in place', "var s = \"\"\nfor i in 0..100000 { s = s + \"x\" }\nvar t = \"\"\nfor i in 0..100000 { t += \"x\" }\nprint(s.len + t.len)", "200000\n", 2_000_000);
+modes('a list that moves is not copied', "var all = [[1]]\nfor i in 0..10 { var l: list<int> = []\n for j in 0..10000 { l.push(j) }\n all.push(l) }\nprint(all[10].len)", "10000\n", 10 * 320_000);
 modes('list grows in place', "var l: list<int> = []\nfor i in 0..100000 { l.push(i) }\nprint(l.len)", "100000\n", 4_000_000);
 
 // Mistakes while running.

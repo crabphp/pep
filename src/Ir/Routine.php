@@ -36,6 +36,15 @@ final class Routine
     /** The mark of the whole function; null for the script, which ends with everything. */
     public ?int $mark = null;
 
+    /** A new value with a place of its own. */
+    public function add(Type $type): int
+    {
+        $this->types[] = $type;
+        $this->places[] = $this->size++;
+
+        return count($this->types) - 1;
+    }
+
     public function __construct(
         public readonly string $name,
         public readonly Position $position,

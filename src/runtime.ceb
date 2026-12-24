@@ -125,7 +125,10 @@ fn @keep_text(text: int): int {
     new
 }
 
-fn @free_text(text: int) { @disown(text, @load(text)) }
+// A variable whose value has moved elsewhere holds 0.
+fn @free_text(text: int) {
+    if text != 0 { @disown(text, @load(text)) }
+}
 
 fn @copy_text(text: int): int {
     let size = 16 + @load(text + 8)

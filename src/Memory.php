@@ -6,7 +6,10 @@ namespace Ceb;
 
 use Ceb\Ir\Block;
 use Ceb\Ir\Build;
+use Ceb\Ir\BuildOwned;
 use Ceb\Ir\Call;
+use Ceb\Ir\Constant;
+use Ceb\Ir\Copy;
 use Ceb\Ir\Duplicate;
 use Ceb\Ir\Mark;
 use Ceb\Ir\Release;
@@ -30,6 +33,12 @@ final class Memory
     /** @var array<int, true> The values that get a copy of their own. */
     private array $copied = [];
 
+    /** @var array<int, int> How often each value is written. */
+    private array $writes = [];
+
+    /** @var array<int, true> The structs and lists made in owned memory instead. */
+    private array $replaced = [];
+
     /** @param bool $copyAll Copy every value that is read from a variable, to compare with. */
     public static function manage(Routine $routine, bool $copyAll): void
     {
@@ -41,6 +50,10 @@ final class Memory
                 $pass->copied += array_map(static fn(): bool => true, $more);
             } while ($more !== []);
             $pass->addCopies();
+        }
+        if (!$copyAll) {
+            $pass->findSources();
+            $pass->avoidCopies();
         }
         $pass->removeMarks();
     }
@@ -168,6 +181,178 @@ final class Memory
             }
             $block->steps = $steps;
         }
+    }
+
+    /**
+     * Storing in a variable copies the value into owned memory. Two cases need no copy:
+     *
+     * - a variable that is not used again gives its memory away, and holds 0 from then on;
+     * - a struct or list made only to be stored is made in owned memory to begin with. What
+     *   goes in it is stored in turn, so the same may apply to that.
+     */
+    private function avoidCopies(): void
+    {
+        $uses = $this->countUses();
+        $needed = $this->variablesNeededAfterBlocks();
+        foreach ($this->routine->blocks as $block) {
+            // From the back, as what is needed later decides.
+            $later = $needed[$block->number];
+            $after = [];
+            for ($index = count($block->steps) - 1; $index >= 0; $index--) {
+                $step = $block->steps[$index];
+                $after[$index] = $later;
+                $later = $this->variablesNeededBefore($step, $later);
+            }
+            $made = [];
+            $steps = [];
+            foreach ($block->steps as $index => $step) {
+                if ($step instanceof Call && Runtime::isKeep($step->function) && $step->result !== null) {
+                    array_push($steps, ...$this->store($step->result, $step->arguments[0], $step->function, $made, $uses, $after[$index]));
+                    continue;
+                }
+                $result = $step->writes();
+                if ($result !== null) {
+                    // Written twice, by the memory pass itself or on two sides of an `if`, it is not simply that step's result.
+                    $made[$result] = isset($made[$result]) ? null : $step;
+                }
+                $steps[] = $step;
+            }
+            $block->steps = $this->withoutUnused($steps);
+        }
+    }
+
+    /**
+     * The steps that put a value into owned memory.
+     *
+     * @param array<int, ?Step> $made The step that made each value, in this block.
+     * @param array<int, int> $uses
+     * @param array<int, true> $needed The variables that are used later, or whose memory is.
+     * @return list<Step>
+     */
+    private function store(int $result, int $value, string $keep, array $made, array $uses, array &$needed): array
+    {
+        $step = $made[$value] ?? null;
+        $isOnlyForThis = ($uses[$value] ?? 0) === 1 && ($this->writes[$value] ?? 0) === 1;
+        if ($isOnlyForThis && $step instanceof Copy && isset($this->routine->owners[$step->value]) && !isset($needed[$step->value])) {
+            // Not twice, as in [s, s].
+            $needed[$step->value] = true;
+
+            return [new Copy($result, $value), new Constant($step->value, 0)];
+        }
+        if (!$isOnlyForThis || !$step instanceof Build) {
+            return [new Call($result, $keep, [$value])];
+        }
+
+        $type = $this->routine->types[$value];
+        $types = $type->item !== null ? array_fill(0, count($step->values), $type->item) : array_column($type->fields, 'type');
+        $steps = $values = [];
+        foreach ($step->values as $index => $part) {
+            if ($types[$index]->isInMemory()) {
+                $stored = $this->routine->add(Type::int());
+                array_push($steps, ...$this->store($stored, $part, Runtime::keep($types[$index]), $made, $uses, $needed));
+                $part = $stored;
+            }
+            $values[] = $part;
+        }
+        $steps[] = new BuildOwned($result, $step->isList, $values);
+        $this->replaced[$value] = true;
+
+        return $steps;
+    }
+
+    /**
+     * Without the structs and lists that were made in owned memory after all.
+     *
+     * @param list<Step> $steps
+     * @return list<Step>
+     */
+    private function withoutUnused(array $steps): array
+    {
+        return array_values(array_filter(
+            $steps,
+            fn(Step $step): bool => !$step instanceof Build || !isset($this->replaced[$step->result]),
+        ));
+    }
+
+    /** @return array<int, int> How often each value is read. Also fills $writes. */
+    private function countUses(): array
+    {
+        $uses = [];
+        foreach ($this->routine->blocks as $block) {
+            foreach ([...$block->steps, $block->ending] as $step) {
+                foreach ($step?->reads() ?? [] as $value) {
+                    $uses[$value] = ($uses[$value] ?? 0) + 1;
+                }
+                $result = $step instanceof Step ? $step->writes() : null;
+                if ($result !== null) {
+                    $this->writes[$result] = ($this->writes[$result] ?? 0) + 1;
+                }
+            }
+        }
+
+        return $uses;
+    }
+
+    /**
+     * Which variables are read before they get a new value, themselves or
+     * through a value that points into them.
+     *
+     * @return array<int, array<int, true>>
+     */
+    private function variablesNeededAfterBlocks(): array
+    {
+        $before = $after = [];
+        foreach ($this->routine->blocks as $block) {
+            $before[$block->number] = $after[$block->number] = [];
+        }
+        do {
+            $changed = false;
+            foreach (array_reverse($this->routine->blocks) as $block) {
+                foreach ($block->ending?->targets() ?? [] as $target) {
+                    $after[$block->number] += $before[$target->number];
+                }
+                $needed = $after[$block->number];
+                foreach ($block->ending?->reads() ?? [] as $value) {
+                    $needed += $this->ownersOf($value);
+                }
+                foreach (array_reverse($block->steps) as $step) {
+                    $needed = $this->variablesNeededBefore($step, $needed);
+                }
+                if (count($needed) !== count($before[$block->number])) {
+                    $before[$block->number] = $needed;
+                    $changed = true;
+                }
+            }
+        } while ($changed);
+
+        return $after;
+    }
+
+    /**
+     * @param array<int, true> $needed
+     * @return array<int, true>
+     */
+    private function variablesNeededBefore(Step $step, array $needed): array
+    {
+        $result = $step->writes();
+        if ($result !== null) {
+            unset($needed[$result]);
+        }
+        if ($step instanceof Call && $step->changes !== null && $step->arguments === [$step->changes]) {
+            // Freeing a variable at the end of its scope is no use of it.
+            return $needed;
+        }
+        foreach ($step->reads() as $value) {
+            $needed += $this->ownersOf($value);
+        }
+
+        return $needed;
+    }
+
+    /** @return array<int, true> */
+    private function ownersOf(int $value): array
+    {
+        return isset($this->routine->owners[$value]) ? [$value => true] : $this->sources[$value] ?? [];
     }
 
     /** A loop or function that makes nothing in scratch memory has nothing to give back. */

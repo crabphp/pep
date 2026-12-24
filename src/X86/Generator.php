@@ -10,6 +10,7 @@ use Ceb\Ir\Block;
 use Ceb\Ir\Branch;
 use Ceb\Ir\BranchCompare;
 use Ceb\Ir\Build;
+use Ceb\Ir\BuildOwned;
 use Ceb\Ir\Calculate;
 use Ceb\Ir\Call;
 use Ceb\Ir\Compare;
@@ -205,7 +206,8 @@ final class Generator
             $step instanceof Call => $this->call($step),
             $step instanceof PrintValue => $this->print($step),
             $step instanceof StaticText => $this->staticText($step),
-            $step instanceof Build => $this->build($step),
+            $step instanceof Build => $this->build($step, '@scratch'),
+            $step instanceof BuildOwned => $this->build($step, $step->isList ? '@own_growing' : '@own'),
             $step instanceof Load => $this->loadWord($step),
             $step instanceof LoadItem => $this->loadItem($step),
             $step instanceof Store => $this->storeWord($step),
@@ -360,7 +362,7 @@ final class Generator
         $this->store($step->result);
     }
 
-    private function build(Build $step): void
+    private function build(Build|BuildOwned $step, string $memory): void
     {
         $a = $this->assembler;
         $header = $step->isList ? 16 : 0;
@@ -368,9 +370,11 @@ final class Generator
         $a->int64($header + 8 * max($step->isList ? 0 : 1, count($step->values)));
         $a->emit('48 89 84 24');                            // mov [rsp - 24], rax: the argument
         $a->int32(-24);
-        $a->jump('E8', self::name('@scratch'));             // call @scratch
+        $a->jump('E8', self::name($memory));                // call
         if ($step->isList) {
-            $a->emit('48 C7 00 00 00 00 00');               // mov qword [rax], 0
+            if ($step instanceof Build) {
+                $a->emit('48 C7 00 00 00 00 00');           // mov qword [rax], 0
+            }
             $a->emit('48 C7 40 08');                        // mov qword [rax + 8], length
             $a->int32(count($step->values));
         }
