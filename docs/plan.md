@@ -20,12 +20,20 @@ v0.1 is done when:
 - build and run times are measured against PHP and written down;
 - an agent has tried the fixed set of tasks, with the result written down.
 
-## Later, in this order
+## The goal: the fastest language for the web
 
-1. Sockets, waiting on many connections, and an HTTP library
-2. JSON
-3. MySQL
-4. The compiler rewritten in Ceb
+Simple code, written by a normal developer or an agent, answers requests faster than the same simple code in other languages. To know early whether that can work, a web server and JSON came before the rest of v0.1. **The [first comparison](../bench/web/README.md) says it can**, for requests that wait for nothing.
+
+What decides it comes next, before steps 5 and 6:
+
+1. Tasks that can wait, so that a request can ask a database while others go on.
+2. MySQL, and the comparison again with a query in each request.
+
+## Later
+
+1. `match`, `map`, `T?`, `enum`, `test` and files: steps 5 and 6
+2. HTTPS, to call other services and without a proxy
+3. The compiler rewritten in Ceb
 
 A web framework, such as a Crab written in Ceb, is a separate project.
 

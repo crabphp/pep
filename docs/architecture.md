@@ -22,6 +22,18 @@ The memory pass is a stage of its own so that it can be read, tested and switche
 
 It is made of blocks. Each ends by going to another block, returning, failing or stopping. A step names its type and its place in the source. Copies, frees and scratch boundaries are steps of their own, and so are the checks for overflow and division by zero: x86-64 stops by itself on a bad division, ARM does not. Sizes and offsets stay out of it.
 
+## The standard library
+
+It is Ceb, in `src/std`, and a program gets the parts whose names it uses, such as `http`. Like the runtime it may use the raw operations; functions that do have names with `@`. Names like `http.serve` are one name to the compiler.
+
+**JSON** is written by the compiler for each type that a program uses, in `Runtime`: one function that writes a struct straight into a text, and one that reads it. Nothing looks at types while running.
+
+**HTTP.** One process watches over the workers, one for each processor, which share the listening socket and nothing else. A worker waits for all its connections with epoll, answers every complete request it has read, and goes on. A connection has memory of its own only while a request or an answer is incomplete. The handler runs to its end, so nothing in it can wait yet; that needs tasks, with a stack for each.
+
+For every request scratch memory and owned memory start from the same point again. A mistake in the handler jumps back to before the call, and all that it had is forgotten at once: thousands of mistakes leave nothing behind.
+
+What two programs could read differently in a request is refused: two lengths, a length with chunks, wrong ends of lines, spaces before a colon. `tests/http.php` has the list.
+
 ## Machine code
 
 A function that can fail leaves the number of the error in a fixed word of memory, or 0, and gives back its result or the data of the error. The caller looks at the number first.

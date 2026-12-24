@@ -17,7 +17,7 @@ var count = 0         // can change
 count += 1
 ```
 
-There is no `$` and there are no semicolons: a statement ends with its line. A line continues while a `(` or `[` is open, after an operator or comma, or when the next line starts with `.` or `??`. `else` and `catch` go on the line of the closing `}` or value before them.
+There is no `$` and there are no semicolons: a statement ends with its line. A line continues while a `(` or `[` is open, after an operator or comma, or when the next line starts with `.`, `??`, `&&` or `||`. `else` and `catch` go on the line of the closing `}` or value before them.
 
 Types are inferred for variables, and may be written where there is nothing to infer from: `let names: list<string> = []`. They are always written for function parameters, results and struct fields.
 

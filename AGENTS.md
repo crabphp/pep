@@ -7,6 +7,7 @@
 - If the memory pass cannot prove a copy is unneeded, it copies.
 - An error message says what to write instead.
 - Run `php tests/run.php` before every commit. It prints its seed; pass it back to repeat a failure.
+- After a change to `src/std/http.ceb` or to machine code also run `php tests/http.php`, and with `slow` when it is about time limits.
 - A new feature of the language also goes into the random programs in `tests/run.php`, in the same commit.
 - A change to machine code or memory needs more than one run of the tests, with different seeds. Compare speed with `php bench/run.php`, and only when its answers agree.
 - `docs/guide.md` describes only what works, and the tests run its examples. `docs/design.md` is what is planned.

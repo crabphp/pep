@@ -2,7 +2,7 @@
 
 This is all of Ceb that works in this version. Every example runs as written, and `// ->` shows what it prints.
 
-A program runs from top to bottom. A statement ends with its line: no semicolons, no `$`. A line goes on after an operator, a comma, or inside `( )`.
+A program runs from top to bottom. A statement ends with its line: no semicolons, no `$`. A line goes on after an operator, a comma, or inside `( )`, and when the next one starts with `.`, `&&` or `||`.
 
 ```ceb
 print(1 + 2 * 3)     // -> 7
@@ -193,6 +193,49 @@ A call that can fail must be followed by one of these:
 - `catch { ... }?` handles some and passes the rest on.
 
 An arm names the fields it uses, `TooFew { left }`, and can give one another name, `TooFew { left: rest }`. There are no exceptions, no `try` and no `throw`.
+
+## JSON
+
+`json.write` makes JSON of any value, and `json.read` makes a value of JSON. What it reads is the type it is for, so that has to be written. A field with a default may be missing, and fields that the struct does not have are ignored.
+
+```ceb
+struct Todo { title: string, done: bool = false, tags: list<string> = [] }
+
+let todo: Todo = json.read("\{\"title\":\"Learn\"\}")?
+print(json.write(todo))      // -> {"title":"Learn","done":false,"tags":[]}
+let wrong: Todo = json.read("\{\"title\":5\}") catch {
+    json.Invalid { field, problem } -> {
+        print("{field} {problem}")   // -> title needs a text
+        Todo { title: "none" }
+    }
+}
+print(wrong.title)           // -> none
+```
+
+`field` says where, such as `items[2].price`.
+
+## A web server
+
+```ceb server
+struct Greeting { hello: string }
+
+fn handle(request: http.Request): http.Response {
+    if request.path == "/" { return http.text("Hello") }
+    if request.path == "/json" { return http.json(json.write(Greeting { hello: request.query })) }
+    http.Response { status: 404, body: "There is no {request.path}" }
+}
+
+http.serve("127.0.0.1:8080", handle)?
+```
+
+`http.serve` calls the function for each request, until Ctrl+C. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
+
+- `http.Request` has `method`, `path`, `query` (what comes after the `?`) and `body`, all text. `http.header(request, "Accept")` gives a header, or `""`.
+- `http.Response` has `status` (200), `type` (plain text), `body` and `headers`, a `list<http.Header>` with `name` and `value`.
+- `path` and `query` are as they were sent, with `%20` for a space.
+- A request can have 64 KB of headers and 1 MB of body. Text that is not UTF-8 is refused.
+
+One process runs for each processor, and requests share nothing. There is no HTTPS: put a proxy such as Caddy in front.
 
 ## Mistakes while running
 

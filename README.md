@@ -19,14 +19,16 @@ for user in users {
 }
 ```
 
-**Status: step 4 of the [plan](docs/plan.md).** Ceb is an experiment. The program above runs, and memory without a GC [works](docs/memory.md#results). Failures work too. Missing values, maps, enums and files come next. The [guide](docs/guide.md) shows all that works today.
+**Status: step 4 of the [plan](docs/plan.md).** Ceb is an experiment. The program above runs, and memory without a GC [works](docs/memory.md#results). Failures, JSON and a web server work too. Waiting for a database comes next, then missing values, maps, enums and files. The [guide](docs/guide.md) shows all that works today.
 
 ```sh
 bin/ceb run examples/users.ceb
+bin/ceb run examples/server.ceb           # a small API on http://127.0.0.1:8080
 bin/ceb build examples/fib.ceb -o fib     # one small file that needs nothing else
 bin/ceb check examples/fib.ceb --json
 bin/ceb guide
 php tests/run.php
+php tests/http.php
 php bench/run.php     # against PHP
 ```
 
