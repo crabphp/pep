@@ -1,4 +1,4 @@
-use axum::{Json, Router, http::StatusCode, response::{IntoResponse, Response}, routing::get};
+use axum::{Json, Router, extract::{Path, State}, http::StatusCode, response::{IntoResponse, Response}, routing::get};
 use axum::serve::ListenerExt;
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +21,31 @@ struct NewProduct {
     price: i64,
     #[serde(default)]
     tags: Vec<String>,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct Stored {
+    id: i64,
+    name: String,
+    price: i64,
+    stock: i64,
+}
+
+fn failed(error: sqlx::Error) -> StatusCode {
+    match error {
+        sqlx::Error::RowNotFound => StatusCode::NOT_FOUND,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+async fn show(State(db): State<sqlx::MySqlPool>, Path(id): Path<i64>) -> Result<Json<Stored>, StatusCode> {
+    sqlx::query_as("select id, name, price, stock from products where id = ?")
+        .bind(id).fetch_one(&db).await.map(Json).map_err(failed)
+}
+
+async fn page(State(db): State<sqlx::MySqlPool>, Path(id): Path<i64>) -> Result<Json<Vec<Stored>>, StatusCode> {
+    sqlx::query_as("select id, name, price, stock from products where category = ? order by id limit 20")
+        .bind(id).fetch_all(&db).await.map(Json).map_err(failed)
 }
 
 async fn hello() -> Json<Message> {
@@ -48,7 +73,15 @@ async fn create(Json(input): Json<NewProduct>) -> Response {
 
 #[tokio::main]
 async fn main() {
-    let app = Router::new().route("/hello", get(hello)).route("/products", get(products).post(create));
+    let size = 10 * std::thread::available_parallelism().unwrap().get() as u32;
+    let db = sqlx::mysql::MySqlPoolOptions::new().max_connections(size)
+        .connect("mysql://bench:bench@127.0.0.1:13306/bench").await.unwrap();
+    let app = Router::new()
+        .route("/hello", get(hello))
+        .route("/products", get(products).post(create))
+        .route("/products/{id}", get(show))
+        .route("/categories/{id}", get(page))
+        .with_state(db);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:18404").await.unwrap();
     axum::serve(listener.tap_io(|stream| { let _ = stream.set_nodelay(true); }), app).await.unwrap();
 }

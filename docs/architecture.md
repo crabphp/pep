@@ -28,9 +28,13 @@ It is Ceb, in `src/std`, and a program gets the parts whose names it uses, such 
 
 **JSON** is written by the compiler for each type that a program uses, in `Runtime`: one function that writes a struct straight into a text, and one that reads it. Nothing looks at types while running.
 
-**HTTP.** One process watches over the workers, one for each processor, which share the listening socket and nothing else. A worker waits for all its connections with epoll, answers every complete request it has read, and goes on. A connection has memory of its own only while a request or an answer is incomplete. The handler runs to its end, so nothing in it can wait yet; that needs tasks, with a stack for each.
+**HTTP.** One process watches over the workers, one for each processor, which share the listening socket and nothing else. A worker waits for all its connections with epoll, answers every complete request it has read, and goes on. A connection has memory of its own only while a request or an answer is incomplete.
 
-For every request scratch memory and owned memory start from the same point again. A mistake in the handler jumps back to before the call, and all that it had is forgotten at once: thousands of mistakes leave nothing behind.
+**Tasks.** Each request is a task with a stack, owned memory and scratch memory of its own, 512 MB of addresses of which it touches a few pages. When it has to wait, `@switch` puts six registers and six words away and goes on with the loop. All tasks of a worker run in one thread and only change where one waits, so nothing needs a lock. At the end all memory of the task is free at once. A mistake jumps back to before the call of the handler, and what it had goes the same way: thousands of mistakes leave nothing behind.
+
+What tasks share must not be touched while one waits. The answer goes into a place that all share, so everything that may wait, such as giving up a transaction, happens before the first byte of it is written.
+
+**MySQL.** The compiler turns a query into a call with the types of the values and the fields of the row as text, so one function reads rows for every struct. Each worker has up to 10 connections. A task keeps the one of its first query until it is over; when all are busy, others wait in a row. Statements are prepared once for each connection. Passwords are hashed with SHA-1 or SHA-256, and for a server that has not seen one yet it is locked with RSA: these are written in Ceb and used for nothing else.
 
 What two programs could read differently in a request is refused: two lengths, a length with chunks, wrong ends of lines, spaces before a colon. `tests/http.php` has the list.
 

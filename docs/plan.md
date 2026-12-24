@@ -22,16 +22,13 @@ v0.1 is done when:
 
 ## The goal: the fastest language for the web
 
-Simple code, written by a normal developer or an agent, answers requests faster than the same simple code in other languages. To know early whether that can work, a web server and JSON came before the rest of v0.1. **The [first comparison](../bench/web/README.md) says it can**, for requests that wait for nothing.
+Simple code, written by a normal developer or an agent, answers requests faster than the same simple code in other languages. To know early whether that can work, a web server, JSON, tasks that wait and MySQL came before the rest of v0.1. **The [comparison](../bench/web/README.md) says it can**, also with a query in each request.
 
-What decides it comes next, before steps 5 and 6:
-
-1. Tasks that can wait, so that a request can ask a database while others go on.
-2. MySQL, and the comparison again with a query in each request.
+Now the language has to catch up with its server: steps 5 and 6 come next.
 
 ## Later
 
-1. `match`, `map`, `T?`, `enum`, `test` and files: steps 5 and 6
+1. A real application, small but complete, to find out what is missing
 2. HTTPS, to call other services and without a proxy
 3. The compiler rewritten in Ceb
 

@@ -710,7 +710,7 @@ final class Lowering
             $this->add(new PrintValue($this->value($node->arguments[0]), $this->program->types[$node->arguments[0]]));
             return;
         }
-        if ($node->function === '@word' || $node->function === '@value') {
+        if (in_array($node->function, ['@word', '@value', '@code'], true)) {
             // The same word under another type. Only the standard library can say that.
             $value = $this->value($node->arguments[0]);
             if ($result !== null) {
@@ -722,8 +722,61 @@ final class Lowering
             $this->writeJson($node, $result);
             return;
         }
+        if ($node->function === 'mysql.query') {
+            [$function, $arguments] = $this->statementCall($node);
+            $this->called[$function] = true;
+            $this->add(new Ir\Call($result ?? $this->allocate($this->type($node)), $function, $arguments));
+            return;
+        }
+        if ($node->function === 'mysql.use') {
+            $this->sayPlace($node->position);
+        }
         $this->called[$node->function] = true;
         $this->add(new Ir\Call($result, $node->function, $this->operands($node->arguments)));
+    }
+
+    /** For a mistake that only the standard library notices: which line asked for it. */
+    private function sayPlace(Position $position): void
+    {
+        $place = $this->allocate(Type::int());
+        $this->add(new Ir\PlaceText($place, $position));
+        $this->add(new Ir\Call(null, '@set', [$this->constant(60), $place]));
+    }
+
+    /**
+     * The function in mysql.ceb for a statement, and what it gets: the statement,
+     * a letter for the type of each value, the values, the fields of a row, and
+     * the number of the error that it can fail with.
+     *
+     * @return array{string, list<int>}
+     */
+    private function statementCall(Ast\Call $node): array
+    {
+        $letter = static fn(Type $type): string => match ($type) {
+            Type::int() => 'i',
+            Type::string() => 't',
+            default => 'b',
+        };
+        $given = $this->operands($node->arguments);
+        $kinds = implode('', array_map(fn(Expression $value): string => $letter($this->type($value)), array_slice($node->arguments, 1)));
+        $values = $this->allocate(Type::int());
+        $this->add(new Build($values, true, array_slice($given, 1)));
+        $arguments = [$given[0], $this->staticText($kinds), $values];
+        if ($node->function !== 'mysql.run') {
+            $row = $node->function === 'mysql.query' ? $this->type($node)->item ?? throw new \LogicException() : $this->type($node);
+            $fields = '';
+            foreach ($row->fields as $name => $field) {
+                $fields .= $letter($field['type']) . "{$name}\n";
+            }
+            $arguments[] = $this->staticText($row->isStruct ? $fields : '=' . $letter($row));
+        }
+        $error = ['mysql.one' => 'mysql.NoRow', 'mysql.run' => 'mysql.Duplicate'][$node->function] ?? null;
+        if ($error !== null) {
+            $arguments[] = $this->constant($this->program->errors[$error]->error);
+        }
+        $this->sayPlace($node->position);
+
+        return ['@' . strtr($node->function, '.', '_'), $arguments];
     }
 
     /** Written straight to the end of scratch memory, where nothing else can come between. */
@@ -749,12 +802,15 @@ final class Lowering
     {
         $given = $this->allocate(Type::resultOrError());
         $function = $node->function;
-        if ($function === 'json.read') {
+        $arguments = null;
+        if (str_starts_with($function, 'mysql.') && $function !== 'mysql.use') {
+            [$function, $arguments] = $this->statementCall($node);
+        } elseif ($function === 'json.read') {
             $function = Runtime::readJson($this->type($node));
             $this->read[] = $this->type($node);
         }
         $this->called[$function] = true;
-        $this->add(new Ir\Call($given, $function, $this->operands($node->arguments)));
+        $this->add(new Ir\Call($given, $function, $arguments ?? $this->operands($node->arguments)));
         $error = $this->allocate(Type::int());
         $this->add(new Ir\Call($error, '@get', [$this->constant(Runtime::ERROR)]));
         $this->end(new BranchCompare(Comparison::Equal, $error, $this->constant(0), $worked, $failed));

@@ -23,6 +23,7 @@ use Ceb\Ir\Jump;
 use Ceb\Ir\Load;
 use Ceb\Ir\LoadItem;
 use Ceb\Ir\Mark;
+use Ceb\Ir\PlaceText;
 use Ceb\Ir\PrintValue;
 use Ceb\Ir\Release;
 use Ceb\Ir\ReturnValue;
@@ -65,6 +66,7 @@ final class Generator
         '@find_escape' => [self::RDI, self::RCX],
         '@find_control' => [self::RDI, self::RCX],
         '@guarded' => [self::RDI, self::RSI],
+        '@switch' => [self::RDI],
         '@flush' => [],
         '@fill' => [self::RDI, self::RAX, self::RCX],
         '@syscall' => [self::RAX, self::RDI, self::RSI, self::RDX, 10, 8, 9],
@@ -112,6 +114,8 @@ final class Generator
         }
         $this->assembler->emit('BC');                       // mov esp, top of the stack
         $this->assembler->int32(Layout::STACK_TOP);
+        $this->assembler->absolute('C7', 0, Layout::STACK_END); // mov qword [stack end], limit
+        $this->assembler->int32(Layout::STACK_LIMIT);
         if (in_array('@start', $names, true)) {
             $this->assembler->jump('E8', self::name('@start'));
         }
@@ -239,8 +243,7 @@ final class Generator
         }
         if (!$this->inRuntime() && $this->callsFunctions()) {
             // The runtime never goes deep, and has the reserve.
-            $a->emit('48 81 FC');                           // cmp rsp, limit
-            $a->int32(Layout::STACK_LIMIT);
+            $a->absolute('3B', Registers::RSP, Layout::STACK_END); // cmp rsp, [stack end]
             $this->stopIf('0F 82', $this->routine->position, 'Too many calls inside each other.'); // jb
         }
         foreach ($this->saved as $index => $register) {
@@ -482,6 +485,7 @@ final class Generator
             $step instanceof Call => $this->call($step),
             $step instanceof PrintValue => $this->print($step),
             $step instanceof StaticText => $this->staticText($step),
+            $step instanceof PlaceText => $this->staticText(new StaticText($step->result, $this->placeOf($step->position))),
             $step instanceof FunctionAddress => $this->functionAddress($step),
             $step instanceof Build => $this->build($step),
             $step instanceof BuildOwned => $this->buildOwned($step),
@@ -716,6 +720,13 @@ final class Generator
             case '@no_memory':
                 $a->jump('E9', $this->stop("{$this->file}  There is not enough memory.\n")); // jmp
                 break;
+            case '@stop':
+                $this->move(self::RCX, $arguments[1]);
+                $this->move(self::RAX, $arguments[0]);
+                $a->emit('48 8D 58 10');                    // lea rbx, [rax + 16]
+                $a->emit('4C 8B 70 08');                    // mov r14, [rax + 8]
+                $a->jump('E9', 'stop.with');                // jmp stop.with
+                break;
             case '@load':
                 $this->fromMemory($step, '8B', $offset);    // mov result, [address]
                 break;
@@ -751,9 +762,10 @@ final class Generator
                 break;
             case '@and':
             case '@or':
+            case '@xor':
                 $this->move(self::RCX, $arguments[1]);
                 $this->move(self::RAX, $arguments[0]);
-                $a->emit($step->function === '@and' ? '48 21 C8' : '48 09 C8'); // and rax, rcx or or rax, rcx
+                $a->emit(['@and' => '48 21 C8', '@or' => '48 09 C8', '@xor' => '48 31 C8'][$step->function]); // and, or or xor rax, rcx
                 $this->finish($step->result ?? throw new \LogicException(), self::RAX);
                 break;
             case '@shift_right':
@@ -826,9 +838,7 @@ final class Generator
         } else {
             $a->memory('8D', self::RDX, self::RAX, $size);  // lea rdx, [rax + size]
         }
-        $a->emit('48 B9');                                  // mov rcx, limit
-        $a->int64(Layout::SCRATCH_LIMIT);
-        $a->emit('48 39 CA');                               // cmp rdx, rcx
+        $a->absolute('3B', self::RDX, Layout::SCRATCH_LIMIT); // cmp rdx, [limit]
         $a->jump('0F 87', $this->stop("{$this->file}  There is not enough memory.\n")); // ja
         $a->absolute('89', self::RDX, Layout::SCRATCH_END); // mov [end], rdx
     }

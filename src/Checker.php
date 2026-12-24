@@ -89,6 +89,12 @@ final class Checker
             $this->functions['json.write'] = new Signature([Type::anything()], Type::string());
             $this->functions['json.read'] = new Signature([Type::string()], Type::anything(), ['json.Invalid' => $this->structs['json.Invalid']]);
         }
+        if (isset($this->structs['mysql.Done'])) {
+            // With as many values as the statement has question marks: see mysql().
+            $this->functions['mysql.query'] = new Signature([Type::string()], Type::anything());
+            $this->functions['mysql.one'] = new Signature([Type::string()], Type::anything(), ['mysql.NoRow' => $this->structs['mysql.NoRow']]);
+            $this->functions['mysql.run'] = new Signature([Type::string()], $this->structs['mysql.Done'], ['mysql.Duplicate' => $this->structs['mysql.Duplicate']]);
+        }
         foreach ($this->declarations as $declaration) {
             $this->attempt(fn() => $this->signature($declaration));
         }
@@ -876,6 +882,54 @@ final class Checker
         return new Problem($position, "A function does not see `{$name}`, which is outside it. Pass it as a parameter.");
     }
 
+    /** `mysql.query("... where id = ?", id)`: the statement, and then a value for each `?` in it. */
+    private function statementWith(Call $node, Signature $signature): Signature
+    {
+        $sql = $node->arguments[0] ?? throw new Problem($node->position, "`{$node->function}` needs a statement.", "{$node->function}(\"select ...\")");
+        if ($sql instanceof Text && array_any($sql->parts, static fn(string|Expression $part): bool => !is_string($part))) {
+            // The one mistake that lets strangers write statements of their own.
+            throw new Problem($sql->position, 'Values do not go into the text of a statement. Write `?` for each, and give them after it.', "{$node->function}(\"... where id = ?\", id)");
+        }
+        $count = count($node->arguments) - 1;
+        if ($sql instanceof Text) {
+            // Not those in quotes or comments.
+            $outside = (string) preg_replace('/\'(?:[^\'\\\\]|\\\\.|\'\')*\'|"(?:[^"\\\\]|\\\\.|"")*"|`[^`]*`|--\s.*|#.*|\/\*.*?\*\//s', '', implode('', $sql->parts));
+            $marks = substr_count($outside, '?');
+            if ($marks !== $count) {
+                throw new Problem($node->position, "This statement has {$marks} `?`, and gets {$count} " . ($count === 1 ? 'value.' : 'values.'));
+            }
+        }
+        $parameters = [Type::string()];
+        foreach (array_slice($node->arguments, 1) as $value) {
+            $type = $this->value($value);
+            if (!in_array($type, [Type::int(), Type::string(), Type::bool()], true)) {
+                throw new Problem($value->position, "A statement takes `int`, `string` and `bool`, and this is {$type->described()}.");
+            }
+            $parameters[] = $type;
+        }
+
+        return new Signature($parameters, $signature->result, $signature->fails);
+    }
+
+    /** What a row can be: a struct with a simple value for each column, or one such value. */
+    private function needRow(Call $node, Type $result): void
+    {
+        $row = $node->function === 'mysql.query' ? $result->item : $result;
+        if ($row === null) {
+            throw new Problem($node->position, "`mysql.query` gives a list, and this is to be {$result->described()}.", "list<{$result->name}>");
+        }
+        $simple = [Type::int(), Type::string(), Type::bool()];
+        if ($row->isStruct && $row->fields !== []) {
+            foreach ($row->fields as $name => $field) {
+                if (!in_array($field['type'], $simple, true)) {
+                    throw new Problem($node->position, "A column gives an `int`, a `string` or a `bool`, and `{$name}` is {$field['type']->described()}.");
+                }
+            }
+        } elseif (!in_array($row, $simple, true)) {
+            throw new Problem($node->position, "A row cannot become {$row->described()}. It can be a struct with a field for each column.");
+        }
+    }
+
     /** The name of a function, given to another that will call it. */
     private function handler(Expression $node, string $for): void
     {
@@ -917,6 +971,10 @@ final class Checker
         if ($signature === null) {
             throw new Problem($node->position, "There is no function `{$node->function}`.");
         }
+        $isStatement = in_array($node->function, ['mysql.query', 'mysql.one', 'mysql.run'], true);
+        if ($isStatement) {
+            $signature = $this->statementWith($node, $signature);
+        }
         $wanted = count($signature->parameters);
         if ($count !== $wanted) {
             throw new Problem($node->position, "`{$node->function}` takes {$wanted} " . ($wanted === 1 ? 'value' : 'values') . ", and got {$count}.");
@@ -929,6 +987,8 @@ final class Checker
                 if ($node->function === 'json.write') {
                     $this->needJson($given, $argument->position);
                 }
+            } elseif ($parameter === Type::functionName()) {
+                $this->types[$argument] = $parameter;
             } elseif ($parameter === Type::handler()) {
                 $this->handler($argument, $node->function);
             } else {
@@ -939,6 +999,9 @@ final class Checker
             $result = $expected ?? throw new Problem($node->position, "`{$node->function}` has to know what to give. Write the type.", "let value: User = {$node->function}(...)" . ($signature->fails === [] ? '' : '?'));
             if ($node->function === 'json.read') {
                 $this->needJson($result, $node->position);
+            }
+            if ($isStatement) {
+                $this->needRow($node, $result);
             }
         }
         $this->types[$node] = $result;

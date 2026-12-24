@@ -1,0 +1,1182 @@
+// A client for MySQL.
+//
+// mysql.query, mysql.one and mysql.run are written by the compiler for the type
+// that they give, in Lowering.php: they end in @mysql_query, @mysql_one and
+// @mysql_run here, with the places and names of the fields as text.
+//
+// Every statement is prepared once for each connection and then only named, and
+// values always travel apart from it. A task keeps the connection of its first
+// query until it is over, so a transaction is a matter of `start transaction`.
+//
+// A database that is gone or a statement that is wrong is no failure to handle:
+// it ends the request, as a mistake does, and says why to whoever runs it.
+
+// What mysql.run did: how many rows it changed, and the number of a new one.
+struct mysql.Done { changed: int, id: int }
+
+// mysql.one found nothing.
+error mysql.NoRow
+
+// mysql.run wanted to store something that may be there only once.
+error mysql.Duplicate { problem: string }
+
+// mysql://user:password@127.0.0.1:3306/shop, for all queries from here on.
+// Each worker of a server opens up to 10 connections, when it needs them.
+fn mysql.use(address: string) { @mysql_use(@word(address)) }
+
+// The place of the call is in the task: others may call while this one waits.
+fn @mysql_stop(problem: int) {
+    let place = @load(@get(46) + 192)
+    @stop(if place == 0 { @word("") } else { place }, problem)
+}
+
+fn @mysql_called() { @store(@get(46) + 192, @get(60)) }
+
+// About the database, in memory of its own: 0 the address as one number, 8 the
+// user, 16 the password, 24 the name, 32 how many connections there are, 40 the
+// first free one, 48 the first task that waits for one, 56 the process.
+fn @mysql_use(address: int) {
+    @mysql_called()
+    let from = address + 16
+    let end = from + @load(address + 8)
+    if end - from < 9 || @equal(from, @word("mysql://") + 16, 8) == 0 || end - from > 2000 { @mysql_wrong_address() }
+    let slash = @find_byte(from + 8, 47, end - from - 8) + from + 8
+    // The last @, as a password may have one.
+    var at = slash
+    while at > from + 8 && @load_byte(at - 1) != 64 { at -= 1 }
+    if slash == end || at == from + 8 { @mysql_wrong_address() }
+    let userEnd = @find_byte(from + 8, 58, at - from - 9) + from + 8
+    let d = @map_memory(8192)
+    var host = @copied_text(at, slash - at)
+    if @find_byte(at, 58, slash - at) == slash - at { host = @join(host, @word(":3306")) }
+    let place = @mysql_place(host)
+    if place < 0 { @mysql_wrong_address() }
+    @store(d, place)
+    @store(d + 8, @mysql_part(d + 1024, from + 8, userEnd))
+    @store(d + 16, @mysql_part(d + 3072, if userEnd == at - 1 { userEnd } else { userEnd + 1 }, at - 1))
+    @store(d + 24, @mysql_part(d + 5120, slash + 1, end))
+    @store(d + 56, @get(59))
+    @set(58, d)
+}
+
+fn @mysql_wrong_address() { @mysql_stop(@word("mysql.use needs an address like mysql://user:password@127.0.0.1:3306/shop")) }
+
+// A text of its own, with %40 and the like as what they stand for.
+fn @mysql_part(to: int, from: int, end: int): int {
+    var at = from
+    var length = 0
+    while at < end {
+        var byte = @load_byte(at)
+        if byte == 37 && at + 2 < end + 0 {
+            byte = @json_hex_two(at + 1)
+            at += 2
+        }
+        @store_byte(to + 16 + length, byte)
+        length += 1
+        at += 1
+    }
+    @store(to + 8, length)
+    to
+}
+
+fn @json_hex_two(at: int): int {
+    var value = 0
+    for i in 0..2 {
+        let byte = @load_byte(at + i)
+        value = value * 16 + if byte >= 97 { byte - 87 } else if byte >= 65 { byte - 55 } else { byte - 48 }
+    }
+    if value < 0 || value > 255 { 63 } else { value }
+}
+
+// 127.0.0.1:3306 as one number, or -1.
+fn @mysql_place(text: int): int {
+    let from = text + 16
+    let length = @load(text + 8)
+    let colon = @find_byte(from, 58, length)
+    let port = @mysql_number(from + colon + 1, length - colon - 1)
+    if port < 1 || port > 65535 { return -1 }
+    if colon == 9 && @equal(from, @word("localhost") + 16, 9) == 1 { return 2130706433 * 65536 + port }
+    var ip = 0
+    var at = 0
+    for i in 0..4 {
+        let part = if i == 3 { colon - at } else { @find_byte(from + at, 46, colon - at) }
+        let number = @mysql_number(from + at, part)
+        if number < 0 || number > 255 { return -1 }
+        ip = ip * 256 + number
+        at += part + 1
+    }
+    if at != colon + 1 { return -1 }
+    ip * 65536 + port
+}
+
+fn @mysql_number(from: int, length: int): int {
+    if length < 1 || length > 15 { return -1 }
+    var number = 0
+    for i in 0..length {
+        let digit = @load_byte(from + i) - 48
+        if digit < 0 || digit > 9 { return -1 }
+        number = number * 10 + digit
+    }
+    number
+}
+
+// Connections
+//
+// A connection has memory of its own: 0 its file, 8 whether an answer is still
+// on its way, 16 the number of the next packet, 24 what the server said about
+// its state, 32 whether results end in an old way, 40 and 48 what of the input
+// is not used yet, 56 the next free one, 64 how many statements it has and 72
+// how much room they take, 80 the length of the last packet, 88 the database, 96
+// whether something was sent and nothing read since.
+// From 1024 on are the statements, 32 bytes each: 0 the text, 8 its length, 16
+// its number, 24 how many values it takes. From 64 KB on are texts that are not
+// part of the program, from 1 MB on what is to be sent, and from 24 MB on what came.
+
+fn @mysql_connection(): int {
+    @mysql_called()
+    let task = @get(46)
+    let own = @load(task + 168)
+    if own != 0 { return own }
+    let d = @get(58)
+    if d == 0 { @mysql_stop(@word("There is no database yet. Say which one with mysql.use(\"mysql://user:password@127.0.0.1:3306/shop\")")) }
+    if @load(d + 56) != @get(59) {
+        // Those of the process that this one was made from belong to that one.
+        @store(d + 56, @get(59))
+        @store(d + 32, 0)
+        @store(d + 40, 0)
+        @store(d + 48, 0)
+    }
+    var c = 0
+    while c == 0 {
+        c = @load(d + 40)
+        if c != 0 {
+            @store(d + 40, @load(c + 56))
+            if !@mysql_is_there(c) {
+                @mysql_close(c)
+                c = 0
+            }
+        } else if @load(d + 32) < 10 || task == @get(45) {
+            @store(d + 32, @load(d + 32) + 1)
+            c = @mysql_open(d)
+        } else {
+            c = @mysql_wait_for_one(d, task)
+        }
+    }
+    @store(task + 168, c)
+    @store(task + 112, @code(@mysql_end))
+    @store(task + 120, c)
+    c
+}
+
+// A server closes a connection that did nothing for long, or when it starts again.
+fn @mysql_is_there(c: int): bool {
+    let files = @get(41)
+    let file = @load(c)
+    if files == 0 || @load(files + file * 128 + 16) == 0 { return true }
+    @store(files + file * 128 + 16, 0)
+    // recvfrom: looks without taking, and without waiting.
+    @syscall(45, file, c + 25165824, 1, 66, 0, 0) == -11
+}
+
+fn @mysql_wait_for_one(d: int, task: int): int {
+    // At the end of the row.
+    var last = d + 48
+    while @load(last) != 0 { last = @load(last) + 176 }
+    @store(task + 176, 0)
+    @store(last, task)
+    if @task_wait(10) == 1 { return @load(task + 184) }
+    var before = d + 48
+    while @load(before) != 0 && @load(before) != task { before = @load(before) + 176 }
+    if @load(before) == task { @store(before, @load(task + 176)) }
+    @mysql_stop(@word("No connection to the database was free for 10 seconds. All 10 of this worker are busy."))
+    0
+}
+
+// At the end of a task, also when a mistake ended it.
+fn @mysql_end(c: int) {
+    let task = @get(46)
+    if @load(task + 168) != c { return }
+    @store(task + 168, 0)
+    if @load(c + 8) == 1 {
+        @mysql_close(c)
+        return
+    }
+    if @load(c + 24) % 2 == 1 {
+        // A transaction that nobody ended.
+        @store(task + 192, @word("At the end of a request: "))
+        @mysql_command(c, 3, @word("rollback"))
+        @mysql_done(c)
+    }
+    let d = @load(c + 88)
+    let next = @load(d + 48)
+    if next == 0 {
+        @store(c + 56, @load(d + 40))
+        @store(d + 40, c)
+    } else {
+        @store(d + 48, @load(next + 176))
+        @store(next + 184, c)
+        @task_ready(next)
+    }
+}
+
+fn @mysql_close(c: int) {
+    let d = @load(c + 88)
+    let task = @get(46)
+    if @load(task + 168) == c { @store(task + 168, 0) }
+    @unwatch(@load(c))
+    @call(3, @load(c), 0, 0)
+    @call(11, c, 67108864, 0)
+    @store(d + 32, @load(d + 32) - 1)
+    // Its place is free for one that waits, which then opens its own.
+    let next = @load(d + 48)
+    if next != 0 {
+        @store(d + 48, @load(next + 176))
+        @store(next + 184, 0)
+        @task_ready(next)
+    }
+}
+
+// Not to be used again: nobody knows what is still on its way.
+fn @mysql_lost(c: int, problem: int) {
+    @mysql_close(c)
+    @mysql_stop(problem)
+}
+
+fn @mysql_open(d: int): int {
+    let c = @map_memory(67108864)
+    @store(c + 88, d)
+    let file = @call(41, 2, 526337, 0)
+    let place = @load(d)
+    let ip = place / 65536
+    let port = place % 65536
+    let address = @scratch(16)
+    @store(address, 2)
+    @store_byte(address + 2, port / 256)
+    @store_byte(address + 3, port % 256)
+    for i in 0..4 { @store_byte(address + 7 - i, @shift_right(ip, i * 8) % 256) }
+    @store(address + 8, 0)
+    @store(c, file)
+    if file < 0 {
+        @call(11, c, 67108864, 0)
+        @store(d + 32, @load(d + 32) - 1)
+        @mysql_stop(@word("Linux gives no more files for connections to the database."))
+    }
+    @watch(file)
+    let started = @call(42, file, address, 16)
+    if started != 0 && started != -115 { @mysql_lost(c, @word("The database cannot be reached.")) }
+    if started == -115 {
+        if @wait_for(file, 1, 5) == 0 { @mysql_lost(c, @word("The database did not answer within 5 seconds.")) }
+        // SO_ERROR: whether it worked.
+        @store(address, 0)
+        @store(address + 8, 4)
+        @syscall(55, file, 1, 4, address, address + 8, 0)
+        if @load(address) % 4294967296 != 0 { @mysql_lost(c, @word("The database cannot be reached. Does it run, and at this address?")) }
+    }
+    @store(address, 1)
+    @syscall(54, file, 6, 1, address, 4, 0)
+    @store(c + 8, 1)
+    @mysql_login(c, d)
+    @store(c + 8, 0)
+    c
+}
+
+// Packets: three bytes of length, one that counts, and then what it is about.
+
+// Room for a packet to send. Its first four bytes are for the head.
+fn @mysql_output(c: int): int { c + 1048580 }
+
+fn @mysql_send(c: int, end: int) {
+    let from = c + 1048576
+    let size = end - from
+    let length = size - 4
+    if length > 16000000 { @mysql_lost(c, @word("This is too much for one statement: more than 16 MB.")) }
+    @store_byte(from, length % 256)
+    @store_byte(from + 1, length / 256 % 256)
+    @store_byte(from + 2, length / 65536)
+    @store_byte(from + 3, @load(c + 16) % 256)
+    @store(c + 16, @load(c + 16) + 1)
+    @store(c + 96, 1)
+    var at = 0
+    while at < size {
+        let count = @syscall(44, @load(c), from + at, size - at, 16384, 0, 0)
+        if count == -11 {
+            if @wait_for(@load(c), 1, 30) == 0 { @mysql_lost(c, @word("The database took nothing for 30 seconds.")) }
+        } else if count > 0 {
+            at += count
+        } else if count != -4 {
+            @mysql_lost(c, @word("The database closed the connection."))
+        }
+    }
+    if size > 4194304 { @forget(from, size) }
+}
+
+// The next packet: gives where it is, and leaves its length in the connection.
+// It stays there until the next command.
+fn @mysql_packet(c: int): int {
+    @mysql_need(c, 4)
+    let head = c + 25165824 + @load(c + 40)
+    let length = @load_byte(head) + @load_byte(head + 1) * 256 + @load_byte(head + 2) * 65536
+    @store(c + 16, @load_byte(head + 3) + 1)
+    if length > 16000000 { @mysql_lost(c, @word("The database sent more than 16 MB in one row.")) }
+    @mysql_need(c, 4 + length)
+    @store(c + 40, @load(c + 40) + 4 + length)
+    @store(c + 80, length)
+    head + 4
+}
+
+fn @mysql_need(c: int, size: int) {
+    while @load(c + 48) - @load(c + 40) < size {
+        let end = @load(c + 48)
+        let room = 41943040 - end
+        if room < 1 { @mysql_lost(c, @word("This result is too large: more than 40 MB. Ask for fewer rows with `limit`.")) }
+        // Just after a question there is nothing yet, so a task does not even look. In all other
+        // cases it has to: what came with something else is not said again.
+        var count = -11
+        let isFresh = @load(c + 96) == 1 && @get(46) != @get(45)
+        @store(c + 96, 0)
+        if !isFresh { count = @call(0, @load(c), c + 25165824 + end, room) }
+        if count == -11 {
+            if @wait_for(@load(c), 0, 30) == 0 { @mysql_lost(c, @word("The database did not answer within 30 seconds.")) }
+            count = @call(0, @load(c), c + 25165824 + end, room)
+        }
+        if count > 0 {
+            @store(c + 48, end + count)
+        } else if count != -11 && count != -4 {
+            @mysql_lost(c, @word("The database closed the connection."))
+        }
+    }
+}
+
+// Sends a command with a text after it.
+fn @mysql_command(c: int, command: int, text: int) {
+    @mysql_begin(c)
+    let to = @mysql_output(c)
+    let length = @load(text + 8)
+    if length > 16000000 { @mysql_lost(c, @word("This statement is longer than 16 MB.")) }
+    @store_byte(to, command)
+    @copy(to + 1, text + 16, length)
+    @mysql_send(c, to + 1 + length)
+}
+
+fn @mysql_begin(c: int) {
+    if @load(c + 48) > 4194304 { @forget(c + 25165824, @load(c + 48)) }
+    @store(c + 40, 0)
+    @store(c + 48, 0)
+    @store(c + 16, 0)
+    @store(c + 8, 1)
+}
+
+// A number as MySQL writes it: one byte, or a sign and two, three or eight. Leaves where it ends in word 61.
+fn @mysql_count(at: int): int {
+    let first = @load_byte(at)
+    if first < 251 {
+        @set(61, at + 1)
+        return first
+    }
+    if first == 252 {
+        @set(61, at + 3)
+        return @load_byte(at + 1) + @load_byte(at + 2) * 256
+    }
+    if first == 253 {
+        @set(61, at + 4)
+        return @load_byte(at + 1) + @load_byte(at + 2) * 256 + @load_byte(at + 3) * 65536
+    }
+    @set(61, at + 9)
+    @load(at + 1)
+}
+
+fn @mysql_put_count(to: int, count: int): int {
+    if count < 251 {
+        @store_byte(to, count)
+        return to + 1
+    }
+    if count < 65536 {
+        @store_byte(to, 252)
+        @store_byte(to + 1, count % 256)
+        @store_byte(to + 2, count / 256)
+        return to + 3
+    }
+    @store_byte(to, 253)
+    @store_byte(to + 1, count % 256)
+    @store_byte(to + 2, count / 256 % 256)
+    @store_byte(to + 3, count / 65536)
+    to + 4
+}
+
+fn @mysql_put(to: int, text: int): int {
+    @copy(to, text + 16, @load(text + 8))
+    to + @load(text + 8)
+}
+
+// Its words, such as "Unknown column 'x' in 'field list'".
+fn @mysql_said(c: int, packet: int): int { @copied_text(packet + 9, @load(c + 80) - 9) }
+
+fn @mysql_code(packet: int): int { @load_byte(packet + 1) + @load_byte(packet + 2) * 256 }
+
+// Reads the answer to something that gives no rows, and what it changed.
+fn @mysql_done(c: int): int {
+    let packet = @mysql_packet(c)
+    @store(c + 8, 0)
+    if @load_byte(packet) == 255 { @mysql_stop(@join(@word("MySQL: "), @mysql_said(c, packet))) }
+    let changed = @mysql_count(packet + 1)
+    let id = @mysql_count(@get(61))
+    let state = @get(61)
+    @store(c + 24, @load_byte(state) + @load_byte(state + 1) * 256)
+    let done = @scratch(16)
+    @store(done, changed)
+    @store(done + 8, id)
+    done
+}
+
+// Logging in
+
+fn @mysql_login(c: int, d: int) {
+    let hello = @mysql_packet(c)
+    if @load_byte(hello) == 255 { @mysql_lost(c, @join(@word("MySQL: "), @copied_text(hello + 3, @load(c + 80) - 3))) }
+    if @load_byte(hello) != 10 { @mysql_lost(c, @word("What answers at this address is not MySQL.")) }
+    let version = hello + 1
+    let at = version + @find_byte(version, 0, 100) + 5
+    let isMaria = @find_byte(version, 77, at - version - 5) != at - version - 5
+    let salt = @scratch(20)
+    @copy(salt, at, 8)
+    @copy(salt + 8, at + 27, 12)
+    let high = @load_byte(at + 14 + 0) + @load_byte(at + 15) * 256
+    let isNew = @and(high, 256) != 0
+    @store(c + 32, if isNew { 0 } else { 1 })
+    var plugin = @copied_text(at + 40, @find_byte(at + 40, 0, 40))
+    let to = @mysql_output(c)
+    // What this client can: transactions, passwords that are hashed, the names of ways to do that, and new ends of results.
+    let able = 566797 + if isNew { 16777216 } else { 0 }
+    @store(to, able + 16777216 * 4294967296)
+    // utf8mb4, with the rules of MySQL 8 where it has them.
+    @store_byte(to + 8, if isMaria || @load_byte(version) < 56 { 45 } else { 255 })
+    @fill(to + 9, 0, 23)
+    var end = @mysql_put(to + 32, @load(d + 8))
+    @store_byte(end, 0)
+    let proof = @mysql_proof(plugin, @load(d + 16), salt)
+    @store_byte(end + 1, @load(proof + 8))
+    end = @mysql_put(end + 2, proof)
+    end = @mysql_put(end, @load(d + 24))
+    @store_byte(end, 0)
+    end = @mysql_put(end + 1, plugin)
+    @store_byte(end, 0)
+    @mysql_send(c, end + 1)
+    while true {
+        let answer = @mysql_packet(c)
+        let what = @load_byte(answer)
+        if what == 0 { return }
+        if what == 255 { @mysql_lost(c, @join(@word("MySQL: "), @mysql_said(c, answer))) }
+        if what == 254 {
+            // It wants another way than the usual one.
+            let length = @find_byte(answer + 1, 0, @load(c + 80) - 1)
+            plugin = @copied_text(answer + 1, length)
+            @copy(salt, answer + length + 2, 20)
+            @mysql_send(c, @mysql_put(@mysql_output(c), @mysql_proof(plugin, @load(d + 16), salt)))
+        } else if what == 1 && @load_byte(answer + 1) == 4 {
+            // The server has not seen this password since it started, and wants all of it, locked with its key.
+            @store_byte(@mysql_output(c), 2)
+            @mysql_send(c, @mysql_output(c) + 1)
+            let key = @mysql_packet(c)
+            let locked = @mysql_lock(@load(d + 16), salt, key + 1, @load(c + 80) - 1)
+            if locked == 0 { @mysql_lost(c, @word("The key of the database is not one of 2048 bits, which is all that Ceb knows.")) }
+            @copy(@mysql_output(c), locked, 256)
+            @mysql_send(c, @mysql_output(c) + 256)
+        }
+    }
+}
+
+// That the client knows the password, without saying it.
+fn @mysql_proof(plugin: int, password: int, salt: int): int {
+    let length = @load(password + 8)
+    if length == 0 { return @word("") }
+    if @load(plugin + 8) == 21 && @equal(plugin + 16, @word("mysql_native_password") + 16, 21) == 1 {
+        // SHA1(password) xor SHA1(salt + SHA1(SHA1(password)))
+        let first = @sha1(password + 16, length)
+        let both = @scratch(40)
+        @copy(both, salt, 20)
+        @copy(both + 20, @sha1(first, 20), 20)
+        return @mysql_mixed(first, @sha1(both, 40), 20)
+    }
+    if @load(plugin + 8) == 21 && @equal(plugin + 16, @word("caching_sha2_password") + 16, 21) == 1 {
+        // SHA256(password) xor SHA256(SHA256(SHA256(password)) + salt)
+        let first = @sha256(password + 16, length)
+        let both = @scratch(56)
+        @copy(both, @sha256(first, 32), 32)
+        @copy(both + 32, salt, 20)
+        return @mysql_mixed(first, @sha256(both, 52), 32)
+    }
+    @mysql_stop(@join(@word("Ceb cannot log in to this database in the way it wants: "), plugin))
+    0
+}
+
+fn @mysql_mixed(a: int, b: int, length: int): int {
+    let text = @scratch(16 + length)
+    @store(text, 0)
+    @store(text + 8, length)
+    for i in 0..length { @store_byte(text + 16 + i, @xor(@load_byte(a + i), @load_byte(b + i))) }
+    text
+}
+
+fn @rotate(value: int, by: int): int { @and(@or(@double(value, 32 - by), @shift_right(value, by)), 4294967295) }
+
+fn @load_four(at: int): int { @load_byte(at) * 16777216 + @load_byte(at + 1) * 65536 + @load_byte(at + 2) * 256 + @load_byte(at + 3) }
+
+fn @store_four(at: int, value: int) {
+    for i in 0..4 { @store_byte(at + i, @shift_right(value, 24 - i * 8) % 256) }
+}
+
+// The bytes, a 1, zeros and the length in bits: a whole number of blocks of 64 bytes. Its length is in word 61.
+fn @sha_blocks(from: int, length: int): int {
+    let size = (length + 72) / 64 * 64
+    let blocks = @scratch(size)
+    @fill(blocks, 0, size)
+    @copy(blocks, from, length)
+    @store_byte(blocks + length, 128)
+    @store_four(blocks + size - 4, length * 8)
+    @set(61, size)
+    blocks
+}
+
+fn @sha1(from: int, length: int): int {
+    let blocks = @sha_blocks(from, length)
+    let size = @get(61)
+    let w = @scratch(640)
+    var h0 = 1732584193
+    var h1 = 4023233417
+    var h2 = 2562383102
+    var h3 = 271733878
+    var h4 = 3285377520
+    for block in 0..size / 64 {
+        for i in 0..16 { @store(w + i * 8, @load_four(blocks + block * 64 + i * 4)) }
+        for i in 16..80 { @store(w + i * 8, @rotate(@xor(@xor(@load(w + i * 8 - 24), @load(w + i * 8 - 64)), @xor(@load(w + i * 8 - 112), @load(w + i * 8 - 128))), 31)) }
+        var a = h0
+        var b = h1
+        var c = h2
+        var d = h3
+        var e = h4
+        for i in 0..80 {
+            let f = if i < 20 { @or(@and(b, c), @and(4294967295 - b, d)) } else if i < 40 { @xor(@xor(b, c), d) } else if i < 60 { @or(@or(@and(b, c), @and(b, d)), @and(c, d)) } else { @xor(@xor(b, c), d) }
+            let k = if i < 20 { 1518500249 } else if i < 40 { 1859775393 } else if i < 60 { 2400959708 } else { 3395469782 }
+            let next = @and(@rotate(a, 27) + f + e + k + @load(w + i * 8), 4294967295)
+            e = d
+            d = c
+            c = @rotate(b, 2)
+            b = a
+            a = next
+        }
+        h0 = @and(h0 + a, 4294967295)
+        h1 = @and(h1 + b, 4294967295)
+        h2 = @and(h2 + c, 4294967295)
+        h3 = @and(h3 + d, 4294967295)
+        h4 = @and(h4 + e, 4294967295)
+    }
+    let hash = @scratch(24)
+    @store_four(hash, h0)
+    @store_four(hash + 4, h1)
+    @store_four(hash + 8, h2)
+    @store_four(hash + 12, h3)
+    @store_four(hash + 16, h4)
+    hash
+}
+
+// The first 32 bits after the point of the square roots, or cube roots, of the first primes.
+fn @sha256(from: int, length: int): int {
+    let blocks = @sha_blocks(from, length)
+    let size = @get(61)
+    let k = @word("428a2f9871374491b5c0fbcfe9b5dba53956c25b59f111f1923f82a4ab1c5ed5d807aa9812835b01243185be550c7dc372be5d7480deb1fe9bdc06a7c19bf174e49b69c1efbe47860fc19dc6240ca1cc2de92c6f4a7484aa5cb0a9dc76f988da983e5152a831c66db00327c8bf597fc7c6e00bf3d5a7914706ca63511429296727b70a852e1b21384d2c6dfc53380d13650a7354766a0abb81c2c92e92722c85a2bfe8a1a81a664bc24b8b70c76c51a3d192e819d6990624f40e3585106aa07019a4c1161e376c082748774c34b0bcb5391c0cb34ed8aa4a5b9cca4f682e6ff3748f82ee78a5636f84c878148cc7020890befffaa4506cebbef9a3f7c67178f2") + 16
+    let state = @word("6a09e667bb67ae853c6ef372a54ff53a510e527f9b05688c1f83d9ab5be0cd19") + 16
+    let w = @scratch(512)
+    let h = @scratch(64)
+    let v = @scratch(64)
+    for i in 0..8 { @store(h + i * 8, @hex_four(state + i * 8)) }
+    for block in 0..size / 64 {
+        for i in 0..16 { @store(w + i * 8, @load_four(blocks + block * 64 + i * 4)) }
+        for i in 16..64 {
+            let a = @load(w + i * 8 - 120)
+            let b = @load(w + i * 8 - 16)
+            let s0 = @xor(@xor(@rotate(a, 7), @rotate(a, 18)), @shift_right(a, 3))
+            let s1 = @xor(@xor(@rotate(b, 17), @rotate(b, 19)), @shift_right(b, 10))
+            @store(w + i * 8, @and(@load(w + i * 8 - 128) + s0 + @load(w + i * 8 - 56) + s1, 4294967295))
+        }
+        @copy(v, h, 64)
+        for i in 0..64 {
+            let e = @load(v + 32)
+            let a = @load(v)
+            let s1 = @xor(@xor(@rotate(e, 6), @rotate(e, 11)), @rotate(e, 25))
+            let choice = @xor(@and(e, @load(v + 40)), @and(4294967295 - e, @load(v + 48)))
+            let one = @load(v + 56) + s1 + choice + @hex_four(k + i * 8) + @load(w + i * 8)
+            let s0 = @xor(@xor(@rotate(a, 2), @rotate(a, 13)), @rotate(a, 22))
+            let most = @xor(@xor(@and(a, @load(v + 8)), @and(a, @load(v + 16))), @and(@load(v + 8), @load(v + 16)))
+            for j in 0..7 { @store(v + 56 - j * 8, @load(v + 48 - j * 8)) }
+            @store(v + 32, @and(@load(v + 32) + one, 4294967295))
+            @store(v, @and(one + s0 + most, 4294967295))
+        }
+        for i in 0..8 { @store(h + i * 8, @and(@load(h + i * 8) + @load(v + i * 8), 4294967295)) }
+    }
+    let hash = @scratch(32)
+    for i in 0..8 { @store_four(hash + i * 4, @load(h + i * 8)) }
+    hash
+}
+
+fn @hex_four(at: int): int {
+    var value = 0
+    for i in 0..4 { value = value * 256 + @json_hex_two(at + i * 2) }
+    value
+}
+
+// RSA with OAEP, as the server wants it: only to lock with a public key, which
+// takes no secret but the password itself. Without TLS nobody can tell whose key
+// it is, so the network up to the database has to be trusted.
+fn @mysql_lock(password: int, salt: int, key: int, keyLength: int): int {
+    // The key is text: lines of base64 between two others.
+    let bytes = @scratch(keyLength)
+    let size = @base64(bytes, key, keyLength)
+    // In it are the number, of 2048 bits after a zero, and 65537.
+    var start = 0
+    for i in 0..size - 262 {
+        if @load_byte(bytes + i) == 2 && @load_byte(bytes + i + 1) == 130 && @load_byte(bytes + i + 2) == 1 && @load_byte(bytes + i + 3) == 1 && @load_byte(bytes + i + 4) == 0 && start == 0 { start = i + 5 }
+    }
+    if start == 0 || size < start + 261 || @load_byte(bytes + start + 258) != 1 || @load_byte(bytes + start + 259) != 0 || @load_byte(bytes + start + 260) != 1 { return 0 }
+    // The password and a zero at its end, mixed with the salt.
+    let length = @load(password + 8) + 1
+    if length > 214 { return 0 }
+    let block = @scratch(256)
+    @fill(block, 0, 256)
+    // 0, a seed of 20 bytes, and 235: the hash of nothing, zeros, a 1 and the message.
+    let seed = block + 1
+    let data = block + 21
+    @call(318, seed, 20, 0)
+    @copy(data, @sha1(block, 0), 20)
+    @store_byte(data + 235 - length - 1, 1)
+    for i in 0..length {
+        let byte = if i == length - 1 { 0 } else { @load_byte(password + 16 + i) }
+        @store_byte(data + 235 - length + i, @xor(byte, @load_byte(salt + i % 20)))
+    }
+    @mysql_mask(data, 235, seed, 20)
+    @mysql_mask(seed, 20, data, 235)
+    // To the power of 65537: squared 16 times, and once more by itself.
+    let n = @scratch(520)
+    let message = @scratch(520)
+    let result = @scratch(520)
+    for i in 0..64 {
+        @store(n + i * 8, @load_four(bytes + start + 252 - i * 4))
+        @store(message + i * 8, @load_four(block + 252 - i * 4))
+    }
+    @store(n + 512, 0)
+    @store(message + 512, 0)
+    @copy(result, message, 520)
+    for i in 0..16 { @multiply_modulo(result, result, n) }
+    @multiply_modulo(result, message, n)
+    for i in 0..64 { @store_four(block + 252 - i * 4, @load(result + i * 8)) }
+    block
+}
+
+// Mixes the data with hashes of the seed and a number.
+fn @mysql_mask(data: int, length: int, seed: int, seedLength: int) {
+    let input = @scratch(seedLength + 4)
+    @copy(input, seed, seedLength)
+    var at = 0
+    var round = 0
+    while at < length {
+        @store_four(input + seedLength, round)
+        let hash = @sha1(input, seedLength + 4)
+        for i in 0..20 {
+            if at < length { @store_byte(data + at, @xor(@load_byte(data + at), @load_byte(hash + i))) }
+            at += 1
+        }
+        round += 1
+    }
+}
+
+// a = a * b modulo n, of 64 numbers of 32 bits and one for what is over, the
+// lowest first. Doubles and adds for each bit, which is slow and easy to see through.
+fn @multiply_modulo(a: int, b: int, n: int) {
+    let result = @scratch(520)
+    let factor = @scratch(520)
+    @copy(factor, b, 520)
+    @fill(result, 0, 520)
+    for bit in 0..2048 {
+        @add_modulo(result, result, n)
+        let word = 63 - bit / 32
+        if @shift_right(@load(factor + word * 8), 31 - bit % 32) % 2 == 1 { @add_modulo(result, a, n) }
+    }
+    @copy(a, result, 520)
+}
+
+fn @add_modulo(a: int, b: int, n: int) {
+    var over = 0
+    for i in 0..65 {
+        let sum = @load(a + i * 8) + @load(b + i * 8) + over
+        @store(a + i * 8, sum % 4294967296)
+        over = sum / 4294967296
+    }
+    for i in 0..65 {
+        let place = 512 - i * 8
+        let difference = @load(a + place) - @load(n + place)
+        if difference < 0 { return }
+        if difference > 0 { break }
+    }
+    var less = 0
+    for i in 0..65 {
+        let rest = @load(a + i * 8) - @load(n + i * 8) - less
+        less = if rest < 0 { 1 } else { 0 }
+        @store(a + i * 8, rest + less * 4294967296)
+    }
+}
+
+// The bytes of the lines that do not start with `-`.
+fn @base64(to: int, from: int, length: int): int {
+    var size = 0
+    var bits = 0
+    var count = 0
+    var isMarked = false
+    for i in 0..length {
+        let byte = @load_byte(from + i)
+        if byte == 10 {
+            isMarked = false
+        } else if byte == 45 {
+            isMarked = true
+        }
+        let value = if byte >= 65 && byte <= 90 { byte - 65 } else if byte >= 97 && byte <= 122 { byte - 71 } else if byte >= 48 && byte <= 57 { byte + 4 } else if byte == 43 { 62 } else if byte == 47 { 63 } else { -1 }
+        if value >= 0 && !isMarked {
+            bits = bits * 64 + value
+            count += 1
+            if count == 4 {
+                @store_byte(to + size, bits / 65536)
+                @store_byte(to + size + 1, bits / 256 % 256)
+                @store_byte(to + size + 2, bits % 256)
+                size += 3
+                bits = 0
+                count = 0
+            }
+        }
+    }
+    if count == 3 {
+        @store_byte(to + size, bits / 1024)
+        @store_byte(to + size + 1, bits / 4 % 256)
+        size += 2
+    } else if count == 2 {
+        @store_byte(to + size, bits / 16)
+        size += 1
+    }
+    size
+}
+
+// Statements
+
+// The place of the statement in the connection, prepared now if it was not yet. 0 when it cannot be.
+fn @mysql_statement(c: int, sql: int): int {
+    let count = @load(c + 64)
+    let length = @load(sql + 8)
+    // A text of the program is always at the same place, so mostly the first look is enough.
+    for i in 0..count {
+        if @load(c + 1024 + i * 32) == sql + 16 { return c + 1024 + i * 32 }
+    }
+    for i in 0..count {
+        let known = c + 1024 + i * 32
+        if @load(known + 8) == length && @equal(@load(known), sql + 16, length) == 1 { return known }
+    }
+    let isOfProgram = sql < 17592186044416
+    if count == 256 || (!isOfProgram && @load(c + 72) + length > 983040) { @mysql_forget_statements(c) }
+    @mysql_command(c, 22, sql)
+    let packet = @mysql_packet(c)
+    if @load_byte(packet) == 255 {
+        @store(c + 8, 0)
+        // Some commands cannot be prepared, such as `start transaction`.
+        if @mysql_code(packet) == 1295 { return 0 }
+        @mysql_stop(@join(@word("MySQL: "), @mysql_said(c, packet)))
+    }
+    let columns = @load_byte(packet + 5) + @load_byte(packet + 6) * 256
+    let values = @load_byte(packet + 7) + @load_byte(packet + 8) * 256
+    let statement = c + 1024 + @load(c + 64) * 32
+    @store(statement + 16, @load(packet + 1) % 4294967296)
+    @store(statement + 24, values)
+    // About its values and columns, which every result says again.
+    let old = @load(c + 32)
+    for i in 0..values + if values > 0 { old } else { 0 } { @mysql_packet(c) }
+    for i in 0..columns + if columns > 0 { old } else { 0 } { @mysql_packet(c) }
+    @store(c + 8, 0)
+    var text = sql + 16
+    if !isOfProgram {
+        if length > 65536 {
+            // Too long to remember: it gets its place and is found by nobody.
+            text = 0
+        } else {
+            text = c + 65536 + @load(c + 72)
+            @copy(text, sql + 16, length)
+            @store(c + 72, @load(c + 72) + length)
+        }
+    }
+    @store(statement, text)
+    @store(statement + 8, if text == 0 { -1 } else { length })
+    @store(c + 64, @load(c + 64) + 1)
+    statement
+}
+
+fn @mysql_forget_statements(c: int) {
+    for i in 0..@load(c + 64) {
+        @mysql_begin(c)
+        let to = @mysql_output(c)
+        @store_byte(to, 25)
+        @store(to + 1, @load(c + 1024 + i * 32 + 16))
+        // This is the one command without an answer.
+        @mysql_send(c, to + 5)
+        @store(c + 8, 0)
+    }
+    @store(c + 64, 0)
+    @store(c + 72, 0)
+}
+
+// Asks, and gives the first packet of the answer. `kinds` has one letter for each value: i, t or b.
+fn @mysql_ask(c: int, sql: int, kinds: int, values: int): int {
+    let statement = @mysql_statement(c, sql)
+    let count = @load(kinds + 8)
+    if statement == 0 {
+        if count > 0 { @mysql_stop(@word("This command takes no values.")) }
+        @mysql_command(c, 3, sql)
+        let answer = @mysql_packet(c)
+        // Rows would come in another form than those of prepared statements.
+        if @load_byte(answer) != 0 && @load_byte(answer) != 255 { @mysql_lost(c, @word("The rows of this command cannot be read.")) }
+        return answer
+    }
+    if @load(statement + 24) != count {
+        @mysql_stop(@join(@join(@word("This statement takes "), @int_text(@load(statement + 24))), @join(@word(" values, and got "), @int_text(count))))
+    }
+    @mysql_begin(c)
+    let start = @mysql_output(c)
+    @store_byte(start, 23)
+    @store(start + 1, @load(statement + 16))
+    // No cursor, and once.
+    @store_byte(start + 5, 0)
+    @store(start + 6, 1)
+    var to = start + 10
+    if count > 0 {
+        let nulls = (count + 7) / 8
+        @fill(to, 0, nulls)
+        to += nulls
+        @store_byte(to, 1)
+        to += 1
+        for i in 0..count {
+            @store_byte(to, if @load_byte(kinds + 16 + i) == 116 { 253 } else { 8 })
+            @store_byte(to + 1, 0)
+            to += 2
+        }
+        for i in 0..count {
+            let value = @item(values, i)
+            if @load_byte(kinds + 16 + i) == 116 {
+                if to - start + @load(value + 8) > 16000000 { @mysql_lost(c, @word("This is too much for one statement: more than 16 MB.")) }
+                to = @mysql_put_count(to, @load(value + 8))
+                to = @mysql_put(to, value)
+            } else {
+                @store(to, value)
+                to += 8
+            }
+        }
+    }
+    @mysql_send(c, to)
+    @mysql_packet(c)
+}
+
+fn @mysql_run(sql: int, kinds: int, values: int, duplicate: int): int {
+    let c = @mysql_connection()
+    let packet = @mysql_ask(c, sql, kinds, values)
+    let first = @load_byte(packet)
+    if first == 255 {
+        @store(c + 8, 0)
+        let said = @mysql_said(c, packet)
+        if @mysql_code(packet) == 1062 {
+            let problem = @scratch(8)
+            @store(problem, said)
+            @set(6, duplicate)
+            return problem
+        }
+        @mysql_stop(@join(@word("MySQL: "), said))
+    }
+    if first != 0 { @mysql_lost(c, @word("This statement gives rows. Read them with mysql.query or mysql.one.")) }
+    let changed = @mysql_count(packet + 1)
+    let id = @mysql_count(@get(61))
+    let state = @get(61)
+    @store(c + 24, @load_byte(state) + @load_byte(state + 1) * 256)
+    @store(c + 8, 0)
+    let done = @scratch(16)
+    @store(done, changed)
+    @store(done + 8, id)
+    @set(6, 0)
+    done
+}
+
+fn @mysql_one(sql: int, kinds: int, values: int, fields: int, noRow: int): int {
+    let rows = @mysql_query(sql, kinds, values, fields)
+    if @load(rows + 8) == 0 {
+        @set(6, noRow)
+        return 0
+    }
+    @set(6, 0)
+    @item(rows, 0)
+}
+
+// `fields` has a line for each field of the struct: a letter for its type and
+// its name. For a list of numbers or texts it is only `=` and the letter.
+fn @mysql_query(sql: int, kinds: int, values: int, fields: int): int {
+    let c = @mysql_connection()
+    let packet = @mysql_ask(c, sql, kinds, values)
+    let first = @load_byte(packet)
+    if first == 255 {
+        @store(c + 8, 0)
+        @mysql_stop(@join(@word("MySQL: "), @mysql_said(c, packet)))
+    }
+    if first == 0 {
+        @store(c + 8, 0)
+        @mysql_stop(@word("This statement gives no rows. Use mysql.run for it."))
+    }
+    let columns = @mysql_count(packet)
+    let isPlain = @load_byte(fields + 16) == 61
+    let size = if isPlain { 1 } else { @mysql_lines(fields) }
+    // For each column: 0 the field it is for or -1, 8 the letter, 16 its type, 24 whether it is without sign, 32 whether it is bytes, 40 its name, 48 how many digits come after the point.
+    let map = @scratch(columns * 56)
+    var found = 0
+    for i in 0..columns { found += @mysql_column(c, map + i * 56, fields, isPlain && i == 0, isPlain) }
+    if @load(c + 32) == 1 { @mysql_packet(c) }
+    if found < size { @mysql_missing(c, map, columns, fields) }
+    var room = 8
+    var list = @scratch(80)
+    var count = 0
+    while true {
+        let row = @mysql_packet(c)
+        let mark = @load_byte(row)
+        if mark == 254 && @load(c + 80) < 16777215 {
+            // The end. In the old way the state comes after the warnings, in the new one after two numbers.
+            var state = row + 3
+            if @load(c + 32) == 0 {
+                @mysql_count(row + 1)
+                @mysql_count(@get(61))
+                state = @get(61)
+            }
+            @store(c + 24, @load_byte(state) + @load_byte(state + 1) * 256)
+            break
+        }
+        if mark == 255 {
+            @store(c + 8, 0)
+            @mysql_stop(@join(@word("MySQL: "), @mysql_said(c, row)))
+        }
+        if count == room {
+            room *= 2
+            let larger = @scratch(16 + room * 8)
+            @copy(larger + 16, list + 16, count * 8)
+            list = larger
+        }
+        @set_item(list, count, @mysql_row(c, row, map, columns, size, isPlain))
+        count += 1
+    }
+    @store(c + 8, 0)
+    @store(list, 0)
+    @store(list + 8, count)
+    list
+}
+
+fn @mysql_lines(text: int): int {
+    var count = 0
+    for i in 0..@load(text + 8) {
+        if @load_byte(text + 16 + i) == 10 { count += 1 }
+    }
+    count
+}
+
+// What a column is for. Gives 1 when it is for a field that had none yet.
+fn @mysql_column(c: int, column: int, fields: int, isFirst: bool, isPlain: bool): int {
+    let packet = @mysql_packet(c)
+    // The names of the catalog, the database, the table twice, and the column twice.
+    var at = packet
+    for i in 0..4 { at = @mysql_count(at) + @get(61) }
+    let length = @mysql_count(at)
+    let name = @get(61)
+    at = name + length
+    at = @mysql_count(at) + @get(61)
+    // 12, the character set, the length, the type, what is special, and the digits after the point.
+    @store(column, -1)
+    @store(column + 8, 0)
+    @store(column + 16, @load_byte(at + 7))
+    @store(column + 24, @load_byte(at + 8) / 32 % 2)
+    @store(column + 32, if @load_byte(at + 1) == 63 { 1 } else { 0 })
+    @store(column + 40, name)
+    @store(column + 48, @load_byte(at + 10))
+    if isPlain {
+        if !isFirst { return 0 }
+        @store(column, 0)
+        @store(column + 8, @load_byte(fields + 17))
+        return 1
+    }
+    let end = fields + 16 + @load(fields + 8)
+    var line = fields + 16
+    var number = 0
+    while line < end {
+        let size = @find_byte(line, 10, end - line)
+        if size - 1 == length && @equal(line + 1, name, length) == 1 {
+            @store(column, number)
+            @store(column + 8, @load_byte(line))
+            return 1
+        }
+        line += size + 1
+        number += 1
+    }
+    0
+}
+
+fn @mysql_missing(c: int, map: int, columns: int, fields: int) {
+    let end = fields + 16 + @load(fields + 8)
+    var line = fields + 16
+    var number = 0
+    var missing = @word("")
+    while line < end {
+        let size = @find_byte(line, 10, end - line)
+        var isThere = false
+        for i in 0..columns {
+            if @load(map + i * 56) == number { isThere = true }
+        }
+        if !isThere && @load(missing + 8) == 0 { missing = @copied_text(line + 1, size - 1) }
+        line += size + 1
+        number += 1
+    }
+    @mysql_lost(c, if @load(missing + 8) == 0 { @word("Two columns of this statement have the same name.") } else { @join(@join(@word("This statement gives no column `"), missing), @word("`, which the struct has.")) })
+}
+
+fn @mysql_row(c: int, row: int, map: int, columns: int, size: int, isPlain: bool): int {
+    let new = if isPlain { 0 } else { @scratch(size * 8) }
+    var at = row + 1 + (columns + 9) / 8
+    var only = 0
+    for i in 0..columns {
+        let column = map + i * 56
+        let field = @load(column)
+        let isNull = @shift_right(@load_byte(row + 1 + (i + 2) / 8), (i + 2) % 8) % 2 == 1
+        if isNull {
+            if field >= 0 { @mysql_wrong_column(c, column, @word("` is null in a row, and a field cannot be that yet. Give it a value with `coalesce`.")) }
+        } else {
+            let value = @mysql_value(c, column, at)
+            at = @get(61)
+            if isPlain {
+                if field == 0 { only = value }
+            } else if field >= 0 {
+                @store(new + field * 8, value)
+            }
+        }
+    }
+    if isPlain { only } else { new }
+}
+
+fn @mysql_wrong_column(c: int, column: int, problem: int) {
+    let name = @load(column + 40)
+    let length = @load_byte(name - 1)
+    @mysql_lost(c, @join(@join(@word("The column `"), @copied_text(name, length)), problem))
+}
+
+// The value at this place, and leaves where it ends in word 61.
+fn @mysql_value(c: int, column: int, at: int): int {
+    let kind = @load(column + 8)
+    let type = @load(column + 16)
+    let size = if type == 1 { 1 } else if type == 2 || type == 13 { 2 } else if type == 3 || type == 9 || type == 4 { 4 } else if type == 8 || type == 5 { 8 } else { 0 }
+    if size > 0 {
+        @set(61, at + size)
+        if kind == 0 { return 0 }
+        if type == 4 || type == 5 { @mysql_wrong_column(c, column, @word("` is a float or double, which Ceb does not have yet. Give it as text with `cast(... as char)`.")) }
+        if kind == 116 { @mysql_wrong_column(c, column, @word("` is a number, and the field is a string.")) }
+        let isUnsigned = @load(column + 24) == 1
+        var number = 0
+        if size == 8 {
+            number = @load(at)
+            if isUnsigned && number < 0 { @mysql_wrong_column(c, column, @word("` has a number that is too large for an int.")) }
+        } else {
+            for i in 0..size { number += @double(@load_byte(at + i), i * 8) }
+            let half = @double(1, size * 8 - 1)
+            if !isUnsigned && number >= half { number -= half * 2 }
+        }
+        return if kind == 98 { if number == 0 { 0 } else { 1 } } else { number }
+    }
+    if type == 7 || type == 10 || type == 12 || type == 11 {
+        let length = @load_byte(at)
+        @set(61, at + 1 + length)
+        if kind == 0 { return 0 }
+        if kind != 116 { @mysql_wrong_column(c, column, @word("` is a time, and the field is not a string.")) }
+        let digits = @load(column + 48)
+        return if type == 11 { @mysql_duration(at + 1, length, digits) } else { @mysql_time(at + 1, length, type == 10, digits) }
+    }
+    let length = @mysql_count(at)
+    let from = @get(61)
+    @set(61, from + length)
+    if kind == 0 { return 0 }
+    if kind == 116 {
+        if @load(column + 32) == 1 && type != 246 && type != 0 && !@is_utf8(from, length) { @mysql_wrong_column(c, column, @word("` has bytes in it that are no text.")) }
+        return @copied_text(from, length)
+    }
+    // A sum is a decimal, also of whole numbers.
+    let isNegative = length > 0 && @load_byte(from) == 45
+    let skip = if isNegative { 1 } else { 0 }
+    let number = if type == 246 || type == 0 { @mysql_number(from + skip, length - skip) } else { -1 }
+    @set(61, from + length)
+    if number < 0 { @mysql_wrong_column(c, column, if type == 246 || type == 0 { @word("` is a decimal that is no whole number, or too large.") } else { @word("` is not a number, and the field is.") }) }
+    if kind == 98 { if number == 0 { 0 } else { 1 } } else if isNegative { -number } else { number }
+}
+
+// 2026-01-02 03:04:05
+fn @mysql_time(at: int, length: int, isDate: bool, digits: int): int {
+    let text = @scratch(48)
+    let year = if length == 0 { 0 } else { @load_byte(at) + @load_byte(at + 1) * 256 }
+    @store(text, 0)
+    @mysql_two(text + 16, year / 100)
+    @mysql_two(text + 18, year % 100)
+    @store_byte(text + 20, 45)
+    @mysql_two(text + 21, if length == 0 { 0 } else { @load_byte(at + 2) })
+    @store_byte(text + 23, 45)
+    @mysql_two(text + 24, if length == 0 { 0 } else { @load_byte(at + 3) })
+    @store(text + 8, 10)
+    if isDate { return text }
+    @store_byte(text + 26, 32)
+    @mysql_clock(text + 27, at + 4, length > 4)
+    @store(text + 8, 19)
+    @mysql_fraction(text, if length > 7 { at + 7 } else { 0 }, digits)
+    text
+}
+
+fn @mysql_clock(to: int, at: int, isThere: bool) {
+    for i in 0..3 {
+        @mysql_two(to + i * 3, if isThere { @load_byte(at + i) } else { 0 })
+        if i < 2 { @store_byte(to + i * 3 + 2, 58) }
+    }
+}
+
+// As many digits after the point as the column has. 31 is for one that does not say.
+fn @mysql_fraction(text: int, at: int, digits: int) {
+    if digits < 1 || digits > 6 { return }
+    var rest = if at == 0 { 0 } else { @load(at) % 4294967296 }
+    for i in digits..6 { rest /= 10 }
+    let end = text + 16 + @load(text + 8)
+    @store_byte(end, 46)
+    for i in 0..digits {
+        @store_byte(end + digits - i, 48 + rest % 10)
+        rest /= 10
+    }
+    @store(text + 8, @load(text + 8) + digits + 1)
+}
+
+// A time that is not of a day, such as -26:00:00.
+fn @mysql_duration(at: int, length: int, digits: int): int {
+    let isNegative = length > 0 && @load_byte(at) == 1
+    let days = if length == 0 { 0 } else { @load(at + 1) % 4294967296 }
+    let hours = days * 24 + if length == 0 { 0 } else { @load_byte(at + 5) }
+    let start = @join(@word(if isNegative { "-" } else { "" }), @join(@word(if hours < 10 { "0" } else { "" }), @int_text(hours)))
+    let text = @scratch(56)
+    @store(text, 0)
+    @store(text + 8, @load(start + 8) + 6)
+    @copy(text + 16, start + 16, @load(start + 8))
+    let to = text + 16 + @load(start + 8)
+    @store_byte(to, 58)
+    @mysql_two(to + 1, if length == 0 { 0 } else { @load_byte(at + 6) })
+    @store_byte(to + 3, 58)
+    @mysql_two(to + 4, if length == 0 { 0 } else { @load_byte(at + 7) })
+    @mysql_fraction(text, if length > 8 { at + 8 } else { 0 }, digits)
+    text
+}
+
+fn @mysql_two(to: int, number: int) {
+    @store_byte(to, 48 + number / 10)
+    @store_byte(to + 1, 48 + number % 10)
+}

@@ -235,6 +235,46 @@ http.serve("127.0.0.1:8080", handle)?
 - `path` and `query` are as they were sent, with `%20` for a space.
 - A request can have 64 KB of headers and 1 MB of body. Text that is not UTF-8 is refused.
 
+## MySQL
+
+`mysql.use` says which database, once. A statement has a `?` for each value, and the values come after it.
+
+```ceb server
+struct Product { id: int, name: string, price: int }
+
+fn show(id: int): http.Response {
+    let product: Product = mysql.one("select id, name, price from products where id = ?", id) catch {
+        mysql.NoRow -> return http.Response { status: 404 }
+    }
+    http.json(json.write(product))
+}
+
+fn cheap(most: int): list<Product> {
+    mysql.query("select * from products where price <= ? order by price", most)
+}
+
+fn add(name: string, price: int): int fails mysql.Duplicate {
+    let done = mysql.run("insert into products (name, price) values (?, ?)", name, price)?
+    done.id
+}
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+print(json.write(cheap(100)))
+print(add("crab", 5) catch { mysql.Duplicate { problem } -> 0 })
+print(show(1).status)
+```
+
+- `mysql.query` gives a list, `mysql.one` the first row or fails with `mysql.NoRow`, and `mysql.run` is for all that gives no rows: it gives `changed`, how many rows, and `id`, the number of a new one. It fails with `mysql.Duplicate` when something may be there only once.
+- A row becomes the struct that is written, by the names of its columns. Every field needs a column; other columns are ignored. For one column it can also be an `int`, `string` or `bool`.
+- Numbers become `int`, dates and decimals `string`. There is no null yet: use `coalesce`. There is no `float` yet: use `cast(... as char)`.
+- A value inside the text of a statement, `"... where id = {id}"`, is refused. That is how strangers get to write statements of their own.
+- A wrong statement or a database that is gone is not a failure to handle. It ends the request with the status 500 and says why, with the line.
+- For a transaction, `mysql.run("start transaction")` and `mysql.run("commit")`. One that a request does not end is rolled back.
+
+While a request waits for the database, others go on. Each worker opens up to 10 connections. The connection has no TLS, so the network up to the database has to be trusted.
+
+## Processes
+
 One process runs for each processor, and requests share nothing. There is no HTTPS: put a proxy such as Caddy in front.
 
 ## Mistakes while running

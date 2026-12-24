@@ -35,12 +35,15 @@ final class Runtime
         '@shift_right' => [2, true],
         '@flush' => [0, false],
         '@guarded' => [2, true],
+        '@switch' => [1, false],
+        '@xor' => [2, true],
         '@log2' => [1, true],
         '@double' => [2, true],
         '@get' => [1, true],
         '@set' => [2, false],
         '@syscall' => [7, true],
         '@no_memory' => [0, false],
+        '@stop' => [2, false],
     ];
 
     /** The word that says which error a function failed with, or 0. */
@@ -90,6 +93,8 @@ final class Runtime
             $raw[0] === 0 ? [] : array_fill(0, $raw[0], Type::int()),
             $raw[1] ? Type::int() : Type::nothing(),
         ), self::RAW);
+        // Where a function of the runtime is.
+        $signatures['@code'] = new Signature([Type::functionName()], Type::int());
         // The word that stands for a value, and back.
         $signatures['@word'] = new Signature([Type::anything()], Type::int());
         $signatures['@value'] = new Signature([Type::int()], Type::anything());
@@ -215,7 +220,7 @@ final class Runtime
         $source = [];
         while ($names !== []) {
             $name = array_pop($names);
-            if (isset($source[$name]) || isset(self::RAW[$name]) || isset($this->given[$name]) || $name === '@word' || $name === '@value') {
+            if (isset($source[$name]) || isset(self::RAW[$name]) || isset($this->given[$name]) || in_array($name, ['@word', '@value', '@code'], true)) {
                 continue;
             }
             $source[$name] = $functions[$name] ?? throw new \LogicException("The runtime has no {$name}.");
@@ -233,6 +238,8 @@ final class Runtime
         foreach ($routine->blocks as $block) {
             foreach ($block->steps as $step) {
                 if ($step instanceof Call && $step->function[0] === '@' && !isset(self::RAW[$step->function])) {
+                    $calls[$step->function] = true;
+                } elseif ($step instanceof Ir\FunctionAddress && $step->function[0] === '@') {
                     $calls[$step->function] = true;
                 } elseif ($step instanceof Duplicate) {
                     $calls[self::copy($step->type)] = true;

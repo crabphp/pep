@@ -485,7 +485,7 @@ foreach ($examples[1] as $example) {
 }
 
 preg_match_all('/```ceb server\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../docs/guide.md'), $examples);
-same('the server in the guide', [[], []], [(new Compiler($examples[1][0], 'guide.ceb'))->check(), (new Compiler((string) file_get_contents(__DIR__ . '/../examples/server.ceb'), 'server.ceb'))->check()]);
+same('the servers in the guide', [[], [], []], [(new Compiler($examples[1][0], 'guide.ceb'))->check(), (new Compiler($examples[1][1], 'guide.ceb'))->check(), (new Compiler((string) file_get_contents(__DIR__ . '/../examples/server.ceb'), 'server.ceb'))->check()]);
 
 /**
  * Random programs that build, change and pass around text, lists and structs. PHP arrays behave like

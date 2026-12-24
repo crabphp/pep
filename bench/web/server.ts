@@ -1,3 +1,7 @@
+import { SQL } from "bun";
+
+const db = new SQL("mysql://bench:bench@127.0.0.1:13306/bench", { max: 10 });
+
 type NewProduct = { name: string; price: number; tags?: string[] };
 
 function products() {
@@ -21,6 +25,17 @@ Bun.serve({
   development: false,
   routes: {
     "/hello": { GET: () => Response.json({ message: "Hello, world" }) },
+    "/products/:id": {
+      GET: async (request) => {
+        const [product] = await db`select id, name, price, stock from products where id = ${Number(request.params.id)}`;
+        return product ? Response.json(product) : new Response("not found", { status: 404 });
+      },
+    },
+    "/categories/:id": {
+      GET: async (request) => Response.json(
+        await db`select id, name, price, stock from products where category = ${Number(request.params.id)} order by id limit 20`,
+      ),
+    },
     "/products": {
       GET: () => Response.json(products()),
       POST: async (request) => {

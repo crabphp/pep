@@ -18,6 +18,7 @@ final class Routines
         self::find($a, '@find_escape', [0x22, 0x5C]);
         self::find($a, '@find_control', [0x7F]);
         self::guarded($a);
+        self::switch($a);
     }
 
     /** Ends the program with the message at rbx, of r14 bytes. What was printed before the mistake comes out first. */
@@ -31,23 +32,24 @@ final class Routines
         $a->jump('E8', 'write');                            // call write
         $a->jump('E9', 'fail');                             // jmp fail
 
-        // The same, and then the text at rcx and a new line.
+        // The same, and then the text at rcx and a new line. In one piece, as other processes write there too.
         $a->label('stop.with');
         $a->emit('51');                                     // push rcx
         $a->jump('E8', 'flush');                            // call flush
-        $a->emit('48 89 DE');                               // mov rsi, rbx
-        $a->emit('4C 89 F2');                               // mov rdx, r14
+        $a->emit('59');                                     // pop rcx
+        $a->emit('6A 01');                                  // push 1: the new line and its length
+        $a->text('48 8D 05', "\n");                         // lea rax, new line
+        $a->emit('50');                                     // push rax
+        $a->emit('FF 71 08');                               // push [rcx + 8]: the text
+        $a->emit('48 83 C1 10');                            // add rcx, 16
+        $a->emit('51');                                     // push rcx
+        $a->emit('41 56');                                  // push r14: the place
+        $a->emit('53');                                     // push rbx
         $a->emit('BF 02 00 00 00');                         // mov edi, 2
-        $a->jump('E8', 'write');                            // call write
-        $a->emit('5E');                                     // pop rsi
-        $a->emit('48 8B 56 08');                            // mov rdx, [rsi + 8]
-        $a->emit('48 83 C6 10');                            // add rsi, 16
-        $a->emit('BF 02 00 00 00');                         // mov edi, 2
-        $a->jump('E8', 'write');                            // call write
-        $a->text('48 8D 35', "\n");                         // lea rsi, new line
-        $a->emit('BA 01 00 00 00');                         // mov edx, 1
-        $a->emit('BF 02 00 00 00');                         // mov edi, 2
-        $a->jump('E8', 'write');                            // call write
+        $a->emit('48 89 E6');                               // mov rsi, rsp
+        $a->emit('BA 03 00 00 00');                         // mov edx, 3
+        $a->emit('B8 14 00 00 00');                         // mov eax, 20 (writev)
+        $a->emit('0F 05');                                  // syscall
         $a->label('fail');
         $a->absolute('83', 7, Layout::GUARD);               // cmp qword [guard], 0
         $a->emit('00');
@@ -290,20 +292,26 @@ final class Routines
     {
         $a->label('@guarded');
         $a->emit('53 55 41 54 41 55 41 56 41 57');          // push rbx, rbp, r12, r13, r14, r15
+        $a->emit('FF 34 25');                               // push qword [guard]: there may be one around it
+        $a->int32(Layout::GUARD);
         $a->absolute('89', Registers::RSP, Layout::GUARD);  // mov [guard], rsp
         $a->emit('48 89 F8');                               // mov rax, rdi
         $a->emit('48 89 F7');                               // mov rdi, rsi
         $a->emit('FF D0');                                  // call rax
         $a->label('guard.end');
-        $a->absolute('C7', 0, Layout::GUARD);               // mov qword [guard], 0
-        $a->int32(0);
-        $a->emit('41 5F 41 5E 41 5D 41 5C 5D 5B');          // pop them
+        $a->emit('8F 04 25');                               // pop qword [guard]
+        $a->int32(Layout::GUARD);
+        $a->emit('41 5F 41 5E 41 5D 41 5C 5D 5B');          // pop the others
         $a->emit('C3');                                     // ret
         $a->label('guard.stopped');
         $a->absolute('8B', Registers::RSP, Layout::GUARD);  // mov rsp, [guard]
+        // What it had in owned memory stays until the task is over, and that is no mistake of the compiler.
+        $a->absolute('8B', Registers::RAX, Layout::TASK);   // mov rax, [task]
+        $a->emit('48 C7 40 50 01 00 00 00');                // mov qword [rax + 80], 1
         // Calls without end have used all of the stack. madvise gives the part below back to Linux.
-        $a->emit('BF');                                     // mov edi, the first whole page of it
-        $a->int32(intdiv(Layout::STACK_START + 4095, 4096) * 4096);
+        $a->absolute('8B', Registers::RDI, Layout::STACK_END); // mov rdi, [stack end]
+        $a->emit('48 81 C7 FF 0F 00 00');                   // add rdi, 4095
+        $a->emit('48 81 E7 00 F0 FF FF');                   // and rdi, -4096
         $a->emit('48 8D 74 24 80');                         // lea rsi, [rsp - 128]
         $a->emit('48 29 FE');                               // sub rsi, rdi
         $a->emit('48 81 E6 00 F0 FF FF');                   // and rsi, -4096
@@ -312,5 +320,26 @@ final class Routines
         $a->emit('0F 05');                                  // syscall
         $a->emit('31 C0');                                  // xor eax, eax
         $a->jump('E9', 'guard.end');                        // jmp
+    }
+
+    /** Leaves this task where it is and goes on with the one at rdi, where that was. A new one gets itself as argument. */
+    private static function switch(Assembler $a): void
+    {
+        $a->label('@switch');
+        $a->emit('53 55 41 54 41 55 41 56 41 57');          // push rbx, rbp, r12, r13, r14, r15
+        $a->absolute('8B', Registers::RCX, Layout::TASK);   // mov rcx, [task]
+        $a->memory('89', Registers::RSP, Registers::RCX, 0); // mov [rcx], rsp
+        foreach (Layout::OF_TASK as $place => $word) {
+            $a->absolute('8B', Registers::RAX, $word);      // mov rax, [word]
+            $a->memory('89', Registers::RAX, Registers::RCX, 8 * $place); // mov [rcx + place], rax
+        }
+        $a->absolute('89', Registers::RDI, Layout::TASK);   // mov [task], rdi
+        foreach (Layout::OF_TASK as $place => $word) {
+            $a->memory('8B', Registers::RAX, Registers::RDI, 8 * $place); // mov rax, [rdi + place]
+            $a->absolute('89', Registers::RAX, $word);      // mov [word], rax
+        }
+        $a->memory('8B', Registers::RSP, Registers::RDI, 0); // mov rsp, [rdi]
+        $a->emit('41 5F 41 5E 41 5D 41 5C 5D 5B');          // pop them
+        $a->emit('C3');                                     // ret
     }
 }

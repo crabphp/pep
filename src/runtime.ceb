@@ -5,12 +5,17 @@
 // [size of its block][length][items], and a struct is its fields. Everything
 // but a number is an address, and takes 8 bytes. The size is 0 in scratch.
 //
-// Owned memory starts at 2^44 and scratch memory at 2^45, both 2^36 bytes
-// long. Linux gives them real memory only where they are touched.
+// Owned memory of the script starts at 2^44 and its scratch memory at 2^45,
+// both 2^36 bytes long. A task has both of its own, somewhere above that.
+// Linux gives them real memory only where they are touched.
 //
-// Words kept for the whole program: 0 end of scratch, 1 end of owned memory,
-// 2 owned blocks in use, 3 bytes copied, 4 and 5 for @begin_result, 6 the error
-// that a function failed with or 0, and from 8 on the free blocks of each size.
+// Words kept for the whole program: 0 end of scratch, 1 where it is written
+// down which owned memory is free, 3 bytes copied, 4 and 5 for @begin_result, 6
+// the error that a function failed with or 0. For tasks: 40 the epoll file, 41
+// what each file is for, 42 all tasks and 43 how many, 44 the first free one,
+// 45 the one that is the loop, 46 the one that runs, 47 how far down its stack
+// may go, 48 and 49 the end and the start of its scratch memory, 50 to 55 for
+// JSON, 56 the time in seconds, 57 the first task that can go on, 62 the guard.
 //
 // CHECKING is 0; or 1 to fill freed memory with junk and not use it again; or
 // 2 to fill it and use it again at once.
@@ -18,8 +23,14 @@
 fn @start() {
     @reserve(17592186044416)
     @reserve(35184372088832)
-    @set(1, 17592186044416)
+    @task_memory(17592186044416, 17660905521152, 35184372088832, 35253091565568)
+    let loop = 17592186044416
+    @set(45, loop)
+    @set(46, loop)
+    @set(1, loop + 512)
     @set(0, 35184372088832)
+    @set(48, 35253091500032)
+    @set(49, 35184372088832)
 }
 
 fn @reserve(at: int) {
@@ -61,7 +72,7 @@ fn @end_result(mark: int, start: int) {
 
 // Whether a value can stay where it is: part of the program, or the caller's.
 fn @stays(value: int): bool {
-    value < 17592186044416 || (value >= 35184372088832 && value < @get(4))
+    value < 17592186044416 || (value >= @get(49) && value < @get(4))
 }
 
 // Owned memory: blocks of 32 bytes and its doubles.
@@ -72,29 +83,37 @@ fn @size_class(size: int): int {
 
 fn @class_size(class: int): int { @double(32, class) }
 
+// Where it is written down: 0 the end of what was used so far, 8 how many blocks
+// are in use, 16 the end of all, 24 the start, and from 64 on the free blocks of
+// each size.
+
 fn @own(size: int): int {
     let class = @size_class(size)
-    @set(2, @get(2) + 1)
-    let free = @get(8 + class)
+    let heap = @get(1)
+    @store(heap + 8, @load(heap + 8) + 1)
+    let row = heap + class * 8
+    let free = @load(row + 64)
     if free != 0 {
-        @set(8 + class, @load(free))
+        @store(row + 64, @load(free))
         return free
     }
-    let at = @get(1)
+    let at = @load(heap)
     let end = at + @class_size(class)
-    if end > 17660905521152 { @no_memory() }
-    @set(1, end)
+    if end > @load(heap + 16) { @no_memory() }
+    @store(heap, end)
     at
 }
 
 fn @disown(at: int, size: int) {
     let class = @size_class(size)
-    @set(2, @get(2) - 1)
+    let heap = @get(1)
+    @store(heap + 8, @load(heap + 8) - 1)
     if CHECKING != 0 { @fill(at, 170, @class_size(class)) }
     if CHECKING == 1 { return }
     if class > 14 { @forget(at, size) }
-    @store(at, @get(8 + class))
-    @set(8 + class, at)
+    let row = heap + class * 8
+    @store(at, @load(row + 64))
+    @store(row + 64, at)
 }
 
 // A block for a text or list of this size, with the size it really has.
@@ -293,7 +312,7 @@ fn @write_json_bool(at: int, value: int): int {
 fn @write_json_text(at: int, text: int): int {
     let length = @load(text + 8)
     // At worst every byte becomes six.
-    if at + length * 6 > 35253091500000 { @no_memory() }
+    if at + length * 6 > @get(48) { @no_memory() }
     @store_byte(at, 34)
     var to = at + 1
     var from = text + 16
@@ -668,6 +687,169 @@ fn @json_skip_number(): int {
     if right { 0 } else { @json_fail(@word("has a wrong number in it")) }
 }
 
+// Tasks
+//
+// A task is a function that can wait. While it does, others go on, all in one
+// thread: only @switch goes from one to another, so nothing changes in between
+// that a task does not expect. The loop that waits for all of them is a task as
+// well, the script itself.
+//
+// A task has 512 MB of addresses: first its stack, which grows down from 1 MB,
+// then this, then its owned memory, and in the second half its scratch memory.
+//
+// From where its stack begins: 0 to 48 what @switch puts away and brings back,
+// in the order of Layout.php; 64 the function and 72 what it gets, 80 whether a
+// mistake ended something, 88 whether it runs (1), waits (2) or is over (3), 96
+// until when it waits and 104 why it stopped waiting, 112 and 120 a function
+// for the end and what that gets, 128 the next one in a row of them. From 136 on
+// is for whoever started it, and from 512 on is about its owned memory.
+
+fn @task_memory(task: int, ownedEnd: int, scratch: int, scratchEnd: int) {
+    @store(task + 8, scratch)
+    @store(task + 24, task + 512)
+    @store(task + 40, scratchEnd - 65536)
+    @store(task + 48, scratch)
+    @store(task + 512, task + 4096)
+    @store(task + 528, ownedEnd)
+    @store(task + 536, task + 4096)
+}
+
+// One that is free, or a new one, or 0 when there are too many.
+fn @task_take(): int {
+    let free = @get(44)
+    if free != 0 {
+        @set(44, @load(free + 128))
+        return free
+    }
+    let count = @get(43)
+    if count == 4096 { return 0 }
+    let base = @syscall(9, 0, 536870912, 3, 16418, -1, 0)
+    if base < 0 { return 0 }
+    let task = base + 1048576
+    @task_memory(task, base + 268435456, base + 268435456, base + 536870912)
+    @store(task + 32, base + 65536)
+    @store(@get(42) + count * 8, task)
+    @set(43, count + 1)
+    task
+}
+
+// Everything it had is free again at once, whatever it did.
+fn @task_give(task: int) {
+    let heap = task + 512
+    let start = @load(heap + 24)
+    let used = @load(heap) - start
+    if CHECKING != 0 && @load(heap + 8) != 0 && @load(task + 80) == 0 { @syscall(1, 2, @word("A task left owned memory behind.\n") + 16, 33, 0, 0, 0) }
+    if used != 0 {
+        if CHECKING != 0 { @fill(start, 170, used) }
+        if used > 4194304 { @forget(start, used) }
+        @fill(heap + 64, 0, 256)
+        @store(heap, start)
+        @store(heap + 8, 0)
+    }
+    let scratch = @load(task + 48)
+    let made = @load(task + 8) - scratch
+    if CHECKING != 0 { @fill(scratch, 170, made) }
+    if made > 4194304 { @forget(scratch, made) }
+    @store(task + 8, scratch)
+    @store(task + 80, 0)
+    @store(task + 88, 0)
+    @store(task + 112, 0)
+    @store(task + 128, @get(44))
+    @set(44, task)
+}
+
+// Runs it until it waits or is over, and says which.
+fn @task_begin(task: int, function: int, argument: int): int {
+    @store(task + 64, function)
+    @store(task + 72, argument)
+    // @switch takes six registers from the stack and then where to go on.
+    @store(task - 8, @code(@task_main))
+    @store(task, task - 56)
+    @store(task + 16, 0)
+    @task_go(task)
+}
+
+fn @task_go(task: int): int {
+    @store(task + 88, 1)
+    @switch(task)
+    @load(task + 88)
+}
+
+fn @task_main(task: int) {
+    @guarded(@load(task + 64), @load(task + 72))
+    @task_settle()
+    @store(task + 88, 3)
+    @switch(@get(45))
+}
+
+// What has to happen at the end of a task, such as giving back a connection. It
+// may wait, so whoever has started something that others could see does this first.
+fn @task_settle() {
+    let task = @get(46)
+    let last = @load(task + 112)
+    if last == 0 { return }
+    @store(task + 112, 0)
+    @guarded(last, @load(task + 120))
+}
+
+// Waits until @task_ready says so. 1 when it did, 0 when the time is over.
+fn @task_wait(seconds: int): int {
+    let task = @get(46)
+    @store(task + 96, @get(56) + seconds)
+    @store(task + 88, 2)
+    @switch(@get(45))
+    @load(task + 104)
+}
+
+// The loop goes on with it, soon.
+fn @task_ready(task: int) {
+    @store(task + 128, @get(57))
+    @set(57, task)
+}
+
+// Files that tasks wait for. Each has 128 bytes at its number: 0 what it is, 2
+// for these, 8 the task that waits for it, 16 whether something came while none
+// did.
+
+fn @watch(file: int) {
+    let files = @get(41)
+    if files == 0 { return }
+    let place = files + file * 128
+    @fill(place, 0, 128)
+    @store(place, 2)
+    let event = @scratch(16)
+    // To read, to write, and when the other side is gone; each time only once.
+    @store(event, 2147491845)
+    @store(event + 4, file)
+    @syscall(233, @get(40), 1, file, event, 0, 0)
+}
+
+fn @unwatch(file: int) {
+    let files = @get(41)
+    if files != 0 { @fill(files + file * 128, 0, 128) }
+}
+
+// Until there is something to read or, if writing is 1, room to write. 0 when the time is over.
+// It may say yes when there is not, so ask Linux again and wait again.
+fn @wait_for(file: int, writing: int, seconds: int): int {
+    let task = @get(46)
+    if task == @get(45) {
+        // The script itself has nobody to go on in its place.
+        let mark = @get(0)
+        let asked = @scratch(8)
+        @store(asked, file + if writing == 1 { 17179869184 } else { 4294967296 })
+        var count = -4
+        while count == -4 { count = @call(7, asked, 1, seconds * 1000) }
+        @set(0, mark)
+        return if count > 0 { 1 } else { 0 }
+    }
+    let place = @get(41) + file * 128
+    @store(place + 8, task)
+    let result = @task_wait(seconds)
+    @store(place + 8, 0)
+    result
+}
+
 // For the standard library
 
 fn @call(number: int, a: int, b: int, c: int): int { @syscall(number, a, b, c, 0, 0, 0) }
@@ -689,7 +871,7 @@ fn @copied_text(from: int, length: int): int {
 
 // Only when checking: what is left at the end, for the tests to read.
 fn @report() {
-    let blocks = @int_text(@get(2))
+    let blocks = @int_text(@load(@get(1) + 8))
     @syscall(1, 2, blocks + 16, @load(blocks + 8), 0, 0, 0)
     let line = @scratch(8)
     @store_byte(line, 32)

@@ -22,6 +22,17 @@ final class Layout
     /** The first of them. */
     public const int SCRATCH_END = self::WORDS;
 
+    /** The task that runs. */
+    public const int TASK = self::WORDS + 46 * 8;
+
+    /** How far down its stack may go, but for arguments and the runtime. */
+    public const int STACK_END = self::WORDS + 47 * 8;
+
+    public const int SCRATCH_LIMIT = self::WORDS + 48 * 8;
+
+    /** What a task has for itself, in the order in which it is put away. The first is where its stack is. */
+    public const array OF_TASK = [1 => self::SCRATCH_END, 2 => self::GUARD, 3 => self::WORDS + 8, 4 => self::STACK_END, 5 => self::SCRATCH_LIMIT, 6 => self::WORDS + 49 * 8];
+
     /** The stack of a call that a mistake ends, instead of the program; 0 outside of one. */
     public const int GUARD = self::WORDS + 62 * 8;
 
@@ -38,9 +49,6 @@ final class Layout
     public const int STACK_TOP = self::STACK_START + self::STACK;
 
     public const int SIZE = self::STACK_TOP - self::MEMORY;
-
-    /** As in runtime.ceb: 2^45 + 2^36 bytes, less 64 KiB. */
-    public const int SCRATCH_LIMIT = (1 << 45) + (1 << 36) - 65536;
 
     /** More than this is given back to Linux when it is released. */
     public const int QUICK_RELEASE = 4 * 1024 * 1024;

@@ -7,6 +7,12 @@ wrk.headers["Cookie"] = "theme=dark; seen=1"
 wrk.headers["Referer"] = "http://127.0.0.1/"
 
 function init(args)
+  math.randomseed(os.time() + tonumber(tostring({}):sub(8), 16) % 100000)
+  if args[1] == "one" or args[1] == "page" then
+    local path, last = "/products/", 10000
+    if args[1] == "page" then path, last = "/categories/", 500 end
+    request = function() return wrk.format("GET", path .. math.random(1, last)) end
+  end
   if args[1] == "create" then
     wrk.method = "POST"
     wrk.headers["Content-Type"] = "application/json"

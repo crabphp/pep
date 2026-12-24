@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\NewProduct;
+use App\Products;
 use Crab\Http\Response;
 use Crab\Route;
 
@@ -15,6 +16,8 @@ Route::get('/products', static function (): array {
 
     return $all;
 });
+Route::get('/products/{id}', [Products::class, 'show']);
+Route::get('/categories/{id}', [Products::class, 'category']);
 Route::post('/products', static fn(NewProduct $input): Response => Response::json(
     ['id' => 21, 'name' => $input->name, 'price' => $input->price, 'tags' => $input->tags],
     201,
