@@ -1,0 +1,9 @@
+# Rules
+
+- Ceb is a programming language, not a web framework. No routes, controllers or HTTP attributes in the language.
+- No GC, no C (compiler, assembler, linker or library), and no unsafe code outside the runtime.
+- Built-in types are lowercase: `int`, `float`, `bool`, `string`, `list`, `map`.
+- The compiler is PHP 8.4, with no 8.5 features, until it is rewritten in Ceb.
+- If the memory pass cannot prove a copy is unneeded, it copies.
+- An error message says what to write instead.
+- Keep `docs/` true: change the document in the same commit as the behavior, and never state a speed that was not measured.

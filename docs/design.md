@@ -1,0 +1,163 @@
+# Language design
+
+## Principles
+
+1. **Feels like PHP.** Code runs from top to bottom, with no `main`. Edit, run, see the result.
+2. **Wrong code is refused before it runs.** Types, missing values and errors are checked first.
+3. **One way to do each thing.** Fewer choices for people, fewer wrong guesses for agents.
+4. **Small.** The whole language must fit in one guide that is read in one sitting. A feature needs a strong reason to get in.
+
+When two of these conflict, the smaller language wins.
+
+## Values and variables
+
+```
+let name = "Dau"      // never changes
+var count = 0         // can change
+count += 1
+```
+
+There is no `$` and there are no semicolons: a statement ends with its line. A line continues while a bracket is open, after an operator or comma, or when the next line starts with `.` or `??`.
+
+Types are inferred for variables and always written for function parameters, results and struct fields.
+
+## Types
+
+| Type | Meaning |
+| --- | --- |
+| `int` | whole number, 64-bit |
+| `float` | decimal number, 64-bit |
+| `bool` | `true` or `false` |
+| `string` | text, UTF-8 |
+| `list<T>` | values in order |
+| `map<K, V>` | keys and values, in the order they were added |
+| `T?` | a `T`, or `none` |
+
+Built-in types are lowercase; your own are capitalized. There are no implicit conversions between types, except that a `T` is accepted where a `T?` is expected.
+
+Every value behaves like a copy, as PHP arrays do: after `let b = a`, changing one never changes the other.
+
+## Text
+
+`"Hello {user.name}"` puts a value in a string. `\{` writes a plain brace.
+
+## Structs and enums
+
+```
+struct Todo {
+    title: string
+    done: bool = false
+    note: string?
+}
+
+enum Shape {
+    Circle { radius: float }
+    Square { side: float }
+}
+```
+
+There are no classes and no inheritance.
+
+## Functions
+
+```
+fn add(a: int, b: int): int {
+    a + b
+}
+```
+
+The last expression of a block is its value. `return` leaves early. `if` and `match` are expressions too.
+
+## Control flow
+
+```
+if count > 10 { print("many") } else { print("few") }
+
+for user in users { print(user.name) }
+for i in 0..10 { print(i) }          // 0 to 9
+
+let area = match shape {
+    Circle { radius } -> 3.14159 * radius * radius
+    Square { side } -> side * side
+}
+```
+
+A `match` must cover every case; `_` covers the rest.
+
+## Missing values
+
+There is no null. A value that may be missing has the type `T?`, and must be handled before use:
+
+```
+let note = todo.note ?? "no note"
+```
+
+## Errors
+
+An expected failure is part of the function's signature:
+
+```
+error NotFound
+error OutOfStock { left: int }
+
+fn take(stock: map<string, int>, name: string, count: int): int fails NotFound, OutOfStock {
+    let left = stock[name] ?? fail NotFound
+
+    if left < count {
+        fail OutOfStock { left: left }
+    }
+
+    left - count
+}
+```
+
+The caller has to choose:
+
+```
+let a = take(stock, "crab", 2)?        // pass the failure on
+let b = take(stock, "crab", 2) ?? 0    // use a default
+let c = take(stock, "crab", 2) catch { // handle each one
+    NotFound -> 0
+    OutOfStock { left } -> left
+}
+```
+
+A public function must list what it `fails` with. For a private one the compiler works it out.
+
+A mistake in the program is not a failure and is never listed: a list index out of range, a number that overflows, a division by zero. It stops the program with a message and the line. When Ceb gets servers, it will end only the request it happened in.
+
+## Tests
+
+```
+test "adds" {
+    assert add(1, 2) == 3
+}
+```
+
+## Made for agents
+
+No model has seen Ceb, so the tools have to teach it:
+
+- **Errors that teach.** The compiler recognizes habits from PHP, JavaScript and Rust, and answers with the Ceb way.
+- `ceb guide` prints the language guide for the installed version.
+- `ceb check --json` prints errors in a form tools can read.
+- `ceb fmt` has one style and no settings.
+
+```
+hello.ceb:3:1  Ceb has no `$` on variables.
+Write: let name = "Dau"
+```
+
+This is to be measured, not assumed: give an agent the guide and a fixed set of tasks, and count how many it solves and in how many tries.
+
+## Left out on purpose
+
+Pointers, manual memory, null, exceptions, classes, inheritance, macros, build scripts, `async`, and anything about HTTP routes.
+
+## Undecided
+
+- **Services.** Shared state for servers, and whether functions state what they use (`needs`). Waits until there are servers.
+- **Dividing two `int`s.** An `int` (as in Go and Rust) or a `float` (as in PHP).
+- **Files and packages.** How one file uses another, and what `pub` looks like.
+- **Functions as values**, for `users.filter(...)`, and how they fit the memory rules.
+- **Generics** for your own types and functions, beyond `list`, `map` and `T?`.

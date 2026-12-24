@@ -1,0 +1,55 @@
+# Architecture
+
+```
+source -> tokens -> tree -> types -> memory -> IR -> machine code -> ELF
+```
+
+| Stage | Takes | Gives |
+| --- | --- | --- |
+| Lexer | text | tokens, each with its line and column |
+| Parser | tokens | a syntax tree |
+| Type checker | tree | the tree with a type on every expression, or errors |
+| Memory pass | typed tree | where to copy, and where to free |
+| Lowering | tree | IR: a flat list of simple steps per function |
+| Code generator | IR | x86-64 machine code |
+| ELF writer | machine code | a program Linux can run |
+
+Each stage only knows the one before it. The IR is the border: everything above it is the same for every CPU, and everything below knows nothing about Ceb's syntax. ARM is a second code generator, not a second compiler.
+
+The memory pass is separate from type checking so that it can be read, tested and switched to "copy everything" alone.
+
+## The compiler is written in PHP 8.4, at first
+
+A language needs another language to start with. Once Ceb can express its own compiler, it is rewritten in Ceb and PHP is gone. No PHP is needed to run a finished Ceb program at any point.
+
+## Running a program
+
+`ceb build` writes one static ELF file. No assembler, linker or libc is involved.
+
+`ceb run` does the same into `/dev/shm`, which Linux keeps in memory, runs it, and removes it. PHP cannot jump into machine code by itself, so the program needs a file name, but nothing reaches the disk.
+
+## The runtime
+
+The runtime is the code every program carries: memory, strings, lists, maps, printing and files. It calls the Linux kernel directly.
+
+It is to be written in Ceb, with a few raw operations, such as system calls and reading memory, that only the runtime may use. The compiler refuses them anywhere else, packages included. Until Ceb can express it, the compiler emits those routines itself.
+
+This is the only unsafe code in the system, so it stays small. A bug in the compiler can still break a safe program; see how [memory](memory.md) is tested.
+
+## Platforms
+
+Linux on x86-64 first, then Linux on ARM. macOS comes later: Apple supports system calls only through its own library, which needs dynamic linking.
+
+## Consequences of having no C
+
+- **Speed.** The first code generator is simple and its output slower than C, Go or Rust. Better register use comes later, guided by measurements.
+- **TLS.** OpenSSL is out, and writing our own cryptography is dangerous. Incoming HTTPS can go through a proxy. Calling HTTPS services is unsolved.
+- **SQLite** is a C library, so it is out. MySQL and PostgreSQL speak protocols that can be written in Ceb.
+
+## Goals to measure
+
+1. Saving and running again feels as quick as PHP.
+2. Running is much faster than PHP.
+3. Later, servers come close to Go.
+
+No numbers exist yet.
