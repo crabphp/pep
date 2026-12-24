@@ -29,9 +29,10 @@ final readonly class Compiler
     }
 
     /**
+     * @param ?string $place Where the program will run from, if it should remove itself from there.
      * @return string|list<Problem> The program file, or what is wrong.
      */
-    public function compile(): string|array
+    public function compile(?string $place = null): string|array
     {
         [$checked, $problems] = $this->front();
         if ($checked === null) {
@@ -42,7 +43,7 @@ final readonly class Compiler
             Memory::manage($routine, $this->copyAll);
         }
         array_push($routines, ...Runtime::routines($routines, $this->checking));
-        $assembler = (new Generator($this->file))->generate($routines, Elf::MEMORY_ADDRESS);
+        $assembler = (new Generator($this->file, $place))->generate($routines, Elf::MEMORY_ADDRESS);
 
         return Elf::build($assembler, Generator::MEMORY);
     }

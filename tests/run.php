@@ -748,6 +748,11 @@ same('run', ["7\n", '', 0], execute([$ceb, 'run', "{$directory}/a.ceb"]));
 for ($wait = 0; $wait < 100 && array_diff(glob('/dev/shm/ceb-*') ?: [], $before) !== []; $wait++) {
     usleep(20_000);
 }
+file_put_contents("{$directory}/stop.ceb", "print(1)\nprint(1 / 0)");
+same('run gives the exit status', ["1\n", "{$directory}/stop.ceb:2:9  Division by zero.\n", 1], execute([$ceb, 'run', "{$directory}/stop.ceb"]));
+file_put_contents("{$directory}/forever.ceb", 'while true { print(1) }');
+same('run ends with its reader', "1\n1\n", execute([ 'timeout', '10', 'sh', '-c', "{$ceb} run {$directory}/forever.ceb | head -2"])[0]);
+same('run can be stopped', 124, execute("timeout 0.5 {$ceb} run {$directory}/forever.ceb > /dev/null")[2]);
 same('run leaves nothing behind', [], array_values(array_diff(glob('/dev/shm/ceb-*') ?: [], $before)));
 same('run a mistake', ['', "{$directory}/bad.ceb:1:7  Ceb has no `$` on variables.\nWrite: x\n", 1], execute([$ceb, 'run', "{$directory}/bad.ceb"]));
 same('build', ['', '', 0], execute([$ceb, 'build', "{$directory}/a.ceb"]));

@@ -30,7 +30,9 @@ A language needs another language to start with. Once Ceb can express its own co
 
 `ceb build` writes one static ELF file. No assembler, linker or libc is involved.
 
-`ceb run` does the same into a private directory in `/dev/shm`, which Linux keeps in memory, runs it, and removes it. PHP cannot jump into machine code by itself, so the program needs a file name. Nothing is written to the disk, unless Linux runs short of memory and swaps.
+`ceb run` does the same into a private directory in `/dev/shm`, which Linux keeps in memory. PHP cannot jump into machine code by itself, so the program needs a file name. The program then takes the place of PHP, and the first thing it does is remove that file. Nothing is written to the disk, unless Linux runs short of memory and swaps, and no PHP stays behind: signals and the exit status are the program's own.
+
+`bin/ceb` starts PHP with `-n`, without php.ini and the extensions that it loads. Ceb needs none of them. On the development machine that takes PHP from 39 ms to 9 ms, and keeps settings such as the JIT, which slows down a program that runs once, away from the compiler.
 
 ## The runtime
 
@@ -76,4 +78,10 @@ On 2026-12-25, against PHP 8.4 without its JIT. This is CPU time, the median of 
 
 Ceb is about 6 times faster with numbers and 3 times slower with text and lists. PHP shares a text between variables where Ceb copies it.
 
-Starting has become slower too, in the same measurement: 37 ms for an empty PHP script, 59 ms for `ceb run` of `hello.ceb`, and 181 ms for `users.ceb`, since every program that uses memory compiles its part of the runtime again. Goal 1 is not met for those until that is kept between runs.
+`ceb run`, compiling included, against starting PHP the usual way, in CPU time:
+
+| | Time |
+| --- | --- |
+| an empty PHP script | 39 ms |
+| `ceb run` of `hello.ceb` | 16 ms |
+| `ceb run` of `users.ceb`, with text and structs | 20 ms |

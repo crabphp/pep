@@ -4,63 +4,47 @@ declare(strict_types=1);
 
 namespace Ceb;
 
-/** Runs a program from memory and leaves nothing behind. */
+/** Runs a program from memory, in the place of this process, and leaves nothing behind. */
 final class Launcher
 {
-    /**
-     * @param list<string> $arguments
-     * @return int Its exit status; 128 and the signal's number when a signal ended it, as shells do.
-     */
-    public static function run(string $program, array $arguments): int
-    {
-        $directory = self::directory();
-        $file = "{$directory}/program";
-        try {
-            if (file_put_contents($file, $program) !== strlen($program) || !chmod($file, 0o700)) {
-                throw new \RuntimeException("Cannot write the program to {$directory}.");
-            }
-
-            return self::start($file, $arguments);
-        } finally {
-            @unlink($file);
-            @rmdir($directory);
-        }
-    }
-
-    private static function directory(): string
+    /** Makes a private place for a program, and gives its file name. The file does not exist yet. */
+    public static function place(): string
     {
         foreach (['/dev/shm', sys_get_temp_dir()] as $parent) {
             $directory = $parent . '/ceb-' . bin2hex(random_bytes(8));
             if (is_writable($parent) && @mkdir($directory, 0o700)) {
-                return $directory;
+                return "{$directory}/program";
             }
         }
 
         throw new \RuntimeException('Found no place in memory to run the program from.');
     }
 
-    /** @param list<string> $arguments */
-    private static function start(string $file, array $arguments): int
+    /**
+     * Never returns: signals, the exit status and the terminal are the program's own from here on.
+     *
+     * @param string $program Compiled to remove $file and its directory when it starts.
+     * @param list<string> $arguments
+     */
+    public static function start(string $program, string $file, array $arguments): never
     {
-        $child = pcntl_fork();
-        if ($child === -1) {
-            throw new \RuntimeException('Linux could not start another process.');
+        if (!function_exists('pcntl_exec') && !(function_exists('dl') && @dl('pcntl'))) {
+            throw new \RuntimeException('`ceb run` needs PHP with pcntl. `ceb build` works without it.');
         }
-        if ($child === 0) {
-            @pcntl_exec($file, $arguments);
-            fwrite(STDERR, "Linux refused to run {$file}. Is /dev/shm mounted with noexec?\n");
-            // Not exit(): the files belong to the parent, which is still in run().
-            posix_kill(posix_getpid(), SIGKILL);
+        if (@file_put_contents($file, $program) !== strlen($program) || !chmod($file, 0o700)) {
+            throw new \RuntimeException("Cannot write the program to {$file}.");
         }
+        // PHP ignores this one, and the program would inherit that.
+        pcntl_signal(SIGPIPE, SIG_DFL);
+        @pcntl_exec($file, $arguments);
 
-        // Outlive the program, so that its file is removed. The terminal sends Ctrl+C to both.
-        pcntl_async_signals(true);
-        pcntl_signal(SIGINT, static function (): void {}, false);
-        pcntl_signal(SIGTERM, static fn() => posix_kill($child, SIGTERM), false);
-        do {
-            $done = pcntl_waitpid($child, $status);
-        } while ($done === -1 && pcntl_get_last_error() === PCNTL_EINTR);
+        throw new \RuntimeException("Linux refused to run {$file}. Is its directory mounted with noexec?");
+    }
 
-        return pcntl_wifsignaled($status) ? 128 + pcntl_wtermsig($status) : pcntl_wexitstatus($status);
+    /** For when the program never started. */
+    public static function remove(string $file): void
+    {
+        @unlink($file);
+        @rmdir(dirname($file));
     }
 }

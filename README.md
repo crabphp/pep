@@ -29,7 +29,7 @@ bin/ceb guide
 php tests/run.php
 ```
 
-It needs Linux on x86-64 and PHP 8.4 with `pcntl` and `posix`.
+It needs Linux on x86-64 and PHP 8.4 with `pcntl`.
 
 ## What it promises
 

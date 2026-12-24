@@ -1,7 +1,9 @@
-#!/usr/bin/env php
+#!/usr/bin/env -S php -n
 <?php
 
 declare(strict_types=1);
+
+// `php -n` leaves out php.ini and all it loads. Ceb needs none of it, and starts several times faster.
 
 // PHP's usual 128 MB is meant for web requests, and too little to compile a large file.
 ini_set('memory_limit', '1G');

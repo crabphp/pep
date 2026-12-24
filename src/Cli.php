@@ -40,9 +40,18 @@ final class Cli
         if ($file === null) {
             return $this->usage(STDERR, 2);
         }
-        $program = $this->compiler($file)->compile();
+        $compiler = $this->compiler($file);
+        $place = Launcher::place();
+        try {
+            $program = $compiler->compile($place);
+            if (is_string($program)) {
+                Launcher::start($program, $place, $arguments);
+            }
+        } finally {
+            Launcher::remove($place);
+        }
 
-        return is_array($program) ? $this->report($file, $program) : Launcher::run($program, $arguments);
+        return $this->report($file, $program);
     }
 
     /** @param list<string> $arguments */

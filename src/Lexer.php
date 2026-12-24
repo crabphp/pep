@@ -170,7 +170,7 @@ final class Lexer
         if (str_contains($text, '.')) {
             throw new Problem($position, 'Ceb has only whole numbers for now.');
         }
-        if (!ctype_digit($text)) {
+        if (strspn($text, '0123456789') !== strlen($text)) {
             throw new Problem($position, "`{$text}` is not a number. Use only the digits 0 to 9.");
         }
         if (strlen($text) > 1 && $text[0] === '0') {

@@ -384,7 +384,7 @@ final class Parser
 
     private static function isCapital(string $name): bool
     {
-        return ctype_upper($name[0]);
+        return $name[0] >= 'A' && $name[0] <= 'Z';
     }
 
     private function expression(): Expression

@@ -73,6 +73,7 @@ final class Generator
 
     public function __construct(
         private readonly string $file,
+        private readonly ?string $place = null,
     ) {}
 
     /** @param list<Routine> $routines The script first. */
@@ -81,6 +82,9 @@ final class Generator
         $stack = $memoryAddress + self::WORDS + self::WORDS_SIZE;
         $names = array_column($routines, 'name');
         $this->assembler = new Assembler();
+        if ($this->place !== null) {
+            $this->remove($this->place);
+        }
         $this->assembler->emit('49 BD');                    // mov r13, buffer
         $this->assembler->int64($memoryAddress);
         $this->assembler->emit('49 BF');                    // mov r15, stack limit
@@ -113,6 +117,16 @@ final class Generator
         $this->write();
 
         return $this->assembler;
+    }
+
+    /** The program is in memory by now, and does not need its file. */
+    private function remove(string $file): void
+    {
+        foreach (['B8 57 00 00 00' => $file, 'B8 54 00 00 00' => dirname($file)] as $call => $path) {
+            $this->assembler->text('48 8D 3D', "{$path}\0"); // lea rdi, path
+            $this->assembler->emit($call);                  // mov eax, 87 (unlink) or 84 (rmdir)
+            $this->assembler->emit('0F 05');                // syscall
+        }
     }
 
     private static function name(string $function): string
