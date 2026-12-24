@@ -1,0 +1,147 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ceb;
+
+/** Text to tokens. Habits from other languages are answered here, where they are easiest to see. */
+final class Lexer
+{
+    /** Words of the language that this version does not have yet. */
+    private const array LATER = ['let', 'var', 'fn', 'if', 'else', 'for', 'while', 'match', 'struct', 'enum', 'error', 'test', 'return'];
+
+    /** @var list<Problem> */
+    public array $problems = [];
+
+    private int $offset = 0;
+    private int $line = 1;
+    private int $column = 1;
+
+    /** Where $column was counted up to. */
+    private int $counted = 0;
+
+    public function __construct(
+        private readonly string $source,
+    ) {}
+
+    /** @return list<Token> */
+    public function tokens(): array
+    {
+        if (preg_match('//u', $this->source) !== 1) {
+            $this->problems[] = new Problem(new Position(1, 1), 'This file is not valid UTF-8 text.');
+            return [];
+        }
+
+        $tokens = [];
+        $length = strlen($this->source);
+        while ($this->offset < $length) {
+            try {
+                $token = $this->next();
+            } catch (Problem $problem) {
+                $this->problems[] = $problem;
+                // One message per line is enough: the rest of it is likely the same mistake.
+                $this->offset += strcspn($this->source, "\n", $this->offset);
+                continue;
+            }
+            if ($token !== null) {
+                $tokens[] = $token;
+            }
+        }
+        $tokens[] = new Token(TokenKind::End, '', $this->position());
+
+        return $tokens;
+    }
+
+    private function next(): ?Token
+    {
+        $position = $this->position();
+        $rest = strspn($this->source, " \t\r", $this->offset);
+        if ($rest > 0) {
+            $this->offset += $rest;
+            return null;
+        }
+        if (substr_compare($this->source, '//', $this->offset, 2) === 0) {
+            $this->offset += strcspn($this->source, "\n", $this->offset);
+            return null;
+        }
+
+        $character = $this->source[$this->offset];
+        if ($character === "\n") {
+            $this->offset++;
+            $this->line++;
+            $this->column = 1;
+            $this->counted = $this->offset;
+            return new Token(TokenKind::Newline, "\n", $position);
+        }
+        if (preg_match('/\G[0-9][0-9A-Za-z_]*(\.[0-9]+)?/', $this->source, $match, 0, $this->offset) === 1) {
+            return $this->number($match[0], $position);
+        }
+        if (preg_match('/\G[A-Za-z_][A-Za-z0-9_]*/', $this->source, $match, 0, $this->offset) === 1) {
+            if (in_array($match[0], self::LATER, true)) {
+                throw new Problem($position, "This version of Ceb does not have `{$match[0]}` yet.");
+            }
+            return $this->token(TokenKind::Name, $match[0], $position);
+        }
+        $this->refuseHabit($position);
+
+        $kind = TokenKind::tryFrom($character);
+        if ($kind === null) {
+            preg_match('/\G./us', $this->source, $match, 0, $this->offset);
+            throw new Problem($position, "Ceb does not know `{$match[0]}`.");
+        }
+
+        return $this->token($kind, $character, $position);
+    }
+
+    private function number(string $text, Position $position): Token
+    {
+        if (str_contains($text, '.')) {
+            throw new Problem($position, 'Ceb has only whole numbers for now.');
+        }
+        if (!ctype_digit($text)) {
+            throw new Problem($position, "`{$text}` is not a number. Use only the digits 0 to 9.");
+        }
+        if (strlen($text) > 1 && $text[0] === '0') {
+            $plain = ltrim($text, '0');
+            throw new Problem($position, 'A number does not start with 0.', $plain === '' ? '0' : $plain);
+        }
+
+        return $this->token(TokenKind::Integer, $text, $position);
+    }
+
+    private function refuseHabit(Position $position): void
+    {
+        $rest = substr($this->source, $this->offset, 80);
+        $problem = match (true) {
+            str_starts_with($rest, '<?') => ['A Ceb file has no opening tag. Remove it.', null],
+            preg_match('/^\$([A-Za-z_][A-Za-z0-9_]*)/', $rest, $match) === 1 => ['Ceb has no `$` on variables.', $match[1]],
+            $rest[0] === ';' => ['Ceb has no semicolons. A statement ends with its line.', null],
+            $rest[0] === '#', str_starts_with($rest, '/*') => ['A comment starts with `//`.', '// a comment'],
+            str_starts_with($rest, '**') => ['Ceb has no `**` operator.', null],
+            $rest[0] === '"', $rest[0] === "'" => ['Ceb has no text yet, only whole numbers.', null],
+            default => null,
+        };
+        if ($problem !== null) {
+            throw new Problem($position, $problem[0], $problem[1]);
+        }
+    }
+
+    private function token(TokenKind $kind, string $text, Position $position): Token
+    {
+        $this->offset += strlen($text);
+
+        return new Token($kind, $text, $position);
+    }
+
+    private function position(): Position
+    {
+        // A character is one byte that is not a continuation byte, and any of those after it.
+        for (; $this->counted < $this->offset; $this->counted++) {
+            if ((ord($this->source[$this->counted]) & 0xC0) !== 0x80) {
+                $this->column++;
+            }
+        }
+
+        return new Position($this->line, $this->column);
+    }
+}

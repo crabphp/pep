@@ -19,11 +19,16 @@ for user in users {
 }
 ```
 
+**Status: step 1 of the [plan](docs/plan.md).** Ceb is an experiment, and the program above does not run yet. What works is whole-number arithmetic and `print`:
+
 ```sh
-ceb run hello.ceb
+bin/ceb run examples/hello.ceb                # print(1 + 2 * 3)
+bin/ceb build examples/hello.ceb -o hello     # one small file that needs nothing else
+bin/ceb check examples/hello.ceb --json
+php tests/run.php
 ```
 
-**Status: design only.** There is no compiler yet, and nothing here runs. Ceb is an experiment.
+It needs Linux on x86-64 and PHP 8.4 with `pcntl` and `posix`.
 
 ## What it promises
 

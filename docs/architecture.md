@@ -56,4 +56,12 @@ Linux on x86-64 first, then Linux on ARM. macOS comes later: Apple supports syst
 2. Running is much faster than PHP.
 3. Later, servers come close to Go.
 
-No numbers exist yet.
+Measured on 2026-12-25 on the development machine, as the median of 60 runs of `print(1 + 2 * 3)`:
+
+| | Time |
+| --- | --- |
+| `php hello.php` | 31.4 ms |
+| `ceb run hello.ceb`, compiling included | 39.4 ms |
+| the built program (883 bytes) | 0.2 ms |
+
+Most of `ceb run` is PHP starting. Compiling costs about 60 µs per line of arithmetic, so 20,000 lines take 1.3 seconds. Goal 2 has not been measured.

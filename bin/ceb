@@ -1,0 +1,11 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+// PHP's usual 128 MB is meant for web requests, and too little to compile a large file.
+ini_set('memory_limit', '1G');
+
+require __DIR__ . '/../src/autoload.php';
+
+exit((new Ceb\Cli())->run(array_slice($argv, 1)));
