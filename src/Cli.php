@@ -40,15 +40,13 @@ final class Cli
         if ($file === null) {
             return $this->usage(STDERR, 2);
         }
-        $compiler = $this->compiler($file);
+        if (!function_exists('pcntl_exec') && !(function_exists('dl') && @dl('pcntl'))) {
+            throw new \RuntimeException('`ceb run` needs PHP with pcntl. `ceb build` works without it.');
+        }
         $place = Launcher::place();
-        try {
-            $program = $compiler->compile($place);
-            if (is_string($program)) {
-                Launcher::start($program, $place, $arguments);
-            }
-        } finally {
-            Launcher::remove($place);
+        $program = $this->compiler($file)->compile($place);
+        if (is_string($program)) {
+            Launcher::start($program, $place, $arguments);
         }
 
         return $this->report($file, $program);

@@ -137,14 +137,19 @@ final class Generator
         return $this->assembler;
     }
 
-    /** The program is in memory by now, and does not need its file. */
+    /** The program is in memory by now, and does not need its file. After that signals may end it: see Launcher. */
     private function remove(string $file): void
     {
-        foreach (['B8 57 00 00 00' => $file, 'B8 54 00 00 00' => dirname($file)] as $call => $path) {
-            $this->assembler->text('48 8D 3D', "{$path}\0"); // lea rdi, path
-            $this->assembler->emit($call);                  // mov eax, 87 (unlink) or 84 (rmdir)
-            $this->assembler->emit('0F 05');                // syscall
-        }
+        $a = $this->assembler;
+        $a->text('48 8D 3D', "{$file}\0");                  // lea rdi, file
+        $a->emit('B8 57 00 00 00');                         // mov eax, 87 (unlink)
+        $a->emit('0F 05');                                  // syscall
+        $a->emit('BF 02 00 00 00');                         // mov edi, 2 (set the mask)
+        $a->text('48 8D 35', str_repeat("\0", 8));          // lea rsi, no signals
+        $a->emit('31 D2');                                  // xor edx, edx
+        $a->emit('41 BA 08 00 00 00');                      // mov r10d, 8
+        $a->emit('B8 0E 00 00 00');                         // mov eax, 14 (rt_sigprocmask)
+        $a->emit('0F 05');                                  // syscall
     }
 
     private static function name(string $function): string

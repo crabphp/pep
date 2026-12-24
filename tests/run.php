@@ -267,6 +267,47 @@ for ($i = 0; $i < 20_000; $i++) {
 [$output, $errors, $status] = program($source);
 same('random programs', [md5($expected), '', 0], [md5($output), $errors, $status]);
 
+// More values at once than there are registers: across calls, in loops, and as parameters in every order.
+$many = range(0, 29);
+$names = array_map(static fn(int $i): string => "v{$i}", $many);
+$source = "fn same(n: int): int { n }\nfn twice(n: int): int { same(n) + same(n) }\n";
+foreach ($many as $i) {
+    $source .= ($i % 2 === 0 ? 'let' : 'var') . " v{$i} = twice({$i} + 1)\n";
+}
+$source .= 'print(' . implode(' + ', $names) . ")\n"
+    . 'print(' . implode(' - (', $names) . str_repeat(')', 29) . ")\n"
+    . "for i in 0..3 { for j in 0..2 {\n" . implode("\n", array_map(static fn(int $i): string => 'v' . (2 * $i + 1) . " += twice(v{$i} + i * j) - v{$i}", range(0, 14)))
+    . "\n} }\nprint(" . implode(' * 3 % 1000003 + ', $names) . ")\n";
+$v = array_map(static fn(int $i): int => 2 * ($i + 1), $many);
+$expected = array_sum($v) . "\n" . array_reduce(array_reverse($v), static fn(?int $sum, int $n): int => $sum === null ? $n : $n - $sum) . "\n";
+for ($i = 0; $i < 3; $i++) {
+    for ($j = 0; $j < 2; $j++) {
+        for ($k = 0; $k < 15; $k++) {
+            $v[2 * $k + 1] += 2 * ($v[$k] + $i * $j) - $v[$k];
+        }
+    }
+}
+$last = array_pop($v);
+$expected .= array_sum(array_map(static fn(int $n): int => $n * 3 % 1000003, $v)) + $last . "\n";
+same('more values than registers', [$expected, '', 0], program($source));
+
+for ($count = 1; $count <= 10; $count++) {
+    // The parameters are passed on in another order each time, so that registers have to change places.
+    $parameters = array_map(static fn(int $i): string => "p{$i}", range(1, $count));
+    $show = static fn(array $p): string => array_reduce($p, static fn(string $sum, string $n): string => $sum === '' ? $n : "({$sum}) * 11 + {$n}", '');
+    $source = "fn show({$parameters[0]}: int" . implode('', array_map(static fn(string $p): string => ", {$p}: int", array_slice($parameters, 1))) . "): int { {$show($parameters)} }\n";
+    $expected = '';
+    $calls = '';
+    for ($round = 0; $round < 8; $round++) {
+        $order = $parameters;
+        shuffle($order);
+        $source .= "fn r{$round}(" . implode(', ', array_map(static fn(string $p): string => "{$p}: int", $parameters)) . '): int { show(' . implode(', ', $order) . ") }\n";
+        $calls .= "print(r{$round}(" . implode(', ', range(1, $count)) . "))\n";
+        $expected .= array_reduce($order, static fn(int $sum, string $p): int => $sum * 11 + (int) substr($p, 1), 0) . "\n";
+    }
+    same("{$count} parameters in any order", [$expected, '', 0], program($source . $calls));
+}
+
 // Random programs, written in Ceb and in PHP at once. Every number stays small enough not to overflow.
 final class RandomProgram
 {
@@ -621,6 +662,10 @@ function modes(string $name, string $source, string $expected, int $copiedAtMost
 {
     global $directory;
     foreach (['normal' => [0, false], 'copy all' => [0, true], 'junk' => [1, false], 'junk and reuse' => [2, false], 'junk, copy all' => [2, true]] as $mode => [$checking, $copyAll]) {
+        if ($copyAll && str_starts_with($name, 'large')) {
+            // Copies all of a large list for every item that is read, which takes hours.
+            continue;
+        }
         $program = (new Compiler($source, 'test.ceb', $checking, $copyAll))->compile();
         if (is_array($program)) {
             same("{$name}: compiles", '', $program[0]->position->line . ': ' . $program[0]->getMessage());
@@ -676,6 +721,11 @@ foreach ([
     'a list of its own kind' => ["struct Node { name: string, inside: list<Node> = [] }\nvar root = Node { name: \"r\" }\nfor i in 0..3 { root = Node { name: \"n{i}\", inside: [root, root] } }\nfn count(n: Node): int { var c = 1\n for i in n.inside { c += count(i) }\n c }\nprint(count(root))", "15\n"],
     'a list built in a function' => ["fn make(n: int): list<string> { var l: list<string> = []\n for i in 0..n { l.push(\"i{i}\") }\n l }\nvar a = make(3)\na.push(make(2)[1])\nfor x in a { print(x) }", "i0\ni1\ni2\ni1\n"],
     'print keeps the order' => ["var s = \"x\"\nfor i in 0..13 { s += s }\nprint(1)\nprint(s)\nprint(2)", "1\n" . str_repeat('x', 8192) . "\n2\n"],
+    // From 1 MiB on, a freed block goes back to Linux, whole pages at a time. What lies next to it must stay.
+    'large texts' => ["var a = \"\"\nvar b = \"\"\nfor i in 0..200000 { a += \"{i},\"\n b += \"{i};\" }\nprint(\"{a.len} {b.len}\")\nlet x = a.split(\",\")\nlet y = b.split(\";\")\nvar ok = 0\nfor i in 0..200000 { if x[i] == \"{i}\" && y[i] == x[i] { ok += 1 } }\nprint(ok)\na = \"\"\nvar c = b\nc += \"end\"\nprint(c.split(\";\")[200000])\nprint(b == c)", "1288890 1288890\n200000\nend\nfalse\n"],
+    'large lists side by side' => ["var a: list<int> = []\nvar b: list<string> = []\nfor i in 0..400000 { a.push(i)\n if i % 4 == 0 { b.push(\"{i}\") } }\nvar ok = 0\nfor i in 0..400000 { if a[i] == i { ok += 1 } }\nfor i in 0..100000 { if b[i] == \"{i * 4}\" { ok += 1 } }\nprint(ok)", "500000\n"],
+    'large results of functions' => ["fn many(n: int): list<string> { var l: list<string> = []\n for i in 0..n { l.push(\"item {i}\") }\n l }\nvar ok = 0\nfor r in 0..4 { let l = many(100000 + r)\n let m = many(10)\n for i in 0..l.len { if l[i] == \"item {i}\" { ok += 1 } }\n if m[9] == \"item 9\" { ok += 1 } }\nprint(ok)", "400010\n"],
+    'numbers of every length' => ["var n = 1\nfor i in 0..19 { print(\"{n} {-n} {n - 1}\")\n if i < 18 { n *= 10 } }\nprint(\"{9223372036854775807} {-9223372036854775808}\")", implode('', array_map(static fn(int $i): string => 10 ** min($i, 18) . ' ' . -(10 ** min($i, 18)) . ' ' . 10 ** min($i, 18) - 1 . "\n", range(0, 18))) . "9223372036854775807 -9223372036854775808\n"],
     'copy and compare every length' => ["var a = \"\"\nvar ok = 0\nfor i in 0..150 { let b = a + \"y\"\n let c = \"<{a}>\"\n if b != a && c == \"<\" + a + \">\" && c.len == i + 2 && c.split(\">\")[0] == \"<{a}\" { ok += 1 }\n a += \"{i % 10}\" }\nprint(ok)\nprint(a)", "150\n" . str_repeat('0123456789', 15) . "\n"],
     'split' => ["for p in \"aab<>c<<>d<\".split(\"<>\") { print(p) }", "aab\nc<\nd<\n"],
     'split more' => ["for p in \"a, b,, c\".split(\", \") { print(p) }\nprint(\"\".split(\",\").len)\nprint(\"ab\".split(\"\").len)", "a\nb,\nc\n1\n1\n"],
@@ -750,18 +800,22 @@ same('README', ["Hello Dau\nHello Bang\n", '', 0], program($example[1]));
 $ceb = realpath(__DIR__ . '/../bin/ceb');
 file_put_contents("{$directory}/a.ceb", 'print(1 + 2 * 3)');
 file_put_contents("{$directory}/bad.ceb", 'print($x)');
-$before = glob('/dev/shm/ceb-*') ?: [];
 same('run', ["7\n", '', 0], execute([$ceb, 'run', "{$directory}/a.ceb"]));
-// Another test run may have a program going at this moment, so give those time to end.
-for ($wait = 0; $wait < 100 && array_diff(glob('/dev/shm/ceb-*') ?: [], $before) !== []; $wait++) {
-    usleep(20_000);
-}
 file_put_contents("{$directory}/stop.ceb", "print(1)\nprint(1 / 0)");
 same('run gives the exit status', ["1\n", "{$directory}/stop.ceb:2:9  Division by zero.\n", 1], execute([$ceb, 'run', "{$directory}/stop.ceb"]));
 file_put_contents("{$directory}/forever.ceb", 'while true { print(1) }');
 same('run ends with its reader', "1\n1\n", execute([ 'timeout', '10', 'sh', '-c', "{$ceb} run {$directory}/forever.ceb | head -2"])[0]);
 same('run can be stopped', 124, execute("timeout 0.5 {$ceb} run {$directory}/forever.ceb > /dev/null")[2]);
-same('run leaves nothing behind', [], array_values(array_diff(glob('/dev/shm/ceb-*') ?: [], $before)));
+// Stopped at any moment, also while it is starting.
+foreach (range(4, 60, 4) as $milliseconds) {
+    execute('timeout ' . $milliseconds / 1000 . " {$ceb} run {$directory}/forever.ceb > /dev/null");
+}
+// Another test run may have a program starting right now, but not the same one for two seconds.
+$left = glob('/dev/shm/ceb-*') ?: [];
+if ($left !== []) {
+    sleep(2);
+}
+same('run leaves nothing behind', [], array_values(array_intersect($left, glob('/dev/shm/ceb-*') ?: [])));
 same('run a mistake', ['', "{$directory}/bad.ceb:1:7  Ceb has no `$` on variables.\nWrite: x\n", 1], execute([$ceb, 'run', "{$directory}/bad.ceb"]));
 same('build', ['', '', 0], execute([$ceb, 'build', "{$directory}/a.ceb"]));
 same('built program', ["7\n", '', 0], execute(["{$directory}/a"]));

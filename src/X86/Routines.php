@@ -122,18 +122,26 @@ final class Routines
     {
         // Most texts are short, and rep movsb takes long to get going.
         $a->label('@copy');
+        $a->emit('48 83 F9 08');                            // cmp rcx, 8
+        $a->jump('0F 82', 'copy.short');                    // jb
         $a->emit('48 83 F9 40');                            // cmp rcx, 64
         $a->jump('0F 87', 'copy.long');                     // ja
         $a->label('copy.word');
-        $a->emit('48 83 E9 08');                            // sub rcx, 8
-        $a->jump('0F 82', 'copy.rest');                     // jb
         $a->emit('48 8B 06');                               // mov rax, [rsi]
         $a->emit('48 89 07');                               // mov [rdi], rax
         $a->emit('48 83 C6 08');                            // add rsi, 8
         $a->emit('48 83 C7 08');                            // add rdi, 8
-        $a->jump('E9', 'copy.word');                        // jmp
-        $a->label('copy.rest');
-        $a->emit('48 83 C1 08');                            // add rcx, 8
+        $a->emit('48 83 E9 08');                            // sub rcx, 8
+        $a->emit('48 83 F9 08');                            // cmp rcx, 8
+        $a->jump('0F 83', 'copy.word');                     // jae
+        $a->emit('48 85 C9');                               // test rcx, rcx
+        $a->jump('0F 84', 'copy.done');                     // jz
+        // The last 8 bytes, some of them again. What moves over itself is always a whole number of words.
+        $a->emit('48 8B 44 0E F8');                         // mov rax, [rsi + rcx - 8]
+        $a->emit('48 89 44 0F F8');                         // mov [rdi + rcx - 8], rax
+        $a->emit('C3');                                     // ret
+        $a->label('copy.short');
+        $a->emit('48 85 C9');                               // test rcx, rcx
         $a->jump('0F 84', 'copy.done');                     // jz
         $a->label('copy.byte');
         $a->emit('8A 06');                                  // mov al, [rsi]

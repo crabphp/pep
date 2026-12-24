@@ -46,10 +46,12 @@ Values behave like copies, but copying each time would be slow, so reading borro
 
 The compiler copies when:
 
-1. a value is stored in a `var`, or in something inside one, as `push` does (this copy is always made, for now);
+1. a value is stored in a `var`, or in something inside one, as `push` does;
 2. a value leaves the call or loop round whose scratch it is in;
 3. a value that comes from a `var` is used after that `var` may have changed;
 4. a value that comes from a `var` outlives it.
+
+The first needs no copy in two cases. A `var` that is not used again gives its memory away, as in `all.push(user)` at the end of a round. And a struct or list that is only made to be stored is made in owned memory to begin with.
 
 A `for` loop uses its list until the last round, so changing that list in the loop makes the loop run over a copy. In an assignment, the new value is complete before the old one is freed; so `xs.push(xs[0])` and `xs = [xs[1]]` are safe.
 
@@ -62,9 +64,8 @@ A `for` loop uses its list until the last round, so changing that list in the lo
 ## Known costs
 
 - Recursion keeps each active call's scratch until that call returns, and its depth is limited.
-- Storing a value copies it, where PHP only counts one more user of it. This is why work with much text is slower than in PHP today.
+- Storing a value that is still used afterwards copies it, where PHP only counts one more user of it.
 - An owned block is 32 bytes or a double of that, so up to half of it can be unused.
-- Moving a value instead of copying it, when it is not used again, is a later optimization.
 
 ## How it is tested
 
@@ -87,5 +88,7 @@ Measured on 2026-12-25, with 10 to 20 times the work in the last column. The num
 | Grow a text by 1,000 pieces, then drop it | 200 rounds: 52 KB | 4,000 rounds: 48 KB |
 
 The attacks from both design reviews are in the tests, and none broke the rules. Random programs found one hole: in `f([v])` the new list borrows from `v`, and the first version of the pass forgot that `f` may give that list back. The rule above was right, and the code did not follow it.
+
+A benchmark found the other: freeing a block of 1 MiB or more gave back to Linux one page too many, and with it the start of the next block. No test had used so much memory. Now some do.
 
 This is testing, not proof. The memory of a function that stops the program is not given back piece by piece either; the program ends.

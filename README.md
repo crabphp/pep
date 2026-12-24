@@ -27,6 +27,7 @@ bin/ceb build examples/fib.ceb -o fib     # one small file that needs nothing el
 bin/ceb check examples/fib.ceb --json
 bin/ceb guide
 php tests/run.php
+php bench/run.php     # against PHP
 ```
 
 It needs Linux on x86-64 and PHP 8.4 with `pcntl`.

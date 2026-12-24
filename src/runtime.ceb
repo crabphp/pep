@@ -37,10 +37,11 @@ fn @release(mark: int) {
     @set(0, mark)
 }
 
-// madvise: whole pages only.
+// madvise. Only pages that are all inside: the rest of the first and the last belongs to the neighbors.
 fn @forget(at: int, size: int) {
     let from = (at + 4095) / 4096 * 4096
-    if CHECKING == 0 { @syscall(28, from, (at + size - from + 4095) / 4096 * 4096, 4, 0, 0, 0) }
+    let to = (at + size) / 4096 * 4096
+    if CHECKING == 0 { @syscall(28, from, to - from, 4, 0, 0, 0) }
 }
 
 // A result is built at the end of scratch memory, with addresses as they will
@@ -179,17 +180,21 @@ fn @same_text(a: int, b: int): int {
 }
 
 fn @int_text(number: int): int {
-    var length = if number < 0 { 2 } else { 1 }
-    var rest = number / 10
-    while rest != 0 {
-        length += 1
-        rest /= 10
+    // Counts the digits by comparing, below 0 as the smallest int has no positive counterpart.
+    let below = if number < 0 { number } else { -number }
+    var digits = 1
+    var limit = -10
+    while below <= limit {
+        digits += 1
+        if digits == 19 { break }
+        limit *= 10
     }
+    let length = if number < 0 { digits + 1 } else { digits }
     let new = @scratch(16 + length)
     @store(new, 0)
     @store(new + 8, length)
     var at = new + 16 + length
-    rest = number
+    var rest = number
     while true {
         at -= 1
         let digit = rest % 10

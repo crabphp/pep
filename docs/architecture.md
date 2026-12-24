@@ -22,6 +22,12 @@ The memory pass is a stage of its own so that it can be read, tested and switche
 
 It is made of blocks. Each ends by going to another block, returning, failing or stopping. A step names its type and its place in the source. Copies, frees and scratch boundaries are steps of their own, and so are the checks for overflow and division by zero: x86-64 stops by itself on a bad division, ARM does not. Sizes and offsets stay out of it.
 
+## Machine code
+
+`Registers` decides which values live in a register, by linear scan: every value has one stretch of the code from its first use to its last, the ones used most in loops go first, and what does not fit lives on the stack. A fixed number has no place at all; it becomes a part of the instructions. Dividing by one becomes a multiplication.
+
+There is nothing beyond that yet: no inlining of functions, no moving of work out of loops, and every calculation checks for overflow.
+
 ## The compiler is written in PHP 8.4, at first
 
 A language needs another language to start with. Once Ceb can express its own compiler, it is rewritten in Ceb and PHP is gone. No PHP is needed to run a finished Ceb program at any point.
@@ -30,7 +36,7 @@ A language needs another language to start with. Once Ceb can express its own co
 
 `ceb build` writes one static ELF file. No assembler, linker or libc is involved.
 
-`ceb run` does the same into a private directory in `/dev/shm`, which Linux keeps in memory. PHP cannot jump into machine code by itself, so the program needs a file name. The program then takes the place of PHP, and the first thing it does is remove that file. Nothing is written to the disk, unless Linux runs short of memory and swaps, and no PHP stays behind: signals and the exit status are the program's own.
+`ceb run` does the same into `/dev/shm`, which Linux keeps in memory. PHP cannot jump into machine code by itself, so the program needs a file name. The program then takes the place of PHP, and the first thing it does is remove that file. Signals wait until it has, so stopping it early leaves nothing behind either. Nothing is written to the disk, unless Linux runs short of memory and swaps, and no PHP stays behind: signals and the exit status are the program's own.
 
 `bin/ceb` starts PHP with `-n`, without php.ini and the extensions that it loads. Ceb needs none of them. On the development machine that takes PHP from 39 ms to 9 ms, and keeps settings such as the JIT, which slows down a program that runs once, away from the compiler.
 
@@ -48,7 +54,7 @@ Linux on x86-64 first, then Linux on ARM. macOS comes later: Apple supports syst
 
 ## Consequences of having no C
 
-- **Speed.** The first code generator is simple: every value lives on the stack. Better register use comes later, guided by measurements.
+- **Speed.** All optimization has to be written here. See [machine code](#machine-code) for what there is.
 - **TLS.** OpenSSL is out, and writing our own cryptography is dangerous. Incoming HTTPS can go through a proxy. Calling HTTPS services is unsolved.
 - **SQLite** is a C library, so it is out. MySQL and PostgreSQL speak protocols that can be written in Ceb.
 
@@ -58,30 +64,24 @@ Linux on x86-64 first, then Linux on ARM. macOS comes later: Apple supports syst
 2. Running is much faster than PHP.
 3. Later, servers come close to Go.
 
-Measured on 2026-12-25 on the development machine, as the median of 60 runs of `print(1 + 2 * 3)`:
+Measured on 2026-12-25 on the development machine, which was busy with other work, so this is CPU time.
+
+**Goal 1 is met** for small programs. `ceb run`, compiling included:
 
 | | Time |
 | --- | --- |
-| `php hello.php` | 31.4 ms |
-| `ceb run hello.ceb`, compiling included | 39.4 ms |
-| the built program (883 bytes) | 0.2 ms |
-
-Most of `ceb run` is PHP starting. Compiling costs about 60 µs per line of arithmetic, so 20,000 lines take 1.3 seconds.
-
-On 2026-12-25, against PHP 8.4 without its JIT. This is CPU time, the median of 5 runs, on a machine that was busy with other work:
-
-| | PHP | built program |
-| --- | --- | --- |
-| `fib(35)`, mostly calls | 580 ms | 101 ms |
-| 50 million loop rounds with `% 3` | 1098 ms | 179 ms |
-| 500,000 rounds of splitting text, structs and lists | **257 ms** | 755 ms |
-
-Ceb is about 6 times faster with numbers and 3 times slower with text and lists. PHP shares a text between variables where Ceb copies it.
-
-`ceb run`, compiling included, against starting PHP the usual way, in CPU time:
-
-| | Time |
-| --- | --- |
-| an empty PHP script | 39 ms |
+| an empty PHP script, started the usual way | 39 ms |
 | `ceb run` of `hello.ceb` | 16 ms |
 | `ceb run` of `users.ceb`, with text and structs | 20 ms |
+
+**Goal 2 is met for numbers, and not yet for text.** `php bench/run.php`, against PHP 8.4 without its JIT, as the median of 5 runs. Every pair gives the same answer:
+
+| Program | PHP | Ceb | |
+| --- | --- | --- | --- |
+| `fib`: calls | 546 ms | 54 ms | 10 times as fast |
+| `loop`: 50 million rounds with `%` | 1072 ms | 107 ms | 10 times as fast |
+| `sieve`: a list of 5 million | 489 ms | 125 ms | 3.9 times as fast |
+| `page`: building long texts | 67 ms | 21 ms | 3.2 times as fast |
+| `share`: storing long texts again and again | 34 ms | 15 ms | 2.2 times as fast |
+| `requests`: many small texts, structs and lists | 244 ms | 248 ms | the same |
+| `split`: splitting long texts | 144 ms | 144 ms | the same |

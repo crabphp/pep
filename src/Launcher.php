@@ -7,13 +7,15 @@ namespace Ceb;
 /** Runs a program from memory, in the place of this process, and leaves nothing behind. */
 final class Launcher
 {
-    /** Makes a private place for a program, and gives its file name. The file does not exist yet. */
+    /** Signals that would end this process between writing the program and its removing itself. */
+    private const array ENDING = [SIGHUP, SIGINT, SIGQUIT, SIGTERM];
+
+    /** Where to run a program from. Nothing is there yet. */
     public static function place(): string
     {
-        foreach (['/dev/shm', sys_get_temp_dir()] as $parent) {
-            $directory = $parent . '/ceb-' . bin2hex(random_bytes(8));
-            if (is_writable($parent) && @mkdir($directory, 0o700)) {
-                return "{$directory}/program";
+        foreach (['/dev/shm', sys_get_temp_dir()] as $directory) {
+            if (is_dir($directory) && is_writable($directory)) {
+                return $directory . '/ceb-' . bin2hex(random_bytes(8));
             }
         }
 
@@ -23,28 +25,25 @@ final class Launcher
     /**
      * Never returns: signals, the exit status and the terminal are the program's own from here on.
      *
-     * @param string $program Compiled to remove $file and its directory when it starts.
+     * @param string $program Compiled to remove $file when it starts, and to let signals through then.
      * @param list<string> $arguments
      */
     public static function start(string $program, string $file, array $arguments): never
     {
-        if (!function_exists('pcntl_exec') && !(function_exists('dl') && @dl('pcntl'))) {
-            throw new \RuntimeException('`ceb run` needs PHP with pcntl. `ceb build` works without it.');
-        }
-        if (@file_put_contents($file, $program) !== strlen($program) || !chmod($file, 0o700)) {
-            throw new \RuntimeException("Cannot write the program to {$file}.");
-        }
         // PHP ignores this one, and the program would inherit that.
         pcntl_signal(SIGPIPE, SIG_DFL);
-        @pcntl_exec($file, $arguments);
-
-        throw new \RuntimeException("Linux refused to run {$file}. Is its directory mounted with noexec?");
-    }
-
-    /** For when the program never started. */
-    public static function remove(string $file): void
-    {
+        pcntl_sigprocmask(SIG_BLOCK, self::ENDING);
+        umask(0o077);
+        $handle = @fopen($file, 'x');
+        $written = $handle !== false && @fwrite($handle, $program) === strlen($program) && fclose($handle);
+        if ($written && chmod($file, 0o700)) {
+            @pcntl_exec($file, $arguments);
+        }
         @unlink($file);
-        @rmdir(dirname($file));
+        pcntl_sigprocmask(SIG_UNBLOCK, self::ENDING);
+
+        throw new \RuntimeException($written
+            ? "Linux refused to run {$file}. Is its directory mounted with noexec?"
+            : "Cannot write the program to {$file}.");
     }
 }
