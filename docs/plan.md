@@ -3,12 +3,15 @@
 ## v0.1: a language you can write small programs in
 
 1. **A real program.** `print(1 + 2 * 3)` goes through every stage and runs. Errors show the line and column.
-2. **Logic.** Variables, `if`, loops, functions, `int` and `bool`.
-3. **Data.** Strings, structs, lists, maps, `T?` and the memory rules.
-4. **Choices and failures.** `enum`, `match`, `error`, `fails`, `catch` and `test`.
-5. **Files.** Reading and writing them, and program arguments.
+2. **Logic.** Variables, `if`, loops, functions, `int` and `bool`, and the raw operations the runtime needs to be written in Ceb.
+3. **Memory proof.** Only `string`, `struct` and `list`, with the memory pass, the allocator and the checking mode. If the rules fail or copy too much, this is where we find out, and stop to change them.
+4. **Failures.** `error`, `fails`, `?` and `catch`, with their ways out of a scope.
+5. **The rest of the language.** `T?`, `map` with `int` and `string` keys, `enum`, `match` and `test`.
+6. **Files.** Reading and writing them, and program arguments.
 
-Step 3 is the hardest and gets the most testing. Errors that teach start in step 1, and `ceb guide` in step 2.
+Errors that teach start in step 1, and `ceb guide` in step 2.
+
+Not in v0.1: `float`, `ceb fmt`, more than one file, and functions as values.
 
 v0.1 is done when:
 

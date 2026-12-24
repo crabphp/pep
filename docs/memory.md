@@ -16,36 +16,59 @@ for line in lines {
 
 - A variable that gets a new value frees the old one.
 - What a loop round makes is freed when the round ends.
-- What a function makes is freed at the latest when the work that called it ends.
+- What a function makes is freed when it returns, except its result.
 
 A value cannot point at another value, so there are no cycles. Trees and graphs use lists and ids.
 
 ## Two kinds of memory
 
-**Temporary** memory belongs to a scope: the program, or one round of a loop. Making a value only moves a position forward, and the whole scope is released at once. A function puts its result in its caller's scope, so returning costs nothing.
+**Scratch** memory belongs to one function call or one round of a loop. Making a value only moves a position forward, and all of it is released at once. A block larger than usual goes back to the system instead of being kept.
 
-**Owned** memory belongs to one `var`. It is released when the `var` gets a new value or goes out of scope. This is what keeps a long loop flat: `total = total + line` a million times leaves one string, not a million.
+**Owned** memory belongs to one `var`. It is released when the `var` gets a new value or goes out of scope. This keeps a long loop flat: a `var` replaced a million times holds one value, not a million.
 
-## When a copy is made
+The two never mix. A scratch value never holds owned memory that it would have to free, and an owned value never points into scratch. "Copy" and "free" below always mean the whole value, with everything inside it: a list of structs with strings is copied, or freed, down to the last string.
 
-Values behave like copies, but copying each time would be slow, so reading borrows where that cannot be noticed. The compiler copies when:
+## Results
 
-1. a value is stored in a `var`, or inside one, such as with `push`;
-2. a value made in a loop round leaves that round;
-3. a value read from a `var` is still in use when that `var` may change;
-4. a value read from a `var` outlives that `var`.
+The caller says where a result goes, and that place is outside the function's own scratch. A failure's data goes there too. A result is stored there first, and only then is the function's memory released.
+
+## Every way out
+
+A scope can end by reaching its end, or by `return`, `?`, `fail`, `break` or `continue`. All of them do the same, in this order:
+
+1. store the value that leaves, if there is one, in its destination;
+2. free each `var` of every scope being left, exactly once, innermost first;
+3. release the scratch of those scopes.
+
+## When a value is copied
+
+Values behave like copies, but copying each time would be slow, so reading borrows where that cannot be noticed. A value *comes from* a `var` if it was read from it, from anything inside it, or returned by a function that was given it.
+
+The compiler copies when:
+
+1. a value is stored in a `var`, or in something inside one, as `push` does;
+2. a value leaves the call or loop round whose scratch it is in;
+3. a value that comes from a `var` is used after that `var` may have changed;
+4. a value that comes from a `var` outlives it.
+
+A `for` loop uses its list until the last round, so changing that list in the loop makes the loop run over a copy. In an assignment, the new value is complete before the old one is freed; so `xs.push(xs[0])` and `xs = [xs[1]]` are safe.
 
 **If the compiler cannot tell, it copies.** A missed optimization is slow; a missed copy is a memory bug.
 
+## Growing a value
+
+`s += "x"`, `s = s + "x"` and `xs.push(x)` add to the `var` in place. Its space at least doubles when it is full, so adding a million times does not copy everything a million times.
+
 ## Known costs
 
-- A function that makes many temporary values without a loop keeps them until its caller's scope ends.
-- Deep recursion keeps every level's temporary values.
+- Recursion keeps each active call's scratch until that call returns, and its depth is limited.
 - Storing a large value copies it. Moving it instead, when it is not used again, is a later optimization.
 
 ## How it is tested
 
-- A checking mode gives freed memory junk contents and never reuses it, so a use after free shows at once.
-- Random programs run twice, with every copy made and with copies skipped. The output must match.
+- Every program in the tests runs twice, with every copy made and with copies skipped. The output must match, and match what was expected.
+- Random programs do the same.
+- Checking mode gives freed memory junk contents, and also reuses it at once in a separate run, since junk alone can miss a stale read.
 - At exit, checking mode reports owned memory that was not released.
-- Long loops must keep memory flat, measured from outside the process.
+- Loops over data of a fixed size must reach a steady memory use, measured from outside the process in normal mode.
+- Bytes copied are counted, so a rule that copies too much is noticed.

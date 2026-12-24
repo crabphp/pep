@@ -1,7 +1,7 @@
 # Architecture
 
 ```
-source -> tokens -> tree -> types -> memory -> IR -> machine code -> ELF
+source -> tokens -> tree -> types -> IR -> memory -> machine code -> ELF
 ```
 
 | Stage | Takes | Gives |
@@ -9,14 +9,18 @@ source -> tokens -> tree -> types -> memory -> IR -> machine code -> ELF
 | Lexer | text | tokens, each with its line and column |
 | Parser | tokens | a syntax tree |
 | Type checker | tree | the tree with a type on every expression, or errors |
-| Memory pass | typed tree | where to copy, and where to free |
-| Lowering | tree | IR: a flat list of simple steps per function |
+| Lowering | typed tree | IR: simple steps, in blocks, per function |
+| Memory pass | IR | the IR with every copy and free in it |
 | Code generator | IR | x86-64 machine code |
 | ELF writer | machine code | a program Linux can run |
 
-Each stage only knows the one before it. The IR is the border: everything above it is the same for every CPU, and everything below knows nothing about Ceb's syntax. ARM is a second code generator, not a second compiler.
+Each stage only knows the one before it. The memory pass works on the IR because every way out of a scope is visible there, including the hidden ones in `?`. The IR is the border: everything above it is the same for every CPU, and everything below knows nothing about Ceb's syntax. ARM is a second code generator, not a second compiler.
 
-The memory pass is separate from type checking so that it can be read, tested and switched to "copy everything" alone.
+The memory pass is a stage of its own so that it can be read, tested and switched to "copy everything" alone.
+
+## The IR
+
+It is made of blocks. Each ends by going to another block, returning, failing or stopping. A step names its type and its place in the source. Copies, frees and scratch boundaries are steps of their own, and so are the checks for overflow and division by zero: x86-64 stops by itself on a bad division, ARM does not. Sizes and offsets stay out of it.
 
 ## The compiler is written in PHP 8.4, at first
 
@@ -26,13 +30,13 @@ A language needs another language to start with. Once Ceb can express its own co
 
 `ceb build` writes one static ELF file. No assembler, linker or libc is involved.
 
-`ceb run` does the same into `/dev/shm`, which Linux keeps in memory, runs it, and removes it. PHP cannot jump into machine code by itself, so the program needs a file name, but nothing reaches the disk.
+`ceb run` does the same into a private directory in `/dev/shm`, which Linux keeps in memory, runs it, and removes it. PHP cannot jump into machine code by itself, so the program needs a file name. Nothing is written to the disk, unless Linux runs short of memory and swaps.
 
 ## The runtime
 
 The runtime is the code every program carries: memory, strings, lists, maps, printing and files. It calls the Linux kernel directly.
 
-It is to be written in Ceb, with a few raw operations, such as system calls and reading memory, that only the runtime may use. The compiler refuses them anywhere else, packages included. Until Ceb can express it, the compiler emits those routines itself.
+It is to be written in Ceb, with a few raw operations, such as system calls and reading memory, that only the runtime may use. The compiler refuses them anywhere else, packages included. Until Ceb can express it, the compiler emits those routines itself, so this must become possible right after functions and loops work: an allocator and an ordered map are too much to write as machine code by hand.
 
 This is the only unsafe code in the system, so it stays small. A bug in the compiler can still break a safe program; see how [memory](memory.md) is tested.
 
@@ -42,7 +46,7 @@ Linux on x86-64 first, then Linux on ARM. macOS comes later: Apple supports syst
 
 ## Consequences of having no C
 
-- **Speed.** The first code generator is simple and its output slower than C, Go or Rust. Better register use comes later, guided by measurements.
+- **Speed.** The first code generator is simple: every value lives on the stack. Better register use comes later, guided by measurements.
 - **TLS.** OpenSSL is out, and writing our own cryptography is dangerous. Incoming HTTPS can go through a proxy. Calling HTTPS services is unsolved.
 - **SQLite** is a C library, so it is out. MySQL and PostgreSQL speak protocols that can be written in Ceb.
 

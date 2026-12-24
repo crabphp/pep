@@ -17,16 +17,16 @@ var count = 0         // can change
 count += 1
 ```
 
-There is no `$` and there are no semicolons: a statement ends with its line. A line continues while a bracket is open, after an operator or comma, or when the next line starts with `.` or `??`.
+There is no `$` and there are no semicolons: a statement ends with its line. A line continues while a `(` or `[` is open, after an operator or comma, or when the next line starts with `.` or `??`. `else` and `catch` go on the line of the closing `}` or value before them.
 
-Types are inferred for variables and always written for function parameters, results and struct fields.
+Types are inferred for variables, and may be written where there is nothing to infer from: `let names: list<string> = []`. They are always written for function parameters, results and struct fields.
 
 ## Types
 
 | Type | Meaning |
 | --- | --- |
 | `int` | whole number, 64-bit |
-| `float` | decimal number, 64-bit |
+| `float` | decimal number, 64-bit (after v0.1) |
 | `bool` | `true` or `false` |
 | `string` | text, UTF-8 |
 | `list<T>` | values in order |
@@ -34,6 +34,8 @@ Types are inferred for variables and always written for function parameters, res
 | `T?` | a `T`, or `none` |
 
 Built-in types are lowercase; your own are capitalized. There are no implicit conversions between types, except that a `T` is accepted where a `T?` is expected.
+
+Dividing two `int`s gives an `int`, rounded towards zero: `7 / 2` is `3`. `%` gives what is left.
 
 Every value behaves like a copy, as PHP arrays do: after `let b = a`, changing one never changes the other.
 
@@ -47,15 +49,19 @@ Every value behaves like a copy, as PHP arrays do: after `let b = a`, changing o
 struct Todo {
     title: string
     done: bool = false
-    note: string?
+    note: string? = none
 }
 
 enum Shape {
-    Circle { radius: float }
-    Square { side: float }
+    Rectangle { width: int, height: int }
+    Square { side: int }
 }
+
+let todo = Todo { title: "Learn Ceb" }
+let shape = Shape.Square { side: 3 }
 ```
 
+A field may be left out only if it has a default.
 There are no classes and no inheritance.
 
 ## Functions
@@ -66,7 +72,9 @@ fn add(a: int, b: int): int {
 }
 ```
 
-The last expression of a block is its value. `return` leaves early. `if` and `match` are expressions too.
+The last expression of a block is its value. `return` leaves early. `if` and `match` are expressions too; an `if` used as a value needs its `else`. A function that gives nothing back has no result type.
+
+Parameters cannot be changed. A function sees its parameters and other functions, not the variables of the script around it.
 
 ## Control flow
 
@@ -75,14 +83,15 @@ if count > 10 { print("many") } else { print("few") }
 
 for user in users { print(user.name) }
 for i in 0..10 { print(i) }          // 0 to 9
+while count > 0 { count -= 1 }
 
 let area = match shape {
-    Circle { radius } -> 3.14159 * radius * radius
+    Rectangle { width, height } -> width * height
     Square { side } -> side * side
 }
 ```
 
-A `match` must cover every case; `_` covers the rest.
+A `match` must cover every case; `_` covers the rest. `break` and `continue` work in both loops.
 
 ## Missing values
 
@@ -91,6 +100,8 @@ There is no null. A value that may be missing has the type `T?`, and must be han
 ```
 let note = todo.note ?? "no note"
 ```
+
+`stock["crab"]` on a map gives a `T?`, since a missing key is normal. `users[5]` on a list gives a `T` and stops the program if there is no such item; `users.get(5)` gives a `T?`.
 
 ## Errors
 
@@ -115,14 +126,15 @@ The caller has to choose:
 
 ```
 let a = take(stock, "crab", 2)?        // pass the failure on
-let b = take(stock, "crab", 2) ?? 0    // use a default
-let c = take(stock, "crab", 2) catch { // handle each one
+let b = take(stock, "crab", 2) catch { // handle each one
     NotFound -> 0
     OutOfStock { left } -> left
 }
 ```
 
-A public function must list what it `fails` with. For a private one the compiler works it out.
+`catch` must cover every failure; `_ -> 0` covers the rest. `??` does not catch failures, because "not there" and "could not look" are different things. A call that has both reads `find(1)? ?? "none"`.
+
+Every function lists what it `fails` with. A failure that reaches the top of the script is printed, and the program ends with status 1.
 
 A mistake in the program is not a failure and is never listed: a list index out of range, a number that overflows, a division by zero. It stops the program with a message and the line. When Ceb gets servers, it will end only the request it happened in.
 
@@ -154,10 +166,13 @@ This is to be measured, not assumed: give an agent the guide and a fixed set of 
 
 Pointers, manual memory, null, exceptions, classes, inheritance, macros, build scripts, `async`, and anything about HTTP routes.
 
+## Decided for later
+
+- **Files:** one file is one module, private unless marked `pub`.
+- **Functions as values:** only passed to a call, such as `users.filter(...)`, never stored.
+- **Generics** for your own types: not until real libraries need them.
+
 ## Undecided
 
 - **Services.** Shared state for servers, and whether functions state what they use (`needs`). Waits until there are servers.
-- **Dividing two `int`s.** An `int` (as in Go and Rust) or a `float` (as in PHP).
-- **Files and packages.** How one file uses another, and what `pub` looks like.
-- **Functions as values**, for `users.filter(...)`, and how they fit the memory rules.
-- **Generics** for your own types and functions, beyond `list`, `map` and `T?`.
+- **Using another file or package:** what it looks like.
