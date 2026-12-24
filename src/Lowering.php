@@ -23,6 +23,7 @@ use Ceb\Ast\Integer;
 use Ceb\Ast\Item;
 use Ceb\Ast\Leave;
 use Ceb\Ast\ListOf;
+use Ceb\Ast\MapOf;
 use Ceb\Ast\Logic;
 use Ceb\Ast\MatchOn;
 use Ceb\Ast\MethodCall;
@@ -122,7 +123,7 @@ final class Lowering
         $routines = $seen = [];
         while ($this->read !== []) {
             $type = array_pop($this->read);
-            array_push($this->read, ...array_filter([$type->item, $type->inner]));
+            array_push($this->read, ...array_filter([$type->item, $type->inner, $type->value]));
             if (!$type->isStruct || in_array($type, $seen, true)) {
                 continue;
             }
@@ -307,6 +308,11 @@ final class Lowering
         }
 
         [$variable, $path] = $this->path($node->target, [$node->value]);
+        $last = $path[count($path) - 1] ?? null;
+        if ($last instanceof Inside && $last->or === null) {
+            $this->put($variable, array_slice($path, 0, -1), $last, $this->value($node->value));
+            return;
+        }
         $added = $node->operator === null && $type === Type::string() ? $this->addedTo($node) : null;
         if ($added !== null) {
             $value = $this->allocate($type);
@@ -371,6 +377,31 @@ final class Lowering
         $this->add(new Ir\Call(null, Runtime::free($type), [$old], $variable));
     }
 
+    /**
+     * Puts a value in a map, in place of what this key had.
+     *
+     * @param list<int|array{int, Position}|Inside> $path The way to the map.
+     */
+    private function put(int $variable, array $path, Inside $at, int $value): void
+    {
+        $type = $at->type->value ?? throw new \LogicException();
+        if (!$type->isInMemory()) {
+            $this->add(new Ir\Call($this->allocate(Type::int()), '@map_set', [$this->address($variable, $path), $at->key ?? 0, $this->kindOf($at->type), $value], $variable));
+            return;
+        }
+        $kept = $this->allocate(Type::int());
+        $this->add(new Ir\Call($kept, Runtime::keep($type), [$value]));
+        $old = $this->allocate(Type::int());
+        $this->add(new Ir\Call($old, '@map_set', [$this->address($variable, $path), $at->key ?? 0, $this->kindOf($at->type), $kept], $variable));
+        $this->add(new Ir\Call(null, Runtime::free($type), [$old], $variable));
+    }
+
+    /** What the runtime has to know about the keys of a map: 1 for texts, 0 for numbers. */
+    private function kindOf(Type $map): int
+    {
+        return $this->constant($map->key === Type::string() ? 1 : 0);
+    }
+
     private function push(MethodCall $node): void
     {
         $type = $this->type($node->arguments[0]);
@@ -388,7 +419,7 @@ final class Lowering
      * The variable that something is in, and the way there.
      *
      * @param list<Expression> $later What is worked out after the indexes.
-     * @return array{int, list<int|array{int, Position}>}
+     * @return array{int, list<int|array{int, Position}|Inside>}
      */
     private function path(Expression $node, array $later): array
     {
@@ -400,22 +431,96 @@ final class Lowering
             $path[] = $this->fieldNumber($node);
             return [$variable, $path];
         }
+        if ($node instanceof OrElse) {
+            [$variable, $path] = $this->path($node->value, $later);
+            $last = array_key_last($path);
+            $isKey = $last !== null && $path[$last] instanceof Inside && $path[$last]->or === null;
+            $path[$isKey ? $last : count($path)] = new Inside(
+                $isKey ? $path[$last]->type : $this->type($node->value),
+                $isKey ? $path[$last]->key : null,
+                $node,
+            );
+            return [$variable, $path];
+        }
         if (!$node instanceof Item) {
             throw new \LogicException('This cannot change: ' . $node::class);
         }
         [$variable, $path] = $this->path($node->list, [$node->index, ...$later]);
+        if ($this->type($node->list)->key !== null) {
+            $path[] = new Inside($this->type($node->list), $this->operand($node->index, $later));
+            return [$variable, $path];
+        }
         $path[] = [$this->operand($node->index, $later), $node->position];
 
         return [$variable, $path];
     }
 
-    /** @param list<int|array{int, Position}> $path */
+    /** @param list<int|array{int, Position}|Inside> $path */
     private function address(int $variable, array $path): int
     {
+        for ($last = count($path) - 1; $last >= 0 && !$path[$last] instanceof Inside; $last--);
+        $rest = array_slice($path, $last + 1);
+        if ($last >= 0) {
+            $address = $this->inside($variable, array_slice($path, 0, $last), $path[$last]);
+            if ($rest === []) {
+                return $address;
+            }
+            $variable = $this->allocate(Type::int());
+            $this->add(new Load($variable, $address, 0));
+        }
         $address = $this->allocate(Type::int());
-        $this->add(new AddressOf($address, $variable, $path));
+        $this->add(new AddressOf($address, $variable, $rest));
 
         return $address;
+    }
+
+    /**
+     * The address of something that may be missing. If it is, what comes after the `??` is put there first.
+     *
+     * @param list<int|array{int, Position}|Inside> $path
+     */
+    private function inside(int $variable, array $path, Inside $part): int
+    {
+        $or = $part->or ?? throw new \LogicException();
+        $type = $part->type->value ?? $part->type->inner ?? throw new \LogicException();
+        $place = $this->address($variable, $path);
+        $found = $this->allocate(Type::int());
+        $word = $this->allocate(Type::int());
+        $this->add(new Load($word, $place, 0));
+        $this->add($part->key === null
+            ? new Copy($found, $word)
+            : new Ir\Call($found, '@map_find', [$word, $part->key, $this->kindOf($part->type)]));
+        $missing = $this->newBlock();
+        $there = $this->newBlock();
+        $this->end(new BranchCompare(Comparison::Equal, $found, $this->constant(0), $missing, $there));
+        $this->start($missing);
+        $value = $this->allocate($type);
+        $this->block($or->other, $value);
+        if (array_any($or->other->statements, static fn(Node $node): bool => !$node instanceof Expression || self::hasBlock($node))) {
+            // It may have changed the variable, and moved what is in it.
+            $this->add(new Copy($place, $this->address($variable, $path)));
+        }
+        $kept = $value;
+        if ($type->isInMemory()) {
+            $kept = $this->allocate(Type::int());
+            $this->add(new Ir\Call($kept, Runtime::keep($type), [$value]));
+        }
+        if ($part->key !== null) {
+            $this->add(new Ir\Call($this->allocate(Type::int()), '@map_set', [$place, $part->key, $this->kindOf($part->type), $kept], $variable));
+            $this->add(new Load($word, $place, 0));
+            $this->add(new Ir\Call($found, '@map_find', [$word, $part->key, $this->kindOf($part->type)]));
+        } elseif ($type->isInMemory()) {
+            $this->add(new Store($place, $kept, $variable));
+        } else {
+            // A number needs a place of its own, as in Runtime::maybe().
+            $this->add(new Ir\Call($found, '@own', [$this->constant(8)]));
+            $this->add(new Store($found, $kept, $variable));
+            $this->add(new Store($place, $found, $variable));
+        }
+        $this->end(new Jump($there));
+        $this->start($there);
+
+        return $part->key === null && $type->isInMemory() ? $place : $found;
     }
 
     private function fieldNumber(Field $node): int
@@ -448,6 +553,10 @@ final class Lowering
     private function forItem(ForItem $node): void
     {
         $type = $this->type($node->list);
+        if ($type->key !== null) {
+            $this->forEntry($node, $type);
+            return;
+        }
         $list = $this->allocate($type);
         $this->into($list, $node->list);
         $counter = $this->constant(0);
@@ -455,11 +564,48 @@ final class Lowering
         $this->add(new Load($length, $list, 8));
         $item = $this->allocate($type->item ?? throw new \LogicException());
         $this->variables[$node->name] = $item;
-        $this->count($counter, $length, $node->body, $node->position, new LoadItem($item, $list, $counter, null));
+        if ($node->key !== null) {
+            $this->variables[$node->key] = $counter;
+        }
+        $this->count($counter, $length, $node->body, $node->position, fn() => $this->add(new LoadItem($item, $list, $counter, null)));
     }
 
-    /** A loop from $counter up to $to. */
-    private function count(int $counter, int $to, Ast\Block $body, Position $position, ?Step $first = null): void
+    /** Over the entries of a map, which are four words each: see runtime.ceb. */
+    private function forEntry(ForItem $node, Type $type): void
+    {
+        $map = $this->allocate($type);
+        $this->into($map, $node->list);
+        $counter = $this->constant(0);
+        $used = $this->allocate(Type::int());
+        $this->add(new Load($used, $map, 16));
+        $key = $this->variables[$node->key ?? ''] = $this->allocate($type->key ?? throw new \LogicException());
+        $value = $this->variables[$node->name] = $this->allocate($type->value ?? throw new \LogicException());
+        $this->count($counter, $used, $node->body, $node->position, function () use ($node, $map, $counter, $key, $value): void {
+            // From the start of the items of a list, two words before the first entry.
+            $place = $this->allocate(Type::int());
+            $this->add(new Calculate($place, Operator::Multiply, $counter, $this->constant(4), $node->position));
+            $word = function (int $result, int $number) use ($node, $map, $place): void {
+                $at = $this->allocate(Type::int());
+                $this->add(new Calculate($at, Operator::Add, $place, $this->constant(2 + $number), $node->position));
+                $this->add(new LoadItem($result, $map, $at, null));
+            };
+            $hash = $this->allocate(Type::int());
+            $word($hash, 0);
+            $there = $this->newBlock();
+            // One that was removed leaves its place empty.
+            $this->end(new BranchCompare(Comparison::Less, $hash, $this->constant(0), $this->loops[count($this->loops) - 1][0], $there));
+            $this->start($there);
+            $word($key, 1);
+            $word($value, 2);
+        });
+    }
+
+    /**
+     * A loop from $counter up to $to.
+     *
+     * @param ?\Closure(): void $first What each round starts with.
+     */
+    private function count(int $counter, int $to, Ast\Block $body, Position $position, ?\Closure $first = null): void
     {
         $test = $this->newBlock();
         $start = $this->newBlock();
@@ -499,13 +645,13 @@ final class Lowering
         $this->add(new Release($mark));
     }
 
-    private function loop(Block $start, Ast\Block $body, Block $continue, Block $break, ?Step $first = null): void
+    private function loop(Block $start, Ast\Block $body, Block $continue, Block $break, ?\Closure $first = null): void
     {
         $this->start($start);
-        if ($first !== null) {
-            $this->add($first);
-        }
         $this->loops[] = [$continue, $break, count($this->owned)];
+        if ($first !== null) {
+            $first();
+        }
         $this->block($body, null);
         array_pop($this->loops);
     }
@@ -614,6 +760,15 @@ final class Lowering
             $this->add(new Calculate($result, Operator::Subtract, $this->constant(0), $operand, $node->position));
         } elseif ($node instanceof Text || ($node instanceof Binary && $this->program->types[$node] === Type::string())) {
             $this->join($result, $this->texts($node));
+        } elseif ($node instanceof ListOf && $this->program->types[$node]->key !== null) {
+            // An empty map: no block of its own size, and no entries, used places or room.
+            $this->add(new Build($result, false, array_fill(0, 4, $this->constant(0)), array_fill(0, 4, Type::int())));
+        } elseif ($node instanceof MapOf) {
+            $type = $this->program->types[$node];
+            // The keys and values only pass by here, so it needs no type of its own.
+            $entries = $this->allocate(Type::resultOrError());
+            $this->add(new Build($entries, false, $this->operands(array_merge(...$node->entries))));
+            $this->add(new Ir\Call($result, '@map_of', [$entries, $this->constant(count($node->entries)), $this->kindOf($type)], partOf: $entries));
         } elseif ($node instanceof ListOf) {
             $this->add(new Build($result, true, $this->operands($node->items)));
         } elseif ($node instanceof StructOf) {
@@ -621,6 +776,11 @@ final class Lowering
         } elseif ($node instanceof Field) {
             $offset = $this->type($node->object)->isStruct ? 8 * $this->fieldNumber($node) : 8;
             $this->add(new Load($result, $this->value($node->object), $offset));
+        } elseif ($node instanceof Item && $this->type($node->list)->key !== null) {
+            $map = $this->type($node->list);
+            [$object, $key] = $this->operands([$node->list, $node->index]);
+            $function = $map->value?->isInMemory() ? '@map_get' : '@map_find';
+            $this->add(new Ir\Call($result, $function, [$object, $key, $this->kindOf($map)], partOf: $object));
         } elseif ($node instanceof Item) {
             $list = $this->value($node->list);
             $this->add(new LoadItem($result, $list, $this->value($node->index), $node->position));
@@ -832,12 +992,21 @@ final class Lowering
     private function method(int $result, MethodCall $node): void
     {
         $type = $this->type($node->object);
-        if ($node->method === 'pop') {
-            [$variable, $path] = $this->path($node->object, []);
-            $this->add(new Ir\Call($result, Runtime::pop($type), [$this->address($variable, $path)], $variable));
+        if ($node->method === 'pop' || $node->method === 'remove') {
+            [$variable, $path] = $this->path($node->object, $node->arguments);
+            $values = $this->operands($node->arguments);
+            $function = $node->method === 'pop' ? Runtime::pop($type) : Runtime::remove($type);
+            $this->add(new Ir\Call($result, $function, [$this->address($variable, $path), ...$values], $variable));
             return;
         }
         $values = $this->operands([$node->object, ...$node->arguments]);
+        if ($type->key !== null) {
+            // Keys and values are still those in the map.
+            $this->add($node->method === 'has'
+                ? new Ir\Call($result, '@map_has', [...$values, $this->kindOf($type)])
+                : new Ir\Call($result, '@map_list', [...$values, $this->constant($node->method === 'keys' ? 8 : 16)], partOf: $values[0]));
+            return;
+        }
         $isGet = $node->method === 'get' && $type->item !== null;
         // What `get` gives is still in the list. Everything else is new.
         $function = $isGet ? ($type->item->isInMemory() ? '@get_item' : '@get_place') : '@' . match ($node->method) {
@@ -1185,7 +1354,7 @@ final class Lowering
         $texts = [$this->staticText($error->name)];
         foreach (array_values($error->fields) as $index => $field) {
             $texts[] = $this->staticText(($index === 0 ? ' { ' : ', ') . array_keys($error->fields)[$index] . ': ');
-            if ($field['type']->item !== null || $field['type']->isStruct) {
+            if ($field['type']->isInMemory() && $field['type'] !== Type::string() && !$field['type']->isPlainEnum()) {
                 $texts[] = $this->staticText('...');
                 continue;
             }
@@ -1259,7 +1428,7 @@ final class Lowering
         return match (true) {
             $node instanceof IfElse, $node instanceof IfLet, $node instanceof MatchOn, $node instanceof OrElse, $node instanceof CatchFailures => true,
             // This changes a variable by itself.
-            $node instanceof MethodCall && $node->method === 'pop' => true,
+            $node instanceof MethodCall && ($node->method === 'pop' || $node->method === 'remove') => true,
             $node instanceof Propagate => self::hasBlock($node->call),
             $node instanceof Negate, $node instanceof Not => self::hasBlock($node->operand),
             $node instanceof Binary, $node instanceof Compare, $node instanceof Logic
@@ -1269,6 +1438,7 @@ final class Lowering
             $node instanceof Field => self::hasBlock($node->object),
             $node instanceof Item => self::hasBlock($node->list) || self::hasBlock($node->index),
             $node instanceof ListOf => array_any($node->items, self::hasBlock(...)),
+            $node instanceof MapOf => array_any(array_merge(...$node->entries), self::hasBlock(...)),
             $node instanceof StructOf, $node instanceof VariantOf => array_any(array_column($node->fields, 2), self::hasBlock(...)),
             $node instanceof Text => array_any($node->parts, static fn(string|Expression $part): bool => !is_string($part) && self::hasBlock($part)),
             default => false,

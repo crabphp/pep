@@ -775,6 +775,13 @@ final class Generator
                 $a->emit(['@and' => '48 21 C8', '@or' => '48 09 C8', '@xor' => '48 31 C8'][$step->function]); // and, or or xor rax, rcx
                 $this->finish($step->result ?? throw new \LogicException(), self::RAX);
                 break;
+            case '@fold':
+                $this->move(self::RCX, $arguments[1]);
+                $this->move(self::RAX, $arguments[0]);
+                $a->emit('48 F7 E1');                       // mul rcx
+                $a->emit('48 31 D0');                       // xor rax, rdx
+                $this->finish($step->result ?? throw new \LogicException(), self::RAX);
+                break;
             case '@shift_right':
                 $this->move(self::RCX, $arguments[1]);
                 $this->move(self::RAX, $arguments[0]);

@@ -26,6 +26,7 @@ use Ceb\Ast\Integer;
 use Ceb\Ast\Item;
 use Ceb\Ast\Leave;
 use Ceb\Ast\ListOf;
+use Ceb\Ast\MapOf;
 use Ceb\Ast\Logic;
 use Ceb\Ast\MatchArm;
 use Ceb\Ast\MatchOn;
@@ -195,7 +196,7 @@ final class Parser
             }
         }
         $expression = $this->expression();
-        $changes = $expression instanceof Name || $expression instanceof Field || $expression instanceof Item;
+        $changes = $expression instanceof Name || $expression instanceof Field || $expression instanceof Item || $expression instanceof OrElse;
 
         return $changes && $this->atAssignment() ? $this->assignment($expression) : $expression;
     }
@@ -385,13 +386,22 @@ final class Parser
             throw new Problem($this->current()->position, 'A `for` goes over a range or a list, without brackets.', 'for i in 0..10 {');
         }
         $name = $this->ownName('a name for each item');
+        $key = null;
+        if ($this->at(TokenKind::Comma)) {
+            $this->take();
+            $key = $name;
+            $name = $this->ownName('a name for each value');
+        }
         if (!$this->atWord('in')) {
             throw new Problem($this->current()->position, "Expected `in`, found {$this->current()->describe()}.", "for {$name->text} in 0..10 {");
         }
         $this->take();
         $from = $this->expression();
         if (!$this->at(TokenKind::Range)) {
-            return new ForItem($name->position, $name->text, $from, $this->block());
+            return new ForItem($name->position, $name->text, $from, $this->block(), $key?->text);
+        }
+        if ($key !== null) {
+            throw new Problem($key->position, 'A range has one name for its numbers.', "for {$key->text} in 0..10 {");
         }
         $this->take();
         $this->skipNewlines();
@@ -845,9 +855,35 @@ final class Parser
         return new Text($quote->position, $parts);
     }
 
-    private function list(Token $open): ListOf
+    private function list(Token $open): ListOf|MapOf
     {
-        return new ListOf($open->position, $this->values($open, TokenKind::CloseList));
+        $entries = $items = [];
+        $this->open++;
+        $this->skipNewlines();
+        while (!$this->at(TokenKind::CloseList)) {
+            $item = $this->expression();
+            if ($this->at(TokenKind::Colon) && $items === []) {
+                $this->take();
+                $this->skipNewlines();
+                $entries[] = [$item, $this->expression()];
+            } elseif ($this->at(TokenKind::Colon)) {
+                throw new Problem($items[0]->position, 'Each value of a map needs a key.', '... : ...');
+            } elseif ($entries !== []) {
+                throw new Problem($item->position, 'Each key of a map needs a value.', '... : ...');
+            } else {
+                $items[] = $item;
+            }
+            $this->skipNewlines();
+            if (!$this->at(TokenKind::Comma)) {
+                break;
+            }
+            $this->take();
+            $this->skipNewlines();
+        }
+        $this->open--;
+        $this->close($open, TokenKind::CloseList);
+
+        return $entries === [] ? new ListOf($open->position, $items) : new MapOf($open->position, $entries);
     }
 
     /**

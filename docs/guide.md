@@ -15,7 +15,7 @@ print(2 > 1)         // -> true
 
 `int` is a whole number, 64-bit. `bool` is `true` or `false`. Nothing is converted: `if 1 {` is refused, write `if x != 0 {`.
 
-`string` is text and `list<int>` is a list of `int`. `string?` is a text or nothing: see [missing values](#missing-values). Your own types are structs and enums.
+`string` is text, `list<int>` is a list of `int`, and `map<string, int>` has an `int` for each `string`. `string?` is a text or nothing: see [missing values](#missing-values). Your own types are structs and enums.
 
 ## Variables
 
@@ -94,6 +94,47 @@ print(names.pop() ?? "nobody")       // -> Bang
 print(names.len)                     // -> 1
 ```
 
+## Maps
+
+A map has a value for each key, in the order in which they were added. A key is a `string` or an `int`.
+
+```ceb
+var stock = ["crab": 3, "squid": 5]
+stock["crab"] = 4
+stock["shrimp"] = 1
+print(stock["crab"] ?? 0)            // -> 4
+print(stock["whale"] ?? 0)           // -> 0
+print(stock.has("whale"))            // -> false
+stock.remove("squid")
+for name, count in stock {
+    print("{name} {count}")          // -> crab 4 shrimp 1
+}
+print(stock.len)                     // -> 2
+let empty: map<int, string> = []
+print(empty.len)                     // -> 0
+```
+
+Any key may not be there, so `stock["crab"]` is an `int?`: see [missing values](#missing-values). `remove` gives what was there, and `keys()` and `values()` give lists.
+
+To change something in a map, say with `??` what it starts from. That is also how to count and to group:
+
+```ceb
+var counts: map<string, int> = []
+var byLength: map<int, list<string>> = []
+for word in "the quick brown fox jumps over the lazy dog".split(" ") {
+    (counts[word] ?? 0) += 1
+    (byLength[word.len] ?? []).push(word)
+}
+print(counts["the"] ?? 0)            // -> 2
+for length, words in byLength {
+    print("{length}: " + words.join(" ")) // -> 3: the fox the dog 5: quick brown jumps 4: over lazy
+}
+```
+
+After the `??` can also stand `return`, `continue`, `break` or `fail`: `(users[id] ?? return).name = "Dau"` changes a user only if there is one. The same works for a field or a variable that may be missing.
+
+A list can give the place as well: `for i, name in names {`.
+
 ## Structs
 
 Names of types start with a capital, all other names do not. A field with a default may be left out.
@@ -115,7 +156,7 @@ print(before.name)                   // -> Dau
 print(before.tags[0])                // -> admin
 ```
 
-Every value is a copy of its own: changing `user` does not change `before`. Only a `var`, or something in one, can change. Lists and structs cannot be compared or printed as a whole.
+Every value is a copy of its own: changing `user` does not change `before`. Only a `var`, or something in one, can change. Lists, maps and structs cannot be compared or printed as a whole.
 
 ## Missing values
 
@@ -308,7 +349,7 @@ An arm names the fields it uses, `TooFew { left }`, and can give one another nam
 
 ## JSON
 
-`json.write` makes JSON of any value, and `json.read` makes a value of JSON. What it reads is the type it is for, so that has to be written. A field with a default may be missing, and so may one with a type like `string?`, which then is `none`. `none` is `null` in JSON. Fields that the struct does not have are ignored.
+`json.write` makes JSON of any value, and `json.read` makes a value of JSON. What it reads is the type it is for, so that has to be written. A field with a default may be missing, and so may one with a type like `string?`, which then is `none`. `none` is `null` in JSON, and a map is an object. Fields that the struct does not have are ignored.
 
 ```ceb
 struct Todo { title: string, done: bool = false, tags: list<string> = [] }

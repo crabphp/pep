@@ -38,6 +38,8 @@ final class Runtime
         '@switch' => [1, false],
         '@xor' => [2, true],
         '@log2' => [1, true],
+        // Both halves of a product, mixed: it hashes the keys of a map.
+        '@fold' => [2, true],
         '@double' => [2, true],
         '@get' => [1, true],
         '@set' => [2, false],
@@ -136,6 +138,12 @@ final class Runtime
         return self::name('pop', $list);
     }
 
+    /** Takes a key and its value out of a map. */
+    public static function remove(Type $map): string
+    {
+        return self::name('remove', $map);
+    }
+
     /** The name of the variant of an enum without data. */
     public static function nameOf(Type $enum): string
     {
@@ -173,6 +181,10 @@ final class Runtime
 
         if ($type->inner !== null) {
             return self::name($work, $type->inner) . '_maybe';
+        }
+
+        if ($type->value !== null) {
+            return self::name($work, $type->value) . "_map_{$type->key?->name}";
         }
 
         return $type->item !== null ? self::name($work, $type->item) . '_list' : "@{$work}_" . strtr($type->name, '.', '_');
@@ -357,6 +369,11 @@ final class Runtime
             $this->list($type, $type->item);
             return;
         }
+        if ($type->value !== null) {
+            $this->write($type->value);
+            $this->map($type, $type->value);
+            return;
+        }
         if ($type->inner !== null) {
             $this->write($type->inner);
             $this->maybe($type, $type->inner);
@@ -399,6 +416,19 @@ final class Runtime
                 . self::writeJson($type->inner) . '(at, ' . ($isInMemory ? 'value' : '@load(value)') . ")\n}\n"
                 . "fn {$read}(): int {\nif @json_next() == 110 && @json_word(@word(\"null\"), 4) == 1 { return 0 }\nlet value = " . self::name('read_json', $type->inner) . "()\nif @get(52) != 0 { return 0 }\n"
                 . ($isInMemory ? 'value' : "let place = @scratch(8)\n@store(place, value)\nplace") . "\n}\n";
+        }
+        if ($type->value !== null) {
+            $isText = $type->key === Type::string();
+            $kind = $isText ? 1 : 0;
+            $this->source .= 'fn ' . self::writeJson($type) . "(at: int, map: int): int {\n@store_byte(at, 123)\nvar to = at + 1\n"
+                . "for i in 0..@load(map + 16) {\nlet entry = map + 32 + i * 32\nif @load(entry) >= 0 {\nif to != at + 1 {\n@store_byte(to, 44)\nto += 1\n}\n"
+                // The name of a field is always a text.
+                . ($isText ? 'to = @write_json_text(to, @load(entry + 8))' : "@store_byte(to, 34)\nto = @write_json_int(to + 1, @load(entry + 8))\n@store_byte(to, 34)\nto += 1")
+                . "\n@store_byte(to, 58)\nto = " . self::writeJson($type->value) . "(to + 1, @load(entry + 16))\n}\n}\n@store_byte(to, 125)\nto + 1\n}\n"
+                . "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\nvar map = @map_new(4)\nvar more = @json_first(125)\nwhile more == 1 {\n"
+                . "let name = @json_name()\nif @get(52) != 0 { return 0 }\n"
+                . ($isText ? "let key = name\n" : "let number = @to_int(name)\nif number == 0 {\n@json_fail(@word(\"needs a whole number as its name\"))\n@json_inside(name)\nreturn 0\n}\nlet key = @load(number)\n")
+                . 'let value = ' . self::name('read_json', $type->value) . "()\nif @get(52) != 0 {\n@json_inside(name)\nreturn 0\n}\nmap = @map_with(map, key, {$kind}, value)\nmore = @json_more(125)\n}\nif @get(52) != 0 { return 0 }\nmap\n}\n";
         }
         if ($type->isPlainEnum()) {
             $this->source .= 'fn ' . self::writeJson($type) . "(at: int, value: int): int { @write_json_text(at, " . self::nameOf($type) . "(value)) }\n"
@@ -466,6 +496,37 @@ final class Runtime
         $this->source .= 'fn ' . self::free($type) . "(list: int) {\nif list == 0 { return }\n"
             . ($item->isInMemory() ? 'for i in 0..@load(list + 8) { ' . self::free($item) . "(@item(list, i)) }\n" : '')
             . "@disown(list, @load(list))\n}\n";
+    }
+
+    /** Copies are without the places of what was removed, and so may be smaller. */
+    private function map(Type $type, Type $value): void
+    {
+        $isText = $type->key === Type::string();
+        foreach ([
+            ['keep', '@own_growing(size)', self::keep(...), 'new'],
+            ['copy', '@scratch(size)', self::copy(...), 'new'],
+            ['save', '@scratch(size)', self::save(...), 'new - @get(5)'],
+        ] as [$work, $memory, $each, $result]) {
+            $this->source .= 'fn ' . self::name($work, $type) . "(map: int): int {\n"
+                . ($work === 'save' ? "if @stays(map) { return map }\n" : '')
+                . "let room = @map_room(@load(map + 8))\nlet size = @map_size(room)\nlet new = {$memory}\n"
+                . ($work === 'keep' ? '' : "@store(new, 0)\n")
+                . "@map_clear(new, room)\n@set(3, @get(3) + size)\nfor i in 0..@load(map + 16) {\nlet entry = map + 32 + i * 32\nlet hash = @load(entry)\n"
+                . 'if hash >= 0 { @map_add(new, hash, ' . ($isText ? $each(Type::string()) . '(@load(entry + 8))' : '@load(entry + 8)') . ', '
+                . ($value->isInMemory() ? "{$each($value)}(@load(entry + 16))" : '@load(entry + 16)') . ") }\n}\n{$result}\n}\n";
+        }
+        // The value leaves owned memory, as with `pop`.
+        $freeKey = $isText ? "@free_text(@load(entry + 8))\n" : '';
+        $this->source .= 'fn ' . self::remove($type) . "(place: int, key: int): int {\nlet map = @load(place)\nlet entry = @map_entry(map, @map_hash(key, " . (int) $isText . '), key, ' . (int) $isText . ")\nif entry == 0 { return 0 }\n"
+            . ($value->isInMemory()
+                ? "let last = @load(entry + 16)\nlet new = " . self::copy($value) . "(last)\n" . self::free($value) . "(last)\n"
+                : "let new = @scratch(8)\n@store(new, @load(entry + 16))\n")
+            . "{$freeKey}@map_drop(map, entry)\nnew\n}\n";
+        $this->source .= 'fn ' . self::free($type) . "(map: int) {\nif map == 0 { return }\n"
+            . ($isText || $value->isInMemory()
+                ? "for i in 0..@load(map + 16) {\nlet entry = map + 32 + i * 32\nif @load(entry) >= 0 {\n{$freeKey}" . ($value->isInMemory() ? self::free($value) . "(@load(entry + 16))\n" : '') . "}\n}\n"
+                : '')
+            . "@disown(map, @load(map))\n}\n";
     }
 
     /** One that is missing is 0, which every one of these has to leave alone. */

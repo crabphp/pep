@@ -102,4 +102,5 @@ Measured on 2026-12-25 on the development machine, which was busy with other wor
 | `page`: building long texts | 67 ms | 21 ms | 3.2 times as fast |
 | `share`: storing long texts again and again | 34 ms | 15 ms | 2.2 times as fast |
 | `requests`: many small texts, structs and lists | 244 ms | 248 ms | the same |
-| `split`: splitting long texts | 144 ms | 144 ms | the same |
+| `split`: splitting long texts | 143 ms | 137 ms | the same |
+| `words`: 600,000 changes in maps, and one of 500,000 numbers | 132 ms | 144 ms | 0.9 times as fast |

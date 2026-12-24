@@ -25,6 +25,7 @@ use Ceb\Ast\Integer;
 use Ceb\Ast\Item;
 use Ceb\Ast\Leave;
 use Ceb\Ast\ListOf;
+use Ceb\Ast\MapOf;
 use Ceb\Ast\Logic;
 use Ceb\Ast\MatchOn;
 use Ceb\Ast\MethodCall;
@@ -80,6 +81,9 @@ final class Checker
 
     /** How many blocks this place is in; 1 in the script itself. */
     private int $depth = 0;
+
+    /** Whether this is what an assignment changes. */
+    private bool $isTarget = false;
 
     /** @var list<bool> The loops around this place, innermost last: has it a `break`? */
     private array $loops = [];
@@ -265,6 +269,17 @@ final class Checker
         if ($name->isMaybe) {
             return Type::maybe($this->type(new TypeName($name->position, $name->name, $name->of)));
         }
+        if ($name->name === 'map') {
+            if (count($name->of) !== 2) {
+                throw new Problem($name->position, 'A map needs the types of its keys and of its values.', 'map<string, int>');
+            }
+            $key = $this->type($name->of[0]);
+            if ($key !== Type::string() && $key !== Type::int()) {
+                throw new Problem($name->of[0]->position, "A key is a `string` or an `int`, and not {$key->described()}.");
+            }
+
+            return Type::map($key, $this->type($name->of[1]));
+        }
         if ($name->of !== []) {
             if ($name->name !== 'list' || count($name->of) !== 1) {
                 throw new Problem($name->position, $name->name === 'list' ? 'A list has one type in `< >`.' : "`{$name->name}` takes no type in `< >`.");
@@ -288,10 +303,11 @@ final class Checker
             'bool', 'boolean' => 'bool',
             'string', 'str' => 'string',
             'list', 'array', 'vec' => 'list<int>',
+            'dict', 'hash', 'object', 'hashmap' => 'map<string, int>',
             default => null,
         };
         $message = match (strtolower($name->name)) {
-            'float', 'map' => "This version of Ceb does not have `{$name->name}` yet.",
+            'float' => "This version of Ceb does not have `{$name->name}` yet.",
             'list' => 'A list needs the type of its items.',
             'void' => 'A function that gives nothing back has no result type.',
             default => "There is no type `{$name->name}`.",
@@ -394,11 +410,17 @@ final class Checker
             $this->variables = $outside;
         } elseif ($node instanceof ForItem) {
             $list = $this->value($node->list);
-            if ($list->item === null) {
-                throw new Problem($node->list->position, "A `for` goes over a list or a range, and this is {$list->described()}.", $list === Type::int() ? "for {$node->name} in 0..10 {" : null);
+            if ($list->key !== null && $node->key === null) {
+                throw new Problem($node->position, 'A map has a key and a value in each round.', "for key, {$node->name} in ...");
+            }
+            if ($list->item === null && $list->key === null) {
+                throw new Problem($node->list->position, "A `for` goes over a list, a map or a range, and this is {$list->described()}.", $list === Type::int() ? "for {$node->name} in 0..10 {" : null);
             }
             $outside = $this->variables;
-            $this->declare($node->name, $node->position, $list->item, false);
+            if ($node->key !== null) {
+                $this->declare($node->key, $node->position, $list->key ?? Type::int(), false);
+            }
+            $this->declare($node->name, $node->position, $list->item ?? $list->value, false);
             $this->loop($node->body);
             $this->variables = $outside;
         } elseif ($node instanceof Leave) {
@@ -480,8 +502,23 @@ final class Checker
     private function assignment(Assignment $node): void
     {
         $this->refuseFixed($node->target);
-        $wanted = $this->value($node->target);
+        $this->isTarget = true;
+        try {
+            $wanted = $this->changing($node->target);
+        } finally {
+            $this->isTarget = false;
+        }
         $name = self::text($node->target);
+        if ($node->operator === null) {
+            if ($node->target instanceof OrElse) {
+                throw new Problem($node->target->position, 'A new value goes in without `??`.', self::text($node->target->value) . ' = ...');
+            }
+            // A new key is as good as one that is there.
+            $wanted = $node->target instanceof Item ? $this->types[$node->target->list]->value ?? $wanted : $wanted;
+        }
+        if ($wanted->inner !== null && $node->operator !== null) {
+            throw new Problem($node->position, "`{$name}` may be missing. Say what it starts from.", "({$name} ?? " . ($wanted->inner === Type::int() ? '0' : '""') . ") {$node->operator->value}= ...");
+        }
         if ($node->operator !== null && $wanted !== Type::int() && !($wanted === Type::string() && $node->operator === Operator::Add)) {
             throw new Problem($node->position, "`{$node->operator->value}=` works on `int`, and `{$name}` is {$wanted->described()}.");
         }
@@ -495,8 +532,12 @@ final class Checker
     private function refuseFixed(Expression $target): void
     {
         $root = $target;
-        while ($root instanceof Field || $root instanceof Item) {
-            $root = $root instanceof Field ? $root->object : $root->list;
+        while ($root instanceof Field || $root instanceof Item || $root instanceof OrElse) {
+            $root = match (true) {
+                $root instanceof Field => $root->object,
+                $root instanceof Item => $root->list,
+                default => $root->value,
+            };
         }
         if (!$root instanceof Name) {
             throw new Problem($target->position, 'Only a variable, or something in one, can change.');
@@ -509,6 +550,29 @@ final class Checker
         if (!$this->variables[$root->name]['changes']) {
             throw new Problem($root->position, "`{$root->name}` cannot change. Only a `var` can.", "var {$root->name} = ...");
         }
+    }
+
+    /** The type of what is about to change. All on the way there has to be there, or to say with `??` what comes there. */
+    private function changing(Expression $target): Type
+    {
+        $type = $this->value($target);
+        for ($node = $target; !$node instanceof Name;) {
+            $of = match (true) {
+                $node instanceof Field => $node->object,
+                $node instanceof Item => $node->list,
+                $node instanceof OrElse => $node->value,
+                default => throw new Problem($target->position, 'Only a variable, or something in one, can change.'),
+            };
+            if ($node instanceof OrElse && $of instanceof Item && ($this->types[$of->list]->value->inner ?? null) !== null) {
+                throw new Problem($of->position, 'What may be missing in a map cannot change where it is. Take it out, change it and put it back.');
+            }
+            if ($node instanceof OrElse && $of instanceof OrElse) {
+                throw new Problem($of->position, 'Only one `??` says what comes there.');
+            }
+            $node = $of;
+        }
+
+        return $type;
     }
 
     /** `user.names[...]`, for messages. */
@@ -898,6 +962,7 @@ final class Checker
             $node instanceof Fail => $this->fail($node),
             $node instanceof Text => $this->textOf($node),
             $node instanceof ListOf => $this->listOf($node, $expected?->inner ?? $expected),
+            $node instanceof MapOf => $this->mapOf($node, $expected?->inner ?? $expected),
             $node instanceof StructOf => $this->structOf($node),
             $node instanceof Field => $this->field($node),
             $node instanceof Item => $this->item($node),
@@ -991,13 +1056,35 @@ final class Checker
         if ($type->inner !== null) {
             throw new Problem($node->position, "This may be missing: it is {$type->described()}. Say what to show then.", self::text($node) . ' ?? ...');
         }
-        if ($type->item !== null || $type->isStruct || ($type->isEnum && !$type->isPlainEnum())) {
+        if ($type->item !== null || $type->key !== null || $type->isStruct || ($type->isEnum && !$type->isPlainEnum())) {
             throw new Problem($node->position, "{$who} can show `string`, `int`, `bool` and an enum without data, and this is {$type->described()}.");
         }
     }
 
+    private function mapOf(MapOf $node, ?Type $expected): Type
+    {
+        [$key, $value] = [$expected?->key, $expected?->value];
+        foreach ($node->entries as [$name, $given]) {
+            $type = $this->value($name);
+            if ($type !== ($key ?? $type) || ($type !== Type::string() && $type !== Type::int())) {
+                throw new Problem($name->position, $key === null ? "A key is a `string` or an `int`, and not {$type->described()}." : "The keys of this map are each {$key->described()}, and this is {$type->described()}.");
+            }
+            $key = $type;
+            $type = $this->value($given, $value);
+            $value ??= $type;
+            if ($type !== $value) {
+                throw new Problem($given->position, "This map has {$value->described()} for a key, and this is {$type->described()}.");
+            }
+        }
+
+        return Type::map($key ?? throw new \LogicException(), $value ?? throw new \LogicException());
+    }
+
     private function listOf(ListOf $node, ?Type $expected): Type
     {
+        if ($node->items === [] && $expected?->key !== null) {
+            return $expected;
+        }
         $item = $expected?->item;
         foreach ($node->items as $value) {
             $type = $this->value($value, $item);
@@ -1007,7 +1094,7 @@ final class Checker
             }
         }
         if ($item === null) {
-            throw new Problem($node->position, 'An empty list does not tell what goes in it. Write the type.', 'let names: list<string> = []');
+            throw new Problem($node->position, 'An empty list or map does not tell what goes in it. Write the type.', 'let names: list<string> = []');
         }
 
         return Type::list($item);
@@ -1075,7 +1162,7 @@ final class Checker
         if ($type->isStruct) {
             return $type->fields[$node->name]['type'] ?? throw self::noField($type->name, $type->fields, $node->name, $node->position);
         }
-        if (($type->item !== null || $type === Type::string()) && $node->name === 'len') {
+        if (($type->item !== null || $type->key !== null || $type === Type::string()) && $node->name === 'len') {
             return Type::int();
         }
         throw new Problem(
@@ -1087,6 +1174,10 @@ final class Checker
 
     private function maybeMissing(Expression $node, Type $type): Problem
     {
+        if ($this->isTarget) {
+            return new Problem($node->position, "This may be missing: it is {$type->described()}. Say what comes there then, or leave.", '(' . self::text($node) . ' ?? ...)');
+        }
+
         return new Problem($node->position, "This may be missing: it is {$type->described()}. Use `if let`, or give another value with `??`.", 'if let value = ' . self::text($node) . ' {');
     }
 
@@ -1096,7 +1187,13 @@ final class Checker
         if ($list->inner !== null) {
             throw $this->maybeMissing($node->list, $list);
         }
-        $item = $list->item ?? throw new Problem($node->position, "Only a list has items, and this is {$list->described()}.");
+        if ($list->key !== null) {
+            $this->expect($node->index, $list->key, 'The key of this map');
+
+            // Any key may not be there.
+            return $this->maybeItem($list->value);
+        }
+        $item = $list->item ?? throw new Problem($node->position, "Only a list has items and a map has keys, and this is {$list->described()}.");
         $this->expect($node->index, Type::int(), 'The place in a list');
 
         return $item;
@@ -1105,10 +1202,15 @@ final class Checker
     private function method(MethodCall $node): Type
     {
         $object = $this->value($node->object);
+        $changes = in_array($node->method, ['push', 'pop', 'remove'], true);
+        if ($object->inner !== null && $changes) {
+            $text = self::text($node->object);
+            throw new Problem($node->object->position, "This may be missing: it is {$object->described()}. Say what comes there then.", "({$text} ?? " . ($object->inner->isInMemory() ? '[]' : '...') . ").{$node->method}(...)");
+        }
         if ($object->inner !== null) {
             throw $this->maybeMissing($node->object, $object);
         }
-        if ($node->method === 'len' && ($object->item !== null || $object === Type::string())) {
+        if ($node->method === 'len' && ($object->item !== null || $object->key !== null || $object === Type::string())) {
             throw new Problem($node->position, '`len` is not called.', 'len');
         }
         $string = Type::string();
@@ -1128,10 +1230,23 @@ final class Checker
                 $node->method === 'join' && $object->item === $string => [[$string], $string],
                 default => [null, null],
             },
+            $object->key !== null => match ($node->method) {
+                'has' => [[$object->key], Type::bool()],
+                'remove' => [[$object->key], $this->maybeItem($object->value)],
+                'keys' => [[], Type::list($object->key)],
+                'values' => [[], Type::list($object->value)],
+                default => [null, null],
+            },
             default => [null, null],
         };
         if ($wanted === null) {
-            throw new Problem($node->position, ucfirst($object->described()) . " has no `{$node->method}(...)`.");
+            throw new Problem($node->position, ucfirst($object->described()) . " has no `{$node->method}(...)`.", match (true) {
+                $object->key !== null && in_array($node->method, ['set', 'put', 'push', 'add', 'insert'], true) => self::text($node->object) . '[...] = ...',
+                $object->key !== null && $node->method === 'get' => self::text($node->object) . '[...]',
+                $object->key !== null && in_array($node->method, ['contains', 'exists', 'containsKey'], true) => 'has',
+                $object->key !== null && $node->method === 'delete' => 'remove',
+                default => null,
+            });
         }
         if (count($node->arguments) !== count($wanted)) {
             throw new Problem($node->position, "`{$node->method}` takes " . count($wanted) . (count($wanted) === 1 ? ' value' : ' values') . ', and got ' . count($node->arguments) . '.');
@@ -1139,8 +1254,9 @@ final class Checker
         foreach ($node->arguments as $index => $argument) {
             $this->expect($argument, $wanted[$index], "`{$node->method}`");
         }
-        if ($node->method === 'push' || $node->method === 'pop') {
+        if ($changes) {
             $this->refuseFixed($node->object);
+            $this->changing($node->object);
         }
 
         return $result;
@@ -1174,8 +1290,8 @@ final class Checker
         if ($left !== $right) {
             throw new Problem($node->position, "{$sign} compares two of the same type, not `{$left->name}` and `{$right->name}`.");
         }
-        if ($left->item !== null || $left->isStruct || ($left->isEnum && !$left->isPlainEnum())) {
-            throw new Problem($node->position, "{$sign} does not compare lists, structs and enums with data. Use `match` for an enum.");
+        if ($left->item !== null || $left->key !== null || $left->isStruct || ($left->isEnum && !$left->isPlainEnum())) {
+            throw new Problem($node->position, "{$sign} does not compare lists, maps, structs and enums with data. Use `match` for an enum.");
         }
 
         return Type::bool();
@@ -1289,7 +1405,7 @@ final class Checker
             if ($part->isEnum && !$part->isPlainEnum()) {
                 throw new Problem($position, "`{$part->name}` is an enum with data, which has no usual form in JSON. Put it into a struct of your own.");
             }
-            array_push($next, ...array_column($part->fields, 'type'), ...array_filter([$part->item, $part->inner]));
+            array_push($next, ...array_column($part->fields, 'type'), ...array_filter([$part->item, $part->inner, $part->value]));
         }
     }
 

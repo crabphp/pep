@@ -51,6 +51,8 @@ The compiler copies when:
 3. a value that comes from a `var` is used after that `var` may have changed;
 4. a value that comes from a `var` outlives it.
 
+A text that is written in the program is never copied: it is there as long as the program and never changes.
+
 The first needs no copy in two cases. A `var` that is not used again gives its memory away, as in `all.push(user)` at the end of a round. And a struct or list that is only made to be stored is made in owned memory to begin with.
 
 A `for` loop uses its list until the last round, so changing that list in the loop makes the loop run over a copy. In an assignment, the new value is complete before the old one is freed; so `xs.push(xs[0])` and `xs = [xs[1]]` are safe.

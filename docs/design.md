@@ -101,7 +101,7 @@ There is no null. A value that may be missing has the type `T?`, and must be han
 let note = todo.note ?? "no note"
 ```
 
-`stock["crab"]` on a map gives a `T?`, since a missing key is normal. `users[5]` on a list gives a `T` and stops the program if there is no such item; `users.get(5)` gives a `T?`.
+`stock["crab"]` on a map gives a `T?`, since a missing key is normal, and `(stock["crab"] ?? 0) += 1` changes it. `users[5]` on a list gives a `T` and stops the program if there is no such item; `users.get(5)` gives a `T?`.
 
 ## Errors
 

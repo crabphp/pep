@@ -2,7 +2,8 @@
 // raw operations (@load, @store, @syscall and so on), and they check nothing.
 //
 // In memory, a text is [size of its block][length][bytes], a list is
-// [size of its block][length][items], and a struct is its fields. Everything
+// [size of its block][length][items], and a struct is its fields. A map is told
+// about further down. Everything
 // but a number is an address, and takes 8 bytes. The size is 0 in scratch.
 //
 // Owned memory of the script starts at 2^44 and its scratch memory at 2^45,
@@ -15,7 +16,8 @@
 // what each file is for, 42 all tasks and 43 how many, 44 the first free one,
 // 45 the one that is the loop, 46 the one that runs, 47 how far down its stack
 // may go, 48 and 49 the end and the start of its scratch memory, 50 to 55 for
-// JSON, 56 the time in seconds, 57 the first task that can go on, 62 the guard.
+// JSON, 56 the time in seconds,
+// 7 and 8 what the hashes of this process are mixed with, 57 the first task that can go on, 62 the guard.
 //
 // CHECKING is 0; or 1 to fill freed memory with junk and not use it again; or
 // 2 to fill it and use it again at once.
@@ -130,19 +132,22 @@ fn @copy_bytes(to: int, from: int, size: int) {
 
 // Text
 
+// A text that is written in the program is there forever and never changes, so it is never copied or freed.
 fn @keep_text(text: int): int {
+    if text < 17592186044416 { return text }
     let size = 16 + @load(text + 8)
     let new = @own_growing(size)
     @copy_bytes(new + 8, text + 8, size - 8)
     new
 }
 
-// A variable whose value has moved elsewhere holds 0.
+// A variable whose value has moved elsewhere holds 0, which is below that too.
 fn @free_text(text: int) {
-    if text != 0 { @disown(text, @load(text)) }
+    if text >= 17592186044416 { @disown(text, @load(text)) }
 }
 
 fn @copy_text(text: int): int {
+    if text < 17592186044416 { return text }
     let size = 16 + @load(text + 8)
     let new = @scratch(size)
     @store(new, 0)
@@ -348,6 +353,201 @@ fn @push(place: int, value: int) {
     @store(target + 8, length + 1)
 }
 
+// Maps
+//
+// [size of its block][length][places used][room], then a place of four words
+// for each entry: [hash][key][value][the next place of its chain], and then the
+// first place of each chain. Places are counted from 1 on, so that 0 is none,
+// and place n is at map + n * 32. The room is 0 or a power of two, and there are
+// as many chains. What is removed has the hash -1 and stays until the map grows.
+//
+// `kind` is 1 when the keys are texts, and 0 when they are numbers.
+
+fn @map_size(room: int): int { 32 + room * 40 }
+
+// The smallest room for this many.
+fn @map_room(count: int): int { if count == 0 { 0 } else if count <= 4 { 4 } else { @double(2, @log2(count - 1)) } }
+
+fn @map_clear(map: int, room: int) {
+    @store(map + 8, 0)
+    @store(map + 16, 0)
+    @store(map + 24, room)
+    if room != 0 { @fill(map + 32 + room * 32, 0, room * 8) }
+}
+
+fn @map_new(room: int): int {
+    let map = @scratch(@map_size(room))
+    @store(map, 0)
+    @map_clear(map, room)
+    map
+}
+
+// Strangers choose the keys, so nobody may know which ones end up in one chain:
+// every process mixes them with two numbers of its own.
+fn @map_hash(key: int, kind: int): int {
+    if @get(7) == 0 { @map_secrets() }
+    let first = @get(7)
+    let second = @get(8)
+    if kind == 0 { return @shift_right(@fold(@xor(key, first), second), 2) }
+    let length = @load(key + 8)
+    let end = key + 16 + length
+    var hash = @xor(second, length)
+    if length >= 8 {
+        var at = key + 16
+        while at + 8 < end {
+            hash = @fold(@xor(@load(at), first), @xor(hash, second))
+            at += 8
+        }
+        hash = @fold(@xor(@load(end - 8), first), @xor(hash, second))
+    } else {
+        // There are 16 bytes before every text, and those are shifted out.
+        hash = @fold(@xor(if length == 0 { 0 } else { @shift_right(@load(end - 8), 64 - length * 8) }, first), @xor(hash, second))
+    }
+    @shift_right(@fold(@xor(hash, first), second), 2)
+}
+
+fn @map_secrets() {
+    let place = @scratch(16)
+    // getrandom, which cannot fail for so little.
+    @syscall(318, place, 16, 0, 0, 0, 0)
+    @set(7, @or(@load(place), 1))
+    @set(8, @or(@load(place + 8), 1))
+}
+
+fn @map_chain(map: int, room: int, hash: int): int { map + 32 + room * 32 + @and(hash, room - 1) * 8 }
+
+// The place that has this key, or 0.
+fn @map_entry(map: int, hash: int, key: int, kind: int): int {
+    let room = @load(map + 24)
+    if room == 0 { return 0 }
+    var at = @load(@map_chain(map, room, hash))
+    while at != 0 {
+        let entry = map + at * 32
+        if @load(entry) == hash {
+            let other = @load(entry + 8)
+            if other == key { return entry }
+            if kind == 1 && @same_text(other, key) == 1 { return entry }
+        }
+        at = @load(entry + 24)
+    }
+    0
+}
+
+// A new key, for which there is room.
+fn @map_add(map: int, hash: int, key: int, value: int) {
+    let at = @load(map + 16) + 1
+    @store(map + 16, at)
+    @store(map + 8, @load(map + 8) + 1)
+    let entry = map + at * 32
+    let chain = @map_chain(map, @load(map + 24), hash)
+    @store(entry, hash)
+    @store(entry + 8, key)
+    @store(entry + 16, value)
+    @store(entry + 24, @load(chain))
+    @store(chain, at)
+}
+
+fn @map_move(from: int, to: int) {
+    for i in 0..@load(from + 16) {
+        let entry = from + 32 + i * 32
+        if @load(entry) >= 0 { @map_add(to, @load(entry), @load(entry + 8), @load(entry + 16)) }
+    }
+}
+
+// The same room again when half of it was only left by what is gone.
+fn @map_next_room(map: int): int {
+    let room = @load(map + 24)
+    if room == 0 { 4 } else if @load(map + 8) * 2 <= room { room } else { room * 2 }
+}
+
+// Puts an owned value in an owned map, and gives what was there before, or 0.
+fn @map_set(place: int, key: int, kind: int, value: int): int {
+    var map = @load(place)
+    let hash = @map_hash(key, kind)
+    let entry = @map_entry(map, hash, key, kind)
+    if entry != 0 {
+        let old = @load(entry + 16)
+        @store(entry + 16, value)
+        return old
+    }
+    let own = if kind == 1 { @keep_text(key) } else { key }
+    if @load(map + 16) == @load(map + 24) {
+        let room = @map_next_room(map)
+        let larger = @own_growing(@map_size(room))
+        @map_clear(larger, room)
+        @map_move(map, larger)
+        @disown(map, @load(map))
+        @store(place, larger)
+        map = larger
+    }
+    @map_add(map, hash, own, value)
+    0
+}
+
+// The same in scratch memory, where a map that grows gets another address.
+fn @map_with(map: int, key: int, kind: int, value: int): int {
+    let hash = @map_hash(key, kind)
+    let entry = @map_entry(map, hash, key, kind)
+    if entry != 0 {
+        @store(entry + 16, value)
+        return map
+    }
+    var target = map
+    if @load(map + 16) == @load(map + 24) {
+        target = @map_new(@map_next_room(map))
+        @map_move(map, target)
+    }
+    @map_add(target, hash, key, value)
+    target
+}
+
+// `["a": 1, "b": 2]`, from its keys and values one after the other.
+fn @map_of(entries: int, count: int, kind: int): int {
+    var map = @map_new(@map_room(count))
+    for i in 0..count { map = @map_with(map, @load(entries + i * 16), kind, @load(entries + i * 16 + 8)) }
+    map
+}
+
+// Where the value for this key is, or 0.
+fn @map_find(map: int, key: int, kind: int): int {
+    let entry = @map_entry(map, @map_hash(key, kind), key, kind)
+    if entry == 0 { 0 } else { entry + 16 }
+}
+
+fn @map_get(map: int, key: int, kind: int): int {
+    let entry = @map_entry(map, @map_hash(key, kind), key, kind)
+    if entry == 0 { 0 } else { @load(entry + 16) }
+}
+
+fn @map_has(map: int, key: int, kind: int): int { if @map_find(map, key, kind) == 0 { 0 } else { 1 } }
+
+fn @map_drop(map: int, entry: int) {
+    let number = (entry - map) / 32
+    var link = @map_chain(map, @load(map + 24), @load(entry))
+    while @load(link) != number { link = map + @load(link) * 32 + 24 }
+    @store(link, @load(entry + 24))
+    @store(entry, -1)
+    @store(map + 8, @load(map + 8) - 1)
+    // One that is empty again starts again.
+    if @load(map + 8) == 0 { @store(map + 16, 0) }
+}
+
+// All keys, or all values: which word of each entry.
+fn @map_list(map: int, word: int): int {
+    let list = @scratch(16 + @load(map + 8) * 8)
+    @store(list, 0)
+    @store(list + 8, @load(map + 8))
+    var count = 0
+    for i in 0..@load(map + 16) {
+        let entry = map + 32 + i * 32
+        if @load(entry) >= 0 {
+            @set_item(list, count, @load(entry + word))
+            count += 1
+        }
+    }
+    list
+}
+
 // JSON
 //
 // It is written straight to the end of scratch memory: @begin_json gives where,
@@ -506,6 +706,16 @@ fn @json_key(): int {
     if @json_next() != 58 { return @json_fail(@word("needs a `:` after the name of a field")) }
     @set(50, @get(50) + 1)
     found
+}
+
+// The same for a map, where any name will do and is kept.
+fn @json_name(): int {
+    if @json_next() != 34 { return @json_fail(@word("needs a name in quotes for each field")) }
+    let name = @read_json_text()
+    if @get(52) != 0 { return 0 }
+    if @json_next() != 58 { return @json_fail(@word("needs a `:` after the name of a field")) }
+    @set(50, @get(50) + 1)
+    name
 }
 
 // After a field was read: if it was wrong, says where.

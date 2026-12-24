@@ -6,7 +6,7 @@
 2. **Logic (done).** Variables, `if`, loops, functions, `int` and `bool`.
 3. **Memory proof (done).** `string`, `struct` and `list`, with the memory pass, a runtime written in Ceb, and the checking mode. [The rules held](memory.md#results). After it came a first round of [speed work](architecture.md#goals-to-measure).
 4. **Failures (done).** `error`, `fails`, `?` and `catch`, with their ways out of a scope.
-5. **The rest of the language.** Done: `T?`, `enum`, `match` and the usual functions for text and lists. To do: `map` with `int` and `string` keys, and `test`.
+5. **The rest of the language.** Done: `T?`, `enum`, `match`, `map` with `int` and `string` keys, and the usual functions for text and lists. To do: `test`.
 6. **Files.** Reading and writing them, and program arguments.
 
 Errors that teach start in step 1, and `ceb guide` in step 2.

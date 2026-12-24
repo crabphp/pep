@@ -103,7 +103,7 @@ foreach ([
     'print("a{}")' => [[1, 9, 'There is nothing between these braces. For a plain brace write `\{`.', '\{']],
     'print("a" . "b")' => [[1, 11, 'Ceb joins text with `+`, or puts values in it.', '"Hello {name}"']],
     "let n = 5\nprint(\"a\" + n)" => [[2, 13, '`+` joins two texts, and this is an `int`.', '"{n}"']],
-    'let a = []' => [[1, 9, 'An empty list does not tell what goes in it. Write the type.', 'let names: list<string> = []']],
+    'let a = []' => [[1, 9, 'An empty list or map does not tell what goes in it. Write the type.', 'let names: list<string> = []']],
     'let a = [1, true]' => [[1, 13, 'This list has an `int` in it, and this is a `bool`.', null]],
     "let a = [1]\na.push(2)" => [[2, 1, '`a` cannot change. Only a `var` can.', 'var a = ...']],
     "let a = [1]\na[0] = 2" => [[2, 1, '`a` cannot change. Only a `var` can.', 'var a = ...']],

@@ -15,6 +15,9 @@ final class Type
     private ?self $list = null;
     private ?self $maybe = null;
 
+    /** @var array<string, self> Of maps with this as their values, by the type of the key. */
+    private array $maps = [];
+
     /** @var array<string, array<string, array{type: self, default: ?Expression}>> The fields of each variant of an enum, in order. */
     public array $variants = [];
 
@@ -32,6 +35,9 @@ final class Type
         /** Of `string?` this is `string`. */
         public readonly ?self $inner = null,
         public readonly bool $isEnum = false,
+        /** Of a map: what its keys and its values are. */
+        public readonly ?self $key = null,
+        public readonly ?self $value = null,
     ) {}
 
     public static function int(): self
@@ -90,6 +96,11 @@ final class Type
         return $item->list ??= new self("list<{$item->name}>", $item);
     }
 
+    public static function map(self $key, self $value): self
+    {
+        return $value->maps[$key->name] ??= new self("map<{$key->name}, {$value->name}>", key: $key, value: $value);
+    }
+
     /** `string?`: a `string`, or `none`. */
     public static function maybe(self $inner): self
     {
@@ -121,7 +132,7 @@ final class Type
     /** Whether it lives in memory, instead of being a number itself. */
     public function isInMemory(): bool
     {
-        return $this === self::string() || $this === self::resultOrError() || $this->inner !== null || $this->isEnum || $this->item !== null || $this->isStruct;
+        return $this === self::string() || $this === self::resultOrError() || $this->inner !== null || $this->isEnum || $this->item !== null || $this->isStruct || $this->key !== null;
     }
 
     /** "an `int`", "a `bool`" */
