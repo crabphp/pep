@@ -17,6 +17,9 @@ final class Runtime
 {
     /** What the generator makes machine code for directly: parameters, and whether there is a result. */
     public const array RAW = [
+        '@scratch' => [1, true],
+        '@item' => [2, true],
+        '@set_item' => [3, false],
         '@load' => [1, true],
         '@load_byte' => [1, true],
         '@store' => [2, false],
@@ -32,6 +35,9 @@ final class Runtime
         '@syscall' => [7, true],
         '@no_memory' => [0, false],
     ];
+
+    /** Those that may get one more argument, a fixed number to add to the address, and with how many they come. */
+    public const array WITH_OFFSET = ['@load' => 1, '@store' => 2, '@load_byte' => 1, '@store_byte' => 2];
 
     /** @var array<string, true> */
     private array $written = [];
@@ -91,7 +97,8 @@ final class Runtime
             }
             $calls += self::calls($routine);
         }
-        if ($calls === []) {
+        // Making something in scratch memory needs no function, but the memory itself.
+        if ($calls === [] && !array_any($routines, self::usesMemory(...))) {
             return [];
         }
         $calls += ['@start' => true] + ($checking === 0 ? [] : ['@report' => true]);
@@ -111,6 +118,7 @@ final class Runtime
         $needed = array_slice((new Lowering($checked))->lower(), 1);
         foreach ($needed as $routine) {
             Memory::manage($routine, false);
+            self::foldOffsets($routine);
         }
 
         return $needed;
@@ -154,8 +162,6 @@ final class Runtime
                     $calls[self::copy($step->type)] = true;
                 } elseif ($step instanceof Release) {
                     $calls['@release'] = true;
-                } elseif ($step instanceof Ir\Build) {
-                    $calls['@scratch'] = true;
                 } elseif ($step instanceof Ir\BuildOwned) {
                     $calls[$step->isList ? '@own_growing' : '@own'] = true;
                 }
@@ -163,6 +169,67 @@ final class Runtime
         }
 
         return $calls;
+    }
+
+    private static function usesMemory(Routine $routine): bool
+    {
+        return array_any($routine->blocks, static fn(Ir\Block $block): bool => array_any(
+            $block->steps,
+            static fn(Ir\Step $step): bool => $step instanceof Ir\Build,
+        ));
+    }
+
+    /**
+     * Turns `let at = text + 8` and `@load(at)` into one step: an instruction
+     * can add a fixed number to an address by itself. Only for the runtime,
+     * where adding cannot overflow.
+     */
+    private static function foldOffsets(Routine $routine): void
+    {
+        $written = $constants = $sums = $used = [];
+        foreach ($routine->blocks as $block) {
+            foreach ($block->steps as $step) {
+                $result = $step->writes();
+                if ($result !== null) {
+                    $written[$result] = ($written[$result] ?? 0) + 1;
+                }
+                if ($step instanceof Ir\Constant) {
+                    $constants[$step->result] = $step->value;
+                }
+            }
+        }
+        $isFixed = static fn(int $value): bool => ($written[$value] ?? 0) === ($value < $routine->parameters ? 0 : 1);
+        foreach ($routine->blocks as $block) {
+            $steps = [];
+            foreach ($block->steps as $step) {
+                if ($step instanceof Ir\Calculate && $step->operator === Operator::Add) {
+                    $offset = $isFixed($step->right) ? $constants[$step->right] ?? null : null;
+                    if ($offset !== null && $isFixed($step->result) && $isFixed($step->left)) {
+                        [$base, $more] = $sums[$step->left] ?? [$step->left, 0];
+                        $sums[$step->result] = [$base, $offset + $more];
+                    }
+                }
+                if ($step instanceof Call && isset(self::WITH_OFFSET[$step->function], $sums[$step->arguments[0]])) {
+                    [$base, $offset] = $sums[$step->arguments[0]];
+                    $steps[] = new Ir\Constant($constant = $routine->add(Type::int()), $offset);
+                    $step = new Call($step->result, $step->function, [$base, ...array_slice($step->arguments, 1), $constant]);
+                }
+                $steps[] = $step;
+            }
+            $block->steps = $steps;
+        }
+        // From the back: what only an unused sum needed is unused as well.
+        foreach (array_reverse($routine->blocks) as $block) {
+            $used += array_fill_keys($block->ending?->reads() ?? [], true);
+            foreach (array_reverse($block->steps, true) as $index => $step) {
+                if ($step instanceof Ir\Calculate && isset($sums[$step->result]) && !isset($used[$step->result])) {
+                    unset($block->steps[$index]);
+                    continue;
+                }
+                $used += array_fill_keys($step->reads(), true);
+            }
+            $block->steps = array_values($block->steps);
+        }
     }
 
     private function write(Type $type): void
@@ -190,7 +257,7 @@ final class Runtime
             ['save', '@scratch(size)', self::save(...), 'new - @get(5)'],
         ] as [$work, $memory, $each, $result]) {
             $items = $item->isInMemory()
-                ? "for i in 0..length { @store(new + 16 + i * 8, {$each($item)}(@load(list + 16 + i * 8))) }\n@set(3, @get(3) + length * 8)"
+                ? "for i in 0..length { @set_item(new, i, {$each($item)}(@item(list, i))) }\n@set(3, @get(3) + length * 8)"
                 : '@copy_bytes(new + 16, list + 16, length * 8)';
             $this->source .= 'fn ' . self::name($work, $type) . "(list: int): int {\n"
                 . ($work === 'save' ? "if @stays(list) { return list }\n" : '')
@@ -199,7 +266,7 @@ final class Runtime
                 . "@store(new + 8, length)\n{$items}\n{$result}\n}\n";
         }
         $this->source .= 'fn ' . self::free($type) . "(list: int) {\nif list == 0 { return }\n"
-            . ($item->isInMemory() ? 'for i in 0..@load(list + 8) { ' . self::free($item) . "(@load(list + 16 + i * 8)) }\n" : '')
+            . ($item->isInMemory() ? 'for i in 0..@load(list + 8) { ' . self::free($item) . "(@item(list, i)) }\n" : '')
             . "@disown(list, @load(list))\n}\n";
     }
 

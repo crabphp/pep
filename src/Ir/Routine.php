@@ -13,6 +13,8 @@ final class Routine
     /** @var list<Block> The first one is the start. */
     public array $blocks = [];
 
+    public int $parameters = 0;
+
     /** @var list<Type> The type of each value. */
     public array $types = [];
 

@@ -38,6 +38,70 @@ final class Assembler
         $this->code .= pack('P', $value);
     }
 
+    /** An instruction with two registers. $first is the one that the opcode calls a register. */
+    public function registers(string $opcode, int $first, int $second, bool $wide = true): void
+    {
+        $this->prefix($opcode, $first, 0, $second, $wide);
+        $this->code .= chr(0xC0 + (($first & 7) << 3) + ($second & 7));
+    }
+
+    /** An instruction with a register and what is in memory at another register and an offset. */
+    public function memory(string $opcode, int $register, int $base, int $offset, bool $wide = true): void
+    {
+        $this->prefix($opcode, $register, 0, $base, $wide || $register > 3);
+        $short = $offset >= -128 && $offset <= 127;
+        $this->code .= chr(($short ? 0x40 : 0x80) + (($register & 7) << 3) + ($base & 7));
+        if (($base & 7) === Registers::RSP) {
+            $this->code .= "\x24";
+        }
+        $this->code .= $short ? pack('c', $offset) : pack('V', $offset);
+    }
+
+    /** The same with an item of a list: [list + index * 8 + 16]. */
+    public function item(string $opcode, int $register, int $list, int $index): void
+    {
+        $this->prefix($opcode, $register, $index, $list, true);
+        $this->code .= chr(0x44 + (($register & 7) << 3)) . chr(0xC0 + (($index & 7) << 3) + ($list & 7)) . "\x10";
+    }
+
+    /** The same with a fixed address. */
+    public function absolute(string $opcode, int $register, int $address): void
+    {
+        $this->prefix($opcode, $register, 0, 0, true);
+        $this->code .= chr(0x04 + (($register & 7) << 3)) . "\x25" . pack('V', $address);
+    }
+
+    /** The same with a word in a row of them that starts at a fixed address. */
+    public function word(string $opcode, int $register, int $index, int $address): void
+    {
+        $this->prefix($opcode, $register, $index, 0, true);
+        $this->code .= chr(0x04 + (($register & 7) << 3)) . chr(0xC5 + (($index & 7) << 3)) . pack('V', $address);
+    }
+
+    /** add (0), and (4), sub (5) or cmp (7) with a register and a number of at most 32 bits. */
+    public function withNumber(int $operation, int $register, int $number): void
+    {
+        $short = $number >= -128 && $number <= 127;
+        $this->registers($short ? '83' : '81', $operation, $register);
+        $this->code .= $short ? pack('c', $number) : pack('V', $number);
+    }
+
+    public function multiply(int $result, int $value, int $by): void
+    {
+        $this->registers('69', $result, $value);
+        $this->int32($by);
+    }
+
+    /** The prefix that says which registers are among the upper eight, and that the operation has 64 bits. */
+    private function prefix(string $opcode, int $register, int $index, int $base, bool $wide): void
+    {
+        $prefix = 0x40 + ($wide ? 8 : 0) + ($register > 7 ? 4 : 0) + ($index > 7 ? 2 : 0) + ($base > 7 ? 1 : 0);
+        if ($prefix !== 0x40) {
+            $this->code .= chr($prefix);
+        }
+        $this->emit($opcode);
+    }
+
     public function label(string $name): void
     {
         if (isset($this->labels[$name])) {

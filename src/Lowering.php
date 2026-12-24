@@ -103,6 +103,7 @@ final class Lowering
         $this->start($this->newBlock());
 
         $signature = $this->program->functions[$name] ?? null;
+        $this->routine->parameters = count($parameters);
         foreach ($parameters as $index => $parameter) {
             $this->variables[$parameter] = $this->allocate($signature?->parameters[$index] ?? throw new \LogicException());
         }

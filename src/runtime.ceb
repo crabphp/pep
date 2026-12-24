@@ -27,15 +27,7 @@ fn @reserve(at: int) {
     if @syscall(9, at, 68719476736, 3, 1064994, -1, 0) != at { @no_memory() }
 }
 
-// Scratch memory
-
-fn @scratch(size: int): int {
-    let at = @get(0)
-    let end = at + (size + 7) / 8 * 8
-    if end > 35253091565568 { @no_memory() }
-    @set(0, end)
-    at
-}
+// Scratch memory. @scratch(size) moves its end up and gives where it was.
 
 fn @release(mark: int) {
     let used = @get(0) - mark
@@ -247,7 +239,7 @@ fn @split(text: int, separator: int): int {
     var from = 0
     for i in 0..count {
         let to = @find(text, separator, from)
-        @store(list + 16 + i * 8, @part(text, from, to))
+        @set_item(list, i, @part(text, from, to))
         from = to + size
     }
     list

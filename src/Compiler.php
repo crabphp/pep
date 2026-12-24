@@ -43,9 +43,9 @@ final readonly class Compiler
             Memory::manage($routine, $this->copyAll);
         }
         array_push($routines, ...Runtime::routines($routines, $this->checking));
-        $assembler = (new Generator($this->file, $place))->generate($routines, Elf::MEMORY_ADDRESS);
+        $assembler = (new Generator($this->file, $place, $this->checking !== 0))->generate($routines);
 
-        return Elf::build($assembler, Generator::MEMORY);
+        return Elf::build($assembler);
     }
 
     /** @return array{?Checked, list<Problem>} */
