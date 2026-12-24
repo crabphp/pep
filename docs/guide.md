@@ -15,7 +15,7 @@ print(2 > 1)         // -> true
 
 `int` is a whole number, 64-bit. `bool` is `true` or `false`. Nothing is converted: `if 1 {` is refused, write `if x != 0 {`.
 
-Text, lists and structs do not exist yet.
+`string` is text and `list<int>` is a list of `int`. Your own types are structs.
 
 ## Variables
 
@@ -34,6 +34,64 @@ Also `-=`, `*=`, `/=` and `%=`. There is no `++`. A name cannot be used again wh
 ## Operators
 
 From the ones that bind tightest: `-x` `!x`, then `*` `/` `%`, then `+` `-`, then `==` `!=` `<` `<=` `>` `>=`, then `&&`, then `||`. Comparisons do not chain: write `a < b && b < c`.
+
+## Text
+
+Text stands in `"`. A value in `{ }` is put in: `int`, `bool` and `string` can be. `+` joins two texts, and never a text and a number. Write `\{` for a brace, and `\n`, `\t`, `\"` and `\\`.
+
+```ceb
+let name = "Dau"
+var line = "Hello {name}"
+line += ", {1 + 1} new"
+print(line)                          // -> Hello Dau, 2 new
+print(line.len)                      // -> 16
+print(name == "Dau")                 // -> true
+for word in "a b c".split(" ") {
+    print(word)                      // -> a b c
+}
+```
+
+`.len` counts bytes, so `"é".len` is 2.
+
+## Lists
+
+```ceb
+var names = ["Dau", "Bang"]
+names.push("Crab")
+names[0] = "Ceb"
+print(names[0])                      // -> Ceb
+print(names.len)                     // -> 3
+for name in names {
+    print(name)                      // -> Ceb Bang Crab
+}
+let empty: list<int> = []
+print(empty.len)                     // -> 0
+```
+
+The first item is `[0]`. A place that is not there stops the program. An empty list needs its type written.
+
+## Structs
+
+Names of types start with a capital, all other names do not. A field with a default may be left out.
+
+```ceb
+struct User {
+    name: string
+    age: int = 18
+    tags: list<string> = []
+}
+
+var user = User { name: "Dau" }
+user.age += 1
+user.tags.push("admin")
+let before = user
+user.name = "Bang"
+print("{user.name} {user.age}")      // -> Bang 19
+print(before.name)                   // -> Dau
+print(before.tags[0])                // -> admin
+```
+
+Every value is a copy of its own: changing `user` does not change `before`. Only a `var`, or something in one, can change. Lists and structs cannot be compared or printed as a whole.
 
 ## If
 
@@ -91,4 +149,4 @@ Functions stand at the top level, in any order. A function sees its parameters a
 
 ## Mistakes while running
 
-A result that does not fit in an `int`, a division by zero, and calls that go too deep stop the program with the line and exit status 1.
+A result that does not fit in an `int`, a division by zero, a place that is not in a list, and calls that go too deep stop the program with the line and exit status 1.

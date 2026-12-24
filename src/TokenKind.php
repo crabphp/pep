@@ -35,7 +35,16 @@ enum TokenKind: string
     case Close = ')';
     case OpenBlock = '{';
     case CloseBlock = '}';
+    case OpenList = '[';
+    case CloseList = ']';
     case Comma = ',';
+    case Dot = '.';
+
+    /** At both ends of a text. In between are chunks, and values in braces. */
+    case Quote = '"';
+    case Chunk = 'text';
+    case OpenValue = '{ in a text';
+    case CloseValue = '} in a text';
     case Newline = 'the end of the line';
     case End = 'the end of the file';
 }

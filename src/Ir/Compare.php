@@ -15,4 +15,14 @@ final readonly class Compare extends Step
         public int $left,
         public int $right,
     ) {}
+
+    public function reads(): array
+    {
+        return [$this->left, $this->right];
+    }
+
+    public function writes(): int
+    {
+        return $this->result;
+    }
 }

@@ -8,10 +8,10 @@ namespace Ceb;
 final class Lexer
 {
     /** Words of the language that this version does not have yet. */
-    private const array LATER = ['match', 'struct', 'enum', 'error', 'test', 'fail', 'fails', 'catch', 'none'];
+    private const array LATER = ['match', 'enum', 'error', 'test', 'fail', 'fails', 'catch', 'none'];
 
     private const array KEYWORDS = [
-        'let', 'var', 'fn', 'return', 'if', 'else', 'while', 'for', 'in', 'break', 'continue', 'true', 'false',
+        'let', 'var', 'fn', 'struct', 'return', 'if', 'else', 'while', 'for', 'in', 'break', 'continue', 'true', 'false',
     ];
 
     /** @var list<Problem> */
@@ -24,8 +24,17 @@ final class Lexer
     /** Where $column was counted up to. */
     private int $counted = 0;
 
+    /**
+     * How many blocks are open in each value inside a text; null inside the text itself.
+     *
+     * @var list<?int>
+     */
+    private array $texts = [];
+
+    /** @param bool $runtime Whether names may start with `@`, as those of the runtime do. */
     public function __construct(
         private readonly string $source,
+        private readonly bool $runtime = false,
     ) {}
 
     /** @return list<Token> */
@@ -44,12 +53,16 @@ final class Lexer
             } catch (Problem $problem) {
                 $this->problems[] = $problem;
                 // One message per line is enough: the rest of it is likely the same mistake.
+                $this->texts = [];
                 $this->offset += strcspn($this->source, "\n", $this->offset);
                 continue;
             }
             if ($token !== null) {
                 $tokens[] = $token;
             }
+        }
+        if ($this->texts !== []) {
+            $this->problems[] = new Problem($this->position(), 'This text is never closed.', '"');
         }
         $tokens[] = new Token(TokenKind::End, '', $this->position());
 
@@ -59,6 +72,10 @@ final class Lexer
     private function next(): ?Token
     {
         $position = $this->position();
+        $inside = count($this->texts) - 1;
+        if ($inside >= 0 && $this->texts[$inside] === null) {
+            return $this->text($position);
+        }
         $rest = strspn($this->source, " \t\r", $this->offset);
         if ($rest > 0) {
             $this->offset += $rest;
@@ -71,6 +88,9 @@ final class Lexer
 
         $character = $this->source[$this->offset];
         if ($character === "\n") {
+            if ($this->texts !== []) {
+                throw new Problem($position, 'This text is never closed.', '"');
+            }
             $this->offset++;
             $this->line++;
             $this->column = 1;
@@ -80,20 +100,69 @@ final class Lexer
         if (preg_match('/\G[0-9][0-9A-Za-z_]*(\.[0-9]+)?/', $this->source, $match, 0, $this->offset) === 1) {
             return $this->number($match[0], $position);
         }
-        if (preg_match('/\G[A-Za-z_][A-Za-z0-9_]*/', $this->source, $match, 0, $this->offset) === 1) {
+        if (preg_match($this->runtime ? '/\G@?[A-Za-z_][A-Za-z0-9_]*/' : '/\G[A-Za-z_][A-Za-z0-9_]*/', $this->source, $match, 0, $this->offset) === 1) {
             if (in_array($match[0], self::LATER, true)) {
                 throw new Problem($position, "This version of Ceb does not have `{$match[0]}` yet.");
             }
             $keyword = in_array($match[0], self::KEYWORDS, true);
             return $this->token($keyword ? TokenKind::Keyword : TokenKind::Name, $match[0], $position);
         }
+        if ($character === '"') {
+            $this->texts[] = null;
+            return $this->token(TokenKind::Quote, '"', $position);
+        }
         $this->refuseHabit($position);
 
-        if (preg_match('/\G(?:\.\.|&&|\|\||[=!<>+\-*\/%]=|[-+*\/%=<>!:(){},])/', $this->source, $match, 0, $this->offset) === 1) {
+        if ($inside >= 0 && ($character === '{' || $character === '}')) {
+            if ($character === '}' && $this->texts[$inside] === 0) {
+                array_pop($this->texts);
+                return $this->token(TokenKind::CloseValue, '}', $position);
+            }
+            $this->texts[$inside] += $character === '{' ? 1 : -1;
+        }
+        if (preg_match('/\G(?:\.\.|&&|\|\||[=!<>+\-*\/%]=|[-+*\/%=<>!:(){}\[\],.])/', $this->source, $match, 0, $this->offset) === 1) {
             return $this->token(TokenKind::from($match[0]), $match[0], $position);
         }
         preg_match('/\G./us', $this->source, $match, 0, $this->offset);
         throw new Problem($position, "Ceb does not know `{$match[0]}`.");
+    }
+
+    /** The next piece inside a text. */
+    private function text(Position $position): Token
+    {
+        $character = $this->source[$this->offset];
+        if ($character === '"') {
+            array_pop($this->texts);
+            return $this->token(TokenKind::Quote, '"', $position);
+        }
+        if ($character === '{') {
+            $this->texts[] = 0;
+            return $this->token(TokenKind::OpenValue, '{', $position);
+        }
+        if ($character === "\n") {
+            throw new Problem($position, 'This text is never closed.', '"');
+        }
+
+        $text = '';
+        while ($this->offset < strlen($this->source)) {
+            $length = strcspn($this->source, "\\\"{\n", $this->offset);
+            $text .= substr($this->source, $this->offset, $length);
+            $this->offset += $length;
+            if (($this->source[$this->offset] ?? '') !== '\\') {
+                break;
+            }
+            $escaped = $this->source[$this->offset + 1] ?? '';
+            $text .= match ($escaped) {
+                'n' => "\n",
+                't' => "\t",
+                'r' => "\r",
+                '\\', '"', '{', '}' => $escaped,
+                default => throw new Problem($this->position(), 'After a `\` in a text comes n, t, r, `\`, `"`, `{` or `}`.', '\\\\'),
+            };
+            $this->offset += 2;
+        }
+
+        return new Token(TokenKind::Chunk, $text, $position);
     }
 
     private function number(string $text, Position $position): Token
@@ -127,7 +196,7 @@ final class Lexer
             preg_match('/^--\s*(?:$|[\n})])/', $rest) === 1 => ['Ceb has no `--` after a variable.', 'i -= 1'],
             $rest[0] === '?' => ['Ceb has no `? :`. An `if` has a value.', 'let x = if a { 1 } else { 2 }'],
             str_starts_with($rest, '->') => ['The result type of a function comes after `:`.', 'fn add(a: int, b: int): int {'],
-            $rest[0] === '"', $rest[0] === "'" => ['Ceb has no text yet, only whole numbers.', null],
+            $rest[0] === "'" => ['A text stands in `"`.', '"hello"'],
             default => null,
         };
         if ($problem !== null) {

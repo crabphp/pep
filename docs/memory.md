@@ -1,6 +1,6 @@
 # Memory
 
-Ceb has no garbage collector, no reference counting and no `free`. The compiler decides when memory is released, by rules simple enough to see in the code. This is the riskiest part of the design and has not been proven yet.
+Ceb has no garbage collector, no reference counting and no `free`. The compiler decides when memory is released, by rules simple enough to see in the code. This was the riskiest part of the design. It works for text, lists and structs; see [the results](#results).
 
 ## What you see
 
@@ -46,7 +46,7 @@ Values behave like copies, but copying each time would be slow, so reading borro
 
 The compiler copies when:
 
-1. a value is stored in a `var`, or in something inside one, as `push` does;
+1. a value is stored in a `var`, or in something inside one, as `push` does (this copy is always made, for now);
 2. a value leaves the call or loop round whose scratch it is in;
 3. a value that comes from a `var` is used after that `var` may have changed;
 4. a value that comes from a `var` outlives it.
@@ -62,7 +62,9 @@ A `for` loop uses its list until the last round, so changing that list in the lo
 ## Known costs
 
 - Recursion keeps each active call's scratch until that call returns, and its depth is limited.
-- Storing a large value copies it. Moving it instead, when it is not used again, is a later optimization.
+- Storing a value copies it, where PHP only counts one more user of it. This is why work with much text is slower than in PHP today.
+- An owned block is 32 bytes or a double of that, so up to half of it can be unused.
+- Moving a value instead of copying it, when it is not used again, is a later optimization.
 
 ## How it is tested
 
@@ -72,3 +74,18 @@ A `for` loop uses its list until the last round, so changing that list in the lo
 - At exit, checking mode reports owned memory that was not released.
 - Loops over data of a fixed size must reach a steady memory use, measured from outside the process in normal mode.
 - Bytes copied are counted, so a rule that copies too much is noticed.
+
+## Results
+
+Measured on 2026-12-25, with 10 to 20 times the work in the last column. The number is the most memory the process ever used:
+
+| Program | Less work | More work |
+| --- | --- | --- |
+| Split a line, build a struct, call a function, replace the last one | 200,000 rounds: 64 KB | 2,000,000 rounds: 64 KB |
+| Replace every item of a list of 1,000 texts again and again | 300,000 rounds: 156 KB | 6,000,000 rounds: 156 KB |
+| Recursion that makes a text in each call | 262,000 calls: 40 KB | 4,200,000 calls: 44 KB |
+| Grow a text by 1,000 pieces, then drop it | 200 rounds: 52 KB | 4,000 rounds: 48 KB |
+
+The attacks from both design reviews are in the tests, and none broke the rules. Random programs found one hole: in `f([v])` the new list borrows from `v`, and the first version of the pass forgot that `f` may give that list back. The rule above was right, and the code did not follow it.
+
+This is testing, not proof. The memory of a function that stops the program is not given back piece by piece either; the program ends.

@@ -12,17 +12,25 @@ use Ceb\Ast\Call;
 use Ceb\Ast\Compare;
 use Ceb\Ast\Declaration;
 use Ceb\Ast\Expression;
+use Ceb\Ast\Field;
+use Ceb\Ast\ForItem;
 use Ceb\Ast\ForRange;
 use Ceb\Ast\FunctionDeclaration;
 use Ceb\Ast\IfElse;
 use Ceb\Ast\Integer;
+use Ceb\Ast\Item;
 use Ceb\Ast\Leave;
+use Ceb\Ast\ListOf;
 use Ceb\Ast\Logic;
+use Ceb\Ast\MethodCall;
 use Ceb\Ast\Name;
 use Ceb\Ast\Negate;
 use Ceb\Ast\Node;
 use Ceb\Ast\Not;
 use Ceb\Ast\ReturnResult;
+use Ceb\Ast\StructDeclaration;
+use Ceb\Ast\StructOf;
+use Ceb\Ast\Text;
 use Ceb\Ast\TypeName;
 use Ceb\Ast\WhileLoop;
 
@@ -40,8 +48,8 @@ final class Checker
     /** @var array<FunctionDeclaration> Those at the top level, the only place for them. */
     private array $declarations = [];
 
-    /** @var array<string, Signature> */
-    private array $functions = [];
+    /** @var array<string, Type> */
+    private array $structs = [];
 
     /**
      * What can be seen now, by name. The type is null after a mistake in the
@@ -57,17 +65,23 @@ final class Checker
     /** Null in the script itself. */
     private ?Signature $function = null;
 
+    /** How many blocks this place is in; 1 in the script itself. */
+    private int $depth = 0;
+
     /** @var list<bool> The loops around this place, innermost last: has it a `break`? */
     private array $loops = [];
 
-    public function __construct()
-    {
+    /** @param array<string, Signature> $functions Those that exist from the start. */
+    public function __construct(
+        private array $functions = [],
+    ) {
         $this->types = new \SplObjectStorage();
     }
 
     public function check(Block $script): Checked
     {
         $this->declarations = array_filter($script->statements, static fn(Node $node): bool => $node instanceof FunctionDeclaration);
+        $this->structs($script);
         foreach ($this->declarations as $declaration) {
             $this->attempt(fn() => $this->signature($declaration));
         }
@@ -84,6 +98,59 @@ final class Checker
             [$a->position->line, $a->position->column] <=> [$b->position->line, $b->position->column]);
 
         return new Checked($script, $this->types, $this->functions);
+    }
+
+    private function structs(Block $script): void
+    {
+        $structs = array_filter($script->statements, static fn(Node $node): bool => $node instanceof StructDeclaration);
+        foreach ($structs as $struct) {
+            if (isset($this->structs[$struct->name])) {
+                $this->problems[] = new Problem($struct->position, "There is already a struct `{$struct->name}`.");
+                continue;
+            }
+            $this->structs[$struct->name] = Type::struct($struct->name);
+        }
+        // Only now, since a field may have the type of a struct further down.
+        foreach ($structs as $struct) {
+            $type = $this->structs[$struct->name];
+            foreach ($struct->fields as [$position, $name, $typeName, $default]) {
+                $this->attempt(function () use ($type, $position, $name, $typeName, $default): void {
+                    if (isset($type->fields[$name])) {
+                        throw new Problem($position, "`{$type->name}` already has a field `{$name}`.");
+                    }
+                    // Known from here on, so that a mistake in its default is reported once.
+                    $type->fields[$name] = ['type' => $this->type($typeName), 'default' => $default];
+                });
+            }
+        }
+        foreach ($structs as $struct) {
+            $this->attempt(fn() => $this->refuseEndless($struct));
+        }
+        foreach ($structs as $struct) {
+            foreach ($struct->fields as [, $name, , $default]) {
+                if ($default !== null && isset($this->structs[$struct->name]->fields[$name])) {
+                    $this->attempt(fn() => $this->expect($default, $this->structs[$struct->name]->fields[$name]['type'], "`{$name}`"));
+                }
+            }
+        }
+    }
+
+    /** A struct inside itself would have no end. In a list it can, as a list may be empty. */
+    private function refuseEndless(StructDeclaration $struct): void
+    {
+        $type = $this->structs[$struct->name];
+        $seen = [];
+        $next = [$type];
+        while ($next !== []) {
+            foreach (array_pop($next)->fields as $field) {
+                if ($field['type'] === $type) {
+                    throw new Problem($struct->position, "`{$struct->name}` contains itself, without end. Put it in a list.", "list<{$struct->name}>");
+                }
+                if ($field['type']->isStruct && !in_array($field['type'], $seen, true)) {
+                    $seen[] = $next[] = $field['type'];
+                }
+            }
+        }
     }
 
     private function attempt(\Closure $check): void
@@ -107,23 +174,37 @@ final class Checker
         foreach ($declaration->parameters as $parameter) {
             $parameters[] = $this->type($parameter->type);
         }
-        $result = $declaration->result === null ? Type::Nothing : $this->type($declaration->result);
+        $result = $declaration->result === null ? Type::nothing() : $this->type($declaration->result);
         $this->functions[$declaration->name] = new Signature($parameters, $result);
     }
 
     private function type(TypeName $name): Type
     {
-        $type = Type::tryFrom($name->name);
-        if ($type !== null && $type->hasValue()) {
+        if ($name->item !== null) {
+            if ($name->name !== 'list') {
+                throw new Problem($name->position, "`{$name->name}` takes no type in `< >`.");
+            }
+            return Type::list($this->type($name->item));
+        }
+        $type = match ($name->name) {
+            'int' => Type::int(),
+            'bool' => Type::bool(),
+            'string' => Type::string(),
+            default => $this->structs[$name->name] ?? null,
+        };
+        if ($type !== null) {
             return $type;
         }
         $write = match (strtolower($name->name)) {
             'int', 'integer', 'i64' => 'int',
             'bool', 'boolean' => 'bool',
+            'string', 'str' => 'string',
+            'list', 'array', 'vec' => 'list<int>',
             default => null,
         };
         $message = match (strtolower($name->name)) {
-            'string', 'float', 'list', 'map' => "This version of Ceb does not have `{$name->name}` yet.",
+            'float', 'map' => "This version of Ceb does not have `{$name->name}` yet.",
+            'list' => 'A list needs the type of its items.',
             'void' => 'A function that gives nothing back has no result type.',
             default => "There is no type `{$name->name}`.",
         };
@@ -145,67 +226,79 @@ final class Checker
 
         $before = count($this->problems);
         $wants = $signature->result->hasValue();
-        $type = $this->block($declaration->body, $wants);
-        if ($wants && $type !== null && $type !== Type::Never && $type !== $signature->result && $before === count($this->problems)) {
+        $type = $this->block($declaration->body, $wants, $signature->result);
+        if ($wants && $type !== null && $type !== Type::never() && $type !== $signature->result && $before === count($this->problems)) {
             $last = $declaration->body->statements[count($declaration->body->statements) - 1] ?? null;
             throw new Problem(
                 $last->position ?? $declaration->position,
-                $type === Type::Nothing
-                    ? "`{$declaration->name}` must give back an `{$signature->result->value}`, but it can end here without one."
-                    : "`{$declaration->name}` gives back an `{$signature->result->value}`, not a `{$type->value}`.",
+                $type === Type::nothing()
+                    ? "`{$declaration->name}` must give back {$signature->result->described()}, but it can end here without one."
+                    : "`{$declaration->name}` gives back {$signature->result->described()}, not {$type->described()}.",
             );
         }
     }
 
     /**
      * @param bool $wants Whether the last expression is the value of the block.
+     * @param ?Type $expected Its type, if known: `[]` alone does not tell.
      * @return ?Type Null after a mistake in the last statement.
      */
-    private function block(Block $block, bool $wants): ?Type
+    private function block(Block $block, bool $wants, ?Type $expected = null): ?Type
     {
         $outside = $this->variables;
-        $type = Type::Nothing;
+        $this->depth++;
+        $type = Type::nothing();
         $last = count($block->statements) - 1;
         foreach ($block->statements as $index => $statement) {
-            if ($type === Type::Never) {
+            if ($type === Type::never()) {
                 $this->problems[] = new Problem($statement->position, 'This is never reached.');
                 break;
             }
             try {
-                $type = $this->statement($statement, $wants && $index === $last);
+                $type = $this->statement($statement, $wants && $index === $last, $expected);
             } catch (Problem $problem) {
                 $this->problems[] = $problem;
                 $type = null;
             }
         }
         $this->variables = $outside;
+        $this->depth--;
 
         return $type;
     }
 
-    private function statement(Node $node, bool $wants): Type
+    private function statement(Node $node, bool $wants, ?Type $expected): Type
     {
         if ($node instanceof IfElse) {
-            return $this->if($node, $wants);
+            return $this->if($node, $wants, $expected);
         }
         if ($node instanceof Expression) {
-            return $this->expressionStatement($node, $wants);
+            return $this->expressionStatement($node, $wants, $expected);
         }
         if ($node instanceof Declaration) {
             $this->declaration($node);
         } elseif ($node instanceof Assignment) {
             $this->assignment($node);
         } elseif ($node instanceof WhileLoop) {
-            $this->expect($node->condition, Type::Boolean, 'The condition of a `while`');
+            $this->expect($node->condition, Type::bool(), 'The condition of a `while`');
             $broken = $this->loop($node->body);
             if ($node->condition instanceof Boolean && $node->condition->value && !$broken) {
-                return Type::Never;
+                return Type::never();
             }
         } elseif ($node instanceof ForRange) {
-            $this->expect($node->from, Type::Integer, 'The start of a range');
-            $this->expect($node->to, Type::Integer, 'The end of a range');
+            $this->expect($node->from, Type::int(), 'The start of a range');
+            $this->expect($node->to, Type::int(), 'The end of a range');
             $outside = $this->variables;
-            $this->declare($node->name, $node->position, Type::Integer, false);
+            $this->declare($node->name, $node->position, Type::int(), false);
+            $this->loop($node->body);
+            $this->variables = $outside;
+        } elseif ($node instanceof ForItem) {
+            $list = $this->value($node->list);
+            if ($list->item === null) {
+                throw new Problem($node->list->position, "A `for` goes over a list or a range, and this is {$list->described()}.", $list === Type::int() ? "for {$node->name} in 0..10 {" : null);
+            }
+            $outside = $this->variables;
+            $this->declare($node->name, $node->position, $list->item, false);
             $this->loop($node->body);
             $this->variables = $outside;
         } elseif ($node instanceof Leave) {
@@ -215,10 +308,14 @@ final class Checker
             if ($node->loop) {
                 $this->loops[count($this->loops) - 1] = true;
             }
-            return Type::Never;
+            return Type::never();
         } elseif ($node instanceof ReturnResult) {
             $this->return($node);
-            return Type::Never;
+            return Type::never();
+        } elseif ($node instanceof StructDeclaration) {
+            if (($this->structs[$node->name] ?? null) === null || $this->depth > 1) {
+                throw new Problem($node->position, 'A struct cannot be inside another block. Move it to the top level.');
+            }
         } elseif ($node instanceof FunctionDeclaration) {
             if (!in_array($node, $this->declarations, true)) {
                 throw new Problem($node->position, 'A function cannot be inside another block. Move it to the top level.');
@@ -227,23 +324,29 @@ final class Checker
             throw new \LogicException('Unchecked statement ' . $node::class);
         }
 
-        return Type::Nothing;
+        return Type::nothing();
     }
 
-    private function expressionStatement(Expression $node, bool $wants): Type
+    private function expressionStatement(Expression $node, bool $wants, ?Type $expected): Type
     {
         // The result of a call may be ignored: it can be made for what it does.
-        $type = $node instanceof Call ? $this->call($node) : $this->value($node);
+        $isCall = $node instanceof Call || $node instanceof MethodCall;
+        $type = match (true) {
+            $node instanceof Call => $this->call($node),
+            $node instanceof MethodCall => $this->method($node),
+            default => $this->value($node, $wants ? $expected : null),
+        };
+        $this->types[$node] = $type;
         if ($wants) {
             return $type;
         }
-        if (!$node instanceof Call) {
-            throw $this->function !== null && $this->function->result === Type::Nothing
-                ? new Problem($node->position, 'This value is not used. To give it back, the function needs a result type.', "): {$type->value} {")
+        if (!$isCall) {
+            throw $this->function !== null && $this->function->result === Type::nothing()
+                ? new Problem($node->position, 'This value is not used. To give it back, the function needs a result type.', "): {$type->name} {")
                 : new Problem($node->position, 'This value is not used.', 'print(...)');
         }
 
-        return Type::Nothing;
+        return Type::nothing();
     }
 
     private function declaration(Declaration $node): void
@@ -251,9 +354,10 @@ final class Checker
         $type = null;
         try {
             $given = $node->type === null ? null : $this->type($node->type);
-            $type = $this->value($node->value);
+            $type = $given;
+            $type = $this->value($node->value, $given);
             if ($given !== null && $given !== $type) {
-                throw new Problem($node->value->position, "`{$node->name}` is `{$given->value}`, but this is `{$type->value}`.");
+                throw new Problem($node->value->position, "`{$node->name}` is {$given->described()}, but this is {$type->described()}.");
             }
         } finally {
             $this->declare($node->name, $node->position, $type, $node->changes);
@@ -270,25 +374,53 @@ final class Checker
 
     private function assignment(Assignment $node): void
     {
-        if (!isset($this->variables[$node->name])) {
-            throw isset($this->scriptNames[$node->name]) && $this->function !== null
-                ? $this->outside($node->name, $node->position)
-                : new Problem($node->position, "There is no variable `{$node->name}`.", "var {$node->name} = ...");
+        $this->refuseFixed($node->target);
+        $wanted = $this->value($node->target);
+        $name = self::text($node->target);
+        if ($node->operator !== null && $wanted !== Type::int() && !($wanted === Type::string() && $node->operator === Operator::Add)) {
+            throw new Problem($node->position, "`{$node->operator->value}=` works on `int`, and `{$name}` is {$wanted->described()}.");
         }
-        $variable = $this->variables[$node->name];
-        if (!$variable['changes']) {
-            throw new Problem($node->position, "`{$node->name}` cannot change. Only a `var` can.", "var {$node->name} = ...");
+        $type = $this->value($node->value, $wanted);
+        if ($type !== $wanted) {
+            throw new Problem($node->value->position, "`{$name}` is {$wanted->described()}, but this is {$type->described()}.", self::insert($wanted, $type, $node->value));
         }
-        $type = $this->value($node->value);
-        if ($variable['type'] === null) {
-            return;
+    }
+
+    /** What is changed must be a `var`, or inside one. */
+    private function refuseFixed(Expression $target): void
+    {
+        $root = $target;
+        while ($root instanceof Field || $root instanceof Item) {
+            $root = $root instanceof Field ? $root->object : $root->list;
         }
-        if ($node->operator !== null && $variable['type'] !== Type::Integer) {
-            throw new Problem($node->position, "`{$node->operator->value}=` works on `int`, and `{$node->name}` is `{$variable['type']->value}`.");
+        if (!$root instanceof Name) {
+            throw new Problem($target->position, 'Only a variable, or something in one, can change.');
         }
-        if ($type !== $variable['type']) {
-            throw new Problem($node->value->position, "`{$node->name}` is `{$variable['type']->value}`, but this is `{$type->value}`.");
+        if (!isset($this->variables[$root->name])) {
+            throw isset($this->scriptNames[$root->name]) && $this->function !== null
+                ? $this->outside($root->name, $root->position)
+                : new Problem($root->position, "There is no variable `{$root->name}`.", "var {$root->name} = ...");
         }
+        if (!$this->variables[$root->name]['changes']) {
+            throw new Problem($root->position, "`{$root->name}` cannot change. Only a `var` can.", "var {$root->name} = ...");
+        }
+    }
+
+    /** `user.names[...]`, for messages. */
+    private static function text(Expression $node): string
+    {
+        return match (true) {
+            $node instanceof Name => $node->name,
+            $node instanceof Field => self::text($node->object) . ".{$node->name}",
+            $node instanceof Item => self::text($node->list) . '[...]',
+            default => '...',
+        };
+    }
+
+    /** How to turn a number into text, for who tries to add the two. */
+    private static function insert(Type $wanted, Type $actual, Expression $node): ?string
+    {
+        return $wanted === Type::string() && $actual === Type::int() ? '"{' . self::text($node) . '}"' : null;
     }
 
     private function loop(Block $body): bool
@@ -306,37 +438,37 @@ final class Checker
         }
         $result = $this->function->result;
         if ($node->value === null) {
-            if ($result !== Type::Nothing) {
-                throw new Problem($node->position, "This function must give back an `{$result->value}`.");
+            if ($result !== Type::nothing()) {
+                throw new Problem($node->position, "This function must give back {$result->described()}.");
             }
             return;
         }
-        $type = $this->value($node->value);
-        if ($result === Type::Nothing) {
-            throw new Problem($node->value->position, 'This function has no result type.', "): {$type->value} {");
+        $type = $this->value($node->value, $result);
+        if ($result === Type::nothing()) {
+            throw new Problem($node->value->position, 'This function has no result type.', "): {$type->name} {");
         }
         if ($type !== $result) {
-            throw new Problem($node->value->position, "This function gives back an `{$result->value}`, not a `{$type->value}`.");
+            throw new Problem($node->value->position, "This function gives back {$result->described()}, not {$type->described()}.");
         }
     }
 
-    private function if(IfElse $node, bool $wants): Type
+    private function if(IfElse $node, bool $wants, ?Type $expected = null): Type
     {
-        $this->expect($node->condition, Type::Boolean, 'The condition of an `if`');
+        $this->expect($node->condition, Type::bool(), 'The condition of an `if`');
         $before = count($this->problems);
-        $then = $this->block($node->then, $wants);
-        $else = $node->else === null ? Type::Nothing : $this->block($node->else, $wants);
+        $then = $this->block($node->then, $wants, $expected);
+        $else = $node->else === null ? Type::nothing() : $this->block($node->else, $wants, $expected);
         if ($before !== count($this->problems) || $then === null || $else === null) {
             // Already reported, inside.
-            $type = Type::Nothing;
-        } elseif ($then === Type::Never) {
+            $type = Type::nothing();
+        } elseif ($then === Type::never()) {
             $type = $else;
-        } elseif ($else === Type::Never || $then === $else) {
+        } elseif ($else === Type::never() || $then === $else) {
             $type = $then;
-        } elseif ($then === Type::Nothing || $else === Type::Nothing) {
-            $type = Type::Nothing;
+        } elseif ($then === Type::nothing() || $else === Type::nothing()) {
+            $type = Type::nothing();
         } else {
-            throw new Problem($node->position, "One side of this `if` is `{$then->value}` and the other `{$else->value}`.");
+            throw new Problem($node->position, "One side of this `if` is `{$then->name}` and the other `{$else->name}`.");
         }
         $this->types[$node] = $type;
 
@@ -344,20 +476,26 @@ final class Checker
     }
 
     /** The type of an expression that must have a value. */
-    private function value(Expression $node): Type
+    private function value(Expression $node, ?Type $expected = null): Type
     {
         $before = count($this->problems);
         $type = match (true) {
-            $node instanceof Integer => Type::Integer,
-            $node instanceof Boolean => Type::Boolean,
+            $node instanceof Integer => Type::int(),
+            $node instanceof Boolean => Type::bool(),
             $node instanceof Name => $this->variable($node),
-            $node instanceof Negate => $this->expect($node->operand, Type::Integer, '`-`'),
-            $node instanceof Not => $this->expect($node->operand, Type::Boolean, '`!`'),
-            $node instanceof Binary => $this->both($node->left, $node->right, Type::Integer, "`{$node->operator->value}`"),
-            $node instanceof Logic => $this->both($node->left, $node->right, Type::Boolean, $node->and ? '`&&`' : '`||`'),
+            $node instanceof Negate => $this->expect($node->operand, Type::int(), '`-`'),
+            $node instanceof Not => $this->expect($node->operand, Type::bool(), '`!`'),
+            $node instanceof Binary => $this->binary($node),
+            $node instanceof Logic => $this->both($node->left, $node->right, Type::bool(), $node->and ? '`&&`' : '`||`'),
             $node instanceof Compare => $this->compare($node),
             $node instanceof Call => $this->call($node),
-            $node instanceof IfElse => $this->if($node, true),
+            $node instanceof MethodCall => $this->method($node),
+            $node instanceof IfElse => $this->if($node, true, $expected),
+            $node instanceof Text => $this->textOf($node),
+            $node instanceof ListOf => $this->listOf($node, $expected),
+            $node instanceof StructOf => $this->structOf($node),
+            $node instanceof Field => $this->field($node),
+            $node instanceof Item => $this->item($node),
             default => throw new \LogicException('Unchecked expression ' . $node::class),
         };
         if (count($this->problems) > $before) {
@@ -367,6 +505,7 @@ final class Checker
         if (!$type->hasValue()) {
             throw new Problem($node->position, match (true) {
                 $node instanceof Call => "`{$node->function}` gives no value back.",
+                $node instanceof MethodCall => "`{$node->method}` gives no value back.",
                 $node instanceof IfElse && $node->else === null => 'An `if` used as a value needs an `else`.',
                 default => 'This `if` gives no value on every side.',
             });
@@ -378,16 +517,20 @@ final class Checker
 
     private function expect(Expression $node, Type $type, string $who): Type
     {
-        $actual = $this->value($node);
+        $this->need($node, $this->value($node, $type), $type, $who);
+
+        return $type;
+    }
+
+    private function need(Expression $node, Type $actual, Type $type, string $who): void
+    {
         if ($actual !== $type) {
             throw new Problem(
                 $node->position,
-                "{$who} needs `{$type->value}`, and this is `{$actual->value}`.",
-                $type === Type::Boolean && $node instanceof Name ? "{$node->name} != 0" : null,
+                "{$who} needs {$type->described()}, and this is {$actual->described()}.",
+                $type === Type::bool() && $actual === Type::int() && $node instanceof Name ? "{$node->name} != 0" : self::insert($type, $actual, $node),
             );
         }
-
-        return $type;
     }
 
     private function both(Expression $left, Expression $right, Type $type, string $who): Type
@@ -397,20 +540,155 @@ final class Checker
         return $this->expect($right, $type, $who);
     }
 
+    private function binary(Binary $node): Type
+    {
+        $sign = "`{$node->operator->value}`";
+        if ($node->operator !== Operator::Add) {
+            return $this->both($node->left, $node->right, Type::int(), $sign);
+        }
+        $left = $this->value($node->left);
+        $right = $this->value($node->right);
+        if ($left === Type::string() || $right === Type::string()) {
+            // Two texts are joined.
+            $number = $left === Type::string() ? $node->right : $node->left;
+            if ($left !== $right) {
+                $other = $left === Type::string() ? $right : $left;
+                throw new Problem($number->position, "`+` joins two texts, and this is {$other->described()}.", self::insert(Type::string(), $other, $number));
+            }
+            return $left;
+        }
+        $this->need($node->left, $left, Type::int(), $sign);
+        $this->need($node->right, $right, Type::int(), $sign);
+
+        return Type::int();
+    }
+
+    private function textOf(Text $node): Type
+    {
+        foreach ($node->parts as $part) {
+            if (!is_string($part)) {
+                $this->shown($part, 'A text');
+            }
+        }
+
+        return Type::string();
+    }
+
+    private function shown(Expression $node, string $who): void
+    {
+        $type = $this->value($node);
+        if ($type->item !== null || $type->isStruct) {
+            throw new Problem($node->position, "{$who} can show `string`, `int` and `bool`, and this is {$type->described()}.");
+        }
+    }
+
+    private function listOf(ListOf $node, ?Type $expected): Type
+    {
+        $item = $expected?->item;
+        foreach ($node->items as $value) {
+            $type = $this->value($value, $item);
+            $item ??= $type;
+            if ($type !== $item) {
+                throw new Problem($value->position, "This list has {$item->described()} in it, and this is {$type->described()}.");
+            }
+        }
+        if ($item === null) {
+            throw new Problem($node->position, 'An empty list does not tell what goes in it. Write the type.', 'let names: list<string> = []');
+        }
+
+        return Type::list($item);
+    }
+
+    private function structOf(StructOf $node): Type
+    {
+        $type = $this->structs[$node->struct] ?? throw new Problem($node->position, "There is no struct `{$node->struct}`.");
+        $given = [];
+        foreach ($node->fields as [$position, $name, $value]) {
+            if (isset($given[$name])) {
+                throw new Problem($position, "`{$name}` is given twice.");
+            }
+            $given[$name] = true;
+            $field = $type->fields[$name] ?? throw $this->noField($type, $name, $position);
+            $this->expect($value, $field['type'], "`{$name}`");
+        }
+        foreach ($type->fields as $name => $field) {
+            if (!isset($given[$name]) && $field['default'] === null) {
+                throw new Problem($node->position, "`{$type->name}` needs its field `{$name}`.", "{$name}: ...");
+            }
+        }
+
+        return $type;
+    }
+
+    private function noField(Type $type, string $name, Position $position): Problem
+    {
+        $fields = implode(', ', array_map(static fn(string $field): string => "`{$field}`", array_keys($type->fields)));
+
+        return new Problem($position, "`{$type->name}` has no field `{$name}`" . ($fields === '' ? '.' : ". It has {$fields}."));
+    }
+
+    private function field(Field $node): Type
+    {
+        $type = $this->value($node->object);
+        if ($type->isStruct) {
+            return $type->fields[$node->name]['type'] ?? throw $this->noField($type, $node->name, $node->position);
+        }
+        if ($type->isInMemory() && $node->name === 'len') {
+            return Type::int();
+        }
+        throw new Problem(
+            $node->position,
+            ucfirst($type->described()) . " has no `{$node->name}`.",
+            $type->isInMemory() && in_array($node->name, ['length', 'size', 'count'], true) ? 'len' : null,
+        );
+    }
+
+    private function item(Item $node): Type
+    {
+        $list = $this->value($node->list);
+        $item = $list->item ?? throw new Problem($node->position, "Only a list has items, and this is {$list->described()}.");
+        $this->expect($node->index, Type::int(), 'The place in a list');
+
+        return $item;
+    }
+
+    private function method(MethodCall $node): Type
+    {
+        $object = $this->value($node->object);
+        [$wanted, $result] = match (true) {
+            $node->method === 'push' && $object->item !== null => [$object->item, Type::nothing()],
+            $node->method === 'split' && $object === Type::string() => [Type::string(), Type::list(Type::string())],
+            $node->method === 'len' && $object->isInMemory() && !$object->isStruct => throw new Problem($node->position, '`len` is not called.', 'len'),
+            default => throw new Problem($node->position, ucfirst($object->described()) . " has no `{$node->method}(...)`."),
+        };
+        if (count($node->arguments) !== 1) {
+            throw new Problem($node->position, "`{$node->method}` takes 1 value, and got " . count($node->arguments) . '.');
+        }
+        $this->expect($node->arguments[0], $wanted, "`{$node->method}`");
+        if ($node->method === 'push') {
+            $this->refuseFixed($node->object);
+        }
+
+        return $result;
+    }
+
     private function compare(Compare $node): Type
     {
         $sign = "`{$node->comparison->value}`";
         if ($node->comparison !== Comparison::Equal && $node->comparison !== Comparison::NotEqual) {
-            $this->both($node->left, $node->right, Type::Integer, $sign);
-            return Type::Boolean;
+            $this->both($node->left, $node->right, Type::int(), $sign);
+            return Type::bool();
         }
         $left = $this->value($node->left);
         $right = $this->value($node->right);
         if ($left !== $right) {
-            throw new Problem($node->position, "{$sign} compares two of the same type, not `{$left->value}` and `{$right->value}`.");
+            throw new Problem($node->position, "{$sign} compares two of the same type, not `{$left->name}` and `{$right->name}`.");
+        }
+        if ($left->item !== null || $left->isStruct) {
+            throw new Problem($node->position, "{$sign} does not compare lists and structs yet.");
         }
 
-        return Type::Boolean;
+        return Type::bool();
     }
 
     private function variable(Name $node): Type
@@ -446,8 +724,8 @@ final class Checker
             if ($count !== 1) {
                 throw new Problem($node->position, "`print` takes one value, and got {$count}.");
             }
-            $this->value($node->arguments[0]);
-            return Type::Nothing;
+            $this->shown($node->arguments[0], '`print`');
+            return Type::nothing();
         }
         $signature = $this->functions[$node->function] ?? null;
         if ($signature === null) {

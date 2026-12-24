@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-// Runs real programs and compares what they print. php tests/run.php [seed]
+// Runs real programs and compares what they print. php tests/run.php [seed] [random memory programs]
 
 use Ceb\Compiler;
 
@@ -12,6 +12,7 @@ ini_set('memory_limit', '1G');
 require __DIR__ . '/../src/autoload.php';
 
 $seed = (int) ($argv[1] ?? random_int(1, 1_000_000));
+$memoryPrograms = (int) ($argv[2] ?? 50);
 mt_srand($seed);
 $checks = 0;
 $failed = 0;
@@ -53,7 +54,7 @@ function program(string $source): array
     file_put_contents("{$directory}/program", $program);
     chmod("{$directory}/program", 0o700);
 
-    return execute(["{$directory}/program"]);
+    return execute(['timeout', '10', "{$directory}/program"]);
 }
 
 // Programs that work.
@@ -122,16 +123,35 @@ foreach ([
     '<?php' => [[1, 1, 'A Ceb file has no opening tag. Remove it.', null]],
     'echo 1' => [[1, 1, 'Ceb has no `echo`.', 'print(1 + 2)']],
     '# hi' => [[1, 1, 'A comment starts with `//`.', '// a comment']],
-    'print("hi")' => [[1, 7, 'Ceb has no text yet, only whole numbers.', null]],
+    "print('hi')" => [[1, 7, 'A text stands in `"`.', '"hello"']],
+    'print("hi)' => [[1, 11, 'This text is never closed.', '"']],
+    'print("a\q")' => [[1, 9, 'After a `\\` in a text comes n, t, r, `\\`, `"`, `{` or `}`.', '\\\\']],
+    'print("a{}")' => [[1, 9, 'There is nothing between these braces. For a plain brace write `\{`.', '\{']],
+    'print("a" . "b")' => [[1, 11, 'Ceb joins text with `+`, or puts values in it.', '"Hello {name}"']],
+    "let n = 5\nprint(\"a\" + n)" => [[2, 13, '`+` joins two texts, and this is an `int`.', '"{n}"']],
+    'let a = []' => [[1, 9, 'An empty list does not tell what goes in it. Write the type.', 'let names: list<string> = []']],
+    'let a = [1, true]' => [[1, 13, 'This list has an `int` in it, and this is a `bool`.', null]],
+    "let a = [1]\na.push(2)" => [[2, 1, '`a` cannot change. Only a `var` can.', 'var a = ...']],
+    "let a = [1]\na[0] = 2" => [[2, 1, '`a` cannot change. Only a `var` can.', 'var a = ...']],
+    'print([1])' => [[1, 7, '`print` can show `string`, `int` and `bool`, and this is a `list<int>`.', null]],
+    'print("a".length)' => [[1, 11, 'A `string` has no `length`.', 'len']],
+    'struct A { b: B }
+struct B { a: A }' => [[1, 8, '`A` contains itself, without end. Put it in a list.', 'list<A>'], [2, 8, '`B` contains itself, without end. Put it in a list.', 'list<B>']],
+    "struct A { n: int }\nlet a = A { }" => [[2, 9, '`A` needs its field `n`.', 'n: ...']],
+    "struct A { n: int }\nlet a = A { n: 1, m: 2 }" => [[2, 19, '`A` has no field `m`. It has `n`.', null]],
+    "struct A { n: int }\nlet a = A { n: true }" => [[2, 16, '`n` needs an `int`, and this is a `bool`.', null]],
+    'struct user { }' => [[1, 8, 'The name of a struct starts with a capital.', 'struct User {']],
+    'let Name = 1' => [[1, 5, 'Only the names of your types start with a capital.', 'name']],
+    'let a: list = [1]' => [[1, 8, 'A list needs the type of its items.', 'list<int>']],
     "let x = 1\nx = 2" => [[2, 1, '`x` cannot change. Only a `var` can.', 'var x = ...']],
     "fn f(a: int) { a = 2 }" => [[1, 16, '`a` cannot change. Only a `var` can.', 'var a = ...']],
     "x = 2" => [[1, 1, 'There is no variable `x`.', 'var x = ...']],
-    "var x = 1\nx = true" => [[2, 5, '`x` is `int`, but this is `bool`.', null]],
-    "let x: bool = 1" => [[1, 15, '`x` is `bool`, but this is `int`.', null]],
+    "var x = 1\nx = true" => [[2, 5, '`x` is an `int`, but this is a `bool`.', null]],
+    "let x: bool = 1" => [[1, 15, '`x` is a `bool`, but this is an `int`.', null]],
     "let x: Int = 1" => [[1, 8, 'There is no type `Int`.', 'int']],
     "let x = 1\nlet x = 2" => [[2, 5, 'There is already a variable `x` here. Choose another name.', null]],
     "let x = y\nprint(x)" => [[1, 9, 'There is nothing called `y`.', null], [2, 7, '`x` has a mistake in its own line.', null]],
-    "if 1 { print(1) }" => [[1, 4, 'The condition of an `if` needs `bool`, and this is `int`.', null]],
+    "if 1 { print(1) }" => [[1, 4, 'The condition of an `if` needs a `bool`, and this is an `int`.', null]],
     "var x = 1\nif x = 1 { print(1) }" => [[2, 6, 'To compare, use `==`.', '==']],
     "if true { print(1) }\nelse { print(2) }" => [[2, 1, 'An `else` goes on the line of the `}` before it.', '} else {']],
     "print(1 === 1)" => [[1, 9, 'Ceb compares with `==`. It never converts types.', '==']],
@@ -152,7 +172,7 @@ foreach ([
     "fn f(a) { }" => [[1, 6, 'The parameter `a` needs a type.', 'a: int']],
     "fn f() { }\nfn f() { }" => [[2, 4, 'There is already a function `f`.', null]],
     "fn f(a: int) { }\nf()" => [[2, 1, '`f` takes 1 value, and got 0.', null]],
-    "fn f(a: int) { }\nf(true)" => [[2, 3, '`f` needs `int`, and this is `bool`.', null]],
+    "fn f(a: int) { }\nf(true)" => [[2, 3, '`f` needs an `int`, and this is a `bool`.', null]],
     "let x = 1\nfn f(): int { x }" => [[2, 15, 'A function does not see `x`, which is outside it. Pass it as a parameter.', null]],
     "if true { fn f() { } }" => [[1, 14, 'A function cannot be inside another block. Move it to the top level.', null]],
     "fn f(a: int) -> int { a }" => [[1, 14, 'The result type of a function comes after `:`.', 'fn add(a: int, b: int): int {']],
@@ -188,6 +208,19 @@ foreach ([
     );
     same('refuse ' . substr($source, 0, 50), $expected, $problems);
 }
+
+// Dividing by a fixed number is a multiplication, which has to be right at every edge.
+$source = $expected = '';
+foreach ([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 25, 60, 64, 100, 125, 625, 641, 1000, 1024, 3600, 65535, 65536, 65537, 86400, 1000003, 0x40000000, 0x40000001, 0x7FFFFFFE, 0x7FFFFFFF, 0x80000000, mt_rand(2, 0x7FFFFFFF), mt_rand(2, 0x7FFFFFFF)] as $by) {
+    $near = intdiv(PHP_INT_MAX, $by) * $by;
+    foreach ([0, 1, $by - 1, $by, $by + 1, 2 * $by - 1, PHP_INT_MAX, PHP_INT_MAX - 1, $near, $near - 1, mt_rand(), mt_rand() * mt_rand()] as $number) {
+        foreach ([$number, -$number, ...($number === PHP_INT_MAX ? [PHP_INT_MIN] : [])] as $signed) {
+            $source .= "print({$signed} / {$by})\nprint({$signed} % {$by})\n";
+            $expected .= intdiv($signed, $by) . "\n" . $signed % $by . "\n";
+        }
+    }
+}
+same('division by a fixed number', [$expected, '', 0], program($source));
 
 // Random expressions against PHP. PHP gives a float when an int overflows, which is how we know.
 function random_expression(int $depth): array
@@ -360,7 +393,7 @@ final class RandomProgram
     }
 }
 
-function p(int|bool $value): void
+function p(int|bool|string $value): void
 {
     echo is_bool($value) ? ($value ? 'true' : 'false') : $value, "\n";
 }
@@ -384,8 +417,326 @@ preg_match_all('/```ceb\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../
 foreach ($examples[1] as $example) {
     preg_match_all('~// -> (.*)~', $example, $shown);
     [$output, $errors, $status] = program($example);
-    same('guide: ' . strtok($example, "\n"), [implode(' ', $shown[1]), '', 0], [strtr(trim($output), "\n", ' '), $errors, $status]);
+    same('guide: ' . (string) strtok($example, "\n"), [implode(' ', $shown[1]), '', 0], [strtr(trim($output), "\n", ' '), $errors, $status]);
 }
+
+/**
+ * Random programs that build, change and pass around text, lists and structs. PHP arrays behave like
+ * copies too, so the same program in PHP says what is right.
+ */
+final class RandomMemory
+{
+    private int $names = 0;
+
+    /** @return array{string, string} */
+    public function make(): array
+    {
+        $ceb = "struct S { t: string, l: list<string> = [], n: int = 7 }\n";
+        $php = '';
+        foreach (['T', 'L', 'S', 'M'] as $f => $type) {
+            $scope = [['a', 'T', false], ['b', 'L', false], ['c', 'S', false], ['d', 'M', false]];
+            [$x, $y] = $this->block($scope, 2, $f);
+            [$early, $late] = $this->value($type, $scope, 1, $f);
+            [$p, $q] = $this->value($type, $scope, 2, $f);
+            $written = $this->type($type);
+            $ceb .= "fn f{$type}(a: string, b: list<string>, c: S, d: list<S>): {$written} {\n{$x}for z in b { var w = z + \"w\"\nif w.len > 9 { return {$early} } }\n{$p}\n}\n";
+            $php .= "function f{$type}(\$a, \$b, \$c, \$d) {\n{$y}foreach (\$b as \$z) { \$w = \$z . 'w'; if (strlen(\$w) > 9) return {$late}; }\nreturn {$q};\n}\n";
+        }
+        [$x, $y] = $this->block([], 3, 4);
+
+        return [$ceb . $x, $php . $y];
+    }
+
+    private function type(string $type): string
+    {
+        return ['T' => 'string', 'L' => 'list<string>', 'S' => 'S', 'M' => 'list<S>'][$type];
+    }
+
+    private function block(array $scope, int $depth, int $functions): array
+    {
+        $ceb = $php = '';
+        for ($i = mt_rand(2, 6); $i > 0; $i--) {
+            $type = 'TLSM'[mt_rand(0, 3)];
+            $id = 'v' . $this->names++;
+            [$x, $y] = $this->value($type, $scope, 2, $functions);
+            $variables = array_values(array_filter($scope, static fn(array $v): bool => $v[2]));
+            $kind = mt_rand(0, $depth > 0 ? 11 : 8);
+            if ($kind <= 2 || $variables === []) {
+                $changes = mt_rand(0, 2) > 0;
+                $ceb .= ($changes ? 'var' : 'let') . " {$id}: {$this->type($type)} = {$x}\n";
+                $php .= "\${$id} = {$y};\n";
+                $scope[] = [$id, $type, $changes];
+            } elseif ($kind <= 6) {
+                [$c, $p] = $this->change($variables[array_rand($variables)], $scope, $functions);
+                $ceb .= $c;
+                $php .= $p;
+            } elseif ($kind <= 8) {
+                [$c, $p] = $this->show($scope[array_rand($scope)]);
+                $ceb .= $c;
+                $php .= $p;
+            } elseif ($kind === 9) {
+                [$a, $b] = $this->block($scope, $depth - 1, $functions);
+                [$c, $d] = $this->block($scope, $depth - 1, $functions);
+                [$t, $u] = $this->value('T', $scope, 1, $functions);
+                $ceb .= "if ({$t}).len % 2 == 0 {\n{$a}} else {\n{$c}}\n";
+                $php .= "if (strlen({$u}) % 2 == 0) {\n{$b}} else {\n{$d}}\n";
+            } else {
+                // Over a variable when there is one, as its own loop may change it.
+                $lists = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'L' || $v[1] === 'M'));
+                $list = $lists === [] ? null : $lists[array_rand($lists)];
+                [$l, $m] = $list === null ? $this->value('M', $scope, 1, $functions) : [$list[0], "\${$list[0]}"];
+                [$a, $b] = $this->block([...$scope, [$id, ($list[1] ?? 'M') === 'L' ? 'T' : 'S', false]], $depth - 1, $functions);
+                $leave = mt_rand(0, 1) ? 'break' : 'continue';
+                $count = 'k' . $this->names++;
+                $ceb .= "var {$count} = 0\nfor {$id} in {$l} {\n{$count} += 1\nif {$count} > 3 { {$leave} }\n{$a}}\n";
+                $php .= "\${$count} = 0;\nforeach ({$m} as \${$id}) {\n\${$count}++;\nif (\${$count} > 3) {$leave};\n{$b}}\n";
+            }
+        }
+        foreach ($scope as $variable) {
+            if (mt_rand(0, 2) === 0) {
+                [$c, $p] = $this->show($variable);
+                $ceb .= $c;
+                $php .= $p;
+            }
+        }
+
+        return [$ceb, $php];
+    }
+
+    private function show(array $variable): array
+    {
+        [$v, $type] = $variable;
+
+        return match ($type) {
+            'T' => ["print({$v})\n", "p(\${$v});\n"],
+            'L' => ["for q in {$v} { print(q) }\n", "foreach (\${$v} as \$q) p(\$q);\n"],
+            'S' => ["print(\"{{$v}.t}/{{$v}.l.len}/{{$v}.n}\")\nfor q in {$v}.l { print(q) }\n", "p(\${$v}['t'] . '/' . count(\${$v}['l']) . '/' . \${$v}['n']);\nforeach (\${$v}['l'] as \$q) p(\$q);\n"],
+            'M' => ["for q in {$v} { print(\"{q.t} {q.l.len}\")\nfor r in q.l { print(r) } }\n", "foreach (\${$v} as \$q) { p(\$q['t'] . ' ' . count(\$q['l'])); foreach (\$q['l'] as \$r) p(\$r); }\n"],
+        };
+    }
+
+    private function change(array $variable, array $scope, int $functions): array
+    {
+        [$v, $type] = $variable;
+        [$t, $u] = $this->value('T', $scope, 2, $functions);
+        [$x, $y] = $this->value($type, $scope, 2, $functions);
+        [$l, $m] = $this->value('L', $scope, 2, $functions);
+        [$s, $o] = $this->value('S', $scope, 2, $functions);
+        $choices = match ($type) {
+            // Text is cut now and then, or it would double its way out of memory.
+            'T' => [["{$v} += {$t}\nif {$v}.len > 200 { {$v} = \"cut\" }\n", "\$u = {$u}; \${$v} .= \$u;\nif (strlen(\${$v}) > 200) \${$v} = 'cut';\n"]],
+            'L' => [
+                ["{$v}.push({$t})\n", "\$u = {$u}; \${$v}[] = \$u;\n"],
+                ["if {$v}.len > 0 { {$v}[{$v}.len - 1] = {$t} }\n", "if (count(\${$v}) > 0) { \$u = {$u}; \${$v}[count(\${$v}) - 1] = \$u; }\n"],
+                ["if {$v}.len > 0 { {$v}[0] += \"+\" }\n", "if (count(\${$v}) > 0) \${$v}[0] .= '+';\n"],
+            ],
+            'S' => [
+                ["{$v}.t = {$t}\n", "\$u = {$u}; \${$v}['t'] = \$u;\n"],
+                ["{$v}.l = {$l}\n", "\$u = {$m}; \${$v}['l'] = \$u;\n"],
+                ["{$v}.l.push({$t})\n{$v}.n += 1\n", "\$u = {$u}; \${$v}['l'][] = \$u; \${$v}['n']++;\n"],
+            ],
+            'M' => [
+                ["{$v}.push({$s})\n", "\$u = {$o}; \${$v}[] = \$u;\n"],
+                ["if {$v}.len > 0 { {$v}[0] = {$s} }\n", "if (count(\${$v}) > 0) { \$u = {$o}; \${$v}[0] = \$u; }\n"],
+                ["if {$v}.len > 0 { {$v}[0].l.push({$t}) }\n", "if (count(\${$v}) > 0) { \$u = {$u}; \${$v}[0]['l'][] = \$u; }\n"],
+                ["if {$v}.len > 0 { {$v}[{$v}.len - 1].t = {$t} }\n", "if (count(\${$v}) > 0) { \$u = {$u}; \${$v}[count(\${$v}) - 1]['t'] = \$u; }\n"],
+            ],
+        };
+        $choices[] = ["{$v} = {$x}\n", "\${$v} = {$y};\n"];
+        [$c, $p] = $choices[array_rand($choices)];
+        // Lists stay short, for the same reason.
+        return $type === 'L' || $type === 'M'
+            ? ["{$c}if {$v}.len > 12 { {$v} = [] }\n", "{$p}if (count(\${$v}) > 12) \${$v} = [];\n"]
+            : [$c, $p];
+    }
+
+    private function value(string $type, array $scope, int $depth, int $functions): array
+    {
+        $same = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === $type));
+        if ($same !== [] && mt_rand(0, 2) > 0) {
+            $v = $same[array_rand($same)][0];
+            return [$v, "\${$v}"];
+        }
+        if ($depth > 0) {
+            $kind = mt_rand(0, 9);
+            if ($kind === 0 && $functions > 0) {
+                $f = 'TLSM'[mt_rand(0, $functions - 1)];
+                if ($f === $type) {
+                    $ceb = $php = [];
+                    foreach (['T', 'L', 'S', 'M'] as $parameter) {
+                        [$ceb[], $php[]] = $this->value($parameter, $scope, $depth - 1, $functions);
+                    }
+                    return ["f{$f}(" . implode(', ', $ceb) . ')', "f{$f}(" . implode(', ', $php) . ')'];
+                }
+            }
+            if ($kind === 1) {
+                // A block in the middle of an expression, which may change what the rest has read.
+                [$t, $u] = $this->value('T', $scope, 0, $functions);
+                [$a, $b] = $this->value($type, $scope, $depth - 1, $functions);
+                [$c, $d] = $this->value($type, $scope, $depth - 1, $functions);
+                return ["if ({$t}).len > 2 { {$a} } else { {$c} }", "(strlen({$u}) > 2 ? {$b} : {$d})"];
+            }
+            $structs = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'S'));
+            if ($kind === 2 && $structs !== [] && ($type === 'T' || $type === 'L')) {
+                $v = $structs[array_rand($structs)][0];
+                $field = strtolower($type);
+                return ["{$v}.{$field}", "\${$v}['{$field}']"];
+            }
+            $lists = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === ($type === 'T' ? 'L' : 'M')));
+            if ($kind === 3 && $lists !== [] && ($type === 'T' || $type === 'S')) {
+                $v = $lists[array_rand($lists)][0];
+                [$a, $b] = $this->value($type, [], 0, $functions);
+                return ["if {$v}.len > 0 { {$v}[{$v}.len / 2] } else { {$a} }", "(count(\${$v}) > 0 ? \${$v}[intdiv(count(\${$v}), 2)] : {$b})"];
+            }
+        }
+        $n = mt_rand(0, 99);
+        if ($type === 'T') {
+            if ($depth === 0) {
+                return ["\"t{$n}\"", "'t{$n}'"];
+            }
+            [$a, $b] = $this->value('T', $scope, $depth - 1, $functions);
+            [$c, $d] = $this->value('T', $scope, $depth - 1, $functions);
+            // Cut, as in change().
+            return mt_rand(0, 1) ? ["\"{{$n}}{{$a}}.\"", "('{$n}' . {$b} . '.')"] : ["(\"\" + ({$a}) + ({$c}))", "({$b} . {$d})"];
+        }
+        if ($type === 'S') {
+            [$a, $b] = $this->value('T', $scope, max(0, $depth - 1), $functions);
+            [$c, $d] = $this->value('L', $scope, max(0, $depth - 1), $functions);
+            return mt_rand(0, 2) === 0
+                ? ["S { t: {$a} }", "['t' => {$b}, 'l' => [], 'n' => 7]"]
+                : ["S { l: {$c}, t: {$a}, n: {$n} }", "['l' => {$d}, 't' => {$b}, 'n' => {$n}]"];
+        }
+        $ceb = $php = [];
+        for ($i = mt_rand(1, 3); $i > 0; $i--) {
+            [$ceb[], $php[]] = $this->value($type === 'L' ? 'T' : 'S', $scope, max(0, $depth - 1), $functions);
+        }
+
+        return ['[' . implode(', ', $ceb) . ']', '[' . implode(', ', $php) . ']'];
+    }
+}
+
+// Memory. Each program runs in every mode, and must print the same: as users get it, with every copy
+// made, and with freed memory filled with junk, once never used again and once used again at once.
+function modes(string $name, string $source, string $expected, int $copiedAtMost = PHP_INT_MAX): bool
+{
+    global $directory;
+    foreach (['normal' => [0, false], 'copy all' => [0, true], 'junk' => [1, false], 'junk and reuse' => [2, false], 'junk, copy all' => [2, true]] as $mode => [$checking, $copyAll]) {
+        $program = (new Compiler($source, 'test.ceb', $checking, $copyAll))->compile();
+        if (is_array($program)) {
+            same("{$name}: compiles", '', $program[0]->position->line . ': ' . $program[0]->getMessage());
+            return false;
+        }
+        file_put_contents("{$directory}/program", $program);
+        chmod("{$directory}/program", 0o700);
+        [$output, $errors, $status] = execute(['timeout', '10', "{$directory}/program"]);
+        if ($checking !== 0) {
+            // Owned blocks that nobody freed, and bytes copied. A program without memory reports nothing.
+            [$left, $copied] = explode(' ', trim($errors) . ' ');
+            $errors = $left === '0' || $left === '' ? '' : "{$left} blocks not freed";
+            if ($mode === 'junk and reuse' && (int) $copied > $copiedAtMost) {
+                $errors = "{$copied} bytes copied";
+            }
+        }
+        same("{$name} ({$mode})", [$expected, '', 0], [$output, $errors, $status]);
+        if ([$output, $errors, $status] !== [$expected, '', 0]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+$user = "struct User { name: string, tags: list<string> = [] }\n";
+foreach ([
+    'replace a variable that a let still reads' => ["var name = \"Dau\"\nlet old = name\nname = \"Bang\"\nprint(old + name)", "DauBang\n"],
+    'a struct holds the old text' => [$user . "var name = \"Dau\"\nlet u = User { name: name }\nname = \"Bang\"\nprint(u.name)", "Dau\n"],
+    'change the list in its own loop' => ["var xs = [[1], [2]]\nfor x in xs { xs = [x]\n print(x[0]) }\nprint(xs[0][0])", "1\n2\n2\n"],
+    'push in its own loop' => [$user . "var us = [User { name: \"a\" }]\nfor u in us { for i in 0..20 { us.push(User { name: u.name + \"{i}\" }) }\n print(u.name) }\nprint(us.len)\nprint(us[20].name)", "a\n21\na19\n"],
+    'push an item of itself' => ["var xs = [\"a\"]\nfor i in 0..40 { xs.push(xs[i] + xs[0])\n xs.push(xs[0]) }\nprint(xs.len)\nprint(xs[80])", "81\na\n"],
+    'a list becomes a part of itself' => ["var xs = [\"a\", \"b\"]\nxs = [xs[1], xs[0]]\nprint(xs[0] + xs[1])", "ba\n"],
+    'replace deep inside' => [$user . "var us = [User { name: \"a\", tags: [\"x\"] }]\nlet t = us[0].tags[0]\nfor i in 0..1000 { us[0].tags[0] = \"tag {i}\" }\nprint(t + us[0].tags[0])", "xtag 999\n"],
+    'a function gives back its parameter' => ["fn pick(a: string, b: string): string { a }\nvar x = \"hello\"\nlet r = pick(x, \"hi\")\nx = \"bye\"\nprint(r + x)", "hellobye\n"],
+    'a function gives back a part' => [$user . "fn first(us: list<User>): string { us[0].tags[0] }\nvar us = [User { name: \"a\", tags: [\"t{1}\"] }]\nlet old = first(us)\nus = []\nprint(old)", "t1\n"],
+    'a function gives back a list that borrows' => ["fn same(l: list<string>): list<string> { l }\nvar s = \"old\"\nlet r = same([s])\ns = \"new\"\nprint(r[0] + s)", "oldnew\n"],
+    'a text grows by itself and more' => ["var s = \"a\"\ns = s + s + \"b\" + s\nprint(s)\ns = s + if true { s = \"x\"\n s } else { \"\" }\nprint(s)", "aaba\naabax\n"],
+    'return out of a loop' => ["fn first(ls: list<string>): string {\n for l in ls {\n var b = l + \"!\"\n let t = b + \"?\"\n if t.len > 3 { return t }\n if t.len > 2 { b += \"#\"\n return b } }\n \"\" }\nprint(first([\"a\"]))\nprint(first([\"abc\"]))\nprint(first([]))", "a!#\nabc!?\n\n"],
+    'break and continue free' => ["var n = 0\nfor i in 0..100 { var s = \"{i}\"\n if i % 2 == 0 { continue }\n var t = [s]\n if i > 50 { break }\n n += t[0].len }\nprint(n)", "45\n"],
+    'a value outlives its variable' => ["let x = if true { var s = \"a\"\n s += \"b\"\n s } else { \"c\" }\nvar other = \"zz\"\nprint(x + other)", "abzz\n"],
+    'a variable grows by itself' => ["var s = \"ab\"\nfor i in 0..5 { s += s }\nprint(s.len)\ns = s + s\nprint(s.len)", "64\n128\n"],
+    'an argument changes later in the same call' => ["fn f(a: string, b: string): string { a + b }\nvar s = \"old\"\nprint(f(s, if true { s = \"new\"\n s } else { \"\" }))", "oldnew\n"],
+    'both sides of a join' => ["var s = \"old\"\nprint(s + if true { s = \"new\"\n s } else { \"\" } + s)", "oldnewnew\n"],
+    'copies are apart' => [$user . "var a = [User { name: \"a\" }]\nvar b = a\nb[0].name = \"b\"\nb[0].tags.push(\"t\")\nprint(a[0].name + b[0].name + \"{a[0].tags.len}{b[0].tags.len}\")", "ab01\n"],
+    'a list of its own kind' => ["struct Node { name: string, inside: list<Node> = [] }\nvar root = Node { name: \"r\" }\nfor i in 0..3 { root = Node { name: \"n{i}\", inside: [root, root] } }\nfn count(n: Node): int { var c = 1\n for i in n.inside { c += count(i) }\n c }\nprint(count(root))", "15\n"],
+    'a list built in a function' => ["fn make(n: int): list<string> { var l: list<string> = []\n for i in 0..n { l.push(\"i{i}\") }\n l }\nvar a = make(3)\na.push(make(2)[1])\nfor x in a { print(x) }", "i0\ni1\ni2\ni1\n"],
+    'print keeps the order' => ["var s = \"x\"\nfor i in 0..13 { s += s }\nprint(1)\nprint(s)\nprint(2)", "1\n" . str_repeat('x', 8192) . "\n2\n"],
+    'copy and compare every length' => ["var a = \"\"\nvar ok = 0\nfor i in 0..150 { let b = a + \"y\"\n let c = \"<{a}>\"\n if b != a && c == \"<\" + a + \">\" && c.len == i + 2 && c.split(\">\")[0] == \"<{a}\" { ok += 1 }\n a += \"{i % 10}\" }\nprint(ok)\nprint(a)", "150\n" . str_repeat('0123456789', 15) . "\n"],
+    'split' => ["for p in \"aab<>c<<>d<\".split(\"<>\") { print(p) }", "aab\nc<\nd<\n"],
+    'split more' => ["for p in \"a, b,, c\".split(\", \") { print(p) }\nprint(\"\".split(\",\").len)\nprint(\"ab\".split(\"\").len)", "a\nb,\nc\n1\n1\n"],
+    'texts' => ["print(\"\\{\\\"a\\\\\\t{1 + 1}{true}{\"in {\"er\"}\"}\\}é\")\nprint(\"é\".len)\nprint(-9223372036854775808 + 0 == 0)\nprint(\"{-9223372036854775808}\")\nprint(\"a\" == \"b\")\nprint(\"ab\" != \"a\" + \"b\")", "{\"a\\\t2truein er}é\n2\nfalse\n-9223372036854775808\nfalse\nfalse\n"],
+    'fields without a struct in memory' => ["struct P { x: int, y: int = 2 }\nvar p = P { x: 1 }\np.x += p.y * 10\np.y = p.x\nlet q = p\np.x = 0\nprint(q.x + q.y)\nstruct E { }\nvar es = [E { }]\nes.push(E { })\nprint(es.len)", "42\n2\n"],
+] as $name => [$source, $expected]) {
+    modes($name, $source, $expected);
+}
+
+for ($i = 0; $i < $memoryPrograms; $i++) {
+    [$ceb, $php] = (new RandomMemory())->make();
+    ob_start();
+    eval("namespace Memory{$i};\nfunction p(\$v) { \\p(\$v); }\n{$php}");
+    if (!modes("random memory {$i}", $ceb, (string) ob_get_clean())) {
+        file_put_contents(sys_get_temp_dir() . '/failed.ceb', $ceb);
+        echo '  the program is in ', sys_get_temp_dir(), "/failed.ceb\n";
+        break;
+    }
+}
+
+// Growing does not copy everything each time: 100,000 letters, and far less than their square.
+modes('text grows in place', "var s = \"\"\nfor i in 0..100000 { s = s + \"x\" }\nvar t = \"\"\nfor i in 0..100000 { t += \"x\" }\nprint(s.len + t.len)", "200000\n", 2_000_000);
+modes('list grows in place', "var l: list<int> = []\nfor i in 0..100000 { l.push(i) }\nprint(l.len)", "100000\n", 4_000_000);
+
+// Mistakes while running.
+foreach ([
+    "let a = [1]\nprint(a[1])" => "test.ceb:2:8  There is no such place in this list.\n",
+    "let a = [1]\nprint(a[-1])" => "test.ceb:2:8  There is no such place in this list.\n",
+    "var a = [[1]]\na[0][3] = 2" => "test.ceb:2:5  There is no such place in this list.\n",
+] as $source => $expected) {
+    same($source, ['', $expected, 1], program($source));
+}
+
+// A long-running program does not grow: the most memory it ever had, seen from outside.
+$program = (new Compiler(<<<'CEB'
+    struct User { name: string, tags: list<string> = [] }
+    fn greet(user: User): string { "hello {user.name} {user.tags.len}" }
+    var total = 0
+    var last = User { name: "none" }
+    for i in 0..300000 {
+        let parts = "GET /users/{i} HTTP".split(" ")
+        var user = User { name: parts[1], tags: parts }
+        user.tags.push("x{i}")
+        let old = last
+        last = user
+        total += greet(user).len + old.name.len
+    }
+    print(total)
+    CEB, 'test.ceb'))->compile();
+file_put_contents("{$directory}/steady", $program);
+chmod("{$directory}/steady", 0o700);
+$process = proc_open(["{$directory}/steady"], [1 => ['pipe', 'w']], $pipes);
+$status = '/proc/' . proc_get_status($process)['pid'] . '/status';
+$most = 0;
+while (preg_match('/^VmHWM:\s+(\d+)/m', $now = (string) @file_get_contents($status), $found) === 1) {
+    // Until Linux has started the program, this is still a copy of PHP.
+    if (str_contains($now, "Name:\tsteady\n")) {
+        $most = (int) $found[1];
+    }
+    usleep(2_000);
+}
+stream_get_contents($pipes[1]);
+proc_close($process);
+same('memory stays flat', true, $most > 0 && $most < 256);
+
+// The first example of the README.
+preg_match('/```\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../README.md'), $example);
+same('README', ["Hello Dau\nHello Bang\n", '', 0], program($example[1]));
 
 // The command itself.
 $ceb = realpath(__DIR__ . '/../bin/ceb');

@@ -10,10 +10,16 @@ use Ceb\X86\Generator;
 /** Every stage in order. */
 final readonly class Compiler
 {
-    /** @param string $file The name to use in messages. */
+    /**
+     * @param string $file The name to use in messages.
+     * @param int $checking 1 or 2 to fill freed memory with junk and report what is left; see runtime.ceb.
+     * @param bool $copyAll Copy also where it is not needed, to compare with.
+     */
     public function __construct(
         private string $source,
         private string $file,
+        private int $checking = 0,
+        private bool $copyAll = false,
     ) {}
 
     /** @return list<Problem> */
@@ -32,6 +38,10 @@ final readonly class Compiler
             return $problems;
         }
         $routines = (new Lowering($checked))->lower();
+        foreach ($routines as $routine) {
+            Memory::manage($routine, $this->copyAll);
+        }
+        array_push($routines, ...Runtime::routines($routines, $this->checking));
         $assembler = (new Generator($this->file))->generate($routines, Elf::MEMORY_ADDRESS);
 
         return Elf::build($assembler, Generator::MEMORY);

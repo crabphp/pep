@@ -4,19 +4,78 @@ declare(strict_types=1);
 
 namespace Ceb;
 
-enum Type: string
+use Ceb\Ast\Expression;
+
+/** There is one object for each type, so types are compared with `===`. */
+final class Type
 {
-    case Integer = 'int';
-    case Boolean = 'bool';
+    /** @var array<string, self> */
+    private static array $simple = [];
+
+    private ?self $list = null;
+
+    /** @var array<string, array{type: self, default: ?Expression}> In order; empty for all but structs. */
+    public array $fields = [];
+
+    private function __construct(
+        public readonly string $name,
+        /** What a list has in it. */
+        public readonly ?self $item = null,
+        public readonly bool $isStruct = false,
+    ) {}
+
+    public static function int(): self
+    {
+        return self::$simple['int'] ??= new self('int');
+    }
+
+    public static function bool(): self
+    {
+        return self::$simple['bool'] ??= new self('bool');
+    }
+
+    public static function string(): self
+    {
+        return self::$simple['string'] ??= new self('string');
+    }
 
     /** No value. */
-    case Nothing = 'nothing';
+    public static function nothing(): self
+    {
+        return self::$simple['nothing'] ??= new self('nothing');
+    }
 
     /** The code after it does not run, as with `return`. */
-    case Never = 'never';
+    public static function never(): self
+    {
+        return self::$simple['never'] ??= new self('never');
+    }
+
+    public static function list(self $item): self
+    {
+        return $item->list ??= new self("list<{$item->name}>", $item);
+    }
+
+    /** A new type each time: two programs may both have a `User`. */
+    public static function struct(string $name): self
+    {
+        return new self($name, null, true);
+    }
 
     public function hasValue(): bool
     {
-        return $this === self::Integer || $this === self::Boolean;
+        return $this !== self::nothing() && $this !== self::never();
+    }
+
+    /** Whether it lives in memory, instead of being a number itself. */
+    public function isInMemory(): bool
+    {
+        return $this === self::string() || $this->item !== null || $this->isStruct;
+    }
+
+    /** "an `int`", "a `bool`" */
+    public function described(): string
+    {
+        return (preg_match('/^[aeiou]/i', $this->name) === 1 ? 'an' : 'a') . " `{$this->name}`";
     }
 }

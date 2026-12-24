@@ -19,10 +19,10 @@ for user in users {
 }
 ```
 
-**Status: step 2 of the [plan](docs/plan.md).** Ceb is an experiment, and the program above does not run yet: text, lists and structs come next. Whole numbers, `bool`, variables, `if`, loops and functions work, and the [guide](docs/guide.md) shows all of it:
+**Status: step 3 of the [plan](docs/plan.md).** Ceb is an experiment. The program above runs, and memory without a GC [works](docs/memory.md#results). Handling failures, maps, enums and files come next. The [guide](docs/guide.md) shows all that works today.
 
 ```sh
-bin/ceb run examples/fib.ceb
+bin/ceb run examples/users.ceb
 bin/ceb build examples/fib.ceb -o fib     # one small file that needs nothing else
 bin/ceb check examples/fib.ceb --json
 bin/ceb guide

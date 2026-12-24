@@ -11,4 +11,14 @@ final readonly class Branch extends Ending
         public Block $then,
         public Block $else,
     ) {}
+
+    public function reads(): array
+    {
+        return [$this->condition];
+    }
+
+    public function targets(): array
+    {
+        return [$this->then, $this->else];
+    }
 }

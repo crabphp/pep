@@ -4,7 +4,9 @@
 
 1. **A real program (done).** `print(1 + 2 * 3)` goes through every stage and runs. Errors show the line and column.
 2. **Logic (done).** Variables, `if`, loops, functions, `int` and `bool`.
-3. **Memory proof.** First the raw operations that let the runtime be written in Ceb. Then only `string`, `struct` and `list`, with the memory pass, the allocator and the checking mode. If the rules fail or copy too much, this is where we find out, and stop to change them.
+3. **Memory proof (done).** `string`, `struct` and `list`, with the memory pass, a runtime written in Ceb, and the checking mode. The rules held. Text is slower than in PHP; see [the numbers](architecture.md#goals-to-measure).
+
+   Before or after step 4, two pieces of speed work that this showed: storing without copying when the old value is not used again, and not compiling the runtime anew on every run.
 4. **Failures.** `error`, `fails`, `?` and `catch`, with their ways out of a scope.
 5. **The rest of the language.** `T?`, `map` with `int` and `string` keys, `enum`, `match` and `test`.
 6. **Files.** Reading and writing them, and program arguments.

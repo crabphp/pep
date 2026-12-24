@@ -1,0 +1,31 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ceb\Ir;
+
+/** A new struct or list in scratch memory, from its values. */
+final readonly class Build extends Step
+{
+    public function __construct(
+        public int $result,
+        public bool $isList,
+        /** @var list<int> */
+        public array $values,
+    ) {}
+
+    public function reads(): array
+    {
+        return $this->values;
+    }
+
+    public function writes(): int
+    {
+        return $this->result;
+    }
+
+    public function origins(): array
+    {
+        return $this->values;
+    }
+}

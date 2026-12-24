@@ -1,0 +1,281 @@
+// The part of every program that manages memory. Only this file can use the
+// raw operations (@load, @store, @syscall and so on), and they check nothing.
+//
+// In memory, a text is [size of its block][length][bytes], a list is
+// [size of its block][length][items], and a struct is its fields. Everything
+// but a number is an address, and takes 8 bytes. The size is 0 in scratch.
+//
+// Owned memory starts at 2^44 and scratch memory at 2^45, both 2^36 bytes
+// long. Linux gives them real memory only where they are touched.
+//
+// Words kept for the whole program: 0 end of scratch, 1 end of owned memory,
+// 2 owned blocks in use, 3 bytes copied, 4 and 5 for @begin_result, and from
+// 8 on the free blocks of each size.
+//
+// CHECKING is 0; or 1 to fill freed memory with junk and not use it again; or
+// 2 to fill it and use it again at once.
+
+fn @start() {
+    @reserve(17592186044416)
+    @reserve(35184372088832)
+    @set(1, 17592186044416)
+    @set(0, 35184372088832)
+}
+
+fn @reserve(at: int) {
+    // mmap: read and write; private, without a file, not counted, exactly here.
+    if @syscall(9, at, 68719476736, 3, 1064994, -1, 0) != at { @no_memory() }
+}
+
+// Scratch memory
+
+fn @scratch(size: int): int {
+    let at = @get(0)
+    let end = at + (size + 7) / 8 * 8
+    if end > 35253091565568 { @no_memory() }
+    @set(0, end)
+    at
+}
+
+fn @release(mark: int) {
+    let used = @get(0) - mark
+    if CHECKING != 0 { @fill(mark, 170, used) }
+    // After something large, the memory goes back to Linux.
+    if used > 4194304 { @forget(mark, used) }
+    @set(0, mark)
+}
+
+// madvise: whole pages only.
+fn @forget(at: int, size: int) {
+    let from = (at + 4095) / 4096 * 4096
+    if CHECKING == 0 { @syscall(28, from, (at + size - from + 4095) / 4096 * 4096, 4, 0, 0, 0) }
+}
+
+// A result is built at the end of scratch memory, with addresses as they will
+// be once it has moved down to the mark.
+fn @begin_result(mark: int): int {
+    let start = @get(0)
+    @set(4, mark)
+    @set(5, start - mark)
+    start
+}
+
+fn @end_result(mark: int, start: int) {
+    let size = @get(0) - start
+    @copy(mark, start, size)
+    @release(mark + size)
+}
+
+// Whether a value can stay where it is: part of the program, or the caller's.
+fn @stays(value: int): bool {
+    value < 17592186044416 || (value >= 35184372088832 && value < @get(4))
+}
+
+// Owned memory: blocks of 32 bytes and its doubles.
+
+fn @size_class(size: int): int {
+    if size <= 32 { 0 } else { @log2(size - 1) - 4 }
+}
+
+fn @class_size(class: int): int { @double(32, class) }
+
+fn @own(size: int): int {
+    let class = @size_class(size)
+    @set(2, @get(2) + 1)
+    let free = @get(8 + class)
+    if free != 0 {
+        @set(8 + class, @load(free))
+        return free
+    }
+    let at = @get(1)
+    let end = at + @class_size(class)
+    if end > 17660905521152 { @no_memory() }
+    @set(1, end)
+    at
+}
+
+fn @disown(at: int, size: int) {
+    let class = @size_class(size)
+    @set(2, @get(2) - 1)
+    if CHECKING != 0 { @fill(at, 170, @class_size(class)) }
+    if CHECKING == 1 { return }
+    if class > 14 { @forget(at, size) }
+    @store(at, @get(8 + class))
+    @set(8 + class, at)
+}
+
+// A block for a text or list of this size, with the size it really has.
+fn @own_growing(size: int): int {
+    let at = @own(size)
+    @store(at, @class_size(@size_class(size)))
+    at
+}
+
+fn @copy_bytes(to: int, from: int, size: int) {
+    @set(3, @get(3) + size)
+    @copy(to, from, size)
+}
+
+// Text
+
+fn @keep_text(text: int): int {
+    let size = 16 + @load(text + 8)
+    let new = @own_growing(size)
+    @copy_bytes(new + 8, text + 8, size - 8)
+    new
+}
+
+fn @free_text(text: int) { @disown(text, @load(text)) }
+
+fn @copy_text(text: int): int {
+    let size = 16 + @load(text + 8)
+    let new = @scratch(size)
+    @store(new, 0)
+    @copy_bytes(new + 8, text + 8, size - 8)
+    new
+}
+
+fn @save_text(text: int): int {
+    if @stays(text) { text } else { @copy_text(text) - @get(5) }
+}
+
+fn @join(a: int, b: int): int {
+    let first = @load(a + 8)
+    let second = @load(b + 8)
+    let new = @scratch(16 + first + second)
+    @store(new, 0)
+    @store(new + 8, first + second)
+    @copy_bytes(new + 16, a + 16, first)
+    @copy_bytes(new + 16 + first, b + 16, second)
+    new
+}
+
+fn @extend(text: int, more: int) {
+    let before = @load(text + 8)
+    let added = @load(more + 8)
+    @set(0, text)
+    @scratch(16 + before + added)
+    @store(text + 8, before + added)
+    @copy_bytes(text + 16 + before, more + 16, added)
+}
+
+fn @append(place: int, more: int) {
+    let text = @load(place)
+    let before = @load(text + 8)
+    let added = @load(more + 8)
+    let size = 16 + before + added
+    if size <= @load(text) {
+        @copy_bytes(text + 16 + before, more + 16, added)
+        @store(text + 8, before + added)
+        return
+    }
+    let new = @own_growing(size)
+    @store(new + 8, before + added)
+    @copy_bytes(new + 16, text + 16, before)
+    @copy_bytes(new + 16 + before, more + 16, added)
+    @store(place, new)
+    @free_text(text)
+}
+
+fn @same_text(a: int, b: int): int {
+    let length = @load(a + 8)
+    if length != @load(b + 8) { return 0 }
+    @equal(a + 16, b + 16, length)
+}
+
+fn @int_text(number: int): int {
+    var length = if number < 0 { 2 } else { 1 }
+    var rest = number / 10
+    while rest != 0 {
+        length += 1
+        rest /= 10
+    }
+    let new = @scratch(16 + length)
+    @store(new, 0)
+    @store(new + 8, length)
+    var at = new + 16 + length
+    rest = number
+    while true {
+        at -= 1
+        let digit = rest % 10
+        @store_byte(at, 48 + if digit < 0 { -digit } else { digit })
+        rest /= 10
+        if rest == 0 { break }
+    }
+    if number < 0 { @store_byte(new + 16, 45) }
+    new
+}
+
+fn @part(text: int, from: int, to: int): int {
+    let new = @scratch(16 + to - from)
+    @store(new, 0)
+    @store(new + 8, to - from)
+    @copy_bytes(new + 16, text + 16 + from, to - from)
+    new
+}
+
+fn @find(text: int, wanted: int, from: int): int {
+    let length = @load(text + 8)
+    let size = @load(wanted + 8)
+    if size == 0 { return length }
+    let first = @load_byte(wanted + 16)
+    var at = from
+    while at + size <= length {
+        at += @find_byte(text + 16 + at, first, length - at)
+        if at + size > length { break }
+        if @equal(text + 16 + at, wanted + 16, size) == 1 { return at }
+        at += 1
+    }
+    length
+}
+
+fn @split(text: int, separator: int): int {
+    let length = @load(text + 8)
+    let size = @load(separator + 8)
+    var count = 1
+    var at = @find(text, separator, 0)
+    while at < length {
+        count += 1
+        at = @find(text, separator, at + size)
+    }
+    let list = @scratch(16 + count * 8)
+    @store(list, 0)
+    @store(list + 8, count)
+    var from = 0
+    for i in 0..count {
+        let to = @find(text, separator, from)
+        @store(list + 16 + i * 8, @part(text, from, to))
+        from = to + size
+    }
+    list
+}
+
+// Lists
+
+fn @push(place: int, value: int) {
+    let list = @load(place)
+    let length = @load(list + 8)
+    let size = 16 + length * 8
+    var target = list
+    if size + 8 > @load(list) {
+        target = @own_growing(size + 8)
+        @copy_bytes(target + 8, list + 8, size - 8)
+        @store(place, target)
+        @disown(list, @load(list))
+    }
+    @store(target + size, value)
+    @store(target + 8, length + 1)
+}
+
+// Only when checking: what is left at the end, for the tests to read.
+fn @report() {
+    let blocks = @int_text(@get(2))
+    @syscall(1, 2, blocks + 16, @load(blocks + 8), 0, 0, 0)
+    let line = @scratch(8)
+    @store_byte(line, 32)
+    @syscall(1, 2, line, 1, 0, 0, 0)
+    let copied = @int_text(@get(3))
+    @syscall(1, 2, copied + 16, @load(copied + 8), 0, 0, 0)
+    @store_byte(line, 10)
+    @syscall(1, 2, line, 1, 0, 0, 0)
+}

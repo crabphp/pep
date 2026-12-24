@@ -36,7 +36,7 @@ A language needs another language to start with. Once Ceb can express its own co
 
 The runtime is the code every program carries: memory, strings, lists, maps, printing and files. It calls the Linux kernel directly.
 
-It is to be written in Ceb, with a few raw operations, such as system calls and reading memory, that only the runtime may use. The compiler refuses them anywhere else, packages included. Until Ceb can express it, the compiler emits those routines itself, so this must become possible right after functions and loops work: an allocator and an ordered map are too much to write as machine code by hand.
+The part that manages memory, text and lists is written in Ceb, in `src/runtime.ceb`. It uses a few raw operations, such as system calls and reading memory, whose names start with `@`. Only that file can write such a name; anywhere else the compiler refuses it. The code that copies and frees each struct and list is written by the compiler, also in Ceb. Printing and stopping are still machine code by hand.
 
 This is the only unsafe code in the system, so it stays small. A bug in the compiler can still break a safe program; see how [memory](memory.md) is tested.
 
@@ -66,11 +66,14 @@ Measured on 2026-12-25 on the development machine, as the median of 60 runs of `
 
 Most of `ceb run` is PHP starting. Compiling costs about 60 µs per line of arithmetic, so 20,000 lines take 1.3 seconds.
 
-The same day, against PHP 8.4 without its JIT, as the median of 7 runs with the same answers:
+On 2026-12-25, against PHP 8.4 without its JIT. This is CPU time, the median of 5 runs, on a machine that was busy with other work:
 
-| | PHP | `ceb run` | built program |
-| --- | --- | --- | --- |
-| `fib(35)`, mostly calls | 547 ms | 144 ms | 99 ms |
-| 50 million loop rounds with `%` | 1065 ms | 639 ms | 593 ms |
+| | PHP | built program |
+| --- | --- | --- |
+| `fib(35)`, mostly calls | 580 ms | 101 ms |
+| 50 million loop rounds with `% 3` | 1098 ms | 179 ms |
+| 500,000 rounds of splitting text, structs and lists | **257 ms** | 755 ms |
 
-These are two small programs, not a promise about real ones.
+Ceb is about 6 times faster with numbers and 3 times slower with text and lists. PHP shares a text between variables where Ceb copies it.
+
+Starting has become slower too, in the same measurement: 37 ms for an empty PHP script, 59 ms for `ceb run` of `hello.ceb`, and 181 ms for `users.ceb`, since every program that uses memory compiles its part of the runtime again. Goal 1 is not met for those until that is kept between runs.

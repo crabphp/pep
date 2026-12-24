@@ -16,4 +16,14 @@ final readonly class BranchCompare extends Ending
         public Block $then,
         public Block $else,
     ) {}
+
+    public function reads(): array
+    {
+        return [$this->left, $this->right];
+    }
+
+    public function targets(): array
+    {
+        return [$this->then, $this->else];
+    }
 }

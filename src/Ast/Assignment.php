@@ -12,7 +12,7 @@ final readonly class Assignment extends Statement
 {
     public function __construct(
         Position $position,
-        public string $name,
+        public Expression $target,
         public ?Operator $operator,
         public Expression $value,
     ) {

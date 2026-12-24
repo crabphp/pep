@@ -12,18 +12,26 @@ use Ceb\Ast\Call;
 use Ceb\Ast\Compare;
 use Ceb\Ast\Declaration;
 use Ceb\Ast\Expression;
+use Ceb\Ast\Field;
+use Ceb\Ast\ForItem;
 use Ceb\Ast\ForRange;
 use Ceb\Ast\FunctionDeclaration;
 use Ceb\Ast\IfElse;
 use Ceb\Ast\Integer;
+use Ceb\Ast\Item;
 use Ceb\Ast\Leave;
+use Ceb\Ast\ListOf;
 use Ceb\Ast\Logic;
+use Ceb\Ast\MethodCall;
 use Ceb\Ast\Name;
 use Ceb\Ast\Negate;
 use Ceb\Ast\Node;
 use Ceb\Ast\Not;
 use Ceb\Ast\Parameter;
 use Ceb\Ast\ReturnResult;
+use Ceb\Ast\StructDeclaration;
+use Ceb\Ast\StructOf;
+use Ceb\Ast\Text;
 use Ceb\Ast\TypeName;
 use Ceb\Ast\WhileLoop;
 
@@ -38,7 +46,8 @@ final class Parser
         'function' => ['A function starts with `fn`.', 'fn add(a: int, b: int): int {'],
         'func' => ['A function starts with `fn`.', 'fn add(a: int, b: int): int {'],
         'def' => ['A function starts with `fn`.', 'fn add(a: int, b: int): int {'],
-        'foreach' => ['Ceb has no `foreach`.', 'for i in 0..10 {'],
+        'foreach' => ['Ceb has no `foreach`.', 'for item in items {'],
+        'class' => ['Ceb has no classes.', 'struct User {'],
         'const' => ['A value that never changes is a `let`.', 'let x = 1'],
         'elseif' => ['Ceb has no `elseif`.', '} else if x > 1 {'],
         'elif' => ['Ceb has no `elif`.', '} else if x > 1 {'],
@@ -50,7 +59,7 @@ final class Parser
     private int $index = 0;
     private int $depth = 0;
 
-    /** How many `(` are open. A line does not end inside one. */
+    /** How many `(` and `[` are open. A line does not end inside one. */
     private int $open = 0;
 
     /** @param non-empty-list<Token> $tokens */
@@ -138,6 +147,8 @@ final class Parser
                     return $this->declaration();
                 case 'fn':
                     return $this->function();
+                case 'struct':
+                    return $this->struct();
                 case 'while':
                     $this->take();
                     return new WhileLoop($token->position, $this->condition(), $this->block());
@@ -157,21 +168,28 @@ final class Parser
         }
         if ($token->kind === TokenKind::Name) {
             $next = $this->tokens[$this->index + 1];
-            if (isset(self::HABITS[$token->text]) && !in_array($next->kind, [TokenKind::Assign, TokenKind::Open], true)) {
+            // As a name of your own, such as in `class = 1`, the word is fine.
+            if (isset(self::HABITS[$token->text]) && in_array($next->kind, [TokenKind::Name, TokenKind::Integer, TokenKind::Quote, TokenKind::Keyword], true)) {
                 throw new Problem($token->position, ...self::HABITS[$token->text]);
             }
-            if (str_ends_with($next->kind->value, '=') && Comparison::tryFrom($next->kind->value) === null) {
-                return $this->assignment();
-            }
         }
+        $expression = $this->expression();
+        $changes = $expression instanceof Name || $expression instanceof Field || $expression instanceof Item;
 
-        return $this->expression();
+        return $changes && $this->atAssignment() ? $this->assignment($expression) : $expression;
+    }
+
+    private function atAssignment(): bool
+    {
+        $sign = $this->current()->kind->value;
+
+        return str_ends_with($sign, '=') && Comparison::tryFrom($sign) === null;
     }
 
     private function declaration(): Declaration
     {
         $word = $this->take();
-        $name = $this->name('a name for the variable');
+        $name = $this->ownName('a name for the variable');
         $type = null;
         if ($this->at(TokenKind::Colon)) {
             $this->take();
@@ -186,25 +204,24 @@ final class Parser
         return new Declaration($name->position, $name->text, $word->text === 'var', $type, $this->expression());
     }
 
-    private function assignment(): Assignment
+    private function assignment(Expression $target): Assignment
     {
-        $name = $this->take();
         $sign = $this->take();
         $this->skipNewlines();
         $operator = $sign->kind === TokenKind::Assign ? null : Operator::from($sign->text[0]);
 
-        return new Assignment($name->position, $name->text, $operator, $this->expression());
+        return new Assignment($target->position, $target, $operator, $this->expression());
     }
 
     private function function(): FunctionDeclaration
     {
         $this->take();
-        $name = $this->name('a name for the function');
+        $name = $this->ownName('a name for the function');
         $open = $this->expect(TokenKind::Open);
         $this->skipNewlines();
         $parameters = [];
         while (!$this->at(TokenKind::Close)) {
-            $parameter = $this->name('a parameter');
+            $parameter = $this->ownName('a parameter');
             if (!$this->at(TokenKind::Colon)) {
                 throw new Problem($parameter->position, "The parameter `{$parameter->text}` needs a type.", "{$parameter->text}: int");
             }
@@ -227,25 +244,64 @@ final class Parser
         return new FunctionDeclaration($name->position, $name->text, $parameters, $result, $this->block());
     }
 
-    private function for(): ForRange
+    private function struct(): StructDeclaration
     {
-        $for = $this->take();
-        if ($this->at(TokenKind::Open)) {
-            throw new Problem($this->current()->position, 'A `for` goes over a range.', 'for i in 0..10 {');
+        $this->take();
+        $name = $this->name('a name for the struct');
+        if (!self::isCapital($name->text)) {
+            throw new Problem($name->position, 'The name of a struct starts with a capital.', 'struct ' . ucfirst($name->text) . ' {');
         }
-        $name = $this->name('a name for the counter');
+        $open = $this->expect(TokenKind::OpenBlock);
+        $fields = [];
+        while (true) {
+            // Fields stand on lines of their own, or have a comma between them.
+            while ($this->at(TokenKind::Newline) || $this->at(TokenKind::Comma)) {
+                $this->index++;
+            }
+            if ($this->at(TokenKind::End)) {
+                throw new Problem($open->position, 'This `{` is never closed.');
+            }
+            if ($this->at(TokenKind::CloseBlock)) {
+                $this->take();
+                return new StructDeclaration($name->position, $name->text, $fields);
+            }
+            $field = $this->ownName('a field');
+            if (!$this->at(TokenKind::Colon)) {
+                throw new Problem($field->position, "The field `{$field->text}` needs a type.", "{$field->text}: string");
+            }
+            $this->take();
+            $type = $this->type();
+            $default = null;
+            if ($this->at(TokenKind::Assign)) {
+                $this->take();
+                $default = $this->expression();
+            }
+            $fields[] = [$field->position, $field->text, $type, $default];
+            if (!in_array($this->current()->kind, [TokenKind::Newline, TokenKind::Comma, TokenKind::CloseBlock, TokenKind::End], true)) {
+                throw new Problem($this->current()->position, "Expected the end of the line, found {$this->current()->describe()}.");
+            }
+        }
+    }
+
+    private function for(): ForRange|ForItem
+    {
+        $this->take();
+        if ($this->at(TokenKind::Open)) {
+            throw new Problem($this->current()->position, 'A `for` goes over a range or a list, without brackets.', 'for i in 0..10 {');
+        }
+        $name = $this->ownName('a name for each item');
         if (!$this->atWord('in')) {
             throw new Problem($this->current()->position, "Expected `in`, found {$this->current()->describe()}.", "for {$name->text} in 0..10 {");
         }
         $this->take();
         $from = $this->expression();
         if (!$this->at(TokenKind::Range)) {
-            throw new Problem($this->current()->position, "Expected `..`, found {$this->current()->describe()}.", "for {$name->text} in 0..10 {");
+            return new ForItem($name->position, $name->text, $from, $this->block());
         }
         $this->take();
         $this->skipNewlines();
 
-        return new ForRange($for->position, $name->text, $from, $this->expression(), $this->block());
+        return new ForRange($name->position, $name->text, $from, $this->expression(), $this->block());
     }
 
     private function if(): IfElse
@@ -292,8 +348,14 @@ final class Parser
     private function type(): TypeName
     {
         $name = $this->name('a type');
+        if (!$this->at(TokenKind::Less)) {
+            return new TypeName($name->position, $name->text);
+        }
+        $this->take();
+        $item = $this->nested($this->type(...));
+        $this->expect(TokenKind::Greater);
 
-        return new TypeName($name->position, $name->text);
+        return new TypeName($name->position, $name->text, $item);
     }
 
     private function name(string $what): Token
@@ -307,6 +369,22 @@ final class Parser
         }
 
         return $this->take();
+    }
+
+    /** A name for anything but a type. That is how `if a {` and `A { }` are told apart. */
+    private function ownName(string $what): Token
+    {
+        $name = $this->name($what);
+        if (self::isCapital($name->text)) {
+            throw new Problem($name->position, 'Only the names of your types start with a capital.', lcfirst($name->text));
+        }
+
+        return $name;
+    }
+
+    private static function isCapital(string $name): bool
+    {
+        return ctype_upper($name[0]);
     }
 
     private function expression(): Expression
@@ -388,15 +466,142 @@ final class Parser
                 };
             }
 
-            return match ($token->kind) {
+            return $this->parts(match ($token->kind) {
+                TokenKind::Quote => $this->text($this->take()),
+                TokenKind::OpenList => $this->list($this->take()),
                 TokenKind::Integer => $this->integer($this->take(), $token->text),
                 TokenKind::Minus => $this->negative($this->take()),
                 TokenKind::Not => new Not($this->take()->position, $this->value()),
                 TokenKind::Open => $this->group($this->take()),
                 TokenKind::Name => $this->nameOrCall($this->take()),
                 default => throw new Problem($token->position, "Expected a value, found {$token->describe()}."),
-            };
+            });
         });
+    }
+
+    /** What comes after a value: `.name`, `.method(...)` and `[index]`, as often as wanted. */
+    private function parts(Expression $value): Expression
+    {
+        while (true) {
+            $this->endOfLineInBrackets();
+            if ($this->at(TokenKind::Newline)) {
+                // A line that starts with a dot goes on with the one before it.
+                $next = $this->index;
+                while ($this->tokens[$next]->kind === TokenKind::Newline) {
+                    $next++;
+                }
+                if ($this->tokens[$next]->kind !== TokenKind::Dot) {
+                    return $value;
+                }
+                $this->index = $next;
+            }
+            if ($this->at(TokenKind::OpenList)) {
+                $open = $this->take();
+                $this->open++;
+                $this->skipNewlines();
+                $index = $this->expression();
+                $this->open--;
+                $this->close($open, TokenKind::CloseList);
+                $value = new Item($open->position, $value, $index);
+            } elseif ($this->at(TokenKind::Dot)) {
+                $this->take();
+                if ($this->at(TokenKind::Quote) || $this->at(TokenKind::Integer)) {
+                    throw new Problem($this->tokens[$this->index - 1]->position, 'Ceb joins text with `+`, or puts values in it.', '"Hello {name}"');
+                }
+                $name = $this->name('a name after the dot');
+                $value = $this->at(TokenKind::Open)
+                    ? new MethodCall($name->position, $value, $name->text, $this->arguments())
+                    : new Field($name->position, $value, $name->text);
+            } else {
+                return $value;
+            }
+        }
+    }
+
+    private function text(Token $quote): Text
+    {
+        $parts = [];
+        while (!$this->at(TokenKind::Quote)) {
+            $token = $this->take();
+            if ($token->kind === TokenKind::Chunk) {
+                $parts[] = $token->text;
+                continue;
+            }
+            if ($this->at(TokenKind::CloseValue)) {
+                throw new Problem($token->position, 'There is nothing between these braces. For a plain brace write `\{`.', '\{');
+            }
+            $parts[] = $this->expression();
+            if (!$this->at(TokenKind::CloseValue)) {
+                throw new Problem($this->current()->position, "Expected `}`, found {$this->current()->describe()}.");
+            }
+            $this->take();
+        }
+        $this->take();
+
+        return new Text($quote->position, $parts);
+    }
+
+    private function list(Token $open): ListOf
+    {
+        return new ListOf($open->position, $this->values($open, TokenKind::CloseList));
+    }
+
+    /**
+     * Expressions with commas between them, up to the closing bracket.
+     *
+     * @return list<Expression>
+     */
+    private function values(Token $open, TokenKind $close): array
+    {
+        $this->open++;
+        $values = [];
+        $this->skipNewlines();
+        while (!$this->at($close)) {
+            $values[] = $this->expression();
+            $this->skipNewlines();
+            if (!$this->at(TokenKind::Comma)) {
+                break;
+            }
+            $this->take();
+            $this->skipNewlines();
+        }
+        $this->open--;
+        $this->close($open, $close);
+
+        return $values;
+    }
+
+    /** @return list<Expression> */
+    private function arguments(): array
+    {
+        return $this->values($this->take(), TokenKind::Close);
+    }
+
+    private function structOf(Token $name): StructOf
+    {
+        $open = $this->take();
+        $this->open++;
+        $fields = [];
+        $this->skipNewlines();
+        while (!$this->at(TokenKind::CloseBlock)) {
+            $field = $this->name('a field');
+            if (!$this->at(TokenKind::Colon)) {
+                throw new Problem($this->current()->position, "The field `{$field->text}` needs a value.", "{$field->text}: ...");
+            }
+            $this->take();
+            $this->skipNewlines();
+            $fields[] = [$field->position, $field->text, $this->expression()];
+            $this->skipNewlines();
+            if (!$this->at(TokenKind::Comma)) {
+                break;
+            }
+            $this->take();
+            $this->skipNewlines();
+        }
+        $this->open--;
+        $this->close($open, TokenKind::CloseBlock);
+
+        return new StructOf($name->position, $name->text, $fields);
     }
 
     /**
@@ -452,35 +657,22 @@ final class Parser
 
     private function nameOrCall(Token $name): Expression
     {
-        if (!$this->at(TokenKind::Open)) {
-            return new Name($name->position, $name->text);
+        if ($this->at(TokenKind::Open)) {
+            return new Call($name->position, $name->text, $this->arguments());
         }
-        $open = $this->take();
-        $this->open++;
-        $arguments = [];
-        $this->skipNewlines();
-        while (!$this->at(TokenKind::Close)) {
-            $arguments[] = $this->expression();
-            $this->skipNewlines();
-            if (!$this->at(TokenKind::Comma)) {
-                break;
-            }
-            $this->take();
-            $this->skipNewlines();
-        }
-        $this->open--;
-        $this->close($open);
 
-        return new Call($name->position, $name->text, $arguments);
+        return self::isCapital($name->text) && $this->at(TokenKind::OpenBlock)
+            ? $this->structOf($name)
+            : new Name($name->position, $name->text);
     }
 
-    private function close(Token $open): void
+    private function close(Token $open, TokenKind $close = TokenKind::Close): void
     {
         $this->skipNewlines();
         if ($this->at(TokenKind::End)) {
-            throw new Problem($open->position, 'This `(` is never closed.');
+            throw new Problem($open->position, "This `{$open->text}` is never closed.");
         }
-        $this->expect(TokenKind::Close);
+        $this->expect($close);
     }
 
     private function expect(TokenKind $kind): Token

@@ -17,4 +17,14 @@ final readonly class Calculate extends Step
         public int $right,
         public Position $position,
     ) {}
+
+    public function reads(): array
+    {
+        return [$this->left, $this->right];
+    }
+
+    public function writes(): int
+    {
+        return $this->result;
+    }
 }
