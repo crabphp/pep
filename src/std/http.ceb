@@ -11,7 +11,7 @@
 // a request or an answer is incomplete.
 
 // `path` and `query` are as they were sent, with %20 and the like in them.
-struct http.Request { method: string, path: string, query: string, head: string, body: string }
+struct http.Request { method: string = "GET", path: string = "/", query: string = "", head: string = "", body: string = "" }
 
 struct http.Header { name: string, value: string }
 
@@ -220,15 +220,15 @@ fn @http_work(listener: int, handle: int, signals: int) {
         @http_tick(s)
         for i in 0..count {
             let event = @load(s + 24) + i * 12
-            let file = @load(event + 4)
-            if file == listener {
+            let socket = @load(event + 4)
+            if socket == listener {
                 @http_accept(s)
-            } else if file == signals {
+            } else if socket == signals {
                 @http_stop(s)
-            } else if @load(@http_connection(s, file)) == 2 {
-                @http_waited(s, file)
+            } else if @load(@http_connection(s, socket)) == 2 {
+                @http_waited(s, socket)
             } else {
-                @http_ready(s, file, @load(event) % 4294967296)
+                @http_ready(s, socket, @load(event) % 4294967296)
             }
         }
         // Tasks that others have made ready, such as one that waited for a free connection to the database.
@@ -243,11 +243,11 @@ fn @http_work(listener: int, handle: int, signals: int) {
 
 // epoll_ctl: 1 adds, 2 removes, 3 changes. Events: 1 to read, 4 to write, and
 // 2^28 for the listener, so that one new connection wakes one worker.
-fn @http_events(s: int, what: int, file: int, events: int) {
+fn @http_events(s: int, what: int, socket: int, events: int) {
     let memory = s + 1024
     @store(memory, events)
-    @store(memory + 4, file)
-    @syscall(233, @load(s), what, file, memory, 0, 0)
+    @store(memory + 4, socket)
+    @syscall(233, @load(s), what, socket, memory, 0, 0)
 }
 
 fn @http_accepting(s: int, on: int) {
@@ -256,7 +256,7 @@ fn @http_accepting(s: int, on: int) {
     @http_events(s, if on == 1 { 1 } else { 2 }, @load(s + 8), 268435457)
 }
 
-fn @http_connection(s: int, file: int): int { @load(s + 56) + file * 128 }
+fn @http_connection(s: int, socket: int): int { @load(s + 56) + socket * 128 }
 
 // Once a second: the date, and the connections whose time is over.
 fn @http_tick(s: int) {
@@ -269,9 +269,9 @@ fn @http_tick(s: int) {
     @set(56, now)
     @call(228, 5, memory, 0)
     @http_date(s + 512, @load(memory))
-    for file in 0..@load(s + 80) + 1 {
-        let c = @http_connection(s, file)
-        if @load(c) == 1 && @load(c + 48) < now { @http_close(s, file) }
+    for socket in 0..@load(s + 80) + 1 {
+        let c = @http_connection(s, socket)
+        if @load(c) == 1 && @load(c + 48) < now { @http_close(s, socket) }
     }
     for i in 0..@get(43) {
         let task = @load(@get(42) + i * 8)
@@ -283,36 +283,36 @@ fn @http_tick(s: int) {
 fn @http_accept(s: int) {
     for i in 0..64 {
         // accept4: not blocking, closed in programs that this one starts.
-        let file = @syscall(288, @load(s + 8), 0, 0, 526336, 0, 0)
-        if file < 0 {
+        let socket = @syscall(288, @load(s + 8), 0, 0, 526336, 0, 0)
+        if socket < 0 {
             // No files left: no new connections until some have closed. Asking again at once would never end.
-            if file == -24 || file == -23 { @http_accepting(s, 0) }
+            if socket == -24 || socket == -23 { @http_accepting(s, 0) }
             return
         }
-        if file > 65535 {
-            @call(3, file, 0, 0)
+        if socket > 65535 {
+            @call(3, socket, 0, 0)
             return
         }
         let memory = s + 1024
         @store(memory, 1)
         // TCP_NODELAY: an answer goes out whole, and never waits for more.
-        @syscall(54, file, 6, 1, memory, 4, 0)
-        let c = @http_connection(s, file)
+        @syscall(54, socket, 6, 1, memory, 4, 0)
+        let c = @http_connection(s, socket)
         @store(c, 1)
         @store(c + 48, @load(s + 72) + 30)
         @store(s + 64, @load(s + 64) + 1)
-        if file > @load(s + 80) { @store(s + 80, file) }
-        @http_events(s, 1, file, 1)
+        if socket > @load(s + 80) { @store(s + 80, socket) }
+        @http_events(s, 1, socket, 1)
     }
 }
 
-fn @http_close(s: int, file: int) {
-    let c = @http_connection(s, file)
+fn @http_close(s: int, socket: int) {
+    let c = @http_connection(s, socket)
     @http_forget_input(c)
     @http_forget_output(c)
     @fill(c, 0, 128)
     // This takes it out of epoll as well.
-    @call(3, file, 0, 0)
+    @call(3, socket, 0, 0)
     @store(s + 64, @load(s + 64) - 1)
 }
 
@@ -333,41 +333,41 @@ fn @http_stop(s: int) {
     @store(s + 96, 1)
     @http_accepting(s, 0)
     @call(3, @load(s + 8), 0, 0)
-    for file in 0..@load(s + 80) + 1 {
-        let c = @http_connection(s, file)
+    for socket in 0..@load(s + 80) + 1 {
+        let c = @http_connection(s, socket)
         if @load(c) == 1 {
-            if @load(c + 8) == 0 && @load(c + 24) == 0 && @load(c + 64) == 0 { @http_close(s, file) } else { @store(c + 48, @load(s + 72) + 5) }
+            if @load(c + 8) == 0 && @load(c + 24) == 0 && @load(c + 64) == 0 { @http_close(s, socket) } else { @store(c + 48, @load(s + 72) + 5) }
         }
     }
 }
 
-fn @http_ready(s: int, file: int, events: int) {
-    let c = @http_connection(s, file)
+fn @http_ready(s: int, socket: int, events: int) {
+    let c = @http_connection(s, socket)
     // It may have been closed a moment ago, for another event.
     if @load(c) == 0 { return }
     if @load(c + 64) != 0 {
         // Its request is not answered yet. When the client is gone, nobody wants the answer any more;
         // else there is the next request already, and Linux would say so again and again.
         if @and(events, 24) != 0 {
-            @http_close(s, file)
+            @http_close(s, socket)
         } else {
             @store(c + 72, 1)
-            @http_events(s, 3, file, 0)
+            @http_events(s, 3, socket, 0)
         }
         return
     }
-    if @load(c + 24) != 0 { @http_send_rest(s, c, file) } else { @http_read(s, c, file) }
+    if @load(c + 24) != 0 { @http_send_rest(s, c, socket) } else { @http_read(s, c, socket) }
 }
 
-fn @http_read(s: int, c: int, file: int) {
+fn @http_read(s: int, c: int, socket: int) {
     let before = @load(c + 16)
     let kept = @load(c + 8)
     // An incomplete request has room for the largest that is accepted, so this is never full.
     let data = if kept == 0 { @load(s + 32) } else { kept + 64 }
-    let count = @call(0, file, data + before, 1114112 - before)
+    let count = @call(0, socket, data + before, 1114112 - before)
     if count == -11 || count == -4 { return }
     if count < 1 {
-        @http_close(s, file)
+        @http_close(s, socket)
         return
     }
     // After a refusal the client may still be sending. Closing now would lose the refusal on its way.
@@ -381,7 +381,7 @@ fn @http_read(s: int, c: int, file: int) {
             return
         }
     }
-    @http_process(s, c, file, data, total)
+    @http_process(s, c, socket, data, total)
 }
 
 // Whether an empty line came with what is new. Also one that ends wrong, so that it is refused now and not later.
@@ -397,7 +397,7 @@ fn @http_head_ends(data: int, before: int, total: int): int {
 }
 
 // Answers all complete requests in the data, and keeps the rest.
-fn @http_process(s: int, c: int, file: int, data: int, total: int) {
+fn @http_process(s: int, c: int, socket: int, data: int, total: int) {
     var at = 0
     var sent = 1
     @store(s + 280, 0)
@@ -417,7 +417,7 @@ fn @http_process(s: int, c: int, file: int, data: int, total: int) {
             at = total
             break
         }
-        @store(task + 136, file)
+        @store(task + 136, socket)
         @store(task + 144, @load(s + 240))
         @store(task + 152, @load(s + 256))
         @store(s + 288, data + at)
@@ -432,11 +432,11 @@ fn @http_process(s: int, c: int, file: int, data: int, total: int) {
             at = total
         }
         // Many requests at once: do not let the answers grow without end.
-        if @load(s + 48) > 1048576 { sent = @http_send(s, c, file) }
+        if @load(s + 48) > 1048576 { sent = @http_send(s, c, socket) }
     }
-    if sent == 1 { sent = @http_send(s, c, file) }
+    if sent == 1 { sent = @http_send(s, c, socket) }
     if sent < 0 {
-        @http_close(s, file)
+        @http_close(s, socket)
         return
     }
     let now = @load(s + 72)
@@ -460,15 +460,15 @@ fn @http_process(s: int, c: int, file: int, data: int, total: int) {
         if @load(s + 280) != 0 && @load(s + 248) == 1 && sent == 1 && @load(c + 64) == 0 {
             @store(s + 248, 0)
             let go = @word("HTTP/1.1 100 Continue\r\n\r\n")
-            @syscall(44, file, go + 16, 25, 16384, 0, 0)
+            @syscall(44, socket, go + 16, 25, 16384, 0, 0)
         }
     }
-    if sent == 1 && @load(c + 64) == 0 { @http_sent(s, c, file) }
+    if sent == 1 && @load(c + 64) == 0 { @http_sent(s, c, socket) }
 }
 
 // Something that a task waits for.
-fn @http_waited(s: int, file: int) {
-    let place = @http_connection(s, file)
+fn @http_waited(s: int, socket: int) {
+    let place = @http_connection(s, socket)
     let task = @load(place + 8)
     if task == 0 { @store(place + 16, 1) } else { @http_resume(s, task, 1) }
 }
@@ -478,10 +478,10 @@ fn @http_resume(s: int, task: int, reason: int) {
     if @load(task + 88) != 2 { return }
     @store(task + 104, reason)
     if @task_go(task) == 2 { return }
-    let file = @load(task + 136)
+    let socket = @load(task + 136)
     let stays = @load(task + 144)
     @task_give(task)
-    let c = @http_connection(s, file)
+    let c = @http_connection(s, socket)
     if @load(c + 64) != task {
         // The client left before the answer was there.
         @store(s + 48, 0)
@@ -489,54 +489,54 @@ fn @http_resume(s: int, task: int, reason: int) {
     }
     @store(c + 64, 0)
     if stays == 0 || @load(s + 96) == 1 { @store(c + 56, 1) }
-    let sent = @http_send(s, c, file)
+    let sent = @http_send(s, c, socket)
     if sent < 0 {
-        @http_close(s, file)
+        @http_close(s, socket)
         return
     }
-    if sent == 1 { @http_go_on(s, c, file) }
+    if sent == 1 { @http_go_on(s, c, socket) }
 }
 
 // The answer is gone: the end, or the next request.
-fn @http_go_on(s: int, c: int, file: int) {
+fn @http_go_on(s: int, c: int, socket: int) {
     if @load(c + 56) != 0 {
-        if @load(c + 72) == 1 { @http_events(s, 3, file, 1) }
-        @http_sent(s, c, file)
+        if @load(c + 72) == 1 { @http_events(s, 3, socket, 1) }
+        @http_sent(s, c, socket)
         return
     }
     if @load(c + 8) != 0 {
         @store(c + 48, @load(s + 72) + 30)
-        @http_process(s, c, file, @load(c + 8) + 64, @load(c + 16))
+        @http_process(s, c, socket, @load(c + 8) + 64, @load(c + 16))
     } else {
         @store(c + 48, @load(s + 72) + 60)
     }
     // It may be closed by now, or wait again.
     if @load(c + 72) == 1 && @load(c + 64) == 0 && @load(c + 24) == 0 {
         @store(c + 72, 0)
-        @http_events(s, 3, file, 1)
+        @http_events(s, 3, socket, 1)
     }
 }
 
 // Everything is sent.
-fn @http_sent(s: int, c: int, file: int) {
+fn @http_sent(s: int, c: int, socket: int) {
     if @load(c + 56) == 1 {
-        @http_close(s, file)
+        @http_close(s, socket)
     } else if @load(c + 56) == 2 {
         // shutdown: this side has nothing more to say, and waits a little for the other.
-        @call(48, file, 1, 0)
+        @call(48, socket, 1, 0)
         @store(c + 48, @load(s + 72) + 2)
     }
 }
 
 // Sends what there is. 1 when all of it went, 0 when the rest has to wait, -1 when the client is gone.
-fn @http_send(s: int, c: int, file: int): int {
+fn @http_send(s: int, c: int, socket: int): int {
     let output = @load(s + 40)
     let total = @load(s + 48)
     @store(s + 48, 0)
     var at = 0
     while at < total {
         // Without a signal when the client is gone.
-        let count = @syscall(44, file, output + at, total - at, 16384, 0, 0)
+        let count = @syscall(44, socket, output + at, total - at, 16384, 0, 0)
         if count == -4 { continue }
         if count == -11 {
             let rest = @map_memory(total - at)
@@ -546,7 +546,7 @@ fn @http_send(s: int, c: int, file: int): int {
             @store(c + 40, total - at)
             @store(c + 48, @load(s + 72) + 30)
             // Nothing more is read before this is gone. That is what slows down a client that does not read.
-            @http_events(s, 3, file, 4)
+            @http_events(s, 3, socket, 4)
             at = total
         } else if count < 1 {
             return -1
@@ -558,13 +558,13 @@ fn @http_send(s: int, c: int, file: int): int {
     if @load(c + 24) == 0 { 1 } else { 0 }
 }
 
-fn @http_send_rest(s: int, c: int, file: int) {
+fn @http_send_rest(s: int, c: int, socket: int) {
     while @load(c + 40) > 0 {
-        let count = @syscall(44, file, @load(c + 24) + @load(c + 32), @load(c + 40), 16384, 0, 0)
+        let count = @syscall(44, socket, @load(c + 24) + @load(c + 32), @load(c + 40), 16384, 0, 0)
         if count == -4 { continue }
         if count == -11 { return }
         if count < 1 {
-            @http_close(s, file)
+            @http_close(s, socket)
             return
         }
         @store(c + 32, @load(c + 32) + count)
@@ -573,8 +573,8 @@ fn @http_send_rest(s: int, c: int, file: int) {
     }
     @http_forget_output(c)
     @store(c + 72, 0)
-    @http_events(s, 3, file, 1)
-    @http_go_on(s, c, file)
+    @http_events(s, 3, socket, 1)
+    @http_go_on(s, c, socket)
 }
 
 // Reading a request

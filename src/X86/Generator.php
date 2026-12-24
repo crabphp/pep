@@ -110,6 +110,8 @@ final class Generator
     {
         $names = array_column($routines, 'name');
         $this->assembler = new Assembler();
+        // mov [word 9], rsp: where the arguments are, see program.ceb
+        $this->assembler->absolute('89', Registers::RSP, Layout::WORDS + 9 * 8);
         if ($this->place !== null) {
             $this->remove($this->place);
         }

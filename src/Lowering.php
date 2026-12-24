@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ceb;
 
+use Ceb\Ast\Assert;
 use Ceb\Ast\Assignment;
 use Ceb\Ast\Binary;
 use Ceb\Ast\Boolean;
@@ -38,6 +39,7 @@ use Ceb\Ast\Propagate;
 use Ceb\Ast\ReturnResult;
 use Ceb\Ast\StructDeclaration;
 use Ceb\Ast\StructOf;
+use Ceb\Ast\Test;
 use Ceb\Ast\Text;
 use Ceb\Ast\VariantOf;
 use Ceb\Ast\WhileLoop;
@@ -70,6 +72,9 @@ final class Lowering
     /** The script's own name, which no function can have. */
     public const string SCRIPT = '';
 
+    /** What the names of the tests start with, and then their number. */
+    public const string TEST = 'test ';
+
     private Routine $routine;
 
     /** @var array<string, true> The functions that are called and not looked at yet. */
@@ -96,7 +101,7 @@ final class Lowering
     ) {}
 
     /** @return list<Routine> The script first, and then the functions that it can reach. */
-    public function lower(): array
+    public function lower(bool $tests = false): array
     {
         $functions = [];
         foreach ($this->program->script->statements as $statement) {
@@ -104,7 +109,7 @@ final class Lowering
                 $functions[$statement->name] = $statement;
             }
         }
-        $routines = [self::SCRIPT => $this->routine(self::SCRIPT, $this->program->script, [])];
+        $routines = $tests ? $this->tests() : [self::SCRIPT => $this->routine(self::SCRIPT, $this->program->script, [])];
         while ($this->called !== []) {
             $name = array_key_first($this->called);
             unset($this->called[$name]);
@@ -115,6 +120,32 @@ final class Lowering
         }
 
         return [...array_values($routines), ...$this->defaults()];
+    }
+
+    /**
+     * The tests, and in place of the script what runs them: see std/test.ceb.
+     *
+     * @return array<string, Routine>
+     */
+    private function tests(): array
+    {
+        $tests = array_values(array_filter($this->program->script->statements, static fn(Node $node): bool => $node instanceof Test));
+        $routines = [self::SCRIPT => $script = new Routine(self::SCRIPT, $this->program->script->position)];
+        foreach ($tests as $index => $test) {
+            $routines[self::TEST . $index] = $this->routine(self::TEST . $index, $test->body, []);
+        }
+        $this->routine = $script;
+        $this->start($this->newBlock());
+        foreach ($tests as $index => $test) {
+            $code = $this->allocate(Type::int());
+            $this->add(new Ir\FunctionAddress($code, self::TEST . $index));
+            $this->add(new Ir\Call(null, '@test_run', [$code, $this->staticText($test->name)]));
+        }
+        $this->add(new Ir\Call(null, '@test_end', []));
+        $this->end(new ReturnValue(null));
+        $this->called += ['@test_run' => true, '@test_end' => true, '@test_passed' => true];
+
+        return $routines;
     }
 
     /** @return list<Routine> A function for each field that JSON may leave out. */
@@ -173,6 +204,9 @@ final class Lowering
         $gives ??= $signature?->result;
         $result = $gives !== null && $gives->hasValue() ? $this->allocate($gives) : null;
         $this->block($body, $result);
+        if (str_starts_with($name, self::TEST)) {
+            $this->add(new Ir\Call(null, '@test_passed', []));
+        }
         $this->leave($result);
 
         return $this->routine;
@@ -286,11 +320,54 @@ final class Lowering
             [$continue, $break, $outside] = $this->loops[count($this->loops) - 1];
             $this->free($outside);
             $this->end(new Jump($node->loop ? $break : $continue));
+        } elseif ($node instanceof Assert) {
+            $this->assert($node);
         } elseif ($node instanceof ReturnResult) {
             $this->leave($node->value === null ? null : $this->value($node->value));
-        } elseif (!$node instanceof FunctionDeclaration && !$node instanceof StructDeclaration && !$node instanceof EnumDeclaration) {
+        } elseif (!$node instanceof FunctionDeclaration && !$node instanceof StructDeclaration && !$node instanceof EnumDeclaration && !$node instanceof Test) {
             throw new \LogicException('No IR for ' . $node::class);
         }
+    }
+
+    /** With both sides of a comparison in the message, as those are the first thing to ask about. */
+    private function assert(Assert $node): void
+    {
+        $right = $this->newBlock();
+        $wrong = $this->newBlock();
+        $value = $node->value;
+        $texts = [$this->staticText('This is not so')];
+        if ($value instanceof Compare && !$value->right instanceof Nothing) {
+            $type = $this->program->types[$value->left];
+            $sides = $this->operands([$value->left, $value->right]);
+            $this->compareTo($value->comparison, $sides, $type, $right, $wrong);
+            $this->start($wrong);
+            $quote = $type === Type::string() ? '"' : '';
+            $texts = [
+                $this->staticText("This is not so: {$quote}"), $this->shown($sides[0], $type),
+                $this->staticText("{$quote} {$value->comparison->value} {$quote}"), $this->shown($sides[1], $type), $this->staticText($quote),
+            ];
+        } else {
+            $this->condition($value, $right, $wrong);
+            $this->start($wrong);
+        }
+        $text = $this->allocate(Type::string());
+        $this->joinTexts($text, $texts);
+        $this->end(new Stop($text, $node->position));
+        $this->start($right);
+    }
+
+    /** @param array{int, int} $sides */
+    private function compareTo(Comparison $comparison, array $sides, Type $type, Block $then, Block $else): void
+    {
+        if ($type === Type::string()) {
+            // Below 0, 0 or above 0, as if the first were less the second.
+            $order = $this->allocate(Type::int());
+            $this->add(new Ir\Call($order, '@text_order', $sides));
+            $sides = [$order, $this->constant(0)];
+        } elseif ($type->isEnum) {
+            $sides = [$this->variantIn($sides[0]), $this->variantIn($sides[1])];
+        }
+        $this->end(new BranchCompare($comparison, $sides[0], $sides[1], $then, $else));
     }
 
     private function assignment(Assignment $node): void
@@ -797,6 +874,10 @@ final class Lowering
         } elseif ($node instanceof Compare && ($node->right instanceof Nothing || $this->type($node->left)->isEnum)) {
             [$left, $right] = $this->comparable($node);
             $this->add(new Ir\Compare($result, $node->comparison, $left, $right));
+        } elseif ($node instanceof Compare && $this->type($node->left) === Type::string() && $node->comparison !== Comparison::Equal && $node->comparison !== Comparison::NotEqual) {
+            $order = $this->allocate(Type::int());
+            $this->add(new Ir\Call($order, '@text_order', [$this->value($node->left), $this->value($node->right)]));
+            $this->add(new Ir\Compare($result, $node->comparison, $order, $this->constant(0)));
         } elseif ($node instanceof Compare && $this->type($node->left) === Type::string()) {
             $left = $this->value($node->left);
             $same = $this->allocate(Type::int());
@@ -1005,6 +1086,11 @@ final class Lowering
             $this->add($node->method === 'has'
                 ? new Ir\Call($result, '@map_has', [...$values, $this->kindOf($type)])
                 : new Ir\Call($result, '@map_list', [...$values, $this->constant($node->method === 'keys' ? 8 : 16)], partOf: $values[0]));
+            return;
+        }
+        if ($node->method === 'sorted') {
+            // The same items in another list.
+            $this->add(new Ir\Call($result, '@sorted', [...$values, $this->constant($type->item === Type::string() ? 1 : 0)], partOf: $values[0]));
             return;
         }
         $isGet = $node->method === 'get' && $type->item !== null;
@@ -1347,7 +1433,7 @@ final class Lowering
     /** Out of the function or, in the script itself, out of the program with a message. */
     private function leaveWith(Type $error, int $data, Position $position): void
     {
-        if ($this->routine->name !== self::SCRIPT) {
+        if ($this->routine->name !== self::SCRIPT && !str_starts_with($this->routine->name, self::TEST)) {
             $this->leave($data, $error->error);
             return;
         }

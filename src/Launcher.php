@@ -33,10 +33,12 @@ final class Launcher
         // PHP ignores this one, and the program would inherit that.
         pcntl_signal(SIGPIPE, SIG_DFL);
         pcntl_sigprocmask(SIG_BLOCK, self::ENDING);
-        umask(0o077);
+        $umask = umask(0o077);
         $handle = @fopen($file, 'x');
         $written = $handle !== false && @fwrite($handle, $program) === strlen($program) && fclose($handle);
         if ($written && chmod($file, 0o700)) {
+            // Files that the program makes are for the user to decide about.
+            umask($umask);
             @pcntl_exec($file, $arguments);
         }
         @unlink($file);

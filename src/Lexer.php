@@ -7,11 +7,8 @@ namespace Ceb;
 /** Text to tokens. Habits from other languages are answered here, where they are easiest to see. */
 final class Lexer
 {
-    /** Words of the language that this version does not have yet. */
-    private const array LATER = ['test'];
-
     private const array KEYWORDS = [
-        'let', 'var', 'fn', 'struct', 'enum', 'match', 'none', 'fail', 'fails', 'catch', 'return', 'if', 'else', 'while', 'for', 'in', 'break', 'continue', 'true', 'false',
+        'let', 'var', 'fn', 'struct', 'enum', 'match', 'assert', 'none', 'fail', 'fails', 'catch', 'return', 'if', 'else', 'while', 'for', 'in', 'break', 'continue', 'true', 'false',
     ];
 
     /** @var list<Problem> */
@@ -32,7 +29,7 @@ final class Lexer
     private array $texts = [];
 
     /** The parts of the standard library. `http.serve` is one name. */
-    public const array MODULES = ['http', 'json', 'mysql'];
+    public const array MODULES = ['file', 'http', 'json', 'mysql', 'program'];
 
     /**
      * @param bool $runtime Whether names may start with `@`, as those of the runtime do.
@@ -111,9 +108,6 @@ final class Lexer
             return $this->token(TokenKind::Name, $match[0], $position);
         }
         if (preg_match($this->runtime ? '/\G@?[A-Za-z_][A-Za-z0-9_]*/' : '/\G[A-Za-z_][A-Za-z0-9_]*/', $this->source, $match, 0, $this->offset) === 1) {
-            if (in_array($match[0], self::LATER, true)) {
-                throw new Problem($position, "This version of Ceb does not have `{$match[0]}` yet.");
-            }
             $keyword = in_array($match[0], self::KEYWORDS, true);
             return $this->token($keyword ? TokenKind::Keyword : TokenKind::Name, $match[0], $position);
         }

@@ -7,14 +7,20 @@ declare(strict_types=1);
 
 $seed = (int) ($argv[1] ?? random_int(1, 1_000_000));
 $only = $argv[2] ?? null;
-// The slow part goes in several shares, each with programs of its own.
-$parts = ['random-memory' => 4];
+// The slow part goes in many shares, each with programs of its own.
+$parts = ['random-memory' => 12];
 foreach (glob(__DIR__ . '/parts/*.php') ?: [] as $file) {
     $parts[basename($file, '.php')] ??= 1;
 }
+$cores = max(1, (int) shell_exec('nproc'));
 $running = [];
+$isDone = static fn(array $one): bool => !proc_get_status($one[2])['running'];
 foreach ($parts as $part => $shares) {
     for ($share = 0; $share < ($only === null || $only === $part ? $shares : 0); $share++) {
+        // One process for each core: more would only be in each other's way.
+        while (count($running) - count(array_filter($running, $isDone)) >= $cores) {
+            usleep(10_000);
+        }
         $output = tmpfile();
         $command = [PHP_BINARY, __DIR__ . "/parts/{$part}.php", (string) $seed, (string) $share, (string) $shares];
         $process = proc_open($command, [1 => $output, 2 => $output], $pipes);

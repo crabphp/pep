@@ -46,6 +46,7 @@ line += ", {1 + 1} new"
 print(line)                          // -> Hello Dau, 2 new
 print(line.len)                      // -> 16
 print(name == "Dau")                 // -> true
+print("a" < "b")                     // -> true
 for word in "a b c".split(" ") {
     print(word)                      // -> a b c
 }
@@ -84,6 +85,8 @@ print(empty.len)                     // -> 0
 ```
 
 The first item is `[0]`. A place that is not there stops the program. An empty list needs its type written.
+
+`sorted()` gives a new list in order, for `int` and `string`: `[2, 1].sorted()`.
 
 When it is not sure that there is one, `get` gives an item and `pop` takes the last one out. Both may give nothing, so they give a `string?` here:
 
@@ -346,6 +349,45 @@ A call that can fail must be followed by one of these:
 - `catch { ... }?` handles some and passes the rest on.
 
 An arm names the fields it uses, `TooFew { left }`, and can give one another name, `TooFew { left: rest }`. There are no exceptions, no `try` and no `throw`.
+
+## Tests
+
+`ceb test <file>` runs the tests in a file and not the script, and `ceb run` leaves them out.
+
+```ceb
+fn add(a: int, b: int): int { a + b }
+
+test "adds" {
+    assert add(1, 2) == 3
+    assert add(-1, 1) == 0
+}
+```
+
+An `assert` that is not so ends its test and shows both sides, as in `This is not so: 4 == 3`. A failure that a `?` passes on ends it too. Each test is a process of its own, so nothing is left for the next one. A test sees functions and types, but not the variables of the script.
+
+## Files
+
+```ceb
+let path = "/tmp/ceb-guide.txt"
+file.write(path, "milk\n")?
+file.append(path, "bread\n")?
+print(file.read(path)?.trim().split("\n").len)    // -> 2
+file.delete(path)?
+print(file.exists(path))                          // -> false
+let text = file.read(path) catch {
+    file.Problem { problem } -> problem
+}
+print(text)                                       // -> there is no such file
+```
+
+All of these but `file.exists` can fail with `file.Problem`, which has the `path` and the `problem`. `file.write` replaces what was there. `file.list(path)` gives the names in a directory, in order. Files are UTF-8 text.
+
+## The program itself
+
+- `program.args()` is a list of what stands after the file: `ceb run hello.ceb Dau`.
+- `program.env("DATABASE_URL")` is a variable of the environment, as a `string?`. Passwords belong there and not in the source.
+- `program.input()` is all that comes in on standard input.
+- `program.exit(1)` ends the program with this status. Without it the status is 0, and 1 after a mistake.
 
 ## JSON
 

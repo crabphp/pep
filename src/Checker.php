@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ceb;
 
+use Ceb\Ast\Assert;
 use Ceb\Ast\Assignment;
 use Ceb\Ast\Binary;
 use Ceb\Ast\Block;
@@ -40,6 +41,7 @@ use Ceb\Ast\Propagate;
 use Ceb\Ast\ReturnResult;
 use Ceb\Ast\StructDeclaration;
 use Ceb\Ast\StructOf;
+use Ceb\Ast\Test;
 use Ceb\Ast\Text;
 use Ceb\Ast\TypeName;
 use Ceb\Ast\VariantOf;
@@ -82,6 +84,8 @@ final class Checker
     /** How many blocks this place is in; 1 in the script itself. */
     private int $depth = 0;
 
+    private bool $isTest = false;
+
     /** Whether this is what an assignment changes. */
     private bool $isTarget = false;
 
@@ -121,6 +125,11 @@ final class Checker
         }
         foreach ($this->declarations as $declaration) {
             $this->attempt(fn() => $this->function($declaration));
+        }
+        foreach ($script->statements as $statement) {
+            if ($statement instanceof Test) {
+                $this->test($statement);
+            }
         }
         usort($this->problems, static fn(Problem $a, Problem $b): int =>
             [$a->position->line, $a->position->column] <=> [$b->position->line, $b->position->column]);
@@ -315,6 +324,16 @@ final class Checker
         throw new Problem($name->position, $message, $write);
     }
 
+    /** Like the script it can pass on any failure, but it sees only functions, as it runs without the script. */
+    private function test(Test $test): void
+    {
+        $this->variables = $this->loops = [];
+        $this->function = null;
+        $this->isTest = true;
+        $this->block($test->body, false);
+        $this->isTest = false;
+    }
+
     private function function(FunctionDeclaration $declaration): void
     {
         $signature = $this->functions[$declaration->name] ?? null;
@@ -442,6 +461,12 @@ final class Checker
             if ($this->depth > 1) {
                 throw new Problem($node->position, 'An enum cannot be inside another block. Move it to the top level.');
             }
+        } elseif ($node instanceof Assert) {
+            $this->expect($node->value, Type::bool(), 'An `assert`');
+        } elseif ($node instanceof Test) {
+            if ($this->depth > 1 || $this->isTest) {
+                throw new Problem($node->position, 'A test cannot be inside another block. Move it to the top level.');
+            }
         } elseif ($node instanceof FunctionDeclaration) {
             if (!in_array($node, $this->declarations, true)) {
                 throw new Problem($node->position, 'A function cannot be inside another block. Move it to the top level.');
@@ -543,7 +568,7 @@ final class Checker
             throw new Problem($target->position, 'Only a variable, or something in one, can change.');
         }
         if (!isset($this->variables[$root->name])) {
-            throw isset($this->scriptNames[$root->name]) && $this->function !== null
+            throw isset($this->scriptNames[$root->name]) && ($this->function !== null || $this->isTest)
                 ? $this->outside($root->name, $root->position)
                 : new Problem($root->position, "There is no variable `{$root->name}`.", "var {$root->name} = ...");
         }
@@ -1214,6 +1239,9 @@ final class Checker
             throw new Problem($node->position, '`len` is not called.', 'len');
         }
         $string = Type::string();
+        if ($node->method === 'sort') {
+            throw new Problem($node->position, 'A list is not sorted where it is. `sorted` gives a new one.', self::text($node->object) . '.sorted()');
+        }
         [$wanted, $result] = match (true) {
             $object === $string => match ($node->method) {
                 'split' => [[$string], Type::list($string)],
@@ -1228,6 +1256,7 @@ final class Checker
                 $node->method === 'pop' => [[], $this->maybeItem($object->item)],
                 $node->method === 'get' => [[Type::int()], $this->maybeItem($object->item)],
                 $node->method === 'join' && $object->item === $string => [[$string], $string],
+                $node->method === 'sorted' && ($object->item === $string || $object->item === Type::int()) => [[], $object],
                 default => [null, null],
             },
             $object->key !== null => match ($node->method) {
@@ -1272,7 +1301,9 @@ final class Checker
     {
         $sign = "`{$node->comparison->value}`";
         if ($node->comparison !== Comparison::Equal && $node->comparison !== Comparison::NotEqual) {
-            $this->both($node->left, $node->right, Type::int(), $sign);
+            // Texts go by their bytes, which is the order of the alphabet for plain letters.
+            $isText = $this->value($node->left) === Type::string();
+            $this->both($node->left, $node->right, $isText ? Type::string() : Type::int(), $sign);
             return Type::bool();
         }
         $left = $this->value($node->left);
@@ -1303,7 +1334,7 @@ final class Checker
             // Its own line has a mistake. Any type will do, as nothing gets compiled.
             return $this->variables[$node->name]['type'] ?? throw new Problem($node->position, "`{$node->name}` has a mistake in its own line.");
         }
-        if ($this->function !== null && isset($this->scriptNames[$node->name])) {
+        if (($this->function !== null || $this->isTest) && isset($this->scriptNames[$node->name])) {
             throw $this->outside($node->name, $node->position);
         }
         $write = match (strtolower($node->name)) {
@@ -1321,7 +1352,9 @@ final class Checker
 
     private function outside(string $name, Position $position): Problem
     {
-        return new Problem($position, "A function does not see `{$name}`, which is outside it. Pass it as a parameter.");
+        return new Problem($position, $this->isTest
+            ? "A test does not see `{$name}`: it runs without the script. Make what it needs in the test."
+            : "A function does not see `{$name}`, which is outside it. Pass it as a parameter.");
     }
 
     /** `mysql.query("... where id = ?", id)`: the statement, and then a value for each `?` in it. */

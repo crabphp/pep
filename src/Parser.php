@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ceb;
 
 use Ceb\Ast\Assignment;
+use Ceb\Ast\Assert;
 use Ceb\Ast\Binary;
 use Ceb\Ast\Block;
 use Ceb\Ast\Boolean;
@@ -43,6 +44,7 @@ use Ceb\Ast\Propagate;
 use Ceb\Ast\ReturnResult;
 use Ceb\Ast\StructDeclaration;
 use Ceb\Ast\StructOf;
+use Ceb\Ast\Test;
 use Ceb\Ast\Text;
 use Ceb\Ast\TypeName;
 use Ceb\Ast\VariantOf;
@@ -167,6 +169,9 @@ final class Parser
                     return $this->struct();
                 case 'enum':
                     return $this->enum();
+                case 'assert':
+                    $this->take();
+                    return new Assert($token->position, $this->expression());
                 case 'while':
                     $this->take();
                     return new WhileLoop($token->position, $this->condition(), $this->block());
@@ -189,6 +194,9 @@ final class Parser
             if ($token->text === 'error' && in_array($next->kind, [TokenKind::Name, TokenKind::Keyword], true)) {
                 // Only here: `let error = ...` is far too useful to refuse.
                 return $this->struct();
+            }
+            if ($token->text === 'test' && $next->kind === TokenKind::Quote) {
+                return $this->test();
             }
             // As a name of your own, such as in `class = 1`, the word is fine.
             if (isset(self::HABITS[$token->text]) && in_array($next->kind, [TokenKind::Name, TokenKind::Integer, TokenKind::Quote, TokenKind::Keyword], true)) {
@@ -224,6 +232,17 @@ final class Parser
         $this->skipNewlines();
 
         return new Declaration($name->position, $name->text, $word->text === 'var', $type, $this->expression());
+    }
+
+    private function test(): Test
+    {
+        $this->take();
+        $name = $this->text($this->take());
+        if (count($name->parts) !== 1 || !is_string($name->parts[0])) {
+            throw new Problem($name->position, 'The name of a test is a plain text.', 'test "adds two numbers" {');
+        }
+
+        return new Test($name->position, $name->parts[0], $this->block());
     }
 
     private function assignment(Expression $target): Assignment

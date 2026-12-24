@@ -1,0 +1,125 @@
+// Files. All texts are UTF-8, and so is what is read.
+
+// `problem` says why, such as "there is no such file".
+error file.Problem { path: string, problem: string }
+
+fn file.read(path: string): string fails file.Problem {
+    // open: to read, and closed when another program starts.
+    let opened = @file_call(2, path, 524288, 0)
+    if opened < 0 { fail file.Problem { path: path, problem: @file_problem(opened) } }
+    let text = @scratch(16)
+    var length = 0
+    var step = 65536
+    var problem = 0
+    // Nothing else uses scratch memory in this loop, so what comes in goes on where the last ended.
+    while true {
+        let to = @scratch(step)
+        let count = @syscall(0, opened, text + 16 + length, step, 0, 0, 0)
+        if count == -4 {
+            @set(0, to)
+            continue
+        }
+        if count <= 0 {
+            @set(0, text + 16 + length)
+            problem = count
+            break
+        }
+        length += count
+        @set(0, text + 16 + length)
+        if step < 1048576 { step *= 2 }
+    }
+    @syscall(3, opened, 0, 0, 0, 0, 0)
+    if problem < 0 { fail file.Problem { path: path, problem: @file_problem(problem) } }
+    @store(text, 0)
+    @store(text + 8, length)
+    if !@is_utf8(text + 16, length) { fail file.Problem { path: path, problem: "it is not UTF-8 text" } }
+    @value(text)
+}
+
+// All of the file is the text after this.
+fn file.write(path: string, text: string) fails file.Problem {
+    // open: to write, made when it is not there, and emptied.
+    let problem = @file_put(path, text, 524865)
+    if problem < 0 { fail file.Problem { path: path, problem: @file_problem(problem) } }
+}
+
+fn file.append(path: string, text: string) fails file.Problem {
+    let problem = @file_put(path, text, 525377)
+    if problem < 0 { fail file.Problem { path: path, problem: @file_problem(problem) } }
+}
+
+fn file.delete(path: string) fails file.Problem {
+    let problem = @file_call(87, path, 0, 0)
+    if problem < 0 { fail file.Problem { path: path, problem: @file_problem(problem) } }
+}
+
+fn file.exists(path: string): bool { @file_call(21, path, 0, 0) == 0 }
+
+// The names in a directory, in order.
+fn file.list(path: string): list<string> fails file.Problem {
+    let directory = @file_call(2, path, 589824, 0)
+    if directory < 0 { fail file.Problem { path: path, problem: @file_problem(directory) } }
+    var names: list<string> = []
+    let room = @scratch(32768)
+    while true {
+        // getdents64: for each its number, the next place, its own length in two bytes, its type, and its name up to a 0.
+        let size = @syscall(217, directory, room, 32768, 0, 0, 0)
+        if size <= 0 {
+            @syscall(3, directory, 0, 0, 0, 0, 0)
+            if size < 0 { fail file.Problem { path: path, problem: @file_problem(size) } }
+            break
+        }
+        var at = 0
+        while at < size {
+            let entry = room + at
+            at += @load_byte(entry + 16) + @load_byte(entry + 17) * 256
+            let length = @find_byte(entry + 19, 0, 256)
+            if !@is_utf8(entry + 19, length) { continue }
+            let name: string = @value(@copied_text(entry + 19, length))
+            if name != "." && name != ".." { names.push(name) }
+        }
+    }
+    names.sorted()
+}
+
+// A system call about a path. Linux wants a 0 after it, so there can be none in it.
+fn @file_call(number: int, path: string, second: int, third: int): int {
+    let text = @word(path)
+    let length = @load(text + 8)
+    if @find_byte(text + 16, 0, length) != length { return -2 }
+    let place = @scratch(length + 1)
+    @copy(place, text + 16, length)
+    @store_byte(place + length, 0)
+    @syscall(number, place, second, third, 0, 0, 0)
+}
+
+fn @file_put(path: string, text: string, how: int): int {
+    // 0666, of which the umask takes away what it should.
+    let opened = @file_call(2, path, how, 438)
+    if opened < 0 { return opened }
+    let from = @word(text) + 16
+    var at = 0
+    while at < text.len {
+        let count = @syscall(1, opened, from + at, text.len - at, 0, 0, 0)
+        if count == -4 { continue }
+        if count < 0 {
+            @syscall(3, opened, 0, 0, 0, 0, 0)
+            return count
+        }
+        at += count
+    }
+    @syscall(3, opened, 0, 0, 0, 0, 0)
+}
+
+fn @file_problem(number: int): string {
+    match number {
+        -2 -> "there is no such file"
+        -13 | -1 -> "this program may not do that"
+        -20 -> "something in the path is not a directory"
+        -21 -> "it is a directory"
+        -28 -> "the disk is full"
+        -30 -> "the disk can only be read"
+        -36 -> "the name is too long"
+        _ -> "Linux error {-number}"
+    }
+}

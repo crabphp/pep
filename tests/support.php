@@ -68,12 +68,13 @@ function program(string $source): array
 function modes(string $name, string $source, string $expected, int $copiedAtMost = PHP_INT_MAX): bool
 {
     global $directory;
+    $compiler = new Compiler($source, 'test.ceb');
     foreach (['normal' => [0, false], 'copy all' => [0, true], 'junk' => [1, false], 'junk and reuse' => [2, false], 'junk, copy all' => [2, true]] as $mode => [$checking, $copyAll]) {
         if ($copyAll && str_starts_with($name, 'large')) {
             // Copies all of a large list for every item that is read, which takes hours.
             continue;
         }
-        $program = (new Compiler($source, 'test.ceb', $checking, $copyAll))->compile();
+        $program = $compiler->with($checking, $copyAll)->compile();
         if (is_array($program)) {
             same("{$name}: compiles", '', $program[0]->position->line . ': ' . $program[0]->getMessage());
             return false;

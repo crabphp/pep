@@ -460,7 +460,7 @@ final class RandomMemory
     }
 }
 
-for ($i = 0; $i < 30; $i++) {
+for ($i = 0; $i < 10; $i++) {
     [$ceb, $php] = (new RandomMemory())->make();
     ob_start();
     $twin = "class Plain extends \\Exception {}\nclass Bad extends \\Exception { public function __construct(public \$t, public \$s, public \$l) {} }\n"

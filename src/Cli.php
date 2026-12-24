@@ -8,6 +8,7 @@ final class Cli
 {
     private const string USAGE = <<<'TEXT'
         ceb run <file>               run a program
+        ceb test <file>              run its tests
         ceb build <file> [-o <out>]  write a program Linux can run without Ceb
         ceb check <file> [--json]    look for mistakes only
         ceb guide                    the whole language, on one page
@@ -20,7 +21,8 @@ final class Cli
         $command = array_shift($arguments);
         try {
             return match ($command) {
-                'run' => $this->start($arguments),
+                'run' => $this->start($arguments, false),
+                'test' => $this->start($arguments, true),
                 'build' => $this->build($arguments),
                 'check' => $this->check($arguments),
                 'guide' => $this->guide(),
@@ -34,17 +36,17 @@ final class Cli
     }
 
     /** @param list<string> $arguments */
-    private function start(array $arguments): int
+    private function start(array $arguments, bool $tests): int
     {
         $file = array_shift($arguments);
         if ($file === null) {
             return $this->usage(STDERR, 2);
         }
         if (!function_exists('pcntl_exec') && !(function_exists('dl') && @dl('pcntl'))) {
-            throw new \RuntimeException('`ceb run` needs PHP with pcntl. `ceb build` works without it.');
+            throw new \RuntimeException('`ceb run` and `ceb test` need PHP with pcntl. `ceb build` works without it.');
         }
         $place = Launcher::place();
-        $program = $this->compiler($file)->compile($place);
+        $program = $this->compiler($file, $tests)->compile($place);
         if (is_string($program)) {
             Launcher::start($program, $place, $arguments);
         }
@@ -117,14 +119,14 @@ final class Cli
         return 0;
     }
 
-    private function compiler(string $file): Compiler
+    private function compiler(string $file, bool $tests = false): Compiler
     {
         $source = is_file($file) ? @file_get_contents($file) : false;
         if ($source === false) {
             throw new \RuntimeException("Cannot read {$file}.");
         }
 
-        return new Compiler($source, $file);
+        return new Compiler($source, $file, tests: $tests);
     }
 
     /** @param list<Problem> $problems */

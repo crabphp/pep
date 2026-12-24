@@ -171,11 +171,11 @@ fn @mysql_connection(): int {
 // A server closes a connection that did nothing for long, or when it starts again.
 fn @mysql_is_there(c: int): bool {
     let files = @get(41)
-    let file = @load(c)
-    if files == 0 || @load(files + file * 128 + 16) == 0 { return true }
-    @store(files + file * 128 + 16, 0)
+    let socket = @load(c)
+    if files == 0 || @load(files + socket * 128 + 16) == 0 { return true }
+    @store(files + socket * 128 + 16, 0)
     // recvfrom: looks without taking, and without waiting.
-    @syscall(45, file, c + 25165824, 1, 66, 0, 0) == -11
+    @syscall(45, socket, c + 25165824, 1, 66, 0, 0) == -11
 }
 
 fn @mysql_wait_for_one(d: int, task: int): int {
@@ -245,7 +245,7 @@ fn @mysql_lost(c: int, problem: int) {
 fn @mysql_open(d: int): int {
     let c = @map_memory(67108864)
     @store(c + 88, d)
-    let file = @call(41, 2, 526337, 0)
+    let socket = @call(41, 2, 526337, 0)
     let place = @load(d)
     let ip = place / 65536
     let port = place % 65536
@@ -255,25 +255,25 @@ fn @mysql_open(d: int): int {
     @store_byte(address + 3, port % 256)
     for i in 0..4 { @store_byte(address + 7 - i, @shift_right(ip, i * 8) % 256) }
     @store(address + 8, 0)
-    @store(c, file)
-    if file < 0 {
+    @store(c, socket)
+    if socket < 0 {
         @call(11, c, 67108864, 0)
         @store(d + 32, @load(d + 32) - 1)
         @mysql_stop(@word("Linux gives no more files for connections to the database."))
     }
-    @watch(file)
-    let started = @call(42, file, address, 16)
+    @watch(socket)
+    let started = @call(42, socket, address, 16)
     if started != 0 && started != -115 { @mysql_lost(c, @word("The database cannot be reached.")) }
     if started == -115 {
-        if @wait_for(file, 1, 5) == 0 { @mysql_lost(c, @word("The database did not answer within 5 seconds.")) }
+        if @wait_for(socket, 1, 5) == 0 { @mysql_lost(c, @word("The database did not answer within 5 seconds.")) }
         // SO_ERROR: whether it worked.
         @store(address, 0)
         @store(address + 8, 4)
-        @syscall(55, file, 1, 4, address, address + 8, 0)
+        @syscall(55, socket, 1, 4, address, address + 8, 0)
         if @load(address) % 4294967296 != 0 { @mysql_lost(c, @word("The database cannot be reached. Does it run, and at this address?")) }
     }
     @store(address, 1)
-    @syscall(54, file, 6, 1, address, 4, 0)
+    @syscall(54, socket, 6, 1, address, 4, 0)
     @store(c + 8, 1)
     @mysql_login(c, d)
     @store(c + 8, 0)

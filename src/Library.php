@@ -11,11 +11,12 @@ final class Library
 {
     /**
      * @param list<Token> $tokens Of the program.
+     * @param bool $tests Whether its tests are to run.
      * @return list<Node> The structs, errors and functions of the parts it uses.
      */
-    public static function load(array $tokens): array
+    public static function load(array $tokens, bool $tests): array
     {
-        $modules = [];
+        $modules = $tests ? ['test' => true] : [];
         foreach ($tokens as $token) {
             if ($token->kind === TokenKind::Name && str_contains($token->text, '.')) {
                 $modules[strstr($token->text, '.', true)] = true;

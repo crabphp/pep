@@ -203,6 +203,21 @@ fn @same_text(a: int, b: int): int {
     @equal(a + 16, b + 16, length)
 }
 
+// Below 0 when the first comes before the second, 0 when they are the same, and else above 0.
+fn @text_order(a: int, b: int): int {
+    let first = @load(a + 8)
+    let second = @load(b + 8)
+    let both = if first < second { first } else { second }
+    var at = 0
+    while at + 8 <= both && @load(a + 16 + at) == @load(b + 16 + at) { at += 8 }
+    while at < both {
+        let difference = @load_byte(a + 16 + at) - @load_byte(b + 16 + at)
+        if difference != 0 { return difference }
+        at += 1
+    }
+    first - second
+}
+
 fn @int_text(number: int): int { @end_json(@write_json_int(@begin_json(), number)) }
 
 fn @part(text: int, from: int, to: int): int {
@@ -337,6 +352,41 @@ fn @to_int(text: int): int {
 fn @get_item(list: int, index: int): int { if index < 0 || index >= @load(list + 8) { 0 } else { @item(list, index) } }
 
 fn @get_place(list: int, index: int): int { if index < 0 || index >= @load(list + 8) { 0 } else { list + 16 + index * 8 } }
+
+// The same items in order, in a new list: by merging runs of 1, 2, 4 and so on. `kind` is 1 for texts.
+fn @sorted(list: int, kind: int): int {
+    let length = @load(list + 8)
+    let size = 16 + length * 8
+    var from = @scratch(size)
+    var to = @scratch(size)
+    @copy_bytes(from + 16, list + 16, length * 8)
+    var run = 1
+    while run < length {
+        var start = 0
+        while start < length {
+            let middle = if start + run < length { start + run } else { length }
+            let end = if middle + run < length { middle + run } else { length }
+            var left = start
+            var right = middle
+            for i in start..end {
+                // From the left when they are the same, so that those keep their order.
+                let isLeft = left < middle && (right == end || !@comes_first(@item(from, right), @item(from, left), kind))
+                @set_item(to, i, @item(from, if isLeft { left } else { right }))
+                if isLeft { left += 1 } else { right += 1 }
+            }
+            start = end
+        }
+        let other = from
+        from = to
+        to = other
+        run *= 2
+    }
+    @store(from, 0)
+    @store(from + 8, length)
+    from
+}
+
+fn @comes_first(a: int, b: int, kind: int): bool { if kind == 0 { a < b } else { @text_order(a, b) < 0 } }
 
 fn @push(place: int, value: int) {
     let list = @load(place)
@@ -1115,39 +1165,39 @@ fn @task_ready(task: int) {
 // for these, 8 the task that waits for it, 16 whether something came while none
 // did.
 
-fn @watch(file: int) {
+fn @watch(socket: int) {
     let files = @get(41)
     if files == 0 { return }
-    let place = files + file * 128
+    let place = files + socket * 128
     @fill(place, 0, 128)
     @store(place, 2)
     let event = @scratch(16)
     // To read, to write, and when the other side is gone; each time only once.
     @store(event, 2147491845)
-    @store(event + 4, file)
-    @syscall(233, @get(40), 1, file, event, 0, 0)
+    @store(event + 4, socket)
+    @syscall(233, @get(40), 1, socket, event, 0, 0)
 }
 
-fn @unwatch(file: int) {
+fn @unwatch(socket: int) {
     let files = @get(41)
-    if files != 0 { @fill(files + file * 128, 0, 128) }
+    if files != 0 { @fill(files + socket * 128, 0, 128) }
 }
 
 // Until there is something to read or, if writing is 1, room to write. 0 when the time is over.
 // It may say yes when there is not, so ask Linux again and wait again.
-fn @wait_for(file: int, writing: int, seconds: int): int {
+fn @wait_for(socket: int, writing: int, seconds: int): int {
     let task = @get(46)
     if task == @get(45) {
         // The script itself has nobody to go on in its place.
         let mark = @get(0)
         let asked = @scratch(8)
-        @store(asked, file + if writing == 1 { 17179869184 } else { 4294967296 })
+        @store(asked, socket + if writing == 1 { 17179869184 } else { 4294967296 })
         var count = -4
         while count == -4 { count = @call(7, asked, 1, seconds * 1000) }
         @set(0, mark)
         return if count > 0 { 1 } else { 0 }
     }
-    let place = @get(41) + file * 128
+    let place = @get(41) + socket * 128
     @store(place + 8, task)
     let result = @task_wait(seconds)
     @store(place + 8, 0)
