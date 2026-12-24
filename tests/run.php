@@ -118,6 +118,29 @@ foreach ([
 
 // Programs that are refused: line, column, message, what to write.
 foreach ([
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nf()" => [[4, 1, '`f` can fail with `A` and `B`. Pass that on with `?`, or handle it with `catch`.', 'f(...)?']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f() catch { A -> 1 }" => [[4, 13, '`f` can also fail with `B`. Handle it, or pass it on with `?` after the `}`.', 'B -> ...']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfn g(): int { f()? }" => [[4, 18, 'This function has to say that it can fail with `A` and `B`.', 'fails A, B']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfn g() fails A { fail B { n: 1 } }" => [[4, 18, 'This function has to say that it can fail with `B`.', 'fails A, B']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfn g() { }\ng()?" => [[5, 4, '`g` cannot fail. Remove the `?`.', null]],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfn g() { }\ng() catch { A -> 1 }" => [[5, 5, '`g` cannot fail. Remove the `catch`.', null]],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f() catch { _ -> 1, A -> 2 }" => [[4, 29, 'This is never reached: every failure is handled already.', null]],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f() catch { A -> 1, A -> 2, B -> 3 }" => [[4, 29, '`A` is handled twice.', null]],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f() catch { _ -> 1 }?" => [[4, 29, 'Every failure is handled, so there is nothing for `?` to pass on. Remove it.', null]],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f() catch { A -> true, B -> 1 }" => [[4, 26, '`f` gives an `int`, and this is a `bool`.', null]],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f() catch { A -> print(1), B -> 1 }" => [[4, 26, 'This must give an `int` in place of the result, or leave.', null]],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet n = 1\nlet x = f() catch { A -> 1, B { n } -> n }" => [[5, 33, 'There is already a variable `n` here. Give the field another name.', 'n: other']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f() catch { _ { n } -> 1 }" => [[4, 25, '`_` is for any failure, so it has no fields.', null]],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfail B" => [[4, 6, '`B` needs its field `n`.', 'n: ...']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfail C" => [[4, 6, 'There is no error `C`.', 'error C']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = A { }" => [[4, 9, '`A` is an error.', 'fail A']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfn g(a: A) { }" => [[4, 9, '`A` is an error, and those are only for `fail`, `fails` and `catch`.', null]],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nstruct S { }\nfn g() fails S { }" => [[5, 14, '`S` is a struct, not an error.', 'error S']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = 1?" => [[4, 10, '`?` goes right after a call, and passes its failure on.', 'find(1)?']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f()? catch { A -> 1 }" => [[4, 14, '`catch` goes right after a call, without a `?` before it.', 'find(1) catch {']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nthrow 1" => [[4, 1, 'Ceb has no exceptions.', 'fail NotFound']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfail A\nprint(1)" => [[5, 1, 'This is never reached.', null]],
+    'let x = true ? 1 : 2' => [[1, 14, 'Ceb has no `? :`. An `if` has a value.', 'let x = if a { 1 } else { 2 }']],
     'print($x)' => [[1, 7, 'Ceb has no `$` on variables.', 'x']],
     'print(1);' => [[1, 9, 'Ceb has no semicolons. A statement ends with its line.', null]],
     '<?php' => [[1, 1, 'A Ceb file has no opening tag. Remove it.', null]],
@@ -472,7 +495,7 @@ final class RandomMemory
     /** @return array{string, string} */
     public function make(): array
     {
-        $ceb = "struct S { t: string, l: list<string> = [], n: int = 7 }\n";
+        $ceb = "struct S { t: string, l: list<string> = [], n: int = 7 }\nerror Plain\nerror Bad { t: string, l: list<string>, s: S }\n";
         $php = '';
         foreach (['T', 'L', 'S', 'M'] as $f => $type) {
             $scope = [['a', 'T', false], ['b', 'L', false], ['c', 'S', false], ['d', 'M', false]];
@@ -480,12 +503,71 @@ final class RandomMemory
             [$early, $late] = $this->value($type, $scope, 1, $f);
             [$p, $q] = $this->value($type, $scope, 2, $f);
             $written = $this->type($type);
-            $ceb .= "fn f{$type}(a: string, b: list<string>, c: S, d: list<S>): {$written} {\n{$x}for z in b { var w = z + \"w\"\nif w.len > 9 { return {$early} } }\n{$p}\n}\n";
-            $php .= "function f{$type}(\$a, \$b, \$c, \$d) {\n{$y}foreach (\$b as \$z) { \$w = \$z . 'w'; if (strlen(\$w) > 9) return {$late}; }\nreturn {$q};\n}\n";
+            // Out of the function in every way: a result or a failure, from inside a loop and at the end.
+            [$badCeb, $badPhp] = $this->bad($scope, $f);
+            [$out, $gone] = mt_rand(0, 2) > 0 ? ["return {$early}", "return {$late}"] : ["fail {$badCeb}", "throw {$badPhp}"];
+            [$end, $last] = match (mt_rand(0, 5)) {
+                0 => ["fail {$badCeb}", "throw {$badPhp}"],
+                1 => ["if a.len % 3 == 0 { fail Plain }\nreturn {$p}", "if (strlen(\$a) % 3 == 0) throw new Plain();\nreturn {$q}"],
+                2, 3 => ["return {$p}", "return {$q}"],
+                default => [$p, "return {$q}"],
+            };
+            $ceb .= "fn f{$type}(a: string, b: list<string>, c: S, d: list<S>): {$written} fails Plain, Bad {\n{$x}for z in b { var w = z + \"w\"\nif w.len > 9 { {$out} } }\n{$end}\n}\n";
+            $php .= "function f{$type}(\$a, \$b, \$c, \$d) {\n{$y}foreach (\$b as \$z) { \$w = \$z . 'w'; if (strlen(\$w) > 9) {$gone}; }\n{$last};\n}\n";
         }
         [$x, $y] = $this->block([], 3, 4);
+        // Each function several times more, so that most programs meet a failure.
+        for ($i = 0; $i < 8; $i++) {
+            $type = 'TLSM'[$i % 4];
+            $id = 'v' . $this->names++;
+            [$c, $p] = $this->callOf($type, [], 2, 4);
+            [$show, $same] = $this->show([$id, $type]);
+            $x .= "let {$id}: {$this->type($type)} = {$c}\n{$show}";
+            $y .= "\${$id} = {$p};\n{$same}";
+        }
 
         return [$ceb . $x, $php . $y];
+    }
+
+    /** A call of the function for this type, with something for its failures. */
+    private function callOf(string $type, array $scope, int $depth, int $functions): array
+    {
+        $ceb = $php = [];
+        foreach (['T', 'L', 'S', 'M'] as $parameter) {
+            [$ceb[], $php[]] = $this->value($parameter, $scope, $depth - 1, $functions);
+        }
+        $call = "f{$type}(" . implode(', ', $ceb) . ')';
+        $same = "f{$type}(" . implode(', ', $php) . ')';
+        // The arguments come first and outside: a `?` in one of them is not for this `catch`.
+        $called = "f{$type}(...), [" . implode(', ', $php) . ']';
+        // The script is the one place with four functions to call. What leaves it ends the program.
+        if ($functions < 4 && mt_rand(0, 1)) {
+            return ["{$call}?", $same];
+        }
+        $n = $this->names++;
+        $inArm = [...$scope, ["t{$n}", 'T', false], ["l{$n}", 'L', false], ["s{$n}", 'S', false]];
+        [$g, $h] = $this->value($type, $inArm, 0, 0);
+        [$k, $m] = $this->value($type, $scope, 0, 0);
+        $arms = mt_rand(0, 2) === 0
+            ? "_ -> {$k}"
+            : "Plain -> {$k}, Bad { t: t{$n}, l: l{$n}, s: s{$n} } -> {$g}";
+        $handler = str_starts_with($arms, '_')
+            ? "fn(\$e) => {$m}"
+            : "function (\$e) use (&\$" . implode(', &$', [...array_column($scope, 0), 'none']) . ") { if (\$e instanceof Plain) return {$m}; \$t{$n} = \$e->t; \$l{$n} = \$e->l; \$s{$n} = \$e->s; return {$h}; }";
+        if ($functions < 4 && $arms[0] !== '_' && mt_rand(0, 2) === 0) {
+            return ["{$call} catch { Bad { t: t{$n}, l: l{$n}, s: s{$n} } -> {$g} }?", "c({$called}, function (\$e) use (&\$" . implode(', &$', [...array_column($scope, 0), 'none']) . ") { if (\$e instanceof Plain) throw \$e; \$t{$n} = \$e->t; \$l{$n} = \$e->l; \$s{$n} = \$e->s; return {$h}; })"];
+        }
+        return ["{$call} catch { {$arms} }", "c({$called}, {$handler})"];
+    }
+
+    /** @return array{string, string} */
+    private function bad(array $scope, int $functions): array
+    {
+        [$a, $b] = $this->value('T', $scope, 1, $functions);
+        [$c, $d] = $this->value('L', $scope, 1, $functions);
+        [$e, $f] = $this->value('S', $scope, 1, $functions);
+
+        return ["Bad { t: {$a}, s: {$e}, l: {$c} }", "new Bad({$b}, {$f}, {$d})"];
     }
 
     private function type(string $type): string
@@ -497,6 +579,34 @@ final class RandomMemory
     {
         $ceb = $php = '';
         for ($i = mt_rand(2, 6); $i > 0; $i--) {
+            if (mt_rand(0, 3) === 0) {
+                // Numbers that change, for the `n` of a struct.
+                $numbers = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'N'));
+                $more = mt_rand(1, 9);
+                if ($numbers === [] || mt_rand(0, 2) === 0) {
+                    $id = 'n' . $this->names++;
+                    $ceb .= "var {$id} = {$more}\n";
+                    $php .= "\${$id} = {$more};\n";
+                    $scope[] = [$id, 'N', false];
+                } else {
+                    $id = $numbers[array_rand($numbers)][0];
+                    // Half of the time between making something with it and storing that.
+                    $made = mt_rand(0, 1) ? 'v' . $this->names++ : null;
+                    if ($made !== null) {
+                        [$c, $p] = $this->value('T', $scope, 1, $functions);
+                        $ceb .= "let {$made} = S { t: {$c}, n: {$id} }\n";
+                        $php .= "\${$made} = ['t' => {$p}, 'l' => [], 'n' => \${$id}];\n";
+                    }
+                    $ceb .= "{$id} += {$more}\n";
+                    $php .= "\${$id} += {$more};\n";
+                    if ($made !== null) {
+                        $stored = 'v' . $this->names++;
+                        $ceb .= "var {$stored} = {$made}\n";
+                        $php .= "\${$stored} = \${$made};\n";
+                        $scope[] = [$stored, 'S', true];
+                    }
+                }
+            }
             $type = 'TLSM'[mt_rand(0, 3)];
             $id = 'v' . $this->names++;
             [$x, $y] = $this->value($type, $scope, 2, $functions);
@@ -549,7 +659,7 @@ final class RandomMemory
         [$v, $type] = $variable;
 
         return match ($type) {
-            'T' => ["print({$v})\n", "p(\${$v});\n"],
+            'T', 'N' => ["print({$v})\n", "p(\${$v});\n"],
             'L' => ["for q in {$v} { print(q) }\n", "foreach (\${$v} as \$q) p(\$q);\n"],
             'S' => ["print(\"{{$v}.t}/{{$v}.l.len}/{{$v}.n}\")\nfor q in {$v}.l { print(q) }\n", "p(\${$v}['t'] . '/' . count(\${$v}['l']) . '/' . \${$v}['n']);\nforeach (\${$v}['l'] as \$q) p(\$q);\n"],
             'M' => ["for q in {$v} { print(\"{q.t} {q.l.len}\")\nfor r in q.l { print(r) } }\n", "foreach (\${$v} as \$q) { p(\$q['t'] . ' ' . count(\$q['l'])); foreach (\$q['l'] as \$r) p(\$r); }\n"],
@@ -600,14 +710,10 @@ final class RandomMemory
         }
         if ($depth > 0) {
             $kind = mt_rand(0, 9);
-            if ($kind === 0 && $functions > 0) {
+            if (($kind === 0 || $kind > 7) && $functions > 0) {
                 $f = 'TLSM'[mt_rand(0, $functions - 1)];
                 if ($f === $type) {
-                    $ceb = $php = [];
-                    foreach (['T', 'L', 'S', 'M'] as $parameter) {
-                        [$ceb[], $php[]] = $this->value($parameter, $scope, $depth - 1, $functions);
-                    }
-                    return ["f{$f}(" . implode(', ', $ceb) . ')', "f{$f}(" . implode(', ', $php) . ')'];
+                    return $this->callOf($type, $scope, $depth, $functions);
                 }
             }
             if ($kind === 1) {
@@ -641,11 +747,14 @@ final class RandomMemory
             return mt_rand(0, 1) ? ["\"{{$n}}{{$a}}.\"", "('{$n}' . {$b} . '.')"] : ["(\"\" + ({$a}) + ({$c}))", "({$b} . {$d})"];
         }
         if ($type === 'S') {
+            $numbers = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'N'));
+            $number = $numbers === [] ? "{$n}" : $numbers[array_rand($numbers)][0];
+            $same = $numbers === [] ? "{$n}" : "\${$number}";
             [$a, $b] = $this->value('T', $scope, max(0, $depth - 1), $functions);
             [$c, $d] = $this->value('L', $scope, max(0, $depth - 1), $functions);
             return mt_rand(0, 2) === 0
                 ? ["S { t: {$a} }", "['t' => {$b}, 'l' => [], 'n' => 7]"]
-                : ["S { l: {$c}, t: {$a}, n: {$n} }", "['l' => {$d}, 't' => {$b}, 'n' => {$n}]"];
+                : ["S { l: {$c}, t: {$a}, n: {$number} }", "['l' => {$d}, 't' => {$b}, 'n' => {$same}]"];
         }
         $ceb = $php = [];
         for ($i = mt_rand(1, 3); $i > 0; $i--) {
@@ -692,6 +801,7 @@ function modes(string $name, string $source, string $expected, int $copiedAtMost
 }
 
 $user = "struct User { name: string, tags: list<string> = [] }\n";
+$errors = "error A\nerror B { n: int, t: string, l: list<string> = [] }\nfn f(n: int): int fails A, B { if n == 0 { fail A }\n if n == 1 { fail B { n: 7, t: \"x{n}\" } }\n n * 10 }\n";
 foreach ([
     'replace a variable that a let still reads' => ["var name = \"Dau\"\nlet old = name\nname = \"Bang\"\nprint(old + name)", "DauBang\n"],
     'a struct holds the old text' => [$user . "var name = \"Dau\"\nlet u = User { name: name }\nname = \"Bang\"\nprint(u.name)", "Dau\n"],
@@ -710,6 +820,15 @@ foreach ([
     'a variable grows by itself' => ["var s = \"ab\"\nfor i in 0..5 { s += s }\nprint(s.len)\ns = s + s\nprint(s.len)", "64\n128\n"],
     'an argument changes later in the same call' => ["fn f(a: string, b: string): string { a + b }\nvar s = \"old\"\nprint(f(s, if true { s = \"new\"\n s } else { \"\" }))", "oldnew\n"],
     'both sides of a join' => ["var s = \"old\"\nprint(s + if true { s = \"new\"\n s } else { \"\" } + s)", "oldnewnew\n"],
+    'a function that ends in return' => ["fn f(n: int): string { var s = \"a{n}\"\n s += \"b\"\n return s }\nvar x = f(1)\nvar y = f(2)\nvar z = f(3)\nprint(x + y + z)\nfn g() { var s = \"c{1}\"\n return }\ng()\ng()\nprint(f(4) + f(5))", "a1ba2ba3b\na4ba5b\n"],
+    'handle every failure' => [$errors . "for i in 0..3 { print(f(i) catch { A -> 100, B { n, t } -> n + t.len }) }\nprint(1 + f(0) catch { _ -> 5 })\nf(1) catch { A -> print(\"a\"), B { t: text } -> print(text) }", "100\n9\n20\n6\nx1\n"],
+    'a failure keeps its data' => [$errors . "fn g(n: int): string fails B { var s = \"g{n}\"\n var l = [s, s + \"!\"]\n for i in 0..9 { var x = s + \"{i}\"\n if i == n { fail B { n: i, t: x, l: l } }\n l.push(x) }\n fail B { n: 0, t: \"end\", l: l } }\nvar out = \"\"\nfor i in 2..4 { out += g(i) catch { B { n, t, l } -> \"{n}{t}{l.len}{l[l.len - 1]} \" } }\nprint(out + g(20) catch { B { l } -> l[10] })", "2g224g21 3g335g32 g208\n"],
+    'pass on through several functions' => [$errors . "fn g(n: int): list<string> fails A, B { var s = [\"s{n}\"]\n s.push(\"{f(n)?}\")\n s }\nfn h(n: int): string fails B { var t = \"h\"\n t += g(n) catch { A -> return t + \"-\" }?[1]\n t }\nfor i in 0..4 { print(h(i) catch { B { t } -> t }) }", "h-\nx1\nh20\nh30\n"],
+    'a failure in an argument is not for the catch around it' => [$errors . "fn g(): int fails A, B { f(f(0)?) catch { _ -> 1 } }\nfn h(): int fails A, B { f(f(3)?) catch { _ -> 1 } }\nprint(g() catch { A -> 77, _ -> 0 })\nprint(h() catch { _ -> 0 })", "77\n300\n"],
+    'leave a loop from an arm' => [$errors . "var s = \"\"\nfor i in 0..5 { var t = \"{i}\"\n let v = f(i) catch { A -> continue, B { t: u } -> { s += u\n break } }\n s += t }\nprint(s)\nfor i in 2..9 { s += \"{f(i % 4) catch { A -> break, _ -> 0 }}\" }\nprint(s)", "x1\nx12030\n"],
+    'a failure gives back a borrowed list' => ["error Kept { l: list<string> }\nfn g(l: list<string>): int fails Kept { fail Kept { l: l } }\nvar s = \"old\"\nlet r = g([s]) catch { Kept { l } -> { s = \"new{1}\"\n l[0].len } }\nprint(r)\nvar k = [\"\"]\ng([s]) catch { Kept { l } -> { k = l\n s = \"later\" } }\nprint(k[0] + s)", "3\nnew1later\n"],
+    'an error without data after one with' => ["error A\nerror B { t: string }\nfn g(n: int) fails A, B { if n == 1 { fail B { t: \"t{n}\" } }\n fail A }\nfor i in 0..3 { g(i) catch { B { t } -> print(t), A -> print(\"a\") } }", "a\nt1\na\n"],
+    'a number changes before a list with it is stored' => ["struct P { x: int, l: list<int> }\nvar n = 1\nlet a = [n, n + 10]\nlet p = P { x: n, l: a }\nn = 2\nvar all = [p]\nprint(all[0].x + all[0].l[0] + all[0].l[1])\nfor i in 0..3 { let q = [i, n]\n n += i\n all.push(P { x: n, l: q }) }\nfor q in all { print(\"{q.x} {q.l[0]} {q.l[1]}\") }", "13\n1 1 11\n2 0 2\n3 1 2\n5 2 3\n"],
     'a variable gives its memory away' => [$user . "var all: list<User> = []\nfor i in 0..3 { var tags = [\"t{i}\"]\n tags.push(\"u\")\n var u = User { name: \"n{i}\", tags: tags }\n u.name += \"!\"\n all.push(u) }\nfor u in all { print(u.name + u.tags[0] + u.tags[1]) }", "n0!t0u\nn1!t1u\nn2!t2u\n"],
     'given away in one branch' => ["var out = \"\"\nfor i in 0..4 { var s = \"s{i}\"\n if i % 2 == 0 { out = s } else { s += \"x\"\n print(s) }\n if i == 2 { continue }\n print(out) }", "s0\ns1x\ns0\ns3x\ns2\n"],
     'given away in a loop, needed in the next round' => ["var s = \"a\"\nvar out = [\"\"]\nfor i in 0..3 { out.push(s) }\nprint(out[1] + out[2] + out[3])", "aaa\n"],
@@ -738,10 +857,16 @@ foreach ([
 for ($i = 0; $i < $memoryPrograms; $i++) {
     [$ceb, $php] = (new RandomMemory())->make();
     ob_start();
-    eval("namespace Memory{$i};\nfunction p(\$v) { \\p(\$v); }\n{$php}");
+    $twin = "class Plain extends \\Exception {}\nclass Bad extends \\Exception { public function __construct(public \$t, public \$s, public \$l) {} }\n"
+        . "function c(\$f, \$a, \$g) { try { return \$f(...\$a); } catch (Plain | Bad \$e) { return \$g(\$e); } }\n"
+        . "function p(\$v) { echo is_bool(\$v) ? (\$v ? 'true' : 'false') : \$v, \"\\n\"; }\n{$php}";
+    eval("namespace Memory{$i};\n{$twin}");
     if (!modes("random memory {$i}", $ceb, (string) ob_get_clean())) {
-        file_put_contents(sys_get_temp_dir() . '/failed.ceb', $ceb);
-        echo '  the program is in ', sys_get_temp_dir(), "/failed.ceb\n";
+        // With the same program in PHP beside it, to look into.
+        $place = sys_get_temp_dir() . "/ceb-failed-{$seed}";
+        file_put_contents("{$place}.ceb", $ceb);
+        file_put_contents("{$place}.php", "<?php\n{$twin}");
+        echo "  the program is {$place}.ceb, and {$place}.php does the same\n";
         break;
     }
 }
@@ -752,6 +877,14 @@ modes('a list that moves is not copied', "var all = [[1]]\nfor i in 0..10 { var 
 modes('list grows in place', "var l: list<int> = []\nfor i in 0..100000 { l.push(i) }\nprint(l.len)", "100000\n", 4_000_000);
 
 // Mistakes while running.
+foreach ([
+    $errors . "print(1)\nprint(f(1)?)" => ["1\n", "test.ceb:7:11  B { n: 7, t: x1, l: ... }\n", 1],
+    $errors . "f(0)?" => ['', "test.ceb:6:5  A\n", 1],
+    $errors . "let x = f(0) catch { B -> 1 }?" => ['', "test.ceb:6:30  A\n", 1],
+    "error A\nif true { fail A }" => ['', "test.ceb:2:11  A\n", 1],
+] as $source => $expected) {
+    same($source, $expected, program($source));
+}
 foreach ([
     "let a = [1]\nprint(a[1])" => "test.ceb:2:8  There is no such place in this list.\n",
     "let a = [1]\nprint(a[-1])" => "test.ceb:2:8  There is no such place in this list.\n",

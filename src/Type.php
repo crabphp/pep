@@ -14,6 +14,9 @@ final class Type
 
     private ?self $list = null;
 
+    /** For an error its number in the program, from 1 on; 0 for all other types. */
+    public int $error = 0;
+
     /** @var array<string, array{type: self, default: ?Expression}> In order; empty for all but structs. */
     public array $fields = [];
 
@@ -51,6 +54,12 @@ final class Type
         return self::$simple['never'] ??= new self('never');
     }
 
+    /** What a function that can fail gives back, before it is known which of the two it is. */
+    public static function resultOrError(): self
+    {
+        return self::$simple['result or error'] ??= new self('result or error');
+    }
+
     public static function list(self $item): self
     {
         return $item->list ??= new self("list<{$item->name}>", $item);
@@ -70,7 +79,7 @@ final class Type
     /** Whether it lives in memory, instead of being a number itself. */
     public function isInMemory(): bool
     {
-        return $this === self::string() || $this->item !== null || $this->isStruct;
+        return $this === self::string() || $this === self::resultOrError() || $this->item !== null || $this->isStruct;
     }
 
     /** "an `int`", "a `bool`" */

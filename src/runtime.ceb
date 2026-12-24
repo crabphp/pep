@@ -9,8 +9,8 @@
 // long. Linux gives them real memory only where they are touched.
 //
 // Words kept for the whole program: 0 end of scratch, 1 end of owned memory,
-// 2 owned blocks in use, 3 bytes copied, 4 and 5 for @begin_result, and from
-// 8 on the free blocks of each size.
+// 2 owned blocks in use, 3 bytes copied, 4 and 5 for @begin_result, 6 the error
+// that a function failed with or 0, and from 8 on the free blocks of each size.
 //
 // CHECKING is 0; or 1 to fill freed memory with junk and not use it again; or
 // 2 to fill it and use it again at once.

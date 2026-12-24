@@ -132,7 +132,7 @@ let b = take(stock, "crab", 2) catch { // handle each one
 }
 ```
 
-`catch` must cover every failure; `_ -> 0` covers the rest. `??` does not catch failures, because "not there" and "could not look" are different things. A call that has both reads `find(1)? ?? "none"`.
+`catch` must cover every failure; `_ -> 0` covers the rest, and a `?` after the closing `}` passes the rest on. `??` does not catch failures, because "not there" and "could not look" are different things. A call that has both reads `find(1)? ?? "none"`.
 
 Every function lists what it `fails` with. A failure that reaches the top of the script is printed, and the program ends with status 1.
 

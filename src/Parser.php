@@ -9,9 +9,12 @@ use Ceb\Ast\Binary;
 use Ceb\Ast\Block;
 use Ceb\Ast\Boolean;
 use Ceb\Ast\Call;
+use Ceb\Ast\CatchArm;
+use Ceb\Ast\CatchFailures;
 use Ceb\Ast\Compare;
 use Ceb\Ast\Declaration;
 use Ceb\Ast\Expression;
+use Ceb\Ast\Fail;
 use Ceb\Ast\Field;
 use Ceb\Ast\ForItem;
 use Ceb\Ast\ForRange;
@@ -28,6 +31,7 @@ use Ceb\Ast\Negate;
 use Ceb\Ast\Node;
 use Ceb\Ast\Not;
 use Ceb\Ast\Parameter;
+use Ceb\Ast\Propagate;
 use Ceb\Ast\ReturnResult;
 use Ceb\Ast\StructDeclaration;
 use Ceb\Ast\StructOf;
@@ -48,6 +52,8 @@ final class Parser
         'def' => ['A function starts with `fn`.', 'fn add(a: int, b: int): int {'],
         'foreach' => ['Ceb has no `foreach`.', 'for item in items {'],
         'class' => ['Ceb has no classes.', 'struct User {'],
+        'throw' => ['Ceb has no exceptions.', 'fail NotFound'],
+        'try' => ['Ceb has no `try`. Handle a failure right after the call.', 'find(1) catch {'],
         'const' => ['A value that never changes is a `let`.', 'let x = 1'],
         'elseif' => ['Ceb has no `elseif`.', '} else if x > 1 {'],
         'elif' => ['Ceb has no `elif`.', '} else if x > 1 {'],
@@ -148,6 +154,7 @@ final class Parser
                 case 'fn':
                     return $this->function();
                 case 'struct':
+                case 'error':
                     return $this->struct();
                 case 'while':
                     $this->take();
@@ -239,17 +246,49 @@ final class Parser
         if ($this->at(TokenKind::Colon)) {
             $this->take();
             $result = $this->type();
+        } elseif ($this->at(TokenKind::Arrow)) {
+            throw new Problem($this->current()->position, 'The result type of a function comes after `:`.', 'fn add(a: int, b: int): int {');
         }
 
-        return new FunctionDeclaration($name->position, $name->text, $parameters, $result, $this->block());
+        return new FunctionDeclaration($name->position, $name->text, $parameters, $result, $this->fails(), $this->block());
     }
 
+    /** @return list<array{Position, string}> */
+    private function fails(): array
+    {
+        $next = $this->index;
+        while ($this->tokens[$next]->kind === TokenKind::Newline) {
+            $next++;
+        }
+        if ($this->tokens[$next]->kind !== TokenKind::Keyword || $this->tokens[$next]->text !== 'fails') {
+            return [];
+        }
+        // It may stand on a line of its own.
+        $this->index = $next + 1;
+        $fails = [];
+        do {
+            $name = $this->name('the name of an error');
+            $fails[] = [$name->position, $name->text];
+            $more = $this->at(TokenKind::Comma);
+            if ($more) {
+                $this->takeOperator();
+            }
+        } while ($more);
+
+        return $fails;
+    }
+
+    /** `struct User { ... }`, `error NotFound` or `error OutOfStock { ... }`. */
     private function struct(): StructDeclaration
     {
-        $this->take();
-        $name = $this->name('a name for the struct');
+        $kind = $this->take()->text;
+        $isError = $kind === 'error';
+        $name = $this->name("a name for the {$kind}");
         if (!self::isCapital($name->text)) {
-            throw new Problem($name->position, 'The name of a struct starts with a capital.', 'struct ' . ucfirst($name->text) . ' {');
+            throw new Problem($name->position, "The name of a {$kind} starts with a capital.", "{$kind} " . ucfirst($name->text) . ($isError ? '' : ' {'));
+        }
+        if ($isError && !$this->at(TokenKind::OpenBlock)) {
+            return new StructDeclaration($name->position, $name->text, [], true);
         }
         $open = $this->expect(TokenKind::OpenBlock);
         $fields = [];
@@ -263,7 +302,7 @@ final class Parser
             }
             if ($this->at(TokenKind::CloseBlock)) {
                 $this->take();
-                return new StructDeclaration($name->position, $name->text, $fields);
+                return new StructDeclaration($name->position, $name->text, $fields, $isError);
             }
             $field = $this->ownName('a field');
             if (!$this->at(TokenKind::Colon)) {
@@ -460,8 +499,9 @@ final class Parser
             $token = $this->current();
             if ($token->kind === TokenKind::Keyword) {
                 return match ($token->text) {
-                    'true', 'false' => new Boolean($this->take()->position, $token->text === 'true'),
+                    'true', 'false' => $this->parts(new Boolean($this->take()->position, $token->text === 'true')),
                     'if' => $this->if(),
+                    'fail' => $this->fail(),
                     default => throw new Problem($token->position, "Expected a value, found `{$token->text}`."),
                 };
             }
@@ -512,10 +552,107 @@ final class Parser
                 $value = $this->at(TokenKind::Open)
                     ? new MethodCall($name->position, $value, $name->text, $this->arguments())
                     : new Field($name->position, $value, $name->text);
+            } elseif ($this->at(TokenKind::Question)) {
+                $value = $this->propagate($value);
+            } elseif ($this->atWord('catch')) {
+                $value = $this->catch($value);
             } else {
                 return $value;
             }
         }
+    }
+
+    private function propagate(Expression $value): Propagate
+    {
+        $question = $this->take();
+        $after = $this->current();
+        $startsValue = in_array($after->kind, [TokenKind::Integer, TokenKind::Quote, TokenKind::Name, TokenKind::Open, TokenKind::Minus], true)
+            || ($after->kind === TokenKind::Keyword && in_array($after->text, ['true', 'false', 'if'], true));
+        // `a? - 1` goes on after the failure; `a ? -1 : 1` is a habit.
+        if ($startsValue && $after->kind !== TokenKind::Minus) {
+            throw new Problem($question->position, 'Ceb has no `? :`. An `if` has a value.', 'let x = if a { 1 } else { 2 }');
+        }
+        if (!$value instanceof Call) {
+            throw new Problem($question->position, '`?` goes right after a call, and passes its failure on.', 'find(1)?');
+        }
+
+        return new Propagate($question->position, $value);
+    }
+
+    private function catch(Expression $value): CatchFailures
+    {
+        $catch = $this->take();
+        if (!$value instanceof Call) {
+            throw new Problem($catch->position, '`catch` goes right after a call' . ($value instanceof Propagate ? ', without a `?` before it.' : '.'), 'find(1) catch {');
+        }
+        $open = $this->expect(TokenKind::OpenBlock);
+        $brackets = $this->open;
+        $this->open = 0;
+        $arms = [];
+        while (true) {
+            while ($this->at(TokenKind::Newline) || $this->at(TokenKind::Comma)) {
+                $this->index++;
+            }
+            if ($this->at(TokenKind::End)) {
+                throw new Problem($open->position, 'This `{` is never closed.');
+            }
+            if ($this->at(TokenKind::CloseBlock)) {
+                break;
+            }
+            $arms[] = $this->nested($this->arm(...));
+            if (!in_array($this->current()->kind, [TokenKind::Newline, TokenKind::Comma, TokenKind::CloseBlock, TokenKind::End], true)) {
+                throw new Problem($this->current()->position, "Expected the end of the line, found {$this->current()->describe()}.");
+            }
+        }
+        $this->take();
+        $this->open = $brackets;
+        $passesOn = $this->at(TokenKind::Question) ? $this->take()->position : null;
+
+        return new CatchFailures($catch->position, $value, $arms, $passesOn);
+    }
+
+    private function arm(): CatchArm
+    {
+        $name = $this->name('the name of an error');
+        $fields = [];
+        if ($this->at(TokenKind::OpenBlock)) {
+            $open = $this->take();
+            $this->open++;
+            $this->skipNewlines();
+            while (!$this->at(TokenKind::CloseBlock)) {
+                $field = $this->ownName('the name of a field');
+                $given = $field;
+                if ($this->at(TokenKind::Colon)) {
+                    $this->take();
+                    $given = $this->ownName('another name for it');
+                }
+                $fields[] = [$given->position, $field->text, $given->text];
+                $this->skipNewlines();
+                if (!$this->at(TokenKind::Comma)) {
+                    break;
+                }
+                $this->take();
+                $this->skipNewlines();
+            }
+            $this->open--;
+            $this->close($open, TokenKind::CloseBlock);
+        }
+        if (!$this->at(TokenKind::Arrow)) {
+            throw new Problem($this->current()->position, "Expected `->`, found {$this->current()->describe()}.", "{$name->text} -> ...");
+        }
+        $arrow = $this->takeOperator();
+        $body = $this->at(TokenKind::OpenBlock) ? $this->block() : new Block($arrow->position, [$this->statement()]);
+
+        return new CatchArm($name->position, $name->text === '_' ? null : $name->text, $fields, $body);
+    }
+
+    private function fail(): Fail
+    {
+        $fail = $this->take();
+        $name = $this->name('the name of an error');
+        $error = $this->at(TokenKind::OpenBlock) ? $this->structOf($name) : new StructOf($name->position, $name->text, []);
+
+        return new Fail($fail->position, $error);
     }
 
     private function text(Token $quote): Text

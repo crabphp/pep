@@ -36,6 +36,12 @@ final class Memory
     /** @var array<int, int> How often each value is written. */
     private array $writes = [];
 
+    /** @var array<int, int> The last step so far, in this block, that wrote each value. */
+    private array $written = [];
+
+    /** @var array<int, int> The step that made each struct and list. */
+    private array $builtAt = [];
+
     /** @var array<int, true> The structs and lists made in owned memory instead. */
     private array $replaced = [];
 
@@ -46,7 +52,12 @@ final class Memory
         if ($routine->owners !== []) {
             do {
                 $pass->findSources();
-                $more = $copyAll ? $pass->sources : $pass->tooOld();
+                // What may be a result or an error is only on its way to the variable for one of them.
+                $more = array_filter(
+                    $copyAll ? $pass->sources : $pass->tooOld(),
+                    static fn(int $value): bool => $routine->types[$value] !== Type::resultOrError(),
+                    ARRAY_FILTER_USE_KEY,
+                );
                 $pass->copied += array_map(static fn(): bool => true, $more);
             } while ($more !== []);
             $pass->addCopies();
@@ -203,7 +214,7 @@ final class Memory
                 $after[$index] = $later;
                 $later = $this->variablesNeededBefore($step, $later);
             }
-            $made = [];
+            $made = $this->written = [];
             $steps = [];
             foreach ($block->steps as $index => $step) {
                 if ($step instanceof Call && Runtime::isKeep($step->function) && $step->result !== null) {
@@ -214,6 +225,10 @@ final class Memory
                 if ($result !== null) {
                     // Written twice, by the memory pass itself or on two sides of an `if`, it is not simply that step's result.
                     $made[$result] = isset($made[$result]) ? null : $step;
+                    $this->written[$result] = $index;
+                    if ($step instanceof Build) {
+                        $this->builtAt[$result] = $index;
+                    }
                 }
                 $steps[] = $step;
             }
@@ -239,7 +254,10 @@ final class Memory
 
             return [new Copy($result, $value), new Constant($step->value, 0)];
         }
-        if (!$isOnlyForThis || !$step instanceof Build) {
+        // It is made here and no longer where it was written, so its parts must still be what they were there.
+        $isChanged = $step instanceof Build
+            && array_any($step->values, fn(int $part): bool => ($this->written[$part] ?? -1) > $this->builtAt[$value]);
+        if (!$isOnlyForThis || !$step instanceof Build || $isChanged) {
             return [new Call($result, $keep, [$value])];
         }
 

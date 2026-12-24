@@ -91,4 +91,12 @@ The attacks from both design reviews are in the tests, and none broke the rules.
 
 A benchmark found the other: freeing a block of 1 MiB or more gave back to Linux one page too many, and with it the start of the next block. No test had used so much memory. Now some do.
 
+Three more came to light with step 4, all in work that was already done. Two were found by random programs, once those also ended functions with `return` and failed often. The third came from asking what else the second could mean, and now the random programs can find it too:
+
+- after a `return` at the very end of a function, its variables were freed a second time;
+- a list that is made in owned memory is made later than it is written, and by then a place on the stack that it needed could hold something else;
+- for the same reason it could get the new value of a number that had changed in between.
+
+The lesson is about the tests: a random program only finds what it can say. When the language grows, the generator has to grow with it, before the feature counts as done.
+
 This is testing, not proof. The memory of a function that stops the program is not given back piece by piece either; the program ends.

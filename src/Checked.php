@@ -13,10 +13,12 @@ final readonly class Checked
     /**
      * @param \SplObjectStorage<Expression, Type> $types
      * @param array<string, Signature> $functions
+     * @param array<string, Type> $errors
      */
     public function __construct(
         public Block $script,
         public \SplObjectStorage $types,
         public array $functions,
+        public array $errors = [],
     ) {}
 }

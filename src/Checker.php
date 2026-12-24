@@ -9,9 +9,11 @@ use Ceb\Ast\Binary;
 use Ceb\Ast\Block;
 use Ceb\Ast\Boolean;
 use Ceb\Ast\Call;
+use Ceb\Ast\CatchFailures;
 use Ceb\Ast\Compare;
 use Ceb\Ast\Declaration;
 use Ceb\Ast\Expression;
+use Ceb\Ast\Fail;
 use Ceb\Ast\Field;
 use Ceb\Ast\ForItem;
 use Ceb\Ast\ForRange;
@@ -27,6 +29,7 @@ use Ceb\Ast\Name;
 use Ceb\Ast\Negate;
 use Ceb\Ast\Node;
 use Ceb\Ast\Not;
+use Ceb\Ast\Propagate;
 use Ceb\Ast\ReturnResult;
 use Ceb\Ast\StructDeclaration;
 use Ceb\Ast\StructOf;
@@ -48,7 +51,7 @@ final class Checker
     /** @var array<FunctionDeclaration> Those at the top level, the only place for them. */
     private array $declarations = [];
 
-    /** @var array<string, Type> */
+    /** @var array<string, Type> The structs and the errors. */
     private array $structs = [];
 
     /**
@@ -97,7 +100,7 @@ final class Checker
         usort($this->problems, static fn(Problem $a, Problem $b): int =>
             [$a->position->line, $a->position->column] <=> [$b->position->line, $b->position->column]);
 
-        return new Checked($script, $this->types, $this->functions);
+        return new Checked($script, $this->types, $this->functions, array_filter($this->structs, static fn(Type $type): bool => $type->error > 0));
     }
 
     private function structs(Block $script): void
@@ -105,10 +108,14 @@ final class Checker
         $structs = array_filter($script->statements, static fn(Node $node): bool => $node instanceof StructDeclaration);
         foreach ($structs as $struct) {
             if (isset($this->structs[$struct->name])) {
-                $this->problems[] = new Problem($struct->position, "There is already a struct `{$struct->name}`.");
+                $kind = $this->structs[$struct->name]->error > 0 ? 'an error' : 'a struct';
+                $this->problems[] = new Problem($struct->position, "There is already {$kind} `{$struct->name}`.");
                 continue;
             }
             $this->structs[$struct->name] = Type::struct($struct->name);
+            if ($struct->isError) {
+                $this->structs[$struct->name]->error = count($this->structs);
+            }
         }
         // Only now, since a field may have the type of a struct further down.
         foreach ($structs as $struct) {
@@ -175,7 +182,24 @@ final class Checker
             $parameters[] = $this->type($parameter->type);
         }
         $result = $declaration->result === null ? Type::nothing() : $this->type($declaration->result);
-        $this->functions[$declaration->name] = new Signature($parameters, $result);
+        $fails = [];
+        foreach ($declaration->fails as [$position, $name]) {
+            if (isset($fails[$name])) {
+                throw new Problem($position, "`{$name}` is listed twice.");
+            }
+            $fails[$name] = $this->error($name, $position);
+        }
+        $this->functions[$declaration->name] = new Signature($parameters, $result, $fails);
+    }
+
+    private function error(string $name, Position $position): Type
+    {
+        $type = $this->structs[$name] ?? null;
+        if ($type === null || $type->error === 0) {
+            throw new Problem($position, $type === null ? "There is no error `{$name}`." : "`{$name}` is a struct, not an error.", "error {$name}");
+        }
+
+        return $type;
     }
 
     private function type(TypeName $name): Type
@@ -193,6 +217,9 @@ final class Checker
             default => $this->structs[$name->name] ?? null,
         };
         if ($type !== null) {
+            if ($type->error > 0) {
+                throw new Problem($name->position, "`{$name->name}` is an error, and those are only for `fail`, `fails` and `catch`.");
+            }
             return $type;
         }
         $write = match (strtolower($name->name)) {
@@ -272,6 +299,12 @@ final class Checker
         if ($node instanceof IfElse) {
             return $this->if($node, $wants, $expected);
         }
+        if ($node instanceof CatchFailures) {
+            return $this->catch($node, $wants);
+        }
+        if ($node instanceof Fail) {
+            return $this->fail($node);
+        }
         if ($node instanceof Expression) {
             return $this->expressionStatement($node, $wants, $expected);
         }
@@ -314,7 +347,7 @@ final class Checker
             return Type::never();
         } elseif ($node instanceof StructDeclaration) {
             if (($this->structs[$node->name] ?? null) === null || $this->depth > 1) {
-                throw new Problem($node->position, 'A struct cannot be inside another block. Move it to the top level.');
+                throw new Problem($node->position, ($node->isError ? 'An error' : 'A struct') . ' cannot be inside another block. Move it to the top level.');
             }
         } elseif ($node instanceof FunctionDeclaration) {
             if (!in_array($node, $this->declarations, true)) {
@@ -330,10 +363,11 @@ final class Checker
     private function expressionStatement(Expression $node, bool $wants, ?Type $expected): Type
     {
         // The result of a call may be ignored: it can be made for what it does.
-        $isCall = $node instanceof Call || $node instanceof MethodCall;
+        $isCall = $node instanceof Call || $node instanceof MethodCall || $node instanceof Propagate;
         $type = match (true) {
             $node instanceof Call => $this->call($node),
             $node instanceof MethodCall => $this->method($node),
+            $node instanceof Propagate => $this->propagate($node),
             default => $this->value($node, $wants ? $expected : null),
         };
         $this->types[$node] = $type;
@@ -452,6 +486,111 @@ final class Checker
         }
     }
 
+    private function fail(Fail $node): Type
+    {
+        $error = $this->error($node->error->struct, $node->error->position);
+        $this->fields($node->error, $error);
+        $this->types[$node->error] = $error;
+        $this->needListed([$error->name => $error], $node->position);
+
+        return Type::never();
+    }
+
+    /**
+     * A function says in its first line what it can fail with. The script itself has none.
+     *
+     * @param array<string, Type> $errors
+     */
+    private function needListed(array $errors, Position $position): void
+    {
+        $missing = $this->function === null ? [] : array_diff_key($errors, $this->function->fails);
+        if ($missing !== []) {
+            $all = [...array_keys($this->function->fails), ...array_keys($missing)];
+            throw new Problem($position, 'This function has to say that it can fail with ' . self::names($missing) . '.', 'fails ' . implode(', ', $all));
+        }
+    }
+
+    /** @param array<string, mixed> $names */
+    private static function names(array $names): string
+    {
+        $quoted = array_map(static fn(string $name): string => "`{$name}`", array_keys($names));
+        $last = array_pop($quoted);
+
+        return $quoted === [] ? $last : implode(', ', $quoted) . " and {$last}";
+    }
+
+    private function propagate(Propagate $node): Type
+    {
+        $type = $this->call($node->call, true);
+        $fails = $this->functions[$node->call->function]->fails ?? [];
+        if ($fails === []) {
+            throw new Problem($node->position, "`{$node->call->function}` cannot fail. Remove the `?`.");
+        }
+        $this->needListed($fails, $node->position);
+
+        return $type;
+    }
+
+    private function catch(CatchFailures $node, bool $wants): Type
+    {
+        $name = $node->call->function;
+        $type = $this->call($node->call, true);
+        $left = $fails = $this->functions[$name]->fails ?? [];
+        if ($fails === []) {
+            throw new Problem($node->position, "`{$name}` cannot fail. Remove the `catch`.");
+        }
+        $wants = $wants && $type->hasValue();
+        $before = count($this->problems);
+        foreach ($node->arms as $arm) {
+            if ($left === []) {
+                throw new Problem($arm->position, 'This is never reached: every failure is handled already.');
+            }
+            $error = null;
+            if ($arm->error === null) {
+                $left = [];
+            } elseif (!isset($fails[$arm->error])) {
+                throw new Problem($arm->position, "`{$name}` does not fail with `{$arm->error}`, but with " . self::names($fails) . '.');
+            } elseif (!isset($left[$arm->error])) {
+                throw new Problem($arm->position, "`{$arm->error}` is handled twice.");
+            } else {
+                $error = $fails[$arm->error];
+                unset($left[$arm->error]);
+            }
+            $outside = $this->variables;
+            foreach ($arm->fields as [$position, $field, $given]) {
+                $fieldType = $error === null
+                    ? throw new Problem($position, '`_` is for any failure, so it has no fields.')
+                    : $error->fields[$field]['type'] ?? throw $this->noField($error, $field, $position);
+                if (isset($this->variables[$given])) {
+                    throw new Problem($position, "There is already a variable `{$given}` here. Give the field another name.", "{$field}: other");
+                }
+                $this->declare($given, $position, $fieldType, false);
+            }
+            $given = $this->block($arm->body, $wants, $type);
+            $this->variables = $outside;
+            if ($wants && $given !== null && $given !== Type::never() && $given !== $type && $before === count($this->problems)) {
+                throw new Problem($arm->body->statements[count($arm->body->statements) - 1]->position ?? $arm->position, $given === Type::nothing()
+                    ? "This must give {$type->described()} in place of the result, or leave."
+                    : "`{$name}` gives {$type->described()}, and this is {$given->described()}.");
+            }
+        }
+        if ($node->passesOn !== null) {
+            if ($left === []) {
+                throw new Problem($node->passesOn, 'Every failure is handled, so there is nothing for `?` to pass on. Remove it.');
+            }
+            $this->needListed($left, $node->passesOn);
+        } elseif ($left !== []) {
+            throw new Problem($node->position, "`{$name}` can also fail with " . self::names($left) . '. Handle it, or pass it on with `?` after the `}`.', array_key_first($left) . ' -> ...');
+        }
+        if ($before !== count($this->problems)) {
+            // Already reported, inside.
+            $type = Type::nothing();
+        }
+        $this->types[$node] = $wants ? $type : Type::nothing();
+
+        return $this->types[$node];
+    }
+
     private function if(IfElse $node, bool $wants, ?Type $expected = null): Type
     {
         $this->expect($node->condition, Type::bool(), 'The condition of an `if`');
@@ -491,6 +630,9 @@ final class Checker
             $node instanceof Call => $this->call($node),
             $node instanceof MethodCall => $this->method($node),
             $node instanceof IfElse => $this->if($node, true, $expected),
+            $node instanceof Propagate => $this->propagate($node),
+            $node instanceof CatchFailures => $this->catch($node, true),
+            $node instanceof Fail => $this->fail($node),
             $node instanceof Text => $this->textOf($node),
             $node instanceof ListOf => $this->listOf($node, $expected),
             $node instanceof StructOf => $this->structOf($node),
@@ -506,6 +648,8 @@ final class Checker
             throw new Problem($node->position, match (true) {
                 $node instanceof Call => "`{$node->function}` gives no value back.",
                 $node instanceof MethodCall => "`{$node->method}` gives no value back.",
+                $node instanceof Propagate, $node instanceof CatchFailures => "`{$node->call->function}` gives no value back.",
+                $node instanceof Fail => 'A `fail` leaves here, so this never gets a value.',
                 $node instanceof IfElse && $node->else === null => 'An `if` used as a value needs an `else`.',
                 default => 'This `if` gives no value on every side.',
             });
@@ -602,6 +746,16 @@ final class Checker
     private function structOf(StructOf $node): Type
     {
         $type = $this->structs[$node->struct] ?? throw new Problem($node->position, "There is no struct `{$node->struct}`.");
+        if ($type->error > 0) {
+            throw new Problem($node->position, "`{$node->struct}` is an error.", "fail {$node->struct}");
+        }
+        $this->fields($node, $type);
+
+        return $type;
+    }
+
+    private function fields(StructOf $node, Type $type): void
+    {
         $given = [];
         foreach ($node->fields as [$position, $name, $value]) {
             if (isset($given[$name])) {
@@ -616,8 +770,6 @@ final class Checker
                 throw new Problem($node->position, "`{$type->name}` needs its field `{$name}`.", "{$name}: ...");
             }
         }
-
-        return $type;
     }
 
     private function noField(Type $type, string $name, Position $position): Problem
@@ -717,7 +869,8 @@ final class Checker
         return new Problem($position, "A function does not see `{$name}`, which is outside it. Pass it as a parameter.");
     }
 
-    private function call(Call $node): Type
+    /** @param bool $isHandled Whether a `?` or a `catch` is there for its failures. */
+    private function call(Call $node, bool $isHandled = false): Type
     {
         $count = count($node->arguments);
         if ($node->function === 'print') {
@@ -737,6 +890,14 @@ final class Checker
         }
         foreach ($node->arguments as $index => $argument) {
             $this->expect($argument, $signature->parameters[$index], "`{$node->function}`");
+        }
+
+        if ($signature->fails !== [] && !$isHandled) {
+            throw new Problem(
+                $node->position,
+                "`{$node->function}` can fail with " . self::names($signature->fails) . '. Pass that on with `?`, or handle it with `catch`.',
+                "{$node->function}(...)?",
+            );
         }
 
         return $signature->result;

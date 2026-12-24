@@ -8,10 +8,10 @@ namespace Ceb;
 final class Lexer
 {
     /** Words of the language that this version does not have yet. */
-    private const array LATER = ['match', 'enum', 'error', 'test', 'fail', 'fails', 'catch', 'none'];
+    private const array LATER = ['match', 'enum', 'test', 'none'];
 
     private const array KEYWORDS = [
-        'let', 'var', 'fn', 'struct', 'return', 'if', 'else', 'while', 'for', 'in', 'break', 'continue', 'true', 'false',
+        'let', 'var', 'fn', 'struct', 'error', 'fail', 'fails', 'catch', 'return', 'if', 'else', 'while', 'for', 'in', 'break', 'continue', 'true', 'false',
     ];
 
     /** @var list<Problem> */
@@ -120,7 +120,7 @@ final class Lexer
             }
             $this->texts[$inside] += $character === '{' ? 1 : -1;
         }
-        if (preg_match('/\G(?:\.\.|&&|\|\||[=!<>+\-*\/%]=|[-+*\/%=<>!:(){}\[\],.])/', $this->source, $match, 0, $this->offset) === 1) {
+        if (preg_match('/\G(?:\.\.|->|&&|\|\||[=!<>+\-*\/%]=|[-+*\/%=<>!:(){}\[\],.?])/', $this->source, $match, 0, $this->offset) === 1) {
             return $this->token(TokenKind::from($match[0]), $match[0], $position);
         }
         preg_match('/\G./us', $this->source, $match, 0, $this->offset);
@@ -194,8 +194,8 @@ final class Lexer
             str_starts_with($rest, '!==') => ['Ceb compares with `!=`. It never converts types.', '!='],
             str_starts_with($rest, '++') => ['Ceb has no `++`.', 'i += 1'],
             preg_match('/^--\s*(?:$|[\n})])/', $rest) === 1 => ['Ceb has no `--` after a variable.', 'i -= 1'],
-            $rest[0] === '?' => ['Ceb has no `? :`. An `if` has a value.', 'let x = if a { 1 } else { 2 }'],
-            str_starts_with($rest, '->') => ['The result type of a function comes after `:`.', 'fn add(a: int, b: int): int {'],
+            str_starts_with($rest, '??') => ['This version of Ceb does not have `??` yet.', null],
+            str_starts_with($rest, '=>') => ['Ceb writes `->`.', '->'],
             $rest[0] === "'" => ['A text stands in `"`.', '"hello"'],
             default => null,
         };

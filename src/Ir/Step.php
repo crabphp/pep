@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Ceb\Ir;
 
-/** One simple step. Values are numbered, and only variables and the results of an `if` are written more than once. */
+/** One simple step. Values are numbered, and only variables and the results of an `if` or a `catch` are written more than once. */
 abstract readonly class Step
 {
     /** @return list<int> The values it uses. */

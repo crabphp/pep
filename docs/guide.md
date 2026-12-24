@@ -147,6 +147,53 @@ show(7, true)        // -> 7 7
 
 Functions stand at the top level, in any order. A function sees its parameters and other functions, not the variables of the script. Parameters cannot change.
 
+## Failures
+
+Something that can go wrong in normal use is an `error`, with or without data. A function lists what it can fail with after `fails`, and `fail` leaves it.
+
+```ceb
+error NotFound
+error TooFew { left: int }
+
+fn take(stock: list<int>, place: int, count: int): int fails NotFound, TooFew {
+    if place >= stock.len { fail NotFound }
+    if stock[place] < count {
+        fail TooFew { left: stock[place] }
+    }
+    stock[place] - count
+}
+
+fn takeTwice(stock: list<int>, place: int): int fails NotFound, TooFew {
+    let left = take(stock, place, 1)?    // a failure leaves takeTwice too
+    left + take(stock, place, 1)?
+}
+
+let stock = [5, 0]
+for place in 0..3 {
+    let left = take(stock, place, 2) catch {
+        NotFound -> {
+            print("nothing there")
+            continue
+        }
+        TooFew { left: rest } -> rest
+    }
+    print(left)
+}
+// -> 3
+// -> 0
+// -> nothing there
+print(takeTwice(stock, 0)?)              // -> 8
+print(takeTwice(stock, 7) catch { _ -> 0 })    // -> 0
+```
+
+A call that can fail must be followed by one of these:
+
+- `?` passes the failure on. The function around it has to list the error in its own `fails`. In the script itself it ends the program with a message and status 1.
+- `catch { ... }` handles it. Each arm gives a value in place of the result, or leaves with `return`, `break`, `continue` or `fail`. `_` is for all others. Every failure needs an arm.
+- `catch { ... }?` handles some and passes the rest on.
+
+An arm names the fields it uses, `TooFew { left }`, and can give one another name, `TooFew { left: rest }`. There are no exceptions, no `try` and no `throw`.
+
 ## Mistakes while running
 
-A result that does not fit in an `int`, a division by zero, a place that is not in a list, and calls that go too deep stop the program with the line and exit status 1.
+These are not failures, and cannot be caught. A result that does not fit in an `int`, a division by zero, a place that is not in a list, and calls that go too deep stop the program with the line and exit status 1.

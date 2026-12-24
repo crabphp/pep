@@ -13,6 +13,8 @@ final readonly class StructDeclaration extends Statement
         public string $name,
         /** @var list<array{Position, string, TypeName, ?Expression}> */
         public array $fields,
+        /** Whether it is an `error`, which can only be failed with. */
+        public bool $isError = false,
     ) {
         parent::__construct($position);
     }

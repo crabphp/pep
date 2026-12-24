@@ -7,9 +7,11 @@ namespace Ceb;
 use Ceb\Ast\Assignment;
 use Ceb\Ast\Binary;
 use Ceb\Ast\Boolean;
+use Ceb\Ast\CatchFailures;
 use Ceb\Ast\Compare;
 use Ceb\Ast\Declaration;
 use Ceb\Ast\Expression;
+use Ceb\Ast\Fail;
 use Ceb\Ast\Field;
 use Ceb\Ast\ForItem;
 use Ceb\Ast\ForRange;
@@ -25,6 +27,7 @@ use Ceb\Ast\Name;
 use Ceb\Ast\Negate;
 use Ceb\Ast\Node;
 use Ceb\Ast\Not;
+use Ceb\Ast\Propagate;
 use Ceb\Ast\ReturnResult;
 use Ceb\Ast\StructDeclaration;
 use Ceb\Ast\StructOf;
@@ -49,6 +52,7 @@ use Ceb\Ir\ReturnValue;
 use Ceb\Ir\Routine;
 use Ceb\Ir\StaticText;
 use Ceb\Ir\Step;
+use Ceb\Ir\Stop;
 use Ceb\Ir\Store;
 
 /** A checked tree to IR. */
@@ -62,9 +66,6 @@ final class Lowering
 
     /** How many blocks there are, over all routines. */
     private int $blocks = 0;
-
-    /** The next free place on the stack. */
-    private int $next = 0;
 
     /** @var array<string, int> The checker made sure that names do not hide each other. */
     private array $variables = [];
@@ -98,7 +99,6 @@ final class Lowering
     private function routine(string $name, Ast\Block $body, array $parameters, ?Position $position = null): Routine
     {
         $this->routine = new Routine($name, $position ?? $body->position);
-        $this->next = 0;
         $this->loops = $this->owned = $this->variables = [];
         $this->start($this->newBlock());
 
@@ -121,14 +121,12 @@ final class Lowering
     private function block(Ast\Block $block, ?int $result): void
     {
         $last = count($block->statements) - 1;
-        $free = $this->next;
         $outside = count($this->owned);
         foreach ($block->statements as $index => $statement) {
             $this->statement($statement, $index === $last ? $result : null);
         }
         $this->free($outside);
         array_splice($this->owned, $outside);
-        $this->next = $free;
     }
 
     /** Frees the variables after the first $outside, the newest first. They still exist for the code after this. */
@@ -140,8 +138,13 @@ final class Lowering
         }
     }
 
-    /** Every way out of a function: the result is saved first, and only then is its memory given back. */
-    private function leave(?int $result): void
+    /**
+     * Every way out of a function: the result is saved first, and only then is its memory given back.
+     *
+     * @param ?int $result The result, or what is known about the failure.
+     * @param int $error The number of the error, or 0.
+     */
+    private function leave(?int $result, int $error = 0): void
     {
         $mark = $this->routine->mark;
         if ($mark === null) {
@@ -158,6 +161,9 @@ final class Lowering
             $this->free(0);
             $this->add(new Release($mark));
         }
+        if (($this->program->functions[$this->routine->name]->fails ?? []) !== []) {
+            $this->add(new Ir\Call(null, '@set', [$this->constant(Runtime::ERROR), $this->constant($error)]));
+        }
         $this->end(new ReturnValue($result));
     }
 
@@ -171,12 +177,9 @@ final class Lowering
 
     private function statement(Node $node, ?int $result): void
     {
-        $free = $this->next;
         if ($node instanceof Declaration) {
-            // The variable takes the first free place, and what its own line needed after that is free again.
             $type = $this->type($node->value);
             $variable = $this->allocate($type);
-            $free = $this->next;
             if ($node->changes && $type->isInMemory()) {
                 $this->add(new Ir\Call($variable, Runtime::keep($type), [$this->value($node->value)]));
                 $this->routine->owners[$variable] = true;
@@ -185,13 +188,17 @@ final class Lowering
                 $this->into($variable, $node->value);
             }
             $this->variables[$node->name] = $variable;
-            // Text and lists that a `let` holds stay in scratch memory, but nothing on the stack has to.
-            $this->next = $free;
             return;
         }
 
         if ($node instanceof IfElse) {
             $this->if($node, $result);
+        } elseif ($node instanceof CatchFailures) {
+            $this->catch($node, $result);
+        } elseif ($node instanceof Fail) {
+            $this->fail($node);
+        } elseif ($node instanceof Propagate) {
+            $this->propagate($node, $result);
         } elseif ($node instanceof MethodCall && $node->method === 'push') {
             $this->push($node);
         } elseif ($node instanceof Expression) {
@@ -219,7 +226,6 @@ final class Lowering
         } elseif (!$node instanceof FunctionDeclaration && !$node instanceof StructDeclaration) {
             throw new \LogicException('No IR for ' . $node::class);
         }
-        $this->next = $free;
     }
 
     private function assignment(Assignment $node): void
@@ -526,6 +532,12 @@ final class Lowering
             $this->truth($result, $node);
         } elseif ($node instanceof Ast\Call) {
             $this->call($node, $result);
+        } elseif ($node instanceof Propagate) {
+            $this->propagate($node, $result);
+        } elseif ($node instanceof CatchFailures) {
+            $value = $this->allocate($this->type($node));
+            $this->catch($node, $value);
+            $this->add(new Copy($result, $value));
         } elseif ($node instanceof IfElse) {
             // Not straight into a variable, which the condition or a branch may still read.
             $value = $this->allocate($this->type($node));
@@ -562,21 +574,26 @@ final class Lowering
     {
         $texts = [];
         foreach ($parts as $part) {
-            if (is_string($part)) {
-                $text = $this->allocate(Type::string());
-                $this->add(new StaticText($text, $part));
-                $texts[] = $text;
-                continue;
-            }
-            $value = $this->value($part);
-            $type = $this->type($part);
-            if ($type !== Type::string()) {
-                $text = $this->allocate(Type::string());
-                $type === Type::int() ? $this->add(new Ir\Call($text, '@int_text', [$value])) : $this->boolText($text, $value);
-                $value = $text;
-            }
-            $texts[] = $value;
+            $texts[] = is_string($part) ? $this->staticText($part) : $this->shown($this->value($part), $this->type($part));
         }
+        $this->joinTexts($result, $texts);
+    }
+
+    /** A value as text. */
+    private function shown(int $value, Type $type): int
+    {
+        if ($type === Type::string()) {
+            return $value;
+        }
+        $text = $this->allocate(Type::string());
+        $type === Type::int() ? $this->add(new Ir\Call($text, '@int_text', [$value])) : $this->boolText($text, $value);
+
+        return $text;
+    }
+
+    /** @param list<int> $texts */
+    private function joinTexts(int $result, array $texts): void
+    {
         if (count($texts) < 2) {
             $this->add($texts === [] ? new StaticText($result, '') : new Copy($result, $texts[0]));
             return;
@@ -639,6 +656,144 @@ final class Lowering
         $this->add(new Ir\Call($result, $node->function, $this->operands($node->arguments)));
     }
 
+    /**
+     * A function that can fail leaves the number of the error behind, or 0, and gives back
+     * either its result or what is known about the failure.
+     *
+     * @param Block $worked Where to go when it did not fail. That block gets the result.
+     * @return array{int, int} What it gave back, and the number.
+     */
+    private function callThatFails(Ast\Call $node, ?int $result, Block $worked, Block $failed): array
+    {
+        $given = $this->allocate(Type::resultOrError());
+        $this->add(new Ir\Call($given, $node->function, $this->operands($node->arguments)));
+        $error = $this->allocate(Type::int());
+        $this->add(new Ir\Call($error, '@get', [$this->constant(Runtime::ERROR)]));
+        $this->end(new BranchCompare(Comparison::Equal, $error, $this->constant(0), $worked, $failed));
+        $this->start($worked);
+        if ($result !== null) {
+            $this->add(new Copy($result, $given));
+        }
+
+        return [$given, $error];
+    }
+
+    private function propagate(Propagate $node, ?int $result): void
+    {
+        $worked = $this->newBlock();
+        $failed = $this->newBlock();
+        $after = $this->newBlock();
+        [$given, $error] = $this->callThatFails($node->call, $result, $worked, $failed);
+        $this->end(new Jump($after));
+        $this->start($failed);
+        $this->passOn($this->program->functions[$node->call->function]->fails, $given, $error, $node->position);
+        $this->start($after);
+    }
+
+    private function catch(CatchFailures $node, ?int $result): void
+    {
+        $after = $this->newBlock();
+        $next = $this->newBlock();
+        [$given, $error] = $this->callThatFails($node->call, $result, $this->newBlock(), $next);
+        $this->end(new Jump($after));
+        $left = $this->program->functions[$node->call->function]->fails;
+        foreach ($node->arms as $arm) {
+            $this->start($next);
+            $type = $arm->error === null ? null : $left[$arm->error];
+            unset($left[$arm->error ?? '']);
+            // The last one left needs no question.
+            if ($type !== null && ($left !== [] || $node->passesOn !== null)) {
+                $body = $this->newBlock();
+                $next = $this->newBlock();
+                $this->end(new BranchCompare(Comparison::Equal, $error, $this->constant($type->error), $body, $next));
+                $this->start($body);
+            }
+            if ($type !== null && $arm->fields !== []) {
+                $data = $this->allocate($type);
+                $this->add(new Copy($data, $given));
+                foreach ($arm->fields as [, $field, $name]) {
+                    $this->variables[$name] = $this->allocate($type->fields[$field]['type']);
+                    $offset = 8 * (int) array_search($field, array_keys($type->fields), true);
+                    $this->add(new Load($this->variables[$name], $data, $offset));
+                }
+            }
+            $this->block($arm->body, $result);
+            $this->end(new Jump($after));
+        }
+        if ($node->passesOn !== null) {
+            $this->start($next);
+            $this->passOn($left, $given, $error, $node->passesOn);
+        }
+        $this->start($after);
+    }
+
+    private function fail(Fail $node): void
+    {
+        $type = $this->type($node->error);
+        $data = $this->allocate($type->fields === [] ? Type::int() : $type);
+        $type->fields === [] ? $this->add(new Constant($data, 0)) : $this->structOf($data, $node->error);
+        $this->leaveWith($type, $data, $node->position);
+    }
+
+    /**
+     * Leaves with one of these errors, whichever it is.
+     *
+     * @param array<string, Type> $errors
+     */
+    private function passOn(array $errors, int $given, int $error, Position $position): void
+    {
+        foreach ($errors as $name => $type) {
+            unset($errors[$name]);
+            $next = null;
+            if ($errors !== []) {
+                $leaving = $this->newBlock();
+                $next = $this->newBlock();
+                $this->end(new BranchCompare(Comparison::Equal, $error, $this->constant($type->error), $leaving, $next));
+                $this->start($leaving);
+            }
+            $data = $this->allocate($type->fields === [] ? Type::int() : $type);
+            $this->add($type->fields === [] ? new Constant($data, 0) : new Copy($data, $given));
+            $this->leaveWith($type, $data, $position);
+            if ($next !== null) {
+                $this->start($next);
+            }
+        }
+    }
+
+    /** Out of the function or, in the script itself, out of the program with a message. */
+    private function leaveWith(Type $error, int $data, Position $position): void
+    {
+        if ($this->routine->name !== self::SCRIPT) {
+            $this->leave($data, $error->error);
+            return;
+        }
+        $texts = [$this->staticText($error->name)];
+        foreach (array_values($error->fields) as $index => $field) {
+            $texts[] = $this->staticText(($index === 0 ? ' { ' : ', ') . array_keys($error->fields)[$index] . ': ');
+            if ($field['type']->item !== null || $field['type']->isStruct) {
+                $texts[] = $this->staticText('...');
+                continue;
+            }
+            $value = $this->allocate($field['type']);
+            $this->add(new Load($value, $data, 8 * $index));
+            $texts[] = $this->shown($value, $field['type']);
+        }
+        if ($error->fields !== []) {
+            $texts[] = $this->staticText(' }');
+        }
+        $text = $this->allocate(Type::string());
+        $this->joinTexts($text, $texts);
+        $this->end(new Stop($text, $position));
+    }
+
+    private function staticText(string $text): int
+    {
+        $result = $this->allocate(Type::string());
+        $this->add(new StaticText($result, $text));
+
+        return $result;
+    }
+
     private function type(Expression $node): Type
     {
         return $this->program->types[$node];
@@ -687,7 +842,8 @@ final class Lowering
     private static function hasBlock(Expression $node): bool
     {
         return match (true) {
-            $node instanceof IfElse => true,
+            $node instanceof IfElse, $node instanceof CatchFailures => true,
+            $node instanceof Propagate => self::hasBlock($node->call),
             $node instanceof Negate, $node instanceof Not => self::hasBlock($node->operand),
             $node instanceof Binary, $node instanceof Compare, $node instanceof Logic
                 => self::hasBlock($node->left) || self::hasBlock($node->right),
@@ -712,11 +868,7 @@ final class Lowering
 
     private function allocate(Type $type): int
     {
-        $this->routine->types[] = $type;
-        $this->routine->places[] = $this->next++;
-        $this->routine->size = max($this->routine->size, $this->next);
-
-        return count($this->routine->types) - 1;
+        return $this->routine->add($type);
     }
 
     private function newBlock(): Block
@@ -730,12 +882,15 @@ final class Lowering
         $this->block = $block;
     }
 
+    /** Nothing runs in a block that has ended, as after a `return`. */
     private function add(Step $step): void
     {
-        $this->block->steps[] = $step;
+        if ($this->block->ending === null) {
+            $this->block->steps[] = $step;
+        }
     }
 
-    /** The first ending counts: after a `return` nothing else of the block runs. */
+    /** The first ending counts, for the same reason. */
     private function end(Ending $ending): void
     {
         $this->block->ending ??= $ending;

@@ -11,8 +11,8 @@ use Ceb\Ir\Routine;
 use Ceb\Ir\Step;
 
 /**
- * Decides which values live in a register, by linear scan. All others have a
- * place on the stack.
+ * Decides where every value lives: in a register, by linear scan, or else at a
+ * place on the stack. This is the only part of the compiler that does.
  *
  * Every value gets one stretch of the code, from its first use to its last.
  * Blocks lie in the order of the source, so the only way back is a loop: what
@@ -55,7 +55,8 @@ final class Registers
     /**
      * @param array<int, int> $constants Values that need no place at all.
      * @param \Closure(Step): bool $isCall
-     * @return array<int, int> The register of each value that has one.
+     * @return array{array<int, int>, array<int, int>, int} The register of each value that has one, the place
+     *     on the stack of each other, and how many places there are.
      */
     public static function assign(Routine $routine, array $constants, \Closure $isCall): array
     {
@@ -63,7 +64,38 @@ final class Registers
         $callsBefore = $registers->measure($routine, $isCall);
         $registers->scan(array_diff_key($registers->first, $constants, self::onStack($routine)), $callsBefore);
 
-        return $registers->assigned;
+        return [$registers->assigned, ...$registers->places(array_diff_key($registers->first, $constants, $registers->assigned), $routine->parameters)];
+    }
+
+    /**
+     * Values that are not needed at the same time share a place.
+     *
+     * @param array<int, int> $first The values that have no register.
+     * @return array{array<int, int>, int}
+     */
+    private function places(array $first, int $parameters): array
+    {
+        $places = $free = [];
+        $count = 0;
+        if ($parameters > count(self::PARAMETERS)) {
+            // The caller writes the further ones to the place of their number.
+            $count = $parameters;
+            for ($parameter = count(self::PARAMETERS); $parameter < $parameters; $parameter++) {
+                $places[$parameter] = $parameter;
+            }
+        }
+        asort($first);
+        /** @var \SplMinHeap<array{int, int}> $taken The last use of what is in each place. */
+        $taken = new \SplMinHeap();
+        foreach (array_diff_key($first, $places) as $value => $start) {
+            while (!$taken->isEmpty() && $taken->top()[0] < $start) {
+                $free[] = $taken->extract()[1];
+            }
+            $places[$value] = $free === [] ? $count++ : array_pop($free);
+            $taken->insert([$this->last[$value], $places[$value]]);
+        }
+
+        return [$places, $count];
     }
 
     /** @return array<int, true> The variables whose address is taken. */
@@ -106,9 +138,10 @@ final class Registers
                 foreach ($step->reads() as $value) {
                     $this->touch($value, $reads, $around);
                 }
-                $result = $step->writes();
-                if ($result !== null) {
-                    $this->touch($result, $moment + 1, $around);
+                foreach ([$step->writes(), $step->changes()] as $result) {
+                    if ($result !== null) {
+                        $this->touch($result, $moment + 1, $around);
+                    }
                 }
                 if ($step instanceof Copy) {
                     $this->partner[$step->result] ??= $step->value;

@@ -36,6 +36,9 @@ final class Runtime
         '@no_memory' => [0, false],
     ];
 
+    /** The word that says which error a function failed with, or 0. */
+    public const int ERROR = 6;
+
     /** Those that may get one more argument, a fixed number to add to the address, and with how many they come. */
     public const array WITH_OFFSET = ['@load' => 1, '@store' => 2, '@load_byte' => 1, '@store_byte' => 2];
 
@@ -156,7 +159,7 @@ final class Runtime
         $calls = [];
         foreach ($routine->blocks as $block) {
             foreach ($block->steps as $step) {
-                if ($step instanceof Call && $step->function[0] === '@') {
+                if ($step instanceof Call && $step->function[0] === '@' && !isset(self::RAW[$step->function])) {
                     $calls[$step->function] = true;
                 } elseif ($step instanceof Duplicate) {
                     $calls[self::copy($step->type)] = true;
@@ -234,7 +237,7 @@ final class Runtime
 
     private function write(Type $type): void
     {
-        if ($type === Type::string() || !$type->isInMemory() || isset($this->written[$type->name])) {
+        if ($type === Type::string() || $type === Type::resultOrError() || !$type->isInMemory() || isset($this->written[$type->name])) {
             return;
         }
         $this->written[$type->name] = true;

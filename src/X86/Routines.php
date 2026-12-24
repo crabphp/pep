@@ -26,6 +26,25 @@ final class Routines
         $a->emit('4C 89 F2');                               // mov rdx, r14
         $a->emit('BF 02 00 00 00');                         // mov edi, 2
         $a->jump('E8', 'write');                            // call write
+        $a->jump('E9', 'fail');                             // jmp fail
+
+        // The same, and then the text at rcx and a new line.
+        $a->label('stop.with');
+        $a->emit('51');                                     // push rcx
+        $a->jump('E8', 'flush');                            // call flush
+        $a->emit('48 89 DE');                               // mov rsi, rbx
+        $a->emit('4C 89 F2');                               // mov rdx, r14
+        $a->emit('BF 02 00 00 00');                         // mov edi, 2
+        $a->jump('E8', 'write');                            // call write
+        $a->emit('5E');                                     // pop rsi
+        $a->emit('48 8B 56 08');                            // mov rdx, [rsi + 8]
+        $a->emit('48 83 C6 10');                            // add rsi, 16
+        $a->emit('BF 02 00 00 00');                         // mov edi, 2
+        $a->jump('E8', 'write');                            // call write
+        $a->text('48 8D 35', "\n");                         // lea rsi, new line
+        $a->emit('BA 01 00 00 00');                         // mov edx, 1
+        $a->emit('BF 02 00 00 00');                         // mov edi, 2
+        $a->jump('E8', 'write');                            // call write
         $a->label('fail');
         $a->emit('BF 01 00 00 00');                         // mov edi, 1
         $a->label('exit');

@@ -24,6 +24,8 @@ It is made of blocks. Each ends by going to another block, returning, failing or
 
 ## Machine code
 
+A function that can fail leaves the number of the error in a fixed word of memory, or 0, and gives back its result or the data of the error. The caller looks at the number first.
+
 `Registers` decides which values live in a register, by linear scan: every value has one stretch of the code from its first use to its last, the ones used most in loops go first, and what does not fit lives on the stack. A fixed number has no place at all; it becomes a part of the instructions. Dividing by one becomes a multiplication.
 
 There is nothing beyond that yet: no inlining of functions, no moving of work out of loops, and every calculation checks for overflow.

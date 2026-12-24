@@ -39,6 +39,8 @@ enum TokenKind: string
     case CloseList = ']';
     case Comma = ',';
     case Dot = '.';
+    case Arrow = '->';
+    case Question = '?';
 
     /** At both ends of a text. In between are chunks, and values in braces. */
     case Quote = '"';

@@ -5,7 +5,7 @@
 1. **A real program (done).** `print(1 + 2 * 3)` goes through every stage and runs. Errors show the line and column.
 2. **Logic (done).** Variables, `if`, loops, functions, `int` and `bool`.
 3. **Memory proof (done).** `string`, `struct` and `list`, with the memory pass, a runtime written in Ceb, and the checking mode. [The rules held](memory.md#results). After it came a first round of [speed work](architecture.md#goals-to-measure).
-4. **Failures.** `error`, `fails`, `?` and `catch`, with their ways out of a scope.
+4. **Failures (done).** `error`, `fails`, `?` and `catch`, with their ways out of a scope.
 5. **The rest of the language.** `T?`, `map` with `int` and `string` keys, `enum`, `match` and `test`.
 6. **Files.** Reading and writing them, and program arguments.
 

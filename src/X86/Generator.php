@@ -28,6 +28,7 @@ use Ceb\Ir\ReturnValue;
 use Ceb\Ir\Routine;
 use Ceb\Ir\StaticText;
 use Ceb\Ir\Step;
+use Ceb\Ir\Stop;
 use Ceb\Ir\Store;
 use Ceb\Operator;
 use Ceb\Position;
@@ -77,8 +78,9 @@ final class Generator
     /** @var array<int, int> */
     private array $registers = [];
 
-    /** @var array<int, int> Where on the stack each place is, counted from 0. */
-    private array $slots = [];
+    /** @var array<int, int> The place on the stack of each value that has one, from 0 on. */
+    private array $places = [];
+    private int $placeCount = 0;
 
     /** @var list<int> The registers that this routine has to give back. */
     private array $saved = [];
@@ -173,10 +175,9 @@ final class Generator
     {
         $this->routine = $routine;
         $this->constants = self::constants($routine);
-        $this->registers = Registers::assign($routine, $this->constants, self::isCall(...));
+        [$this->registers, $this->places, $this->placeCount] = Registers::assign($routine, $this->constants, self::isCall(...));
         $this->saved = array_values(array_intersect(Registers::KEPT, $this->registers));
-        $this->slots = $this->usedPlaces();
-        $this->hasFrame = $this->slots !== [] || $this->saved !== [];
+        $this->hasFrame = $this->placeCount > 0 || $this->saved !== [];
 
         $this->assembler->label(self::name($routine->name));
         $this->begin();
@@ -221,37 +222,11 @@ final class Generator
             || ($step instanceof Call && (!isset(Runtime::RAW[$step->function]) || isset(self::FIXED[$step->function])));
     }
 
-    /** @return array<int, int> */
-    private function usedPlaces(): array
-    {
-        $extra = $this->routine->parameters - count(Registers::PARAMETERS);
-        if ($extra > 0) {
-            // The caller writes to places by their number, so every place stays.
-            return range(0, $this->routine->size - 1);
-        }
-        $slots = [];
-        foreach ($this->routine->blocks as $block) {
-            foreach ([...$block->steps, $block->ending] as $step) {
-                $values = $step?->reads() ?? [];
-                if ($step instanceof Step && $step->writes() !== null) {
-                    $values[] = $step->writes();
-                }
-                foreach ($values as $value) {
-                    if (!isset($this->registers[$value]) && !isset($this->constants[$value])) {
-                        $slots[$this->routine->places[$value]] ??= count($slots);
-                    }
-                }
-            }
-        }
-
-        return $slots;
-    }
-
     private function begin(): void
     {
         $a = $this->assembler;
         if ($this->hasFrame) {
-            $size = intdiv(count($this->slots) + count($this->saved) + 1, 2) * 16;
+            $size = intdiv($this->placeCount + count($this->saved) + 1, 2) * 16;
             if ($size > Layout::STACK / 2) {
                 throw new \RuntimeException('This program is too large for this version of Ceb.');
             }
@@ -277,7 +252,7 @@ final class Generator
             }
             if (isset($this->registers[$index])) {
                 $moves[$this->registers[$index]] = $register;
-            } elseif (isset($this->slots[$this->routine->places[$index]])) {
+            } elseif (isset($this->places[$index])) {
                 $a->memory('89', $register, self::RBP, $this->at($index)); // mov [place], register
             }
         }
@@ -310,13 +285,13 @@ final class Generator
 
     private function savedAt(int $index): int
     {
-        return -8 * (count($this->slots) + $index + 1);
+        return -8 * ($this->placeCount + $index + 1);
     }
 
     /** The place of a value, from rbp. */
     private function at(int $value): int
     {
-        return -8 * ($this->slots[$this->routine->places[$value]] + 1);
+        return -8 * ($this->places[$value] + 1);
     }
 
     private function ending(Ending $ending, ?Block $next): void
@@ -326,6 +301,15 @@ final class Generator
                 $this->move(self::RAX, $ending->value);
             }
             $this->end();
+            return;
+        }
+        if ($ending instanceof Stop) {
+            $a = $this->assembler;
+            $this->move(self::RCX, $ending->text);
+            $a->text('48 8D 1D', $this->placeOf($ending->position)); // lea rbx, where in the source
+            $a->emit('41 BE');                              // mov r14d, its length
+            $a->int32(strlen($this->placeOf($ending->position)));
+            $a->jump('E9', 'stop.with');                    // jmp stop.with
             return;
         }
         if ($ending instanceof BranchCompare) {
@@ -438,7 +422,7 @@ final class Generator
             if ($this->registers[$result] !== $register) {
                 $this->assembler->registers('8B', $this->registers[$result], $register); // mov result, register
             }
-        } elseif (!isset($this->constants[$result]) && isset($this->slots[$this->routine->places[$result]])) {
+        } elseif (!isset($this->constants[$result]) && isset($this->places[$result])) {
             $this->assembler->memory('89', $register, self::RBP, $this->at($result)); // mov [result], register
         }
     }
@@ -998,8 +982,12 @@ final class Generator
 
     private function stopIf(string $jump, Position $position, string $message): void
     {
-        $place = $this->inRuntime() ? "runtime.ceb:{$position->line}" : "{$this->file}:{$position->line}:{$position->column}";
-        $this->assembler->jump($jump, $this->stop("{$place}  {$message}\n"));
+        $this->assembler->jump($jump, $this->stop("{$this->placeOf($position)}{$message}\n"));
+    }
+
+    private function placeOf(Position $position): string
+    {
+        return $this->inRuntime() ? "runtime.ceb:{$position->line}  " : "{$this->file}:{$position->line}:{$position->column}  ";
     }
 
     /** The label of code that prints this and ends the program. */

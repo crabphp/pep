@@ -19,7 +19,7 @@ for user in users {
 }
 ```
 
-**Status: step 3 of the [plan](docs/plan.md).** Ceb is an experiment. The program above runs, and memory without a GC [works](docs/memory.md#results). Handling failures, maps, enums and files come next. The [guide](docs/guide.md) shows all that works today.
+**Status: step 4 of the [plan](docs/plan.md).** Ceb is an experiment. The program above runs, and memory without a GC [works](docs/memory.md#results). Failures work too. Missing values, maps, enums and files come next. The [guide](docs/guide.md) shows all that works today.
 
 ```sh
 bin/ceb run examples/users.ceb
