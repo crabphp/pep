@@ -12,6 +12,7 @@ use Ceb\Ast\Call;
 use Ceb\Ast\CatchFailures;
 use Ceb\Ast\Compare;
 use Ceb\Ast\Declaration;
+use Ceb\Ast\EnumDeclaration;
 use Ceb\Ast\Expression;
 use Ceb\Ast\Fail;
 use Ceb\Ast\Field;
@@ -19,22 +20,28 @@ use Ceb\Ast\ForItem;
 use Ceb\Ast\ForRange;
 use Ceb\Ast\FunctionDeclaration;
 use Ceb\Ast\IfElse;
+use Ceb\Ast\IfLet;
 use Ceb\Ast\Integer;
 use Ceb\Ast\Item;
 use Ceb\Ast\Leave;
 use Ceb\Ast\ListOf;
 use Ceb\Ast\Logic;
+use Ceb\Ast\MatchOn;
 use Ceb\Ast\MethodCall;
 use Ceb\Ast\Name;
 use Ceb\Ast\Negate;
 use Ceb\Ast\Node;
 use Ceb\Ast\Not;
+use Ceb\Ast\Nothing;
+use Ceb\Ast\OrElse;
+use Ceb\Ast\Pattern;
 use Ceb\Ast\Propagate;
 use Ceb\Ast\ReturnResult;
 use Ceb\Ast\StructDeclaration;
 use Ceb\Ast\StructOf;
 use Ceb\Ast\Text;
 use Ceb\Ast\TypeName;
+use Ceb\Ast\VariantOf;
 use Ceb\Ast\WhileLoop;
 
 /** Gives every expression a type, and refuses programs that mean nothing. */
@@ -48,10 +55,13 @@ final class Checker
     /** @var \SplObjectStorage<Expression, Type> */
     private \SplObjectStorage $types;
 
+    /** @var \SplObjectStorage<Expression, Type> A `string` where a `string?` is wanted becomes one: the wanted types. */
+    private \SplObjectStorage $wrapped;
+
     /** @var array<FunctionDeclaration> Those at the top level, the only place for them. */
     private array $declarations = [];
 
-    /** @var array<string, Type> The structs and the errors. */
+    /** @var array<string, Type> The structs, enums and errors. */
     private array $structs = [];
 
     /**
@@ -79,6 +89,7 @@ final class Checker
         private array $functions = [],
     ) {
         $this->types = new \SplObjectStorage();
+        $this->wrapped = new \SplObjectStorage();
     }
 
     public function check(Block $script): Checked
@@ -110,15 +121,24 @@ final class Checker
         usort($this->problems, static fn(Problem $a, Problem $b): int =>
             [$a->position->line, $a->position->column] <=> [$b->position->line, $b->position->column]);
 
-        return new Checked($script, $this->types, $this->functions, array_filter($this->structs, static fn(Type $type): bool => $type->error > 0));
+        return new Checked($script, $this->types, $this->functions, array_filter($this->structs, static fn(Type $type): bool => $type->error > 0), $this->wrapped);
     }
 
     private function structs(Block $script): void
     {
+        $enums = array_filter($script->statements, static fn(Node $node): bool => $node instanceof EnumDeclaration);
+        foreach ($enums as $enum) {
+            if (isset($this->structs[$enum->name])) {
+                $this->problems[] = new Problem($enum->position, "There is already an enum `{$enum->name}`.");
+                continue;
+            }
+            $this->structs[$enum->name] = Type::enum($enum->name);
+        }
         $structs = array_filter($script->statements, static fn(Node $node): bool => $node instanceof StructDeclaration);
         foreach ($structs as $struct) {
             if (isset($this->structs[$struct->name])) {
-                $kind = $this->structs[$struct->name]->error > 0 ? 'an error' : 'a struct';
+                $known = $this->structs[$struct->name];
+                $kind = $known->error > 0 ? 'an error' : ($known->isEnum ? 'an enum' : 'a struct');
                 $this->problems[] = new Problem($struct->position, "There is already {$kind} `{$struct->name}`.");
                 continue;
             }
@@ -140,6 +160,9 @@ final class Checker
                 });
             }
         }
+        foreach ($enums as $enum) {
+            $this->attempt(fn() => $this->variants($enum, $this->structs[$enum->name]));
+        }
         foreach ($structs as $struct) {
             $this->attempt(fn() => $this->refuseEndless($struct));
         }
@@ -152,7 +175,29 @@ final class Checker
         }
     }
 
-    /** A struct inside itself would have no end. In a list it can, as a list may be empty. */
+    private function variants(EnumDeclaration $enum, Type $type): void
+    {
+        if ($enum->variants === []) {
+            throw new Problem($enum->position, 'An enum needs at least one variant.');
+        }
+        foreach ($enum->variants as [$position, $variant, $declared]) {
+            if (isset($type->variants[$variant])) {
+                throw new Problem($position, "`{$enum->name}` already has a variant `{$variant}`.");
+            }
+            $type->variants[$variant] = [];
+            foreach ($declared as [$fieldPosition, $name, $typeName, $default]) {
+                if (isset($type->variants[$variant][$name])) {
+                    throw new Problem($fieldPosition, "`{$variant}` already has a field `{$name}`.");
+                }
+                $type->variants[$variant][$name] = ['type' => $this->type($typeName), 'default' => $default];
+                if ($default !== null) {
+                    $this->expect($default, $type->variants[$variant][$name]['type'], "`{$name}`");
+                }
+            }
+        }
+    }
+
+    /** A struct inside itself would have no end. In a list it can, as a list may be empty, and behind a `?`. */
     private function refuseEndless(StructDeclaration $struct): void
     {
         $type = $this->structs[$struct->name];
@@ -161,7 +206,7 @@ final class Checker
         while ($next !== []) {
             foreach (array_pop($next)->fields as $field) {
                 if ($field['type'] === $type) {
-                    throw new Problem($struct->position, "`{$struct->name}` contains itself, without end. Put it in a list.", "list<{$struct->name}>");
+                    throw new Problem($struct->position, "`{$struct->name}` contains itself, without end. Put it in a list, or let it be missing with `?`.", "list<{$struct->name}>");
                 }
                 if ($field['type']->isStruct && !in_array($field['type'], $seen, true)) {
                     $seen[] = $next[] = $field['type'];
@@ -217,11 +262,14 @@ final class Checker
         if ($name->name === 'http.Handler' && $name->position->file !== null) {
             return Type::handler();
         }
-        if ($name->item !== null) {
-            if ($name->name !== 'list') {
-                throw new Problem($name->position, "`{$name->name}` takes no type in `< >`.");
+        if ($name->isMaybe) {
+            return Type::maybe($this->type(new TypeName($name->position, $name->name, $name->of)));
+        }
+        if ($name->of !== []) {
+            if ($name->name !== 'list' || count($name->of) !== 1) {
+                throw new Problem($name->position, $name->name === 'list' ? 'A list has one type in `< >`.' : "`{$name->name}` takes no type in `< >`.");
             }
-            return Type::list($this->type($name->item));
+            return Type::list($this->type($name->of[0]));
         }
         $type = match ($name->name) {
             'int' => Type::int(),
@@ -315,6 +363,12 @@ final class Checker
         if ($node instanceof CatchFailures) {
             return $this->catch($node, $wants, $wants ? $expected : null);
         }
+        if ($node instanceof IfLet) {
+            return $this->ifLet($node, $wants, $wants ? $expected : null);
+        }
+        if ($node instanceof MatchOn) {
+            return $this->match($node, $wants, $wants ? $expected : null);
+        }
         if ($node instanceof Fail) {
             return $this->fail($node);
         }
@@ -362,6 +416,10 @@ final class Checker
             if (($this->structs[$node->name] ?? null) === null || $this->depth > 1) {
                 throw new Problem($node->position, ($node->isError ? 'An error' : 'A struct') . ' cannot be inside another block. Move it to the top level.');
             }
+        } elseif ($node instanceof EnumDeclaration) {
+            if ($this->depth > 1) {
+                throw new Problem($node->position, 'An enum cannot be inside another block. Move it to the top level.');
+            }
         } elseif ($node instanceof FunctionDeclaration) {
             if (!in_array($node, $this->declarations, true)) {
                 throw new Problem($node->position, 'A function cannot be inside another block. Move it to the top level.');
@@ -383,10 +441,10 @@ final class Checker
             $node instanceof Propagate => $this->propagate($node, $wants ? $expected : null),
             default => $this->value($node, $wants ? $expected : null),
         };
-        $this->types[$node] = $type;
         if ($wants) {
-            return $type;
+            return $isCall ? $this->fit($node, $type, $expected) : $type;
         }
+        $this->types[$node] ??= $type;
         if (!$isCall) {
             throw $this->function !== null && $this->function->result === Type::nothing()
                 ? new Problem($node->position, 'This value is not used. To give it back, the function needs a result type.', "): {$type->name} {")
@@ -502,7 +560,7 @@ final class Checker
     private function fail(Fail $node): Type
     {
         $error = $this->error($node->error->struct, $node->error->position);
-        $this->fields($node->error, $error);
+        $this->fields($node->error->fields, $error->fields, $error->name, $node->error->position);
         $this->types[$node->error] = $error;
         $this->needListed([$error->name => $error], $node->position);
 
@@ -534,7 +592,7 @@ final class Checker
 
     private function propagate(Propagate $node, ?Type $expected): Type
     {
-        $type = $this->call($node->call, true, $expected);
+        $type = $this->call($node->call, true, $this->wantedOf($node->call, $expected));
         $fails = $this->functions[$node->call->function]->fails ?? [];
         if ($fails === []) {
             throw new Problem($node->position, "`{$node->call->function}` cannot fail. Remove the `?`.");
@@ -544,10 +602,21 @@ final class Checker
         return $type;
     }
 
+    /** What a call has to give where a `string?` is wanted: most give a `string`. */
+    private function wantedOf(Call $call, ?Type $wanted): ?Type
+    {
+        // A `null` is one of the values that these can read. A whole row is there, or it is `mysql.NoRow`.
+        $canBeNone = $call->function === 'json.read' || ($call->function === 'mysql.one' && $wanted?->inner?->isStruct === false);
+
+        return $canBeNone ? $wanted : $wanted?->inner ?? $wanted;
+    }
+
     private function catch(CatchFailures $node, bool $wants, ?Type $expected): Type
     {
         $name = $node->call->function;
-        $type = $this->call($node->call, true, $expected);
+        $type = $this->call($node->call, true, $this->wantedOf($node->call, $expected));
+        // So that an arm can say `none` where the call always gives something.
+        $type = $wants ? $this->fit($node->call, $type, $expected) : $type;
         $left = $fails = $this->functions[$name]->fails ?? [];
         if ($fails === []) {
             throw new Problem($node->position, "`{$name}` cannot fail. Remove the `catch`.");
@@ -573,7 +642,7 @@ final class Checker
             foreach ($arm->fields as [$position, $field, $given]) {
                 $fieldType = $error === null
                     ? throw new Problem($position, '`_` is for any failure, so it has no fields.')
-                    : $error->fields[$field]['type'] ?? throw $this->noField($error, $field, $position);
+                    : $error->fields[$field]['type'] ?? throw self::noField($error->name, $error->fields, $field, $position);
                 if (isset($this->variables[$given])) {
                     throw new Problem($position, "There is already a variable `{$given}` here. Give the field another name.", "{$field}: other");
                 }
@@ -604,12 +673,186 @@ final class Checker
         return $this->types[$node];
     }
 
+    /** The type of a value, or what it becomes where a `string?` is wanted. */
+    private function fit(Expression $node, Type $type, ?Type $wanted): Type
+    {
+        $this->types[$node] = $type;
+        if ($wanted?->inner === null || $type !== $wanted->inner) {
+            return $type;
+        }
+        $this->wrapped[$node] = $wanted;
+
+        return $wanted;
+    }
+
+    private function ifLet(IfLet $node, bool $wants, ?Type $expected): Type
+    {
+        $type = $this->value($node->value);
+        if ($type->inner === null) {
+            throw new Problem($node->value->position, "This is {$type->described()}, and always there. `if let` is for what may be missing.", "let {$node->name} = ...");
+        }
+        $before = count($this->problems);
+        $outside = $this->variables;
+        $this->declare($node->name, $node->position, $type->inner, false);
+        $then = $this->block($node->then, $wants, $expected);
+        $this->variables = $outside;
+
+        return $this->sides($node, $before, $then, $node->else === null ? Type::nothing() : $this->block($node->else, $wants, $expected));
+    }
+
+    private function orElse(OrElse $node, ?Type $expected): Type
+    {
+        $type = $this->value($node->value, $node->value instanceof OrElse ? $expected : null);
+        if ($type->inner === null) {
+            $fails = $node->value instanceof Call ? $this->functions[$node->value->function]->fails ?? [] : [];
+            throw new Problem($node->position, $fails === [] ? "This is {$type->described()}, and always there. Remove the `??`." : 'A failure is handled with `catch`. `??` is for what may be missing.');
+        }
+        // With another side that may be missing as well, all of it may.
+        $before = count($this->problems);
+        $isNone = $node->other->statements[0] instanceof Nothing;
+        $other = $this->block($node->other, true, $isNone ? $type : $type->inner);
+        if ($before !== count($this->problems) || $other === null) {
+            throw array_pop($this->problems) ?? new \LogicException();
+        }
+        if ($other === Type::never() || $other === $type->inner) {
+            return $type->inner;
+        }
+        if ($other !== $type) {
+            throw new Problem($node->other->position, "On the left of `??` is {$type->described()}, and this is {$other->described()}.");
+        }
+
+        return $type;
+    }
+
+    private function match(MatchOn $node, bool $wants, ?Type $expected): Type
+    {
+        $subject = $this->value($node->subject);
+        if ($subject->inner !== null) {
+            throw new Problem($node->subject->position, "This is {$subject->described()}. For what may be missing use `if let` or `??`.", 'if let value = ... {');
+        }
+        if ($subject->isStruct) {
+            throw new Problem($node->subject->position, "`match` looks at a value of an enum, a list, an `int`, a `string` or a `bool`, and this is {$subject->described()}.");
+        }
+        $before = count($this->problems);
+        $seen = [];
+        $isWhole = false;
+        $type = null;
+        foreach ($node->arms as $arm) {
+            if ($isWhole) {
+                throw new Problem($arm->position, 'This is never reached: everything is handled already.');
+            }
+            $outside = $this->variables;
+            foreach ($arm->patterns as $pattern) {
+                if (count($arm->patterns) > 1 && ($pattern->fields !== [] || array_any($pattern->items ?? [], static fn(Pattern $item): bool => $item->name !== null))) {
+                    throw new Problem($pattern->position, 'An arm for several patterns cannot take names from one of them.');
+                }
+                $key = $this->pattern($pattern, $subject);
+                if ($key === '_') {
+                    $isWhole = true;
+                } elseif ($key !== null && isset($seen[$key])) {
+                    throw new Problem($pattern->position, 'This is handled already, above.');
+                }
+                $seen[$key ?? ''] = true;
+            }
+            $all = $subject->isEnum ? array_keys($subject->variants) : ($subject === Type::bool() ? ['true', 'false'] : null);
+            $isWhole = $isWhole || ($all !== null && array_diff($all, array_map(strval(...), array_keys($seen))) === []);
+            $given = $this->block($arm->body, $wants, $expected);
+            $this->variables = $outside;
+            $type = $type === null ? $given : $this->sides($node, $before, $type, $given, $arm->position);
+        }
+        if ($type === null) {
+            throw new Problem($node->position, 'A `match` needs arms.', '_ -> ...');
+        }
+        if (!$isWhole) {
+            $missing = isset($all) ? array_values(array_diff($all, array_map(strval(...), array_keys($seen)))) : [];
+            throw new Problem($node->position, $missing === []
+                ? 'A `match` on ' . $subject->described() . ' needs an arm for all others.'
+                : 'This `match` does not handle ' . self::names(array_flip($missing)) . '.', ($missing[0] ?? '_') . ' -> ...');
+        }
+        if ($before !== count($this->problems)) {
+            // Already reported, inside.
+            $type = Type::nothing();
+        }
+        $this->types[$node] = $type;
+
+        return $type;
+    }
+
+    /** Checks a pattern and gives names to what it takes. Gives a key for what it handles, or null when that is hard to say. */
+    private function pattern(Pattern $pattern, Type $subject): ?string
+    {
+        if ($pattern->value !== null) {
+            if ($pattern->value instanceof Text && array_any($pattern->value->parts, static fn(string|Expression $part): bool => !is_string($part))) {
+                throw new Problem($pattern->position, 'A pattern is a fixed text, without values in it.');
+            }
+            $type = $this->value($pattern->value);
+            if ($type !== $subject) {
+                throw new Problem($pattern->position, "This looks for {$type->described()}, and the value is {$subject->described()}.");
+            }
+
+            return match (true) {
+                $pattern->value instanceof Boolean => $pattern->value->value ? 'true' : 'false',
+                $pattern->value instanceof Integer => (string) $pattern->value->value,
+                $pattern->value instanceof Text => 'text ' . implode($pattern->value->parts),
+                default => null,
+            };
+        }
+        if ($pattern->variant !== null) {
+            if (!$subject->isEnum) {
+                throw new Problem($pattern->position, "`{$pattern->variant}` is a variant, and the value is {$subject->described()}.");
+            }
+            $fields = $subject->variants[$pattern->variant]
+                ?? throw new Problem($pattern->position, "`{$subject->name}` has no variant `{$pattern->variant}`, but " . self::names($subject->variants) . '.');
+            foreach ($pattern->fields as [$position, $field, $given]) {
+                $type = $fields[$field]['type'] ?? throw new Problem($position, "`{$pattern->variant}` has no field `{$field}`" . ($fields === [] ? '.' : ', but ' . self::names($fields) . '.'));
+                $this->bind($given, $position, $type, $field);
+            }
+
+            return $pattern->variant;
+        }
+        if ($pattern->items !== null) {
+            if ($subject->item === null) {
+                throw new Problem($pattern->position, "This looks for a list, and the value is {$subject->described()}.");
+            }
+            foreach ($pattern->items as $item) {
+                if ($item->name !== null) {
+                    $this->bind($item->name, $item->position, $subject->item, null);
+                } elseif ($item->value !== null) {
+                    $this->pattern($item, $subject->item);
+                }
+            }
+
+            return null;
+        }
+
+        return '_';
+    }
+
+    /** Gives a name to a part of what matched. */
+    private function bind(string $name, Position $position, Type $type, ?string $field): void
+    {
+        if (isset($this->variables[$name])) {
+            throw new Problem($position, "There is already a variable `{$name}` here. Give " . ($field === null ? 'this' : 'the field') . ' another name.', $field === null ? "{$name}Part" : "{$field}: other");
+        }
+        $this->declare($name, $position, $type, false);
+    }
+
     private function if(IfElse $node, bool $wants, ?Type $expected = null): Type
     {
         $this->expect($node->condition, Type::bool(), 'The condition of an `if`');
         $before = count($this->problems);
         $then = $this->block($node->then, $wants, $expected);
-        $else = $node->else === null ? Type::nothing() : $this->block($node->else, $wants, $expected);
+
+        return $this->sides($node, $before, $then, $node->else === null ? Type::nothing() : $this->block($node->else, $wants, $expected));
+    }
+
+    /**
+     * What two blocks give of which one runs.
+     *
+     * @param int $before How many problems there were before them.
+     */
+    private function sides(IfElse|IfLet|MatchOn $node, int $before, ?Type $then, ?Type $else, ?Position $position = null): Type
+    {
         if ($before !== count($this->problems) || $then === null || $else === null) {
             // Already reported, inside.
             $type = Type::nothing();
@@ -620,7 +863,9 @@ final class Checker
         } elseif ($then === Type::nothing() || $else === Type::nothing()) {
             $type = Type::nothing();
         } else {
-            throw new Problem($node->position, "One side of this `if` is `{$then->name}` and the other `{$else->name}`.");
+            throw new Problem($position ?? $node->position, $node instanceof MatchOn
+                ? "This arm gives {$else->described()}, and those before it {$then->described()}."
+                : "One side of this `if` is `{$then->name}` and the other `{$else->name}`.");
         }
         $this->types[$node] = $type;
 
@@ -643,11 +888,16 @@ final class Checker
             $node instanceof Call => $this->call($node, false, $expected),
             $node instanceof MethodCall => $this->method($node),
             $node instanceof IfElse => $this->if($node, true, $expected),
+            $node instanceof IfLet => $this->ifLet($node, true, $expected),
+            $node instanceof MatchOn => $this->match($node, true, $expected),
+            $node instanceof OrElse => $this->orElse($node, $expected),
+            $node instanceof Nothing => $expected?->inner !== null ? $expected : throw new Problem($node->position, '`none` alone does not tell what is missing. Write the type.', 'let note: string? = none'),
+            $node instanceof VariantOf => $this->variantOf($node),
             $node instanceof Propagate => $this->propagate($node, $expected),
             $node instanceof CatchFailures => $this->catch($node, true, $expected),
             $node instanceof Fail => $this->fail($node),
             $node instanceof Text => $this->textOf($node),
-            $node instanceof ListOf => $this->listOf($node, $expected),
+            $node instanceof ListOf => $this->listOf($node, $expected?->inner ?? $expected),
             $node instanceof StructOf => $this->structOf($node),
             $node instanceof Field => $this->field($node),
             $node instanceof Item => $this->item($node),
@@ -663,13 +913,13 @@ final class Checker
                 $node instanceof MethodCall => "`{$node->method}` gives no value back.",
                 $node instanceof Propagate, $node instanceof CatchFailures => "`{$node->call->function}` gives no value back.",
                 $node instanceof Fail => 'A `fail` leaves here, so this never gets a value.',
-                $node instanceof IfElse && $node->else === null => 'An `if` used as a value needs an `else`.',
+                ($node instanceof IfElse || $node instanceof IfLet) && $node->else === null => 'An `if` used as a value needs an `else`.',
+                $node instanceof MatchOn => 'This `match` gives no value in every arm.',
                 default => 'This `if` gives no value on every side.',
             });
         }
-        $this->types[$node] = $type;
 
-        return $type;
+        return $this->fit($node, $type, $expected);
     }
 
     private function expect(Expression $node, Type $type, string $who): Type
@@ -685,7 +935,11 @@ final class Checker
             throw new Problem(
                 $node->position,
                 "{$who} needs {$type->described()}, and this is {$actual->described()}.",
-                $type === Type::bool() && $actual === Type::int() && $node instanceof Name ? "{$node->name} != 0" : self::insert($type, $actual, $node),
+                match (true) {
+                    $actual->inner === $type => self::text($node) . ' ?? ...',
+                    $type === Type::bool() && $actual === Type::int() && $node instanceof Name => "{$node->name} != 0",
+                    default => self::insert($type, $actual, $node),
+                },
             );
         }
     }
@@ -734,8 +988,11 @@ final class Checker
     private function shown(Expression $node, string $who): void
     {
         $type = $this->value($node);
-        if ($type->item !== null || $type->isStruct) {
-            throw new Problem($node->position, "{$who} can show `string`, `int` and `bool`, and this is {$type->described()}.");
+        if ($type->inner !== null) {
+            throw new Problem($node->position, "This may be missing: it is {$type->described()}. Say what to show then.", self::text($node) . ' ?? ...');
+        }
+        if ($type->item !== null || $type->isStruct || ($type->isEnum && !$type->isPlainEnum())) {
+            throw new Problem($node->position, "{$who} can show `string`, `int`, `bool` and an enum without data, and this is {$type->described()}.");
         }
     }
 
@@ -762,43 +1019,63 @@ final class Checker
         if ($type->error > 0) {
             throw new Problem($node->position, "`{$node->struct}` is an error.", "fail {$node->struct}");
         }
-        $this->fields($node, $type);
+        $this->fields($node->fields, $type->fields, $type->name, $node->position);
 
         return $type;
     }
 
-    private function fields(StructOf $node, Type $type): void
+    private function variantOf(VariantOf $node): Type
+    {
+        $type = $this->structs[$node->enum] ?? null;
+        if ($type === null || !$type->isEnum) {
+            throw new Problem($node->position, "There is no enum `{$node->enum}`.");
+        }
+        $fields = $type->variants[$node->variant] ?? throw new Problem($node->position, "`{$type->name}` has no variant `{$node->variant}`, but " . self::names($type->variants) . '.');
+        $this->fields($node->fields, $fields, "{$type->name}.{$node->variant}", $node->position);
+
+        return $type;
+    }
+
+    /**
+     * @param list<array{Position, string, Expression}> $written
+     * @param array<string, array{type: Type, default: ?Expression}> $fields
+     */
+    private function fields(array $written, array $fields, string $owner, Position $place): void
     {
         $given = [];
-        foreach ($node->fields as [$position, $name, $value]) {
+        foreach ($written as [$position, $name, $value]) {
             if (isset($given[$name])) {
                 throw new Problem($position, "`{$name}` is given twice.");
             }
             $given[$name] = true;
-            $field = $type->fields[$name] ?? throw $this->noField($type, $name, $position);
+            $field = $fields[$name] ?? throw self::noField($owner, $fields, $name, $position);
             $this->expect($value, $field['type'], "`{$name}`");
         }
-        foreach ($type->fields as $name => $field) {
+        foreach ($fields as $name => $field) {
             if (!isset($given[$name]) && $field['default'] === null) {
-                throw new Problem($node->position, "`{$type->name}` needs its field `{$name}`.", "{$name}: ...");
+                throw new Problem($place, "`{$owner}` needs its field `{$name}`.", "{$name}: ...");
             }
         }
     }
 
-    private function noField(Type $type, string $name, Position $position): Problem
+    /** @param array<string, mixed> $fields */
+    private static function noField(string $owner, array $fields, string $name, Position $position): Problem
     {
-        $fields = implode(', ', array_map(static fn(string $field): string => "`{$field}`", array_keys($type->fields)));
+        $names = implode(', ', array_map(static fn(string $field): string => "`{$field}`", array_keys($fields)));
 
-        return new Problem($position, "`{$type->name}` has no field `{$name}`" . ($fields === '' ? '.' : ". It has {$fields}."));
+        return new Problem($position, "`{$owner}` has no field `{$name}`" . ($names === '' ? '.' : ". It has {$names}."));
     }
 
     private function field(Field $node): Type
     {
         $type = $this->value($node->object);
-        if ($type->isStruct) {
-            return $type->fields[$node->name]['type'] ?? throw $this->noField($type, $node->name, $node->position);
+        if ($type->inner !== null) {
+            throw $this->maybeMissing($node->object, $type);
         }
-        if ($type->isInMemory() && $node->name === 'len') {
+        if ($type->isStruct) {
+            return $type->fields[$node->name]['type'] ?? throw self::noField($type->name, $type->fields, $node->name, $node->position);
+        }
+        if (($type->item !== null || $type === Type::string()) && $node->name === 'len') {
             return Type::int();
         }
         throw new Problem(
@@ -808,9 +1085,17 @@ final class Checker
         );
     }
 
+    private function maybeMissing(Expression $node, Type $type): Problem
+    {
+        return new Problem($node->position, "This may be missing: it is {$type->described()}. Use `if let`, or give another value with `??`.", 'if let value = ' . self::text($node) . ' {');
+    }
+
     private function item(Item $node): Type
     {
         $list = $this->value($node->list);
+        if ($list->inner !== null) {
+            throw $this->maybeMissing($node->list, $list);
+        }
         $item = $list->item ?? throw new Problem($node->position, "Only a list has items, and this is {$list->described()}.");
         $this->expect($node->index, Type::int(), 'The place in a list');
 
@@ -820,21 +1105,51 @@ final class Checker
     private function method(MethodCall $node): Type
     {
         $object = $this->value($node->object);
-        [$wanted, $result] = match (true) {
-            $node->method === 'push' && $object->item !== null => [$object->item, Type::nothing()],
-            $node->method === 'split' && $object === Type::string() => [Type::string(), Type::list(Type::string())],
-            $node->method === 'len' && $object->isInMemory() && !$object->isStruct => throw new Problem($node->position, '`len` is not called.', 'len'),
-            default => throw new Problem($node->position, ucfirst($object->described()) . " has no `{$node->method}(...)`."),
-        };
-        if (count($node->arguments) !== 1) {
-            throw new Problem($node->position, "`{$node->method}` takes 1 value, and got " . count($node->arguments) . '.');
+        if ($object->inner !== null) {
+            throw $this->maybeMissing($node->object, $object);
         }
-        $this->expect($node->arguments[0], $wanted, "`{$node->method}`");
-        if ($node->method === 'push') {
+        if ($node->method === 'len' && ($object->item !== null || $object === Type::string())) {
+            throw new Problem($node->position, '`len` is not called.', 'len');
+        }
+        $string = Type::string();
+        [$wanted, $result] = match (true) {
+            $object === $string => match ($node->method) {
+                'split' => [[$string], Type::list($string)],
+                'contains', 'startsWith', 'endsWith' => [[$string], Type::bool()],
+                'replace' => [[$string, $string], $string],
+                'trim', 'lower', 'upper' => [[], $string],
+                'toInt' => [[], Type::maybe(Type::int())],
+                default => [null, null],
+            },
+            $object->item !== null => match (true) {
+                $node->method === 'push' => [[$object->item], Type::nothing()],
+                $node->method === 'pop' => [[], $this->maybeItem($object->item)],
+                $node->method === 'get' => [[Type::int()], $this->maybeItem($object->item)],
+                $node->method === 'join' && $object->item === $string => [[$string], $string],
+                default => [null, null],
+            },
+            default => [null, null],
+        };
+        if ($wanted === null) {
+            throw new Problem($node->position, ucfirst($object->described()) . " has no `{$node->method}(...)`.");
+        }
+        if (count($node->arguments) !== count($wanted)) {
+            throw new Problem($node->position, "`{$node->method}` takes " . count($wanted) . (count($wanted) === 1 ? ' value' : ' values') . ', and got ' . count($node->arguments) . '.');
+        }
+        foreach ($node->arguments as $index => $argument) {
+            $this->expect($argument, $wanted[$index], "`{$node->method}`");
+        }
+        if ($node->method === 'push' || $node->method === 'pop') {
             $this->refuseFixed($node->object);
         }
 
         return $result;
+    }
+
+    /** A list of what may be missing gives that as it is: there is no `string??`. */
+    private function maybeItem(Type $item): Type
+    {
+        return $item->inner !== null ? $item : Type::maybe($item);
     }
 
     private function compare(Compare $node): Type
@@ -845,12 +1160,22 @@ final class Checker
             return Type::bool();
         }
         $left = $this->value($node->left);
+        if ($node->right instanceof Nothing) {
+            if ($left->inner === null) {
+                throw new Problem($node->position, "This is {$left->described()}, and always there.");
+            }
+            $this->value($node->right, $left);
+            return Type::bool();
+        }
         $right = $this->value($node->right);
+        if ($left->inner !== null || $right->inner !== null) {
+            throw new Problem($node->position, "{$sign} compares two values, and one of these may be missing. Say what counts then with `??`, or compare with `none`.", '(... ?? "") ' . $node->comparison->value . ' ...');
+        }
         if ($left !== $right) {
             throw new Problem($node->position, "{$sign} compares two of the same type, not `{$left->name}` and `{$right->name}`.");
         }
-        if ($left->item !== null || $left->isStruct) {
-            throw new Problem($node->position, "{$sign} does not compare lists and structs yet.");
+        if ($left->item !== null || $left->isStruct || ($left->isEnum && !$left->isPlainEnum())) {
+            throw new Problem($node->position, "{$sign} does not compare lists, structs and enums with data. Use `match` for an enum.");
         }
 
         return Type::bool();
@@ -868,11 +1193,12 @@ final class Checker
         $write = match (strtolower($node->name)) {
             'true' => 'true',
             'false' => 'false',
+            'null', 'nil', 'undefined' => 'none',
             default => null,
         };
         throw new Problem($node->position, match (true) {
             isset($this->functions[$node->name]) => "`{$node->name}` is a function. Call it with `{$node->name}(...)`.",
-            in_array(strtolower($node->name), ['null', 'nil', 'undefined'], true) => 'Ceb has no null.',
+            in_array(strtolower($node->name), ['null', 'nil', 'undefined'], true) => 'Ceb has no null. What may be missing has a type like `string?`, and is `none` then.',
             default => "There is nothing called `{$node->name}`.",
         }, $write);
     }
@@ -902,7 +1228,7 @@ final class Checker
         $parameters = [Type::string()];
         foreach (array_slice($node->arguments, 1) as $value) {
             $type = $this->value($value);
-            if (!in_array($type, [Type::int(), Type::string(), Type::bool()], true)) {
+            if (!in_array($type->inner ?? $type, [Type::int(), Type::string(), Type::bool()], true)) {
                 throw new Problem($value->position, "A statement takes `int`, `string` and `bool`, and this is {$type->described()}.");
             }
             $parameters[] = $type;
@@ -919,6 +1245,7 @@ final class Checker
             throw new Problem($node->position, "`mysql.query` gives a list, and this is to be {$result->described()}.", "list<{$result->name}>");
         }
         $simple = [Type::int(), Type::string(), Type::bool()];
+        $simple = [...$simple, ...array_map(Type::maybe(...), $simple)];
         if ($row->isStruct && $row->fields !== []) {
             foreach ($row->fields as $name => $field) {
                 if (!in_array($field['type'], $simple, true)) {
@@ -950,6 +1277,19 @@ final class Checker
     {
         if ($type === Type::handler() || $type->error > 0 || !$type->hasValue()) {
             throw new Problem($position, "{$type->described()} cannot be JSON.");
+        }
+        $next = [$type];
+        $seen = [];
+        while ($next !== []) {
+            $part = array_pop($next);
+            if (in_array($part, $seen, true)) {
+                continue;
+            }
+            $seen[] = $part;
+            if ($part->isEnum && !$part->isPlainEnum()) {
+                throw new Problem($position, "`{$part->name}` is an enum with data, which has no usual form in JSON. Put it into a struct of your own.");
+            }
+            array_push($next, ...array_column($part->fields, 'type'), ...array_filter([$part->item, $part->inner]));
         }
     }
 

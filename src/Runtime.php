@@ -130,6 +130,24 @@ final class Runtime
         return self::name('free', $type);
     }
 
+    /** Takes the last item out of a list. */
+    public static function pop(Type $list): string
+    {
+        return self::name('pop', $list);
+    }
+
+    /** The name of the variant of an enum without data. */
+    public static function nameOf(Type $enum): string
+    {
+        return self::name('name', $enum);
+    }
+
+    /** Whether a function of the runtime calls itself for values inside of others. */
+    public static function goesDeep(string $function): bool
+    {
+        return $function === '@json_skip' || preg_match('/^@(keep|copy|save|free|write_json|read_json)_(?!(?:text|int|bool|string)$)/', $function) === 1;
+    }
+
     public static function isKeep(string $function): bool
     {
         return str_starts_with($function, '@keep_');
@@ -151,6 +169,10 @@ final class Runtime
     {
         if ($type === Type::string()) {
             return "@{$work}_text";
+        }
+
+        if ($type->inner !== null) {
+            return self::name($work, $type->inner) . '_maybe';
         }
 
         return $type->item !== null ? self::name($work, $type->item) . '_list' : "@{$work}_" . strtr($type->name, '.', '_');
@@ -335,6 +357,18 @@ final class Runtime
             $this->list($type, $type->item);
             return;
         }
+        if ($type->inner !== null) {
+            $this->write($type->inner);
+            $this->maybe($type, $type->inner);
+            return;
+        }
+        if ($type->isEnum) {
+            foreach (array_merge(...array_values(array_map(array_values(...), $type->variants))) as $field) {
+                $this->write($field['type']);
+            }
+            $this->enum($type);
+            return;
+        }
         foreach ($type->fields as $field) {
             $this->write($field['type']);
         }
@@ -359,6 +393,21 @@ final class Runtime
                 . "if count == room {\nroom *= 2\nlet larger = @scratch(16 + room * 8)\n@copy(larger + 16, list + 16, count * 8)\nlist = larger\n}\n"
                 . "@set_item(list, count, value)\ncount += 1\nmore = @json_more(93)\n}\n@store(list, 0)\n@store(list + 8, count)\nlist\n}\n";
         }
+        if ($type->inner !== null) {
+            $isInMemory = $type->inner->isInMemory();
+            $this->source .= 'fn ' . self::writeJson($type) . "(at: int, value: int): int {\nif value == 0 {\n@copy(at, @word(\"null\") + 16, 4)\nreturn at + 4\n}\n"
+                . self::writeJson($type->inner) . '(at, ' . ($isInMemory ? 'value' : '@load(value)') . ")\n}\n"
+                . "fn {$read}(): int {\nif @json_next() == 110 && @json_word(@word(\"null\"), 4) == 1 { return 0 }\nlet value = " . self::name('read_json', $type->inner) . "()\nif @get(52) != 0 { return 0 }\n"
+                . ($isInMemory ? 'value' : "let place = @scratch(8)\n@store(place, value)\nplace") . "\n}\n";
+        }
+        if ($type->isPlainEnum()) {
+            $this->source .= 'fn ' . self::writeJson($type) . "(at: int, value: int): int { @write_json_text(at, " . self::nameOf($type) . "(value)) }\n"
+                . "fn {$read}(): int {\nlet name = @read_json_text()\nif @get(52) != 0 { return 0 }\n";
+            foreach (array_keys($type->variants) as $number => $variant) {
+                $this->source .= "if @same_text(name, @word(\"{$variant}\")) == 1 { return @variant({$number}) }\n";
+            }
+            $this->source .= '@json_fail(@word("is none of ' . implode(', ', array_keys($type->variants)) . "\"))\n}\n";
+        }
         if ($type->isStruct) {
             $this->jsonOfStruct($type, $read);
         }
@@ -376,7 +425,12 @@ final class Runtime
             $variables .= "var f{$number} = 0\nvar has{$number} = 0\n";
             $keys .= ($number === 0 ? '' : ' else ') . 'if length == ' . strlen($name) . " && @equal(@get(55), @word(\"{$name}\") + 16, " . strlen($name) . ") == 1 {\n"
                 . "f{$number} = " . self::name('read_json', $field['type']) . "()\nhas{$number} = 1\n@json_inside(@word(\"{$name}\"))\n}";
-            $missing .= "if has{$number} == 0 { " . ($field['default'] === null ? "@json_missing(@word(\"{$name}\"))" : "f{$number} = " . self::default($type, $name) . '()') . " }\n";
+            $missing .= "if has{$number} == 0 { " . match (true) {
+                $field['default'] !== null => "f{$number} = " . self::default($type, $name) . '()',
+                // What may be missing in the struct may be missing in the text.
+                $field['type']->inner !== null => "f{$number} = 0",
+                default => "@json_missing(@word(\"{$name}\"))",
+            } . " }\n";
             $fill .= '@store(new + ' . 8 * $number . ", f{$number})\n";
             $number++;
         }
@@ -403,9 +457,76 @@ final class Runtime
                 . ($work === 'keep' ? '' : "@store(new, 0)\n")
                 . "@store(new + 8, length)\n{$items}\n{$result}\n}\n";
         }
+        // The last item leaves owned memory, and what it had there is free.
+        $last = '@item(list, length - 1)';
+        $this->source .= 'fn ' . self::pop($type) . "(place: int): int {\nlet list = @load(place)\nlet length = @load(list + 8)\nif length == 0 { return 0 }\n@store(list + 8, length - 1)\n"
+            . ($item->isInMemory()
+                ? "let last = {$last}\nlet new = " . self::copy($item) . "(last)\n" . self::free($item) . "(last)\nnew\n}\n"
+                : "let new = @scratch(8)\n@store(new, {$last})\nnew\n}\n");
         $this->source .= 'fn ' . self::free($type) . "(list: int) {\nif list == 0 { return }\n"
             . ($item->isInMemory() ? 'for i in 0..@load(list + 8) { ' . self::free($item) . "(@item(list, i)) }\n" : '')
             . "@disown(list, @load(list))\n}\n";
+    }
+
+    /** One that is missing is 0, which every one of these has to leave alone. */
+    private function maybe(Type $type, Type $inner): void
+    {
+        foreach (['keep' => self::keep(...), 'copy' => self::copy(...), 'save' => self::save(...)] as $work => $each) {
+            $this->source .= 'fn ' . self::name($work, $type) . "(old: int): int {\nif old == 0 { return 0 }\n";
+            if ($inner->isInMemory()) {
+                $this->source .= "{$each($inner)}(old)\n}\n";
+                continue;
+            }
+            $this->source .= ($work === 'save' ? "if @stays(old) { return old }\n" : '')
+                . 'let new = ' . ($work === 'keep' ? '@own' : '@scratch') . "(8)\n@store(new, @load(old))\n" . ($work === 'save' ? 'new - @get(5)' : 'new') . "\n}\n";
+        }
+        $this->source .= 'fn ' . self::free($type) . "(old: int) {\nif old != 0 { " . ($inner->isInMemory() ? self::free($inner) . '(old)' : '@disown(old, 8)') . " }\n}\n";
+    }
+
+    /** The number of the variant, and then its fields. Without fields it is part of the program, and never copied or freed. */
+    private function enum(Type $type): void
+    {
+        if ($type->isPlainEnum()) {
+            $this->source .= 'fn ' . self::nameOf($type) . "(value: int): int {\nlet number = @load(value)\n";
+            foreach (array_keys($type->variants) as $number => $variant) {
+                $this->source .= "if number == {$number} { return @word(\"{$variant}\") }\n";
+            }
+            $this->source .= "@word(\"\")\n}\n";
+        }
+        foreach ([
+            ['keep', '@own', self::keep(...), 'new'],
+            ['copy', '@scratch', self::copy(...), 'new'],
+            ['save', '@scratch', self::save(...), 'new - @get(5)'],
+        ] as [$work, $memory, $each, $result]) {
+            $this->source .= 'fn ' . self::name($work, $type) . "(old: int): int {\nif old < 17592186044416" . ($work === 'save' ? ' || @stays(old)' : '') . " { return old }\nlet number = @load(old)\n";
+            foreach (array_values($type->variants) as $number => $fields) {
+                if ($fields === []) {
+                    continue;
+                }
+                $size = 8 + 8 * count($fields);
+                $this->source .= "if number == {$number} {\nlet new = {$memory}({$size})\n@set(3, @get(3) + {$size})\n@store(new, {$number})\n";
+                foreach (array_values($fields) as $index => $field) {
+                    $value = '@load(old + ' . 8 + 8 * $index . ')';
+                    $this->source .= '@store(new + ' . 8 + 8 * $index . ', ' . ($field['type']->isInMemory() ? "{$each($field['type'])}({$value})" : $value) . ")\n";
+                }
+                $this->source .= "return {$result}\n}\n";
+            }
+            $this->source .= "old\n}\n";
+        }
+        $this->source .= 'fn ' . self::free($type) . "(old: int) {\nif old < 17592186044416 { return }\nlet number = @load(old)\n";
+        foreach (array_values($type->variants) as $number => $fields) {
+            if ($fields === []) {
+                continue;
+            }
+            $this->source .= "if number == {$number} {\n";
+            foreach (array_values($fields) as $index => $field) {
+                if ($field['type']->isInMemory()) {
+                    $this->source .= self::free($field['type']) . '(@load(old + ' . 8 + 8 * $index . "))\n";
+                }
+            }
+            $this->source .= '@disown(old, ' . 8 + 8 * count($fields) . ")\nreturn\n}\n";
+        }
+        $this->source .= "}\n";
     }
 
     private function struct(Type $type): void

@@ -14,6 +14,8 @@ final readonly class Call extends Step
         public array $arguments,
         /** The variable it changes, for the runtime only: other functions cannot. */
         public ?int $changes = null,
+        /** What its result is a part of, for the runtime only. */
+        public ?int $partOf = null,
     ) {}
 
     public function reads(): array
@@ -32,6 +34,10 @@ final readonly class Call extends Step
      */
     public function origins(): array
     {
+        if ($this->partOf !== null) {
+            return [$this->partOf];
+        }
+
         return $this->function[0] === '@' ? [] : $this->arguments;
     }
 

@@ -827,7 +827,8 @@ fn @mysql_forget_statements(c: int) {
     @store(c + 72, 0)
 }
 
-// Asks, and gives the first packet of the answer. `kinds` has one letter for each value: i, t or b.
+// Asks, and gives the first packet of the answer. `kinds` has one letter for each value: i, t or b,
+// or I, T or B when it may be missing, as in a `string?`. In memory that is 0 or where it is.
 fn @mysql_ask(c: int, sql: int, kinds: int, values: int): int {
     let statement = @mysql_statement(c, sql)
     let count = @load(kinds + 8)
@@ -857,18 +858,26 @@ fn @mysql_ask(c: int, sql: int, kinds: int, values: int): int {
         @store_byte(to, 1)
         to += 1
         for i in 0..count {
-            @store_byte(to, if @load_byte(kinds + 16 + i) == 116 { 253 } else { 8 })
+            let kind = @load_byte(kinds + 16 + i)
+            @store_byte(to, if kind == 116 || kind == 84 { 253 } else { 8 })
+            if kind < 97 && @item(values, i) == 0 {
+                let place = start + 10 + i / 8
+                @store_byte(place, @load_byte(place) + @double(1, i % 8))
+            }
             @store_byte(to + 1, 0)
             to += 2
         }
         for i in 0..count {
             let value = @item(values, i)
-            if @load_byte(kinds + 16 + i) == 116 {
+            let kind = @load_byte(kinds + 16 + i)
+            if kind < 97 && value == 0 {
+                // Null, which has no more than its bit.
+            } else if kind == 116 || kind == 84 {
                 if to - start + @load(value + 8) > 16000000 { @mysql_lost(c, @word("This is too much for one statement: more than 16 MB.")) }
                 to = @mysql_put_count(to, @load(value + 8))
                 to = @mysql_put(to, value)
             } else {
-                @store(to, value)
+                @store(to, if kind < 97 { @load(value) } else { value })
                 to += 8
             }
         }
@@ -932,10 +941,10 @@ fn @mysql_query(sql: int, kinds: int, values: int, fields: int): int {
     let columns = @mysql_count(packet)
     let isPlain = @load_byte(fields + 16) == 61
     let size = if isPlain { 1 } else { @mysql_lines(fields) }
-    // For each column: 0 the field it is for or -1, 8 the letter, 16 its type, 24 whether it is without sign, 32 whether it is bytes, 40 its name, 48 how many digits come after the point.
-    let map = @scratch(columns * 56)
+    // For each column: 0 the field it is for or -1, 8 the letter, 16 its type, 24 whether it is without sign, 32 whether it is bytes, 40 its name, 48 how many digits come after the point, 56 whether the field may be missing.
+    let map = @scratch(columns * 64)
     var found = 0
-    for i in 0..columns { found += @mysql_column(c, map + i * 56, fields, isPlain && i == 0, isPlain) }
+    for i in 0..columns { found += @mysql_column(c, map + i * 64, fields, isPlain && i == 0, isPlain) }
     if @load(c + 32) == 1 { @mysql_packet(c) }
     if found < size { @mysql_missing(c, map, columns, fields) }
     var room = 8
@@ -995,6 +1004,7 @@ fn @mysql_column(c: int, column: int, fields: int, isFirst: bool, isPlain: bool)
     // 12, the character set, the length, the type, what is special, and the digits after the point.
     @store(column, -1)
     @store(column + 8, 0)
+    @store(column + 56, 0)
     @store(column + 16, @load_byte(at + 7))
     @store(column + 24, @load_byte(at + 8) / 32 % 2)
     @store(column + 32, if @load_byte(at + 1) == 63 { 1 } else { 0 })
@@ -1003,7 +1013,7 @@ fn @mysql_column(c: int, column: int, fields: int, isFirst: bool, isPlain: bool)
     if isPlain {
         if !isFirst { return 0 }
         @store(column, 0)
-        @store(column + 8, @load_byte(fields + 17))
+        @mysql_letter(column, @load_byte(fields + 17))
         return 1
     }
     let end = fields + 16 + @load(fields + 8)
@@ -1013,13 +1023,18 @@ fn @mysql_column(c: int, column: int, fields: int, isFirst: bool, isPlain: bool)
         let size = @find_byte(line, 10, end - line)
         if size - 1 == length && @equal(line + 1, name, length) == 1 {
             @store(column, number)
-            @store(column + 8, @load_byte(line))
+            @mysql_letter(column, @load_byte(line))
             return 1
         }
         line += size + 1
         number += 1
     }
     0
+}
+
+fn @mysql_letter(column: int, letter: int) {
+    @store(column + 8, if letter < 97 { letter + 32 } else { letter })
+    @store(column + 56, if letter < 97 { 1 } else { 0 })
 }
 
 fn @mysql_missing(c: int, map: int, columns: int, fields: int) {
@@ -1031,7 +1046,7 @@ fn @mysql_missing(c: int, map: int, columns: int, fields: int) {
         let size = @find_byte(line, 10, end - line)
         var isThere = false
         for i in 0..columns {
-            if @load(map + i * 56) == number { isThere = true }
+            if @load(map + i * 64) == number { isThere = true }
         }
         if !isThere && @load(missing + 8) == 0 { missing = @copied_text(line + 1, size - 1) }
         line += size + 1
@@ -1045,13 +1060,21 @@ fn @mysql_row(c: int, row: int, map: int, columns: int, size: int, isPlain: bool
     var at = row + 1 + (columns + 9) / 8
     var only = 0
     for i in 0..columns {
-        let column = map + i * 56
+        let column = map + i * 64
         let field = @load(column)
         let isNull = @shift_right(@load_byte(row + 1 + (i + 2) / 8), (i + 2) % 8) % 2 == 1
         if isNull {
-            if field >= 0 { @mysql_wrong_column(c, column, @word("` is null in a row, and a field cannot be that yet. Give it a value with `coalesce`.")) }
+            if field >= 0 {
+                if @load(column + 56) == 0 { @mysql_wrong_column(c, column, @word("` is null in a row. Let it be missing with a type like `string?`, or give it a value with `coalesce`.")) }
+                if !isPlain { @store(new + field * 8, 0) }
+            }
         } else {
-            let value = @mysql_value(c, column, at)
+            var value = @mysql_value(c, column, at)
+            if @load(column + 56) == 1 && @load(column + 8) != 116 {
+                let place = @scratch(8)
+                @store(place, value)
+                value = place
+            }
             at = @get(61)
             if isPlain {
                 if field == 0 { only = value }

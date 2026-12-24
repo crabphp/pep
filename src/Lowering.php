@@ -10,6 +10,7 @@ use Ceb\Ast\Boolean;
 use Ceb\Ast\CatchFailures;
 use Ceb\Ast\Compare;
 use Ceb\Ast\Declaration;
+use Ceb\Ast\EnumDeclaration;
 use Ceb\Ast\Expression;
 use Ceb\Ast\Fail;
 use Ceb\Ast\Field;
@@ -17,21 +18,27 @@ use Ceb\Ast\ForItem;
 use Ceb\Ast\ForRange;
 use Ceb\Ast\FunctionDeclaration;
 use Ceb\Ast\IfElse;
+use Ceb\Ast\IfLet;
 use Ceb\Ast\Integer;
 use Ceb\Ast\Item;
 use Ceb\Ast\Leave;
 use Ceb\Ast\ListOf;
 use Ceb\Ast\Logic;
+use Ceb\Ast\MatchOn;
 use Ceb\Ast\MethodCall;
 use Ceb\Ast\Name;
 use Ceb\Ast\Negate;
 use Ceb\Ast\Node;
 use Ceb\Ast\Not;
+use Ceb\Ast\Nothing;
+use Ceb\Ast\OrElse;
+use Ceb\Ast\Pattern;
 use Ceb\Ast\Propagate;
 use Ceb\Ast\ReturnResult;
 use Ceb\Ast\StructDeclaration;
 use Ceb\Ast\StructOf;
 use Ceb\Ast\Text;
+use Ceb\Ast\VariantOf;
 use Ceb\Ast\WhileLoop;
 use Ceb\Ir\AddressOf;
 use Ceb\Ir\Block;
@@ -51,6 +58,7 @@ use Ceb\Ir\Release;
 use Ceb\Ir\ReturnValue;
 use Ceb\Ir\Routine;
 use Ceb\Ir\StaticText;
+use Ceb\Ir\StaticWord;
 use Ceb\Ir\Step;
 use Ceb\Ir\Stop;
 use Ceb\Ir\Store;
@@ -114,9 +122,7 @@ final class Lowering
         $routines = $seen = [];
         while ($this->read !== []) {
             $type = array_pop($this->read);
-            if ($type->item !== null) {
-                $this->read[] = $type->item;
-            }
+            array_push($this->read, ...array_filter([$type->item, $type->inner]));
             if (!$type->isStruct || in_array($type, $seen, true)) {
                 continue;
             }
@@ -247,11 +253,15 @@ final class Lowering
 
         if ($node instanceof IfElse) {
             $this->if($node, $result);
+        } elseif ($node instanceof IfLet) {
+            $this->ifLet($node, $result);
+        } elseif ($node instanceof MatchOn) {
+            $this->match($node, $result);
         } elseif ($node instanceof CatchFailures) {
             $this->catch($node, $result);
         } elseif ($node instanceof Fail) {
             $this->fail($node);
-        } elseif ($node instanceof Propagate) {
+        } elseif ($node instanceof Propagate && !isset($this->program->wrapped[$node])) {
             $this->propagate($node, $result);
         } elseif ($node instanceof MethodCall && $node->method === 'push') {
             $this->push($node);
@@ -277,7 +287,7 @@ final class Lowering
             $this->end(new Jump($node->loop ? $break : $continue));
         } elseif ($node instanceof ReturnResult) {
             $this->leave($node->value === null ? null : $this->value($node->value));
-        } elseif (!$node instanceof FunctionDeclaration && !$node instanceof StructDeclaration) {
+        } elseif (!$node instanceof FunctionDeclaration && !$node instanceof StructDeclaration && !$node instanceof EnumDeclaration) {
             throw new \LogicException('No IR for ' . $node::class);
         }
     }
@@ -349,9 +359,15 @@ final class Lowering
         $kept = $this->allocate(Type::int());
         $this->add(new Ir\Call($kept, Runtime::keep($type), [$value]));
         $old = $this->allocate(Type::int());
-        $address = $this->address($variable, $path);
-        $this->add(new Load($old, $address, 0));
-        $this->add(new Store($address, $kept, $variable));
+        if ($path === []) {
+            // Taking the address of all of a variable, to free it, is no use of it: see Memory.
+            $this->add(new Copy($old, $variable));
+            $this->add(new Copy($variable, $kept, true));
+        } else {
+            $address = $this->address($variable, $path);
+            $this->add(new Load($old, $address, 0));
+            $this->add(new Store($address, $kept, $variable));
+        }
         $this->add(new Ir\Call(null, Runtime::free($type), [$old], $variable));
     }
 
@@ -524,6 +540,11 @@ final class Lowering
             $this->condition($node->right, $then, $else);
             return;
         }
+        if ($node instanceof Compare && ($node->right instanceof Nothing || $this->type($node->left)->isEnum)) {
+            [$left, $right] = $this->comparable($node);
+            $this->end(new BranchCompare($node->comparison, $left, $right, $then, $else));
+            return;
+        }
         if ($node instanceof Compare && $this->type($node->left) !== Type::string()) {
             $left = $this->operand($node->left, [$node->right]);
             $this->end(new BranchCompare($node->comparison, $left, $this->value($node->right), $then, $else));
@@ -535,7 +556,7 @@ final class Lowering
     /** Where the value is. For a variable that is the variable itself. */
     private function value(Expression $node): int
     {
-        if ($node instanceof Name && $this->type($node) !== Type::functionName() && !isset($this->routine->owners[$this->variables[$node->name]])) {
+        if ($node instanceof Name && $this->isAsItIs($node) && $this->type($node) !== Type::functionName() && !isset($this->routine->owners[$this->variables[$node->name]])) {
             return $this->variables[$node->name];
         }
         $result = $this->allocate($this->type($node));
@@ -545,6 +566,39 @@ final class Lowering
     }
 
     private function into(int $result, Expression $node): void
+    {
+        if (!$this->isAsItIs($node) && !$node instanceof CatchFailures) {
+            $value = $this->allocate($this->program->types[$node]);
+            $this->make($value, $node);
+            $this->wrap($result, $value);
+            return;
+        }
+        $this->make($result, $node);
+    }
+
+    /** Whether nothing has to be done to have it where it may be missing: in memory it is the same. */
+    private function isAsItIs(Expression $node): bool
+    {
+        return !isset($this->program->wrapped[$node]) || $this->program->types[$node]->isInMemory();
+    }
+
+    /** A value where one that may be missing is wanted. A number needs a place, as 0 means that there is none. */
+    private function wrap(int $result, int $value): void
+    {
+        if ($this->routine->types[$value]->isInMemory()) {
+            $this->add(new Copy($result, $value));
+        } else {
+            $this->add(new Build($result, false, [$value], [$this->routine->types[$value]]));
+        }
+    }
+
+    /** What is in one that is there. */
+    private function unwrap(int $result, int $maybe): void
+    {
+        $this->add($this->routine->types[$result]->isInMemory() ? new Copy($result, $maybe) : new Load($result, $maybe, 0));
+    }
+
+    private function make(int $result, Expression $node): void
     {
         if ($node instanceof Integer) {
             $this->add(new Constant($result, $node->value));
@@ -558,7 +612,7 @@ final class Lowering
         } elseif ($node instanceof Negate) {
             $operand = $this->value($node->operand);
             $this->add(new Calculate($result, Operator::Subtract, $this->constant(0), $operand, $node->position));
-        } elseif ($node instanceof Text || ($node instanceof Binary && $this->type($node) === Type::string())) {
+        } elseif ($node instanceof Text || ($node instanceof Binary && $this->program->types[$node] === Type::string())) {
             $this->join($result, $this->texts($node));
         } elseif ($node instanceof ListOf) {
             $this->add(new Build($result, true, $this->operands($node->items)));
@@ -571,8 +625,18 @@ final class Lowering
             $list = $this->value($node->list);
             $this->add(new LoadItem($result, $list, $this->value($node->index), $node->position));
         } elseif ($node instanceof MethodCall) {
-            $text = $this->value($node->object);
-            $this->add(new Ir\Call($result, "@{$node->method}", [$text, $this->value($node->arguments[0])]));
+            $this->method($result, $node);
+        } elseif ($node instanceof Nothing) {
+            $this->add(new Constant($result, 0));
+        } elseif ($node instanceof VariantOf) {
+            $this->variantOf($result, $node);
+        } elseif ($node instanceof OrElse) {
+            $value = $this->allocate($this->program->types[$node]);
+            $this->orElse($value, $node);
+            $this->add(new Copy($result, $value));
+        } elseif ($node instanceof Compare && ($node->right instanceof Nothing || $this->type($node->left)->isEnum)) {
+            [$left, $right] = $this->comparable($node);
+            $this->add(new Ir\Compare($result, $node->comparison, $left, $right));
         } elseif ($node instanceof Compare && $this->type($node->left) === Type::string()) {
             $left = $this->value($node->left);
             $same = $this->allocate(Type::int());
@@ -595,14 +659,195 @@ final class Lowering
             $value = $this->allocate($this->type($node));
             $this->catch($node, $value);
             $this->add(new Copy($result, $value));
-        } elseif ($node instanceof IfElse) {
+        } elseif ($node instanceof IfElse || $node instanceof IfLet || $node instanceof MatchOn) {
             // Not straight into a variable, which the condition or a branch may still read.
-            $value = $this->allocate($this->type($node));
-            $this->if($node, $value);
+            $value = $this->allocate($this->program->types[$node]);
+            match (true) {
+                $node instanceof IfElse => $this->if($node, $value),
+                $node instanceof IfLet => $this->ifLet($node, $value),
+                default => $this->match($node, $value),
+            };
             $this->add(new Copy($result, $value));
         } else {
             throw new \LogicException('No IR for ' . $node::class);
         }
+    }
+
+    /**
+     * Two numbers to compare instead: whether there is a value, or which variants.
+     *
+     * @return array{int, int}
+     */
+    private function comparable(Compare $node): array
+    {
+        $left = $this->value($node->left);
+        if ($node->right instanceof Nothing) {
+            return [$left, $this->constant(0)];
+        }
+        $right = $this->value($node->right);
+
+        return [$this->variantIn($left), $this->variantIn($right)];
+    }
+
+    /** The number of its variant is the first word of an enum. */
+    private function variantIn(int $value): int
+    {
+        $variant = $this->allocate(Type::int());
+        $this->add(new Load($variant, $value, 0));
+
+        return $variant;
+    }
+
+    private function variantOf(int $result, VariantOf $node): void
+    {
+        $type = $this->program->types[$node];
+        $number = (int) array_search($node->variant, array_keys($type->variants), true);
+        $fields = $type->variants[$node->variant];
+        if ($fields === []) {
+            $this->add(new StaticWord($result, $number));
+            return;
+        }
+        $values = [$this->constant($number), ...$this->fieldValues($node->fields, $fields)];
+        $this->add(new Build($result, false, $values, [Type::int(), ...array_column($fields, 'type')]));
+    }
+
+    private function orElse(int $result, OrElse $node): void
+    {
+        $there = $this->newBlock();
+        $missing = $this->newBlock();
+        $after = $this->newBlock();
+        $value = $this->value($node->value);
+        $this->end(new BranchCompare(Comparison::NotEqual, $value, $this->constant(0), $there, $missing));
+        $this->start($there);
+        // With another side that may be missing too, the whole may be.
+        $this->routine->types[$result]->inner !== null ? $this->add(new Copy($result, $value)) : $this->unwrap($result, $value);
+        $this->end(new Jump($after));
+        $this->start($missing);
+        $this->block($node->other, $result);
+        $this->end(new Jump($after));
+        $this->start($after);
+    }
+
+    private function ifLet(IfLet $node, ?int $result): void
+    {
+        $then = $this->newBlock();
+        $else = $node->else === null ? null : $this->newBlock();
+        $after = $this->newBlock();
+        $value = $this->value($node->value);
+        $this->end(new BranchCompare(Comparison::NotEqual, $value, $this->constant(0), $then, $else ?? $after));
+        $this->start($then);
+        $given = $this->allocate($this->type($node->value)->inner ?? throw new \LogicException());
+        $this->unwrap($given, $value);
+        $this->variables[$node->name] = $given;
+        $this->block($node->then, $result);
+        $this->end(new Jump($after));
+        if ($else !== null) {
+            $this->start($else);
+            $this->block($node->else ?? throw new \LogicException(), $result);
+            $this->end(new Jump($after));
+        }
+        $this->start($after);
+    }
+
+    private function match(MatchOn $node, ?int $result): void
+    {
+        $type = $this->type($node->subject);
+        // A variable may change in an arm, and what counts is what it was.
+        $subject = $this->allocate($type);
+        $this->into($subject, $node->subject);
+        $variant = $type->isEnum ? $this->variantIn($subject) : null;
+        $after = $this->newBlock();
+        foreach ($node->arms as $arm) {
+            $body = $this->newBlock();
+            $next = $this->newBlock();
+            foreach ($arm->patterns as $index => $pattern) {
+                $other = $index === count($arm->patterns) - 1 ? $next : $this->newBlock();
+                $this->matches($pattern, $subject, $variant, $body, $other);
+                if ($other !== $next) {
+                    $this->start($other);
+                }
+            }
+            $this->start($body);
+            // Several patterns take no names, so it is only ever about the first.
+            $this->take($arm->patterns[0], $subject, $type);
+            $this->block($arm->body, $result);
+            $this->end(new Jump($after));
+            $this->start($next);
+        }
+        // The checker made sure that nothing gets here.
+        $this->end(new Jump($after));
+        $this->start($after);
+    }
+
+    private function matches(Pattern $pattern, int $subject, ?int $variant, Block $yes, Block $no): void
+    {
+        if ($pattern->variant !== null) {
+            $type = $this->routine->types[$subject];
+            $number = $this->constant((int) array_search($pattern->variant, array_keys($type->variants), true));
+            $this->end(new BranchCompare(Comparison::Equal, $variant ?? throw new \LogicException(), $number, $yes, $no));
+        } elseif ($pattern->value !== null) {
+            $value = $this->value($pattern->value);
+            if ($this->routine->types[$subject] === Type::string()) {
+                $same = $this->allocate(Type::int());
+                $this->add(new Ir\Call($same, '@same_text', [$subject, $value]));
+                $this->end(new Branch($same, $yes, $no));
+            } else {
+                $this->end(new BranchCompare(Comparison::Equal, $subject, $value, $yes, $no));
+            }
+        } elseif ($pattern->items !== null) {
+            $length = $this->allocate(Type::int());
+            $this->add(new Load($length, $subject, 8));
+            $wanted = array_filter($pattern->items, static fn(Pattern $item): bool => $item->value !== null);
+            $first = $wanted === [] ? $yes : $this->newBlock();
+            $this->end(new BranchCompare(Comparison::Equal, $length, $this->constant(count($pattern->items)), $first, $no));
+            foreach ($wanted as $index => $item) {
+                $this->start($first);
+                $first = $index === array_key_last($wanted) ? $yes : $this->newBlock();
+                $value = $this->allocate($this->routine->types[$subject]->item ?? throw new \LogicException());
+                $this->add(new LoadItem($value, $subject, $this->constant($index), null));
+                $this->matches($item, $value, null, $first, $no);
+            }
+        } else {
+            $this->end(new Jump($yes));
+        }
+    }
+
+    /** Gives the names in a pattern their values. */
+    private function take(Pattern $pattern, int $subject, Type $type): void
+    {
+        foreach ($pattern->fields as [, $field, $name]) {
+            $fields = $type->variants[$pattern->variant ?? ''];
+            $this->variables[$name] = $this->allocate($fields[$field]['type']);
+            // After the word with the number of the variant.
+            $this->add(new Load($this->variables[$name], $subject, 8 + 8 * (int) array_search($field, array_keys($fields), true)));
+        }
+        foreach ($pattern->items ?? [] as $index => $item) {
+            if ($item->name !== null) {
+                $this->variables[$item->name] = $this->allocate($type->item ?? throw new \LogicException());
+                $this->add(new LoadItem($this->variables[$item->name], $subject, $this->constant($index), null));
+            }
+        }
+    }
+
+    private function method(int $result, MethodCall $node): void
+    {
+        $type = $this->type($node->object);
+        if ($node->method === 'pop') {
+            [$variable, $path] = $this->path($node->object, []);
+            $this->add(new Ir\Call($result, Runtime::pop($type), [$this->address($variable, $path)], $variable));
+            return;
+        }
+        $values = $this->operands([$node->object, ...$node->arguments]);
+        $isGet = $node->method === 'get' && $type->item !== null;
+        // What `get` gives is still in the list. Everything else is new.
+        $function = $isGet ? ($type->item->isInMemory() ? '@get_item' : '@get_place') : '@' . match ($node->method) {
+            'startsWith' => 'starts_with',
+            'endsWith' => 'ends_with',
+            'toInt' => 'to_int',
+            'join' => 'join_list',
+            default => $node->method,
+        };
+        $this->add(new Ir\Call($result, $function, $values, partOf: $isGet ? $values[0] : null));
     }
 
     /**
@@ -619,7 +864,7 @@ final class Lowering
             }
             return $parts;
         }
-        if ($node instanceof Binary && $this->type($node) === Type::string()) {
+        if ($node instanceof Binary && $this->program->types[$node] === Type::string()) {
             return [...$this->texts($node->left), ...$this->texts($node->right)];
         }
 
@@ -643,6 +888,11 @@ final class Lowering
             return $value;
         }
         $text = $this->allocate(Type::string());
+        if ($type->isEnum) {
+            $this->add(new Ir\Call($text, Runtime::nameOf($type), [$value]));
+
+            return $text;
+        }
         $type === Type::int() ? $this->add(new Ir\Call($text, '@int_text', [$value])) : $this->boolText($text, $value);
 
         return $text;
@@ -679,15 +929,25 @@ final class Lowering
 
     private function structOf(int $result, StructOf $node): void
     {
-        $type = $this->type($node);
+        $this->add(new Build($result, false, $this->fieldValues($node->fields, $this->program->types[$node]->fields)));
+    }
+
+    /**
+     * @param list<array{Position, string, Expression}> $written
+     * @param array<string, array{type: Type, default: ?Expression}> $fields
+     * @return list<int>
+     */
+    private function fieldValues(array $written, array $fields): array
+    {
         // In the order they are written, then the defaults.
-        $given = $this->operands(array_column($node->fields, 2));
-        $values = array_combine(array_column($node->fields, 1), $given);
+        $given = $this->operands(array_column($written, 2));
+        $values = array_combine(array_column($written, 1), $given);
         $ordered = [];
-        foreach ($type->fields as $name => $field) {
+        foreach ($fields as $name => $field) {
             $ordered[] = $values[$name] ?? $this->value($field['default'] ?? throw new \LogicException());
         }
-        $this->add(new Build($result, false, $ordered));
+
+        return $ordered;
     }
 
     private function truth(int $result, Expression $node): void
@@ -707,7 +967,9 @@ final class Lowering
     private function call(Ast\Call $node, ?int $result): void
     {
         if ($node->function === 'print') {
-            $this->add(new PrintValue($this->value($node->arguments[0]), $this->program->types[$node->arguments[0]]));
+            $type = $this->type($node->arguments[0]);
+            $value = $this->value($node->arguments[0]);
+            $this->add($type->isEnum ? new PrintValue($this->shown($value, $type), Type::string()) : new PrintValue($value, $type));
             return;
         }
         if (in_array($node->function, ['@word', '@value', '@code'], true)) {
@@ -752,10 +1014,14 @@ final class Lowering
      */
     private function statementCall(Ast\Call $node): array
     {
-        $letter = static fn(Type $type): string => match ($type) {
-            Type::int() => 'i',
-            Type::string() => 't',
-            default => 'b',
+        // Large when it may be missing.
+        $letter = static function (Type $type) use (&$letter): string {
+            return match (true) {
+                $type->inner !== null => strtoupper($letter($type->inner)),
+                $type === Type::int() => 'i',
+                $type === Type::string() => 't',
+                default => 'b',
+            };
         };
         $given = $this->operands($node->arguments);
         $kinds = implode('', array_map(fn(Expression $value): string => $letter($this->type($value)), array_slice($node->arguments, 1)));
@@ -763,7 +1029,8 @@ final class Lowering
         $this->add(new Build($values, true, array_slice($given, 1)));
         $arguments = [$given[0], $this->staticText($kinds), $values];
         if ($node->function !== 'mysql.run') {
-            $row = $node->function === 'mysql.query' ? $this->type($node)->item ?? throw new \LogicException() : $this->type($node);
+            $row = $this->program->types[$node];
+            $row = $node->function === 'mysql.query' ? $row->item ?? throw new \LogicException() : $row;
             $fields = '';
             foreach ($row->fields as $name => $field) {
                 $fields .= $letter($field['type']) . "{$name}\n";
@@ -806,8 +1073,8 @@ final class Lowering
         if (str_starts_with($function, 'mysql.') && $function !== 'mysql.use') {
             [$function, $arguments] = $this->statementCall($node);
         } elseif ($function === 'json.read') {
-            $function = Runtime::readJson($this->type($node));
-            $this->read[] = $this->type($node);
+            $function = Runtime::readJson($this->program->types[$node]);
+            $this->read[] = $this->program->types[$node];
         }
         $this->called[$function] = true;
         $this->add(new Ir\Call($given, $function, $arguments ?? $this->operands($node->arguments)));
@@ -815,7 +1082,11 @@ final class Lowering
         $this->add(new Ir\Call($error, '@get', [$this->constant(Runtime::ERROR)]));
         $this->end(new BranchCompare(Comparison::Equal, $error, $this->constant(0), $worked, $failed));
         $this->start($worked);
-        if ($result !== null) {
+        if ($result !== null && isset($this->program->wrapped[$node])) {
+            $value = $this->allocate($this->program->types[$node]);
+            $this->add(new Copy($value, $given));
+            $this->wrap($result, $value);
+        } elseif ($result !== null) {
             $this->add(new Copy($result, $given));
         }
 
@@ -940,7 +1211,7 @@ final class Lowering
 
     private function type(Expression $node): Type
     {
-        return $this->program->types[$node];
+        return $this->program->wrapped[$node] ?? $this->program->types[$node];
     }
 
     /**
@@ -986,7 +1257,9 @@ final class Lowering
     private static function hasBlock(Expression $node): bool
     {
         return match (true) {
-            $node instanceof IfElse, $node instanceof CatchFailures => true,
+            $node instanceof IfElse, $node instanceof IfLet, $node instanceof MatchOn, $node instanceof OrElse, $node instanceof CatchFailures => true,
+            // This changes a variable by itself.
+            $node instanceof MethodCall && $node->method === 'pop' => true,
             $node instanceof Propagate => self::hasBlock($node->call),
             $node instanceof Negate, $node instanceof Not => self::hasBlock($node->operand),
             $node instanceof Binary, $node instanceof Compare, $node instanceof Logic
@@ -996,7 +1269,7 @@ final class Lowering
             $node instanceof Field => self::hasBlock($node->object),
             $node instanceof Item => self::hasBlock($node->list) || self::hasBlock($node->index),
             $node instanceof ListOf => array_any($node->items, self::hasBlock(...)),
-            $node instanceof StructOf => array_any(array_column($node->fields, 2), self::hasBlock(...)),
+            $node instanceof StructOf, $node instanceof VariantOf => array_any(array_column($node->fields, 2), self::hasBlock(...)),
             $node instanceof Text => array_any($node->parts, static fn(string|Expression $part): bool => !is_string($part) && self::hasBlock($part)),
             default => false,
         };

@@ -1,0 +1,117 @@
+<?php
+
+declare(strict_types=1);
+
+// Text, lists, structs and errors, in every mode of memory.
+
+use Ceb\Compiler;
+
+require __DIR__ . '/../support.php';
+
+$user = "struct User { name: string, tags: list<string> = [] }\n";
+$errors = "error A\nerror B { n: int, t: string, l: list<string> = [] }\nfn f(n: int): int fails A, B { if n == 0 { fail A }\n if n == 1 { fail B { n: 7, t: \"x{n}\" } }\n n * 10 }\n";
+foreach ([
+    'replace a variable that a let still reads' => ["var name = \"Dau\"\nlet old = name\nname = \"Bang\"\nprint(old + name)", "DauBang\n"],
+    'a struct holds the old text' => [$user . "var name = \"Dau\"\nlet u = User { name: name }\nname = \"Bang\"\nprint(u.name)", "Dau\n"],
+    'change the list in its own loop' => ["var xs = [[1], [2]]\nfor x in xs { xs = [x]\n print(x[0]) }\nprint(xs[0][0])", "1\n2\n2\n"],
+    'push in its own loop' => [$user . "var us = [User { name: \"a\" }]\nfor u in us { for i in 0..20 { us.push(User { name: u.name + \"{i}\" }) }\n print(u.name) }\nprint(us.len)\nprint(us[20].name)", "a\n21\na19\n"],
+    'push an item of itself' => ["var xs = [\"a\"]\nfor i in 0..40 { xs.push(xs[i] + xs[0])\n xs.push(xs[0]) }\nprint(xs.len)\nprint(xs[80])", "81\na\n"],
+    'a list becomes a part of itself' => ["var xs = [\"a\", \"b\"]\nxs = [xs[1], xs[0]]\nprint(xs[0] + xs[1])", "ba\n"],
+    'replace deep inside' => [$user . "var us = [User { name: \"a\", tags: [\"x\"] }]\nlet t = us[0].tags[0]\nfor i in 0..1000 { us[0].tags[0] = \"tag {i}\" }\nprint(t + us[0].tags[0])", "xtag 999\n"],
+    'a function gives back its parameter' => ["fn pick(a: string, b: string): string { a }\nvar x = \"hello\"\nlet r = pick(x, \"hi\")\nx = \"bye\"\nprint(r + x)", "hellobye\n"],
+    'a function gives back a part' => [$user . "fn first(us: list<User>): string { us[0].tags[0] }\nvar us = [User { name: \"a\", tags: [\"t{1}\"] }]\nlet old = first(us)\nus = []\nprint(old)", "t1\n"],
+    'a function gives back a list that borrows' => ["fn same(l: list<string>): list<string> { l }\nvar s = \"old\"\nlet r = same([s])\ns = \"new\"\nprint(r[0] + s)", "oldnew\n"],
+    'a text grows by itself and more' => ["var s = \"a\"\ns = s + s + \"b\" + s\nprint(s)\ns = s + if true { s = \"x\"\n s } else { \"\" }\nprint(s)", "aaba\naabax\n"],
+    'return out of a loop' => ["fn first(ls: list<string>): string {\n for l in ls {\n var b = l + \"!\"\n let t = b + \"?\"\n if t.len > 3 { return t }\n if t.len > 2 { b += \"#\"\n return b } }\n \"\" }\nprint(first([\"a\"]))\nprint(first([\"abc\"]))\nprint(first([]))", "a!#\nabc!?\n\n"],
+    'break and continue free' => ["var n = 0\nfor i in 0..100 { var s = \"{i}\"\n if i % 2 == 0 { continue }\n var t = [s]\n if i > 50 { break }\n n += t[0].len }\nprint(n)", "45\n"],
+    'a value outlives its variable' => ["let x = if true { var s = \"a\"\n s += \"b\"\n s } else { \"c\" }\nvar other = \"zz\"\nprint(x + other)", "abzz\n"],
+    'a variable grows by itself' => ["var s = \"ab\"\nfor i in 0..5 { s += s }\nprint(s.len)\ns = s + s\nprint(s.len)", "64\n128\n"],
+    'an argument changes later in the same call' => ["fn f(a: string, b: string): string { a + b }\nvar s = \"old\"\nprint(f(s, if true { s = \"new\"\n s } else { \"\" }))", "oldnew\n"],
+    'both sides of a join' => ["var s = \"old\"\nprint(s + if true { s = \"new\"\n s } else { \"\" } + s)", "oldnewnew\n"],
+    'a function that ends in return' => ["fn f(n: int): string { var s = \"a{n}\"\n s += \"b\"\n return s }\nvar x = f(1)\nvar y = f(2)\nvar z = f(3)\nprint(x + y + z)\nfn g() { var s = \"c{1}\"\n return }\ng()\ng()\nprint(f(4) + f(5))", "a1ba2ba3b\na4ba5b\n"],
+    'handle every failure' => [$errors . "for i in 0..3 { print(f(i) catch { A -> 100, B { n, t } -> n + t.len }) }\nprint(1 + f(0) catch { _ -> 5 })\nf(1) catch { A -> print(\"a\"), B { t: text } -> print(text) }", "100\n9\n20\n6\nx1\n"],
+    'a failure keeps its data' => [$errors . "fn g(n: int): string fails B { var s = \"g{n}\"\n var l = [s, s + \"!\"]\n for i in 0..9 { var x = s + \"{i}\"\n if i == n { fail B { n: i, t: x, l: l } }\n l.push(x) }\n fail B { n: 0, t: \"end\", l: l } }\nvar out = \"\"\nfor i in 2..4 { out += g(i) catch { B { n, t, l } -> \"{n}{t}{l.len}{l[l.len - 1]} \" } }\nprint(out + g(20) catch { B { l } -> l[10] })", "2g224g21 3g335g32 g208\n"],
+    'pass on through several functions' => [$errors . "fn g(n: int): list<string> fails A, B { var s = [\"s{n}\"]\n s.push(\"{f(n)?}\")\n s }\nfn h(n: int): string fails B { var t = \"h\"\n t += g(n) catch { A -> return t + \"-\" }?[1]\n t }\nfor i in 0..4 { print(h(i) catch { B { t } -> t }) }", "h-\nx1\nh20\nh30\n"],
+    'a failure in an argument is not for the catch around it' => [$errors . "fn g(): int fails A, B { f(f(0)?) catch { _ -> 1 } }\nfn h(): int fails A, B { f(f(3)?) catch { _ -> 1 } }\nprint(g() catch { A -> 77, _ -> 0 })\nprint(h() catch { _ -> 0 })", "77\n300\n"],
+    'leave a loop from an arm' => [$errors . "var s = \"\"\nfor i in 0..5 { var t = \"{i}\"\n let v = f(i) catch { A -> continue, B { t: u } -> { s += u\n break } }\n s += t }\nprint(s)\nfor i in 2..9 { s += \"{f(i % 4) catch { A -> break, _ -> 0 }}\" }\nprint(s)", "x1\nx12030\n"],
+    'a failure gives back a borrowed list' => ["error Kept { l: list<string> }\nfn g(l: list<string>): int fails Kept { fail Kept { l: l } }\nvar s = \"old\"\nlet r = g([s]) catch { Kept { l } -> { s = \"new{1}\"\n l[0].len } }\nprint(r)\nvar k = [\"\"]\ng([s]) catch { Kept { l } -> { k = l\n s = \"later\" } }\nprint(k[0] + s)", "3\nnew1later\n"],
+    'an error without data after one with' => ["error A\nerror B { t: string }\nfn g(n: int) fails A, B { if n == 1 { fail B { t: \"t{n}\" } }\n fail A }\nfor i in 0..3 { g(i) catch { B { t } -> print(t), A -> print(\"a\") } }", "a\nt1\na\n"],
+    'a number changes before a list with it is stored' => ["struct P { x: int, l: list<int> }\nvar n = 1\nlet a = [n, n + 10]\nlet p = P { x: n, l: a }\nn = 2\nvar all = [p]\nprint(all[0].x + all[0].l[0] + all[0].l[1])\nfor i in 0..3 { let q = [i, n]\n n += i\n all.push(P { x: n, l: q }) }\nfor q in all { print(\"{q.x} {q.l[0]} {q.l[1]}\") }", "13\n1 1 11\n2 0 2\n3 1 2\n5 2 3\n"],
+    'a variable gives its memory away' => [$user . "var all: list<User> = []\nfor i in 0..3 { var tags = [\"t{i}\"]\n tags.push(\"u\")\n var u = User { name: \"n{i}\", tags: tags }\n u.name += \"!\"\n all.push(u) }\nfor u in all { print(u.name + u.tags[0] + u.tags[1]) }", "n0!t0u\nn1!t1u\nn2!t2u\n"],
+    'given away in one branch' => ["var out = \"\"\nfor i in 0..4 { var s = \"s{i}\"\n if i % 2 == 0 { out = s } else { s += \"x\"\n print(s) }\n if i == 2 { continue }\n print(out) }", "s0\ns1x\ns0\ns3x\ns2\n"],
+    'given away in a loop, needed in the next round' => ["var s = \"a\"\nvar out = [\"\"]\nfor i in 0..3 { out.push(s) }\nprint(out[1] + out[2] + out[3])", "aaa\n"],
+    'given away and set again' => ["var s = \"a\"\nvar out: list<string> = []\nfor i in 0..3 { out.push(s)\n s = \"b{i}\" }\nprint(out[0] + out[1] + out[2] + s)", "ab0b1b2\n"],
+    'given twice at once' => ["var s = \"a{1}\"\nvar both = [s, s]\nboth[0] += \"x\"\nprint(both[0] + both[1])", "a1xa1\n"],
+    'given while something reads a part' => [$user . "var u = User { name: \"n{1}\" }\nlet name = u.name\nvar all = [u]\nall[0].name = \"other\"\nprint(name + all[0].name)", "n1other\n"],
+    'given to itself' => ["struct Node { name: string, inside: list<Node> = [] }\nvar n = Node { name: \"a\" }\nn.inside.push(n)\nn.inside.push(n)\nn = n\nprint(n.inside.len + n.inside[1].inside.len)", "3\n"],
+    'copies are apart' => [$user . "var a = [User { name: \"a\" }]\nvar b = a\nb[0].name = \"b\"\nb[0].tags.push(\"t\")\nprint(a[0].name + b[0].name + \"{a[0].tags.len}{b[0].tags.len}\")", "ab01\n"],
+    'a list of its own kind' => ["struct Node { name: string, inside: list<Node> = [] }\nvar root = Node { name: \"r\" }\nfor i in 0..3 { root = Node { name: \"n{i}\", inside: [root, root] } }\nfn count(n: Node): int { var c = 1\n for i in n.inside { c += count(i) }\n c }\nprint(count(root))", "15\n"],
+    'a list built in a function' => ["fn make(n: int): list<string> { var l: list<string> = []\n for i in 0..n { l.push(\"i{i}\") }\n l }\nvar a = make(3)\na.push(make(2)[1])\nfor x in a { print(x) }", "i0\ni1\ni2\ni1\n"],
+    'print keeps the order' => ["var s = \"x\"\nfor i in 0..13 { s += s }\nprint(1)\nprint(s)\nprint(2)", "1\n" . str_repeat('x', 8192) . "\n2\n"],
+    // From 1 MiB on, a freed block goes back to Linux, whole pages at a time. What lies next to it must stay.
+    'large texts' => ["var a = \"\"\nvar b = \"\"\nfor i in 0..200000 { a += \"{i},\"\n b += \"{i};\" }\nprint(\"{a.len} {b.len}\")\nlet x = a.split(\",\")\nlet y = b.split(\";\")\nvar ok = 0\nfor i in 0..200000 { if x[i] == \"{i}\" && y[i] == x[i] { ok += 1 } }\nprint(ok)\na = \"\"\nvar c = b\nc += \"end\"\nprint(c.split(\";\")[200000])\nprint(b == c)", "1288890 1288890\n200000\nend\nfalse\n"],
+    'large lists side by side' => ["var a: list<int> = []\nvar b: list<string> = []\nfor i in 0..400000 { a.push(i)\n if i % 4 == 0 { b.push(\"{i}\") } }\nvar ok = 0\nfor i in 0..400000 { if a[i] == i { ok += 1 } }\nfor i in 0..100000 { if b[i] == \"{i * 4}\" { ok += 1 } }\nprint(ok)", "500000\n"],
+    'large results of functions' => ["fn many(n: int): list<string> { var l: list<string> = []\n for i in 0..n { l.push(\"item {i}\") }\n l }\nvar ok = 0\nfor r in 0..4 { let l = many(100000 + r)\n let m = many(10)\n for i in 0..l.len { if l[i] == \"item {i}\" { ok += 1 } }\n if m[9] == \"item 9\" { ok += 1 } }\nprint(ok)", "400010\n"],
+    'numbers of every length' => ["var n = 1\nfor i in 0..19 { print(\"{n} {-n} {n - 1}\")\n if i < 18 { n *= 10 } }\nprint(\"{9223372036854775807} {-9223372036854775808}\")", implode('', array_map(static fn(int $i): string => 10 ** min($i, 18) . ' ' . -(10 ** min($i, 18)) . ' ' . 10 ** min($i, 18) - 1 . "\n", range(0, 18))) . "9223372036854775807 -9223372036854775808\n"],
+    'copy and compare every length' => ["var a = \"\"\nvar ok = 0\nfor i in 0..150 { let b = a + \"y\"\n let c = \"<{a}>\"\n if b != a && c == \"<\" + a + \">\" && c.len == i + 2 && c.split(\">\")[0] == \"<{a}\" { ok += 1 }\n a += \"{i % 10}\" }\nprint(ok)\nprint(a)", "150\n" . str_repeat('0123456789', 15) . "\n"],
+    'split' => ["for p in \"aab<>c<<>d<\".split(\"<>\") { print(p) }", "aab\nc<\nd<\n"],
+    'split more' => ["for p in \"a, b,, c\".split(\", \") { print(p) }\nprint(\"\".split(\",\").len)\nprint(\"ab\".split(\"\").len)", "a\nb,\nc\n1\n1\n"],
+    'texts' => ["print(\"\\{\\\"a\\\\\\t{1 + 1}{true}{\"in {\"er\"}\"}\\}é\")\nprint(\"é\".len)\nprint(-9223372036854775808 + 0 == 0)\nprint(\"{-9223372036854775808}\")\nprint(\"a\" == \"b\")\nprint(\"ab\" != \"a\" + \"b\")", "{\"a\\\t2truein er}é\n2\nfalse\n-9223372036854775808\nfalse\nfalse\n"],
+    'fields without a struct in memory' => ["struct P { x: int, y: int = 2 }\nvar p = P { x: 1 }\np.x += p.y * 10\np.y = p.x\nlet q = p\np.x = 0\nprint(q.x + q.y)\nstruct E { }\nvar es = [E { }]\nes.push(E { })\nprint(es.len)", "42\n2\n"],
+] as $name => [$source, $expected]) {
+    modes($name, $source, $expected);
+}
+
+// Growing does not copy everything each time: 100,000 letters, and far less than their square.
+modes('text grows in place', "var s = \"\"\nfor i in 0..100000 { s = s + \"x\" }\nvar t = \"\"\nfor i in 0..100000 { t += \"x\" }\nprint(s.len + t.len)", "200000\n", 2_000_000);
+modes('a list that moves is not copied', "var all = [[1]]\nfor i in 0..10 { var l: list<int> = []\n for j in 0..10000 { l.push(j) }\n all.push(l) }\nprint(all[10].len)", "10000\n", 10 * 320_000);
+modes('list grows in place', "var l: list<int> = []\nfor i in 0..100000 { l.push(i) }\nprint(l.len)", "100000\n", 4_000_000);
+
+// Mistakes while running.
+foreach ([
+    $errors . "print(1)\nprint(f(1)?)" => ["1\n", "test.ceb:7:11  B { n: 7, t: x1, l: ... }\n", 1],
+    $errors . "f(0)?" => ['', "test.ceb:6:5  A\n", 1],
+    $errors . "let x = f(0) catch { B -> 1 }?" => ['', "test.ceb:6:30  A\n", 1],
+    "error A\nif true { fail A }" => ['', "test.ceb:2:11  A\n", 1],
+] as $source => $expected) {
+    same($source, $expected, program($source));
+}
+foreach ([
+    "let a = [1]\nprint(a[1])" => "test.ceb:2:8  There is no such place in this list.\n",
+    "let a = [1]\nprint(a[-1])" => "test.ceb:2:8  There is no such place in this list.\n",
+    "var a = [[1]]\na[0][3] = 2" => "test.ceb:2:5  There is no such place in this list.\n",
+] as $source => $expected) {
+    same($source, ['', $expected, 1], program($source));
+}
+
+// A long-running program does not grow: the most memory it ever had, seen from outside.
+$program = (new Compiler(<<<'CEB'
+    struct User { name: string, tags: list<string> = [] }
+    fn greet(user: User): string { "hello {user.name} {user.tags.len}" }
+    var total = 0
+    var last = User { name: "none" }
+    for i in 0..300000 {
+        let parts = "GET /users/{i} HTTP".split(" ")
+        var user = User { name: parts[1], tags: parts }
+        user.tags.push("x{i}")
+        let old = last
+        last = user
+        total += greet(user).len + old.name.len
+    }
+    print(total)
+    CEB, 'test.ceb'))->compile();
+file_put_contents("{$directory}/steady", $program);
+chmod("{$directory}/steady", 0o700);
+$process = proc_open(["{$directory}/steady"], [1 => ['pipe', 'w']], $pipes);
+$status = '/proc/' . proc_get_status($process)['pid'] . '/status';
+$most = 0;
+while (preg_match('/^VmHWM:\s+(\d+)/m', $now = (string) @file_get_contents($status), $found) === 1) {
+    // Until Linux has started the program, this is still a copy of PHP.
+    if (str_contains($now, "Name:\tsteady\n")) {
+        $most = (int) $found[1];
+    }
+    usleep(2_000);
+}
+stream_get_contents($pipes[1]);
+proc_close($process);
+same('memory stays flat', true, $most > 0 && $most < 256);

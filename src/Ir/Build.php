@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ceb\Ir;
 
+use Ceb\Type;
+
 /** A new struct or list in scratch memory, from its values. */
 final readonly class Build extends Step
 {
@@ -12,6 +14,8 @@ final readonly class Build extends Step
         public bool $isList,
         /** @var list<int> */
         public array $values,
+        /** @var ?list<Type> What the values are, when the type of the result does not say it. */
+        public ?array $types = null,
     ) {}
 
     public function reads(): array

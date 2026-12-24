@@ -98,7 +98,7 @@ foreach ([
     ['int', 'a', 'The column `a` is not a number, and the field is.'],
     ['int', 'g', 'The column `g` is a time, and the field is not a string.'],
     ['int', 'p', 'The column `p` has a number that is too large for an int.'],
-    ['int', 'q', 'The column `q` is null in a row, and a field cannot be that yet. Give it a value with `coalesce`.'],
+    ['int', 'q', 'The column `q` is null in a row. Let it be missing with a type like `string?`, or give it a value with `coalesce`.'],
     ['string', 'l + 0e0 as o', 'The column `o` is a float or double, which Ceb does not have yet. Give it as text with `cast(... as char)`.'],
     ['string', 'm', 'The column `m` has bytes in it that are no text.'],
     ['string', 'cast(1 as signed) as n', 'The column `n` is a number, and the field is a string.'],
@@ -165,6 +165,49 @@ foreach ([0, 1, 2] as $checking) {
     $lines = explode("\n", $output);
     same("as Ceb reads them (checking {$checking})", [md5(serialize($expected)), true, true], [md5(serialize(json_decode($lines[0], true))), json_decode('[' . str_replace('}{', '},{', $lines[1]) . ']', true) == [$expected[59], $expected[5]] || str_contains($lines[1], '}{'), $checking === 0 ? $errors === '' : str_starts_with($errors, '0 ')]);
 }
+// Rows full of nulls, both ways. With 20 columns the bits for null take several bytes.
+$names = array_map(static fn(int $i): string => "n{$i}", range(0, 19));
+$typeOf = static fn(int $i): array => [['int?', 'bigint null'], ['string?', 'varchar(20) null'], ['bool?', 'bool null'], ['int', 'int not null']][$i % 4];
+$pdo->exec('drop table if exists ceb_nulls');
+$pdo->exec('create table ceb_nulls (' . implode(', ', array_map(static fn(int $i): string => "n{$i} {$typeOf($i)[1]}", range(0, 19))) . ')');
+$struct = 'struct R { ' . implode(', ', array_map(static fn(int $i): string => "n{$i}: {$typeOf($i)[0]}", range(0, 19))) . " }\n";
+$rows = [];
+for ($r = 0; $r < 40; $r++) {
+    foreach ($names as $i => $name) {
+        $rows[$r][$name] = $i % 4 !== 3 && mt_rand(0, 1) ? null : [mt_rand(-9, 9), ['', 'a', 'é b'][mt_rand(0, 2)], (bool) mt_rand(0, 1), mt_rand(0, 9)][$i % 4];
+    }
+}
+$marks = implode(', ', array_fill(0, 20, '?'));
+$fields = implode(', ', array_map(static fn(string $name): string => "row.{$name}", $names));
+$write = "fn write(rows: list<R>) { for row in rows { mysql.run(\"insert into ceb_nulls values ({$marks})\", {$fields}) catch { _ -> {} } } }\n";
+$read = "let all: list<R> = mysql.query(\"select * from ceb_nulls\")\nprint(json.write(all))\n";
+foreach ([0, 1, 2] as $checking) {
+    $pdo->exec('truncate ceb_nulls');
+    [$output, $errors, $status] = program($struct . $write . 'let rows: list<R> = json.read(' . text((string) json_encode($rows, JSON_UNESCAPED_UNICODE)) . ")?\nwrite(rows)\n{$read}", $checking);
+    same("rows with nulls, by Ceb (checking {$checking})", [$rows, true, 0], [json_decode($output, true), $checking === 0 ? $errors === '' : str_starts_with($errors, '0 '), $status]);
+    same("rows with nulls, by PDO (checking {$checking})", $rows, array_map(static function (array $row): array {
+        foreach ([2, 6, 10, 14, 18] as $i) {
+            $row["n{$i}"] = $row["n{$i}"] === null ? null : $row["n{$i}"] === 1;
+        }
+        return $row;
+    }, $pdo->query('select * from ceb_nulls')->fetchAll(PDO::FETCH_ASSOC)));
+}
+$pdo->exec('drop table ceb_nulls');
+same('one value that may be null', ["none\n0\nnone\nnull\n[null,1]\nno row\n", '', 0], program(<<<'CEB'
+    let a: int? = mysql.one("select max(id) from ceb_random where id < 0")?
+    if let n = a { print(n) } else { print("none") }
+    let b: int? = mysql.one("select 0")?
+    print(b ?? 5)
+    let c: string? = mysql.one("select ?", if a == none { a } else { b })?
+    print(c ?? "none")
+    let d: bool? = mysql.one("select null")?
+    print(json.write(d))
+    let e: list<int?> = mysql.query("select null union all select 1")
+    print(json.write(e))
+    struct Row { id: int }
+    let f: Row? = mysql.one("select id from ceb_random where id < 0") catch { mysql.NoRow -> none }
+    print(if f == none { "no row" } else { "row" })
+    CEB));
 $pdo->exec('truncate ceb_random');
 $pdo->exec('insert into ceb_random with recursive n as (select 1 i union all select i + 1 from n where i < 1000) select a.i + b.i * 1000, a.i, repeat(\'r\', a.i % 50), a.i, a.i % 2 from n a join (select i from n where i < 30) b');
 same('30,000 rows', ["29000\n" . $pdo->query('select sum(a + length(b) + d) from ceb_random')->fetchColumn() . "\n", '', 0], program("struct R { a: int, b: string, d: bool }\nlet all: list<R> = mysql.query(\"select a, b, d from ceb_random\")\nprint(all.len)\nvar sum = 0\nfor r in all { sum += r.a + r.b.len + if r.d { 1 } else { 0 } }\nprint(sum)"));

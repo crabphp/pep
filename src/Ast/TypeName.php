@@ -11,7 +11,10 @@ final readonly class TypeName extends Node
     public function __construct(
         Position $position,
         public string $name,
-        public ?TypeName $item = null,
+        /** @var list<TypeName> What is in `< >`. */
+        public array $of = [],
+        /** Whether there is a `?` after it. */
+        public bool $isMaybe = false,
     ) {
         parent::__construct($position);
     }

@@ -244,7 +244,94 @@ fn @split(text: int, separator: int): int {
     list
 }
 
+fn @contains(text: int, wanted: int): int {
+    if @load(wanted + 8) == 0 || @find(text, wanted, 0) < @load(text + 8) { 1 } else { 0 }
+}
+
+fn @starts_with(text: int, start: int): int {
+    let size = @load(start + 8)
+    if size > @load(text + 8) { 0 } else { @equal(text + 16, start + 16, size) }
+}
+
+fn @ends_with(text: int, end: int): int {
+    let size = @load(end + 8)
+    let length = @load(text + 8)
+    if size > length { 0 } else { @equal(text + 16 + length - size, end + 16, size) }
+}
+
+fn @is_blank(byte: int): bool { byte == 32 || (byte >= 9 && byte <= 13) }
+
+fn @trim(text: int): int {
+    var from = 0
+    var to = @load(text + 8)
+    while from < to && @is_blank(@load_byte(text + 16 + from)) { from += 1 }
+    while to > from && @is_blank(@load_byte(text + 15 + to)) { to -= 1 }
+    @part(text, from, to)
+}
+
+// Of the letters a to z only.
+fn @lower(text: int): int { @moved(text, 65, 32) }
+
+fn @upper(text: int): int { @moved(text, 97, -32) }
+
+fn @moved(text: int, first: int, by: int): int {
+    let length = @load(text + 8)
+    let new = @part(text, 0, length)
+    for i in 0..length {
+        let byte = @load_byte(new + 16 + i)
+        if byte >= first && byte < first + 26 { @store_byte(new + 16 + i, byte + by) }
+    }
+    new
+}
+
+fn @replace(text: int, old: int, by: int): int { if @load(old + 8) == 0 { text } else { @join_list(@split(text, old), by) } }
+
+fn @join_list(list: int, between: int): int {
+    let count = @load(list + 8)
+    let gap = @load(between + 8)
+    var length = 0
+    for i in 0..count { length += @load(@item(list, i) + 8) + if i == 0 { 0 } else { gap } }
+    let new = @scratch(16 + length)
+    @store(new, 0)
+    @store(new + 8, length)
+    var to = new + 16
+    for i in 0..count {
+        if i != 0 {
+            @copy(to, between + 16, gap)
+            to += gap
+        }
+        let item = @item(list, i)
+        @copy(to, item + 16, @load(item + 8))
+        to += @load(item + 8)
+    }
+    new
+}
+
+// Digits, with a `-` before them or not. Gives where the number is, or 0.
+fn @to_int(text: int): int {
+    let length = @load(text + 8)
+    let isNegative = length > 0 && @load_byte(text + 16) == 45
+    let start = if isNegative { 1 } else { 0 }
+    if length == start { return 0 }
+    var value = 0
+    for i in start..length {
+        let digit = @load_byte(text + 16 + i) - 48
+        if digit < 0 || digit > 9 { return 0 }
+        if value < -922337203685477580 || (value == -922337203685477580 && digit > 8) { return 0 }
+        value = value * 10 - digit
+    }
+    if !isNegative && value == -9223372036854775808 { return 0 }
+    let place = @scratch(8)
+    @store(place, if isNegative { value } else { -value })
+    place
+}
+
 // Lists
+
+// An item that may not be there. A number is where it is in the list, as 0 means that there is none.
+fn @get_item(list: int, index: int): int { if index < 0 || index >= @load(list + 8) { 0 } else { @item(list, index) } }
+
+fn @get_place(list: int, index: int): int { if index < 0 || index >= @load(list + 8) { 0 } else { list + 16 + index * 8 } }
 
 fn @push(place: int, value: int) {
     let list = @load(place)
@@ -454,6 +541,13 @@ fn @json_error(): int {
     @store(error, if @get(53) == 0 { @word("") } else { @get(53) })
     @store(error + 8, @get(52))
     error
+}
+
+// A variant without data, for the few that are read and not written in the program.
+fn @variant(number: int): int {
+    let place = @scratch(8)
+    @store(place, number)
+    place
 }
 
 fn @json_start(text: int) {

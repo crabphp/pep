@@ -13,6 +13,10 @@ final class Type
     private static array $simple = [];
 
     private ?self $list = null;
+    private ?self $maybe = null;
+
+    /** @var array<string, array<string, array{type: self, default: ?Expression}>> The fields of each variant of an enum, in order. */
+    public array $variants = [];
 
     /** For an error its number in the program, from 1 on; 0 for all other types. */
     public int $error = 0;
@@ -25,6 +29,9 @@ final class Type
         /** What a list has in it. */
         public readonly ?self $item = null,
         public readonly bool $isStruct = false,
+        /** Of `string?` this is `string`. */
+        public readonly ?self $inner = null,
+        public readonly bool $isEnum = false,
     ) {}
 
     public static function int(): self
@@ -83,6 +90,23 @@ final class Type
         return $item->list ??= new self("list<{$item->name}>", $item);
     }
 
+    /** `string?`: a `string`, or `none`. */
+    public static function maybe(self $inner): self
+    {
+        return $inner->maybe ??= new self("{$inner->name}?", inner: $inner);
+    }
+
+    public static function enum(string $name): self
+    {
+        return new self($name, isEnum: true);
+    }
+
+    /** Whether it is an enum of which no variant has data: only a name. */
+    public function isPlainEnum(): bool
+    {
+        return $this->isEnum && !array_any($this->variants, static fn(array $fields): bool => $fields !== []);
+    }
+
     /** A new type each time: two programs may both have a `User`. */
     public static function struct(string $name): self
     {
@@ -97,7 +121,7 @@ final class Type
     /** Whether it lives in memory, instead of being a number itself. */
     public function isInMemory(): bool
     {
-        return $this === self::string() || $this === self::resultOrError() || $this->item !== null || $this->isStruct;
+        return $this === self::string() || $this === self::resultOrError() || $this->inner !== null || $this->isEnum || $this->item !== null || $this->isStruct;
     }
 
     /** "an `int`", "a `bool`" */

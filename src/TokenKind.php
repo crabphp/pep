@@ -41,6 +41,8 @@ enum TokenKind: string
     case Dot = '.';
     case Arrow = '->';
     case Question = '?';
+    case OrElse = '??';
+    case Pipe = '|';
 
     /** At both ends of a text. In between are chunks, and values in braces. */
     case Quote = '"';

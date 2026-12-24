@@ -1,5 +1,5 @@
 // What tests/http.php asks.
-struct Seen { method: string, path: string, query: string, agent: string, missing: string, length: int, body: string }
+struct Seen { method: string, path: string, query: string, agent: string?, missing: string?, length: int, body: string }
 
 fn spend(depth: int): int { if depth == 0 { 0 } else { spend(depth - 1) + spend(depth - 1) } }
 

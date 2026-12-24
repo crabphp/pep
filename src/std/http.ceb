@@ -24,7 +24,7 @@ fn http.text(body: string): http.Response { http.Response { body: body } }
 fn http.json(body: string): http.Response { http.Response { type: "application/json", body: body } }
 
 // What the client said in a header, or "" when it is not there.
-fn http.header(request: http.Request, name: string): string { @value(@http_header(@word(request.head), @word(name))) }
+fn http.header(request: http.Request, name: string): string? { @value(@http_header(@word(request.head), @word(name))) }
 
 // Answers requests until it is told to stop, with Ctrl+C or a TERM signal.
 fn http.serve(address: string, handle: http.Handler) fails http.CannotListen {
@@ -735,7 +735,7 @@ fn @http_header(head: int, name: int): int {
         }
         at += length + 2
     }
-    @word("")
+    0
 }
 
 fn @http_same_name(a: int, b: int, length: int): bool {

@@ -1,0 +1,444 @@
+<?php
+
+declare(strict_types=1);
+
+// Random programs with values in memory, against PHP.
+
+require __DIR__ . '/../support.php';
+
+/**
+ * Random programs that build, change and pass around text, lists and structs. PHP arrays behave like
+ * copies too, so the same program in PHP says what is right.
+ */
+final class RandomMemory
+{
+    private int $names = 0;
+
+    /** @return array{string, string} */
+    public function make(): array
+    {
+        $ceb = "struct S { t: string, l: list<string> = [], n: int = 7, o: string? = none }\nenum E { Empty, Two { t: string, l: list<string> }, One { s: S }, More { of: list<E>, o: string? } }\nerror Plain\nerror Bad { t: string, l: list<string>, s: S }\n";
+        $ceb .= "fn flat(e: E): list<E> { match e { More { of } -> of, _ -> [e, E.Empty] } }\n"
+            . "fn showE(e: E): string { match e { Empty -> \"empty\", Two { t, l } -> t + \"|\" + l.join(\",\"), One { s } -> \"one {s.t}{s.l.len}{s.o ?? \"-\"}\", More { of, o } -> { var out = \"(\"\nfor x in of { out += showE(x) }\nout + (o ?? \"none\") + \")\" } } }\n";
+        $php = '';
+        foreach (['T', 'L', 'S', 'M'] as $f => $type) {
+            $scope = [['a', 'T', false], ['b', 'L', false], ['c', 'S', false], ['d', 'M', false]];
+            [$x, $y] = $this->block($scope, 2, $f);
+            [$early, $late] = $this->value($type, $scope, 1, $f);
+            [$p, $q] = $this->value($type, $scope, 2, $f);
+            $written = $this->type($type);
+            // Out of the function in every way: a result or a failure, from inside a loop and at the end.
+            [$badCeb, $badPhp] = $this->bad($scope, $f);
+            [$out, $gone] = mt_rand(0, 2) > 0 ? ["return {$early}", "return {$late}"] : ["fail {$badCeb}", "throw {$badPhp}"];
+            [$end, $last] = match (mt_rand(0, 5)) {
+                0 => ["fail {$badCeb}", "throw {$badPhp}"],
+                1 => ["if a.len % 3 == 0 { fail Plain }\nreturn {$p}", "if (strlen(\$a) % 3 == 0) throw new Plain();\nreturn {$q}"],
+                2, 3 => ["return {$p}", "return {$q}"],
+                default => [$p, "return {$q}"],
+            };
+            $ceb .= "fn f{$type}(a: string, b: list<string>, c: S, d: list<S>): {$written} fails Plain, Bad {\n{$x}for z in b { var w = z + \"w\"\nif w.len > 9 { {$out} } }\n{$end}\n}\n";
+            $php .= "function f{$type}(\$a, \$b, \$c, \$d) {\n{$y}foreach (\$b as \$z) { \$w = \$z . 'w'; if (strlen(\$w) > 9) {$gone}; }\n{$last};\n}\n";
+        }
+        [$x, $y] = $this->block([], 3, 4);
+        // Each function several times more, so that most programs meet a failure.
+        for ($i = 0; $i < 8; $i++) {
+            $type = 'TLSM'[$i % 4];
+            $id = 'v' . $this->names++;
+            [$c, $p] = $this->callOf($type, [], 2, 4);
+            [$show, $same] = $this->show([$id, $type]);
+            $x .= "let {$id}: {$this->type($type)} = {$c}\n{$show}";
+            $y .= "\${$id} = {$p};\n{$same}";
+        }
+
+        return [$ceb . $x, $php . $y];
+    }
+
+    /** A call of the function for this type, with something for its failures. */
+    private function callOf(string $type, array $scope, int $depth, int $functions): array
+    {
+        $ceb = $php = [];
+        foreach (['T', 'L', 'S', 'M'] as $parameter) {
+            [$ceb[], $php[]] = $this->value($parameter, $scope, $depth - 1, $functions);
+        }
+        $call = "f{$type}(" . implode(', ', $ceb) . ')';
+        $same = "f{$type}(" . implode(', ', $php) . ')';
+        // The arguments come first and outside: a `?` in one of them is not for this `catch`.
+        $called = "f{$type}(...), [" . implode(', ', $php) . ']';
+        // The script is the one place with four functions to call. What leaves it ends the program.
+        if ($functions < 4 && mt_rand(0, 1)) {
+            return ["{$call}?", $same];
+        }
+        $n = $this->names++;
+        $inArm = [...$scope, ["t{$n}", 'T', false], ["l{$n}", 'L', false], ["s{$n}", 'S', false]];
+        [$g, $h] = $this->value($type, $inArm, 0, 0);
+        [$k, $m] = $this->value($type, $scope, 0, 0);
+        $arms = mt_rand(0, 2) === 0
+            ? "_ -> {$k}"
+            : "Plain -> {$k}, Bad { t: t{$n}, l: l{$n}, s: s{$n} } -> {$g}";
+        $handler = str_starts_with($arms, '_')
+            ? "fn(\$e) => {$m}"
+            : "function (\$e) use (&\$" . implode(', &$', [...array_column($scope, 0), 'none']) . ") { if (\$e instanceof Plain) return {$m}; \$t{$n} = \$e->t; \$l{$n} = \$e->l; \$s{$n} = \$e->s; return {$h}; }";
+        if ($functions < 4 && $arms[0] !== '_' && mt_rand(0, 2) === 0) {
+            return ["{$call} catch { Bad { t: t{$n}, l: l{$n}, s: s{$n} } -> {$g} }?", "c({$called}, function (\$e) use (&\$" . implode(', &$', [...array_column($scope, 0), 'none']) . ") { if (\$e instanceof Plain) throw \$e; \$t{$n} = \$e->t; \$l{$n} = \$e->l; \$s{$n} = \$e->s; return {$h}; })"];
+        }
+        return ["{$call} catch { {$arms} }", "c({$called}, {$handler})"];
+    }
+
+    /** @return array{string, string} */
+    private function bad(array $scope, int $functions): array
+    {
+        [$a, $b] = $this->value('T', $scope, 1, $functions);
+        [$c, $d] = $this->value('L', $scope, 1, $functions);
+        [$e, $f] = $this->value('S', $scope, 1, $functions);
+
+        return ["Bad { t: {$a}, s: {$e}, l: {$c} }", "new Bad({$b}, {$f}, {$d})"];
+    }
+
+    private function type(string $type): string
+    {
+        return ['T' => 'string', 'L' => 'list<string>', 'S' => 'S', 'M' => 'list<S>', 'O' => 'string?', 'X' => 'S?', 'I' => 'int?', 'E' => 'E'][$type];
+    }
+
+    private function block(array $scope, int $depth, int $functions): array
+    {
+        $ceb = $php = '';
+        for ($i = mt_rand(2, 6); $i > 0; $i--) {
+            if (mt_rand(0, 3) === 0) {
+                // Numbers that change, for the `n` of a struct.
+                $numbers = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'N' && $v[0][0] === 'n'));
+                $more = mt_rand(1, 9);
+                if ($numbers === [] || mt_rand(0, 2) === 0) {
+                    $id = 'n' . $this->names++;
+                    $ceb .= "var {$id} = {$more}\n";
+                    $php .= "\${$id} = {$more};\n";
+                    $scope[] = [$id, 'N', false];
+                } else {
+                    $id = $numbers[array_rand($numbers)][0];
+                    // Half of the time between making something with it and storing that.
+                    $made = mt_rand(0, 1) ? 'v' . $this->names++ : null;
+                    if ($made !== null) {
+                        [$c, $p] = $this->value('T', $scope, 1, $functions);
+                        $ceb .= "let {$made} = S { t: {$c}, n: {$id} }\n";
+                        $php .= "\${$made} = ['t' => {$p}, 'l' => [], 'n' => \${$id}, 'o' => null];\n";
+                    }
+                    $ceb .= "{$id} += {$more}\n";
+                    $php .= "\${$id} += {$more};\n";
+                    if ($made !== null) {
+                        $stored = 'v' . $this->names++;
+                        $ceb .= "var {$stored} = {$made}\n";
+                        $php .= "\${$stored} = \${$made};\n";
+                        $scope[] = [$stored, 'S', true];
+                    }
+                }
+            }
+            $type = 'TLSMOXIETLSM'[mt_rand(0, 11)];
+            $id = 'v' . $this->names++;
+            [$x, $y] = $this->value($type, $scope, 2, $functions);
+            $variables = array_values(array_filter($scope, static fn(array $v): bool => $v[2]));
+            $kind = mt_rand(0, $depth > 0 ? 14 : 8);
+            if ($kind <= 2 || $variables === []) {
+                $changes = mt_rand(0, 2) > 0;
+                $ceb .= ($changes ? 'var' : 'let') . " {$id}: {$this->type($type)} = {$x}\n";
+                $php .= "\${$id} = {$y};\n";
+                $scope[] = [$id, $type, $changes];
+            } elseif ($kind <= 6) {
+                [$c, $p] = $this->change($variables[array_rand($variables)], $scope, $functions);
+                $ceb .= $c;
+                $php .= $p;
+            } elseif ($kind <= 8) {
+                [$c, $p] = $this->show($scope[array_rand($scope)]);
+                $ceb .= $c;
+                $php .= $p;
+            } elseif ($kind === 9) {
+                [$a, $b] = $this->block($scope, $depth - 1, $functions);
+                [$c, $d] = $this->block($scope, $depth - 1, $functions);
+                [$t, $u] = $this->value('T', $scope, 1, $functions);
+                $ceb .= "if ({$t}).len % 2 == 0 {\n{$a}} else {\n{$c}}\n";
+                $php .= "if (strlen({$u}) % 2 == 0) {\n{$b}} else {\n{$d}}\n";
+            } elseif ($kind === 12) {
+                $of = ['O', 'X', 'I'][mt_rand(0, 2)];
+                [$o, $m] = $this->value($of, $scope, 2, $functions);
+                [$a, $b] = $this->block([...$scope, [$id, ['O' => 'T', 'X' => 'S', 'I' => 'N'][$of], false]], $depth - 1, $functions);
+                [$c, $d] = $this->block($scope, $depth - 1, $functions);
+                // On its own `none` does not say what is missing.
+                $ceb .= "let m{$id}: {$this->type($of)} = {$o}\nif let {$id} = m{$id} {\n{$a}} else {\n{$c}}\n";
+                $php .= "if ((\${$id} = {$m}) !== null) {\n{$b}} else {\n{$d}}\n";
+            } elseif ($kind === 13) {
+                [$e, $m] = $this->value('E', $scope, 2, $functions);
+                $arms = '';
+                $php .= "\${$id} = {$m};\n";
+                foreach ($this->variants($id) as $number => [$pattern, $names, $take]) {
+                    [$a, $b] = $this->block([...$scope, ...$names], $depth - 1, $functions);
+                    $arms .= "{$pattern} -> {\n{$a}}\n";
+                    $php .= ($number === 0 ? '' : 'else') . "if (\${$id}[0] === {$number}) {\n{$take}{$b}}\n";
+                }
+                $ceb .= "match {$e} {\n{$arms}}\n";
+            } elseif ($kind === 14) {
+                // By what is in a text or a list.
+                [$t, $u] = $this->value('T', $scope, 1, $functions);
+                [$l, $m] = $this->value('L', $scope, 1, $functions);
+                [$a, $b] = $this->block($scope, $depth - 1, $functions);
+                [$c, $d] = $this->block([...$scope, ["x{$id}", 'T', false], ["y{$id}", 'T', false]], $depth - 1, $functions);
+                [$e, $f] = $this->value('T', [["x{$id}", 'T', false]], 1, 0);
+                $ceb .= "match {$t} {\n\"t1\" | \"cut\" -> {\n{$a}}\n_ -> print(match {$l} { [\"t2\", _] -> \"t2\", [x{$id}] -> {$e}, _ -> \"\" })\n}\nif let x{$id} = {$l}.get(0) { if let y{$id} = {$l}.get(1) {\n{$c}} }\n";
+                if (preg_match('/^\w+$/', $l) !== 1) {
+                    // Only of a variable, or it would be made several times.
+                    $ceb = substr($ceb, 0, (int) strrpos($ceb, "if let x{$id}"));
+                    $d = null;
+                }
+                $php .= "\$u = {$u};\nif (\$u === 't1' || \$u === 'cut') {\n{$b}} else { \$m{$id} = {$m}; p(count(\$m{$id}) === 2 && \$m{$id}[0] === 't2' ? 't2' : (count(\$m{$id}) === 1 && [\$x{$id} = \$m{$id}[0]] ? {$f} : '')); }\n"
+                    . ($d === null ? '' : "if ((\$x{$id} = {$m}[0] ?? null) !== null && (\$y{$id} = {$m}[1] ?? null) !== null) {\n{$d}}\n");
+            } else {
+                // Over a variable when there is one, as its own loop may change it.
+                $lists = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'L' || $v[1] === 'M'));
+                $list = $lists === [] ? null : $lists[array_rand($lists)];
+                [$l, $m] = $list === null ? $this->value('M', $scope, 1, $functions) : [$list[0], "\${$list[0]}"];
+                [$a, $b] = $this->block([...$scope, [$id, ($list[1] ?? 'M') === 'L' ? 'T' : 'S', false]], $depth - 1, $functions);
+                $leave = mt_rand(0, 1) ? 'break' : 'continue';
+                $count = 'k' . $this->names++;
+                $ceb .= "var {$count} = 0\nfor {$id} in {$l} {\n{$count} += 1\nif {$count} > 3 { {$leave} }\n{$a}}\n";
+                $php .= "\${$count} = 0;\nforeach ({$m} as \${$id}) {\n\${$count}++;\nif (\${$count} > 3) {$leave};\n{$b}}\n";
+            }
+        }
+        foreach ($scope as $variable) {
+            if (mt_rand(0, 2) === 0) {
+                [$c, $p] = $this->show($variable);
+                $ceb .= $c;
+                $php .= $p;
+            }
+        }
+
+        return [$ceb, $php];
+    }
+
+    /** What to write for each variant of E, the names it takes, and how PHP takes them. */
+    private function variants(string $id): array
+    {
+        return [
+            ['Empty', [], ''],
+            ["Two { t: t{$id}, l: l{$id} }", [["t{$id}", 'T', false], ["l{$id}", 'L', false]], "[, \$t{$id}, \$l{$id}] = \${$id};\n"],
+            ["One { s: s{$id} }", [["s{$id}", 'S', false]], "[, \$s{$id}] = \${$id};\n"],
+            ["More { o: o{$id} }", [["o{$id}", 'O', false]], "[, , \$o{$id}] = \${$id};\n"],
+        ];
+    }
+
+    private function show(array $variable): array
+    {
+        [$v, $type] = $variable;
+
+        return match ($type) {
+            'T', 'N' => ["print({$v})\n", "p(\${$v});\n"],
+            'L' => ["for q in {$v} { print(q) }\n", "foreach (\${$v} as \$q) p(\$q);\n"],
+            'S' => ["print(\"{{$v}.t}/{{$v}.l.len}/{{$v}.n}/{{$v}.o ?? \"-\"}\")\nfor q in {$v}.l { print(q) }\n", "p(\${$v}['t'] . '/' . count(\${$v}['l']) . '/' . \${$v}['n'] . '/' . (\${$v}['o'] ?? '-'));\nforeach (\${$v}['l'] as \$q) p(\$q);\n"],
+            'O' => ["print({$v} ?? \"none\")\n", "p(\${$v} ?? 'none');\n"],
+            'I' => ["print({$v} ?? -5)\nprint({$v} == none)\n", "p(\${$v} ?? -5);\np(\${$v} === null);\n"],
+            'X' => ["if let q = {$v} { print(\"{q.t} {q.n} {q.l.len} {q.o ?? \"-\"}\") } else { print(\"none\") }\n", "p(\${$v} === null ? 'none' : \${$v}['t'] . ' ' . \${$v}['n'] . ' ' . count(\${$v}['l']) . ' ' . (\${$v}['o'] ?? '-'));\n"],
+            'E' => ["print(showE({$v}))\n", "p(showE(\${$v}));\n"],
+            'M' => ["for q in {$v} { print(\"{q.t} {q.l.len}\")\nfor r in q.l { print(r) } }\n", "foreach (\${$v} as \$q) { p(\$q['t'] . ' ' . count(\$q['l'])); foreach (\$q['l'] as \$r) p(\$r); }\n"],
+        };
+    }
+
+    private function change(array $variable, array $scope, int $functions): array
+    {
+        [$v, $type] = $variable;
+        [$t, $u] = $this->value('T', $scope, 2, $functions);
+        [$x, $y] = $this->value($type, $scope, 2, $functions);
+        [$l, $m] = $this->value('L', $scope, 2, $functions);
+        [$s, $o] = $this->value('S', $scope, 2, $functions);
+        [$x2, $y2] = $this->value('O', $scope, 2, $functions);
+        $popped = 'v' . $this->names++;
+        $choices = match ($type) {
+            'O', 'X', 'I', 'E' => [],
+            // Text is cut now and then, or it would double its way out of memory.
+            'T' => [["{$v} += {$t}\nif {$v}.len > 200 { {$v} = \"cut\" }\n", "\$u = {$u}; \${$v} .= \$u;\nif (strlen(\${$v}) > 200) \${$v} = 'cut';\n"]],
+            'L' => [
+                ["{$v}.push({$t})\n", "\$u = {$u}; \${$v}[] = \$u;\n"],
+                ["if {$v}.len > 0 { {$v}[{$v}.len - 1] = {$t} }\n", "if (count(\${$v}) > 0) { \$u = {$u}; \${$v}[count(\${$v}) - 1] = \$u; }\n"],
+                ["let {$popped} = {$v}.pop()\nprint({$popped} ?? \"none\")\n", "\${$popped} = array_pop(\${$v});\np(\${$popped} ?? 'none');\n"],
+                ["if {$v}.len > 0 { {$v}[0] += \"+\" }\n", "if (count(\${$v}) > 0) \${$v}[0] .= '+';\n"],
+            ],
+            'S' => [
+                ["{$v}.t = {$t}\n", "\$u = {$u}; \${$v}['t'] = \$u;\n"],
+                ["{$v}.o = {$x2}\n", "\$u = {$y2}; \${$v}['o'] = \$u;\n"],
+                ["{$v}.l = {$l}\n", "\$u = {$m}; \${$v}['l'] = \$u;\n"],
+                ["{$v}.l.push({$t})\n{$v}.n += 1\n", "\$u = {$u}; \${$v}['l'][] = \$u; \${$v}['n']++;\n"],
+            ],
+            'M' => [
+                ["let {$popped} = {$v}.pop()\nif let q = {$popped} { print(q.t) }\n", "\${$popped} = array_pop(\${$v});\nif (\${$popped} !== null) p(\${$popped}['t']);\n"],
+                ["{$v}.push({$s})\n", "\$u = {$o}; \${$v}[] = \$u;\n"],
+                ["if {$v}.len > 0 { {$v}[0] = {$s} }\n", "if (count(\${$v}) > 0) { \$u = {$o}; \${$v}[0] = \$u; }\n"],
+                ["if {$v}.len > 0 { {$v}[0].l.push({$t}) }\n", "if (count(\${$v}) > 0) { \$u = {$u}; \${$v}[0]['l'][] = \$u; }\n"],
+                ["if {$v}.len > 0 { {$v}[{$v}.len - 1].t = {$t} }\n", "if (count(\${$v}) > 0) { \$u = {$u}; \${$v}[count(\${$v}) - 1]['t'] = \$u; }\n"],
+            ],
+        };
+        $choices[] = ["{$v} = {$x}\n", "\${$v} = {$y};\n"];
+        [$c, $p] = $choices[array_rand($choices)];
+        // Lists stay short, for the same reason.
+        return $type === 'L' || $type === 'M'
+            ? ["{$c}if {$v}.len > 12 { {$v} = [] }\n", "{$p}if (count(\${$v}) > 12) \${$v} = [];\n"]
+            : [$c, $p];
+    }
+
+    private function value(string $type, array $scope, int $depth, int $functions): array
+    {
+        $same = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === $type));
+        if ($same !== [] && mt_rand(0, 2) > 0) {
+            $v = $same[array_rand($same)][0];
+            return [$v, "\${$v}"];
+        }
+        if ($depth > 0) {
+            $kind = mt_rand(0, 9);
+            if (($kind === 0 || $kind > 7) && $functions > 0) {
+                $f = 'TLSM'[mt_rand(0, $functions - 1)];
+                if ($f === $type) {
+                    return $this->callOf($type, $scope, $depth, $functions);
+                }
+            }
+            if ($kind === 1) {
+                // A block in the middle of an expression, which may change what the rest has read.
+                [$t, $u] = $this->value('T', $scope, 0, $functions);
+                [$a, $b] = $this->value($type, $scope, $depth - 1, $functions);
+                [$c, $d] = $this->value($type, $scope, $depth - 1, $functions);
+                return ["if ({$t}).len > 2 { {$a} } else { {$c} }", "(strlen({$u}) > 2 ? {$b} : {$d})"];
+            }
+            $structs = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'S'));
+            if ($kind === 2 && $structs !== [] && ($type === 'T' || $type === 'L')) {
+                $v = $structs[array_rand($structs)][0];
+                $field = strtolower($type);
+                return ["{$v}.{$field}", "\${$v}['{$field}']"];
+            }
+            $lists = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === ($type === 'T' ? 'L' : 'M')));
+            if ($kind === 3 && $lists !== [] && ($type === 'T' || $type === 'S')) {
+                $v = $lists[array_rand($lists)][0];
+                [$a, $b] = $this->value($type, [], 0, $functions);
+                return ["if {$v}.len > 0 { {$v}[{$v}.len / 2] } else { {$a} }", "(count(\${$v}) > 0 ? \${$v}[intdiv(count(\${$v}), 2)] : {$b})"];
+            }
+        }
+        $n = mt_rand(0, 99);
+        if ($type === 'O' || $type === 'X' || $type === 'I') {
+            return $this->maybe($type, $scope, $depth, $functions);
+        }
+        if ($type === 'E') {
+            [$a, $b] = $this->value('T', $scope, max(0, $depth - 1), $functions);
+            [$c, $d] = $this->value('L', $scope, max(0, $depth - 1), $functions);
+            [$e, $f] = $this->value('S', $scope, max(0, $depth - 1), $functions);
+            [$g, $h] = $this->value('O', $scope, max(0, $depth - 1), $functions);
+            [$i, $j] = $depth > 0 ? $this->value('E', $scope, $depth - 1, $functions) : ['E.Empty', '[0]'];
+            // Not deeper and deeper, as they are shown whole.
+            return [
+                ['E.Empty', '[0]'],
+                ["E.Two { t: {$a}, l: {$c} }", "[1, {$b}, {$d}]"],
+                ["E.One { s: {$e} }", "[2, {$f}]"],
+                ["E.More { of: flat({$i}), o: {$g} }", "[3, flat({$j}), {$h}]"],
+            ][mt_rand(0, 3)];
+        }
+        if ($type === 'T' && $depth > 0 && mt_rand(0, 3) === 0) {
+            return $this->taken($scope, $depth, $functions);
+        }
+        if ($type === 'T') {
+            if ($depth === 0) {
+                return ["\"t{$n}\"", "'t{$n}'"];
+            }
+            [$a, $b] = $this->value('T', $scope, $depth - 1, $functions);
+            [$c, $d] = $this->value('T', $scope, $depth - 1, $functions);
+            // Cut, as in change().
+            return mt_rand(0, 1) ? ["\"{{$n}}{{$a}}.\"", "('{$n}' . {$b} . '.')"] : ["(\"\" + ({$a}) + ({$c}))", "({$b} . {$d})"];
+        }
+        if ($type === 'S') {
+            $numbers = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'N'));
+            $number = $numbers === [] ? "{$n}" : $numbers[array_rand($numbers)][0];
+            $same = $numbers === [] ? "{$n}" : "\${$number}";
+            [$a, $b] = $this->value('T', $scope, max(0, $depth - 1), $functions);
+            [$c, $d] = $this->value('L', $scope, max(0, $depth - 1), $functions);
+            [$e, $f] = $this->value('O', $scope, max(0, $depth - 1), $functions);
+            return match (mt_rand(0, 2)) {
+                0 => ["S { t: {$a} }", "['t' => {$b}, 'l' => [], 'n' => 7, 'o' => null]"],
+                1 => ["S { l: {$c}, t: {$a}, n: {$number} }", "['l' => {$d}, 't' => {$b}, 'n' => {$same}, 'o' => null]"],
+                2 => ["S { o: {$e}, t: {$a}, n: {$number} }", "['o' => {$f}, 't' => {$b}, 'n' => {$same}, 'l' => []]"],
+            };
+        }
+        $ceb = $php = [];
+        for ($i = mt_rand(1, 3); $i > 0; $i--) {
+            [$ceb[], $php[]] = $this->value($type === 'L' ? 'T' : 'S', $scope, max(0, $depth - 1), $functions);
+        }
+
+        return ['[' . implode(', ', $ceb) . ']', '[' . implode(', ', $php) . ']'];
+    }
+
+    /** One that may be missing: missing, there, or out of something else. */
+    private function maybe(string $type, array $scope, int $depth, int $functions): array
+    {
+        $inner = ['O' => 'T', 'X' => 'S', 'I' => 'N'][$type];
+        $from = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === ['O' => 'L', 'X' => 'M', 'I' => '-'][$type]));
+        $kind = mt_rand(0, 5);
+        if ($kind === 0 && $from !== []) {
+            $v = $from[array_rand($from)][0];
+            $at = mt_rand(-1, 2);
+            return ["{$v}.get({$at})", "(\${$v}[{$at}] ?? null)"];
+        }
+        $structs = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'S'));
+        if ($kind === 1 && $structs !== [] && $type === 'O') {
+            $v = $structs[array_rand($structs)][0];
+            return ["{$v}.o", "\${$v}['o']"];
+        }
+        if ($kind === 2 && $depth > 0) {
+            [$a, $b] = $this->value($type, $scope, $depth - 1, $functions);
+            [$t, $u] = $this->value('T', $scope, 0, $functions);
+            // The type comes from outside, which a `none` alone does not tell.
+            return ["(if ({$t}).len > 2 { {$a} } else { none })", "(strlen({$u}) > 2 ? {$b} : null)"];
+        }
+        if ($type === 'I') {
+            $n = mt_rand(-2, 2);
+            [$t, $u] = $this->value('T', $scope, 0, $functions);
+            return [["{$n}", "({$n})"], ['none', 'null'], ["({$t} + \"\").replace(\"t\", \"\").toInt()", "toInt(str_replace('t', '', {$u}))"]][mt_rand(0, 2)];
+        }
+        // As a whole it says what it is, so it can be anywhere.
+        return $kind === 3 ? ['none', 'null'] : $this->value($inner, $scope, max(0, $depth - 1), $functions);
+    }
+
+    /** A text out of something that may be missing, or out of an enum. */
+    private function taken(array $scope, int $depth, int $functions): array
+    {
+        $id = 'v' . $this->names++;
+        [$c, $d] = $this->value('T', $scope, $depth - 1, $functions);
+        $of = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'O' || $v[1] === 'E'));
+        if ($of === []) {
+            return [$c, $d];
+        }
+        [$v, $type] = $of[array_rand($of)];
+        if ($type === 'O') {
+            [$a, $b] = $this->value('T', [...$scope, [$id, 'T', false]], $depth - 1, $functions);
+            return mt_rand(0, 1)
+                ? ["({$v} ?? {$c})", "(\${$v} ?? {$d})"]
+                : ["(if let {$id} = {$v} { {$a} } else { {$c} })", "((\${$id} = \${$v}) !== null ? {$b} : {$d})"];
+        }
+        [, $two, $one] = $this->variants($id);
+        [$a, $b] = $this->value('T', [...$scope, ...$two[1]], $depth - 1, $functions);
+        [$e, $f] = $this->value('T', [...$scope, ...$one[1]], $depth - 1, $functions);
+
+        return [
+            "(match {$v} { {$two[0]} -> {$a}, {$one[0]} -> {$e}, _ -> {$c} })",
+            "(\${$v}[0] === 1 ? (([, \$t{$id}, \$l{$id}] = \${$v}) ? {$b} : '') : (\${$v}[0] === 2 ? (([, \$s{$id}] = \${$v}) ? {$f} : '') : {$d}))",
+        ];
+    }
+}
+
+for ($i = 0; $i < 30; $i++) {
+    [$ceb, $php] = (new RandomMemory())->make();
+    ob_start();
+    $twin = "class Plain extends \\Exception {}\nclass Bad extends \\Exception { public function __construct(public \$t, public \$s, public \$l) {} }\n"
+        . "function c(\$f, \$a, \$g) { try { return \$f(...\$a); } catch (Plain | Bad \$e) { return \$g(\$e); } }\n"
+        . "function toInt(\$t) { return preg_match('/^(-?)0*([0-9]+)$/D', \$t, \$m) === 1 && in_array((string) (int) (\$m[1] . \$m[2]), [\$m[1] . \$m[2], '0'], true) ? (int) \$t : null; }\n"
+        . "function flat(\$e) { return \$e[0] === 3 ? \$e[1] : [\$e, [0]]; }\n"
+        . "function showE(\$e) { return match (\$e[0]) { 0 => 'empty', 1 => \$e[1] . '|' . implode(',', \$e[2]), 2 => 'one ' . \$e[1]['t'] . count(\$e[1]['l']) . (\$e[1]['o'] ?? '-'), 3 => '(' . implode('', array_map(showE(...), \$e[1])) . (\$e[2] ?? 'none') . ')' }; }\n"
+        . "function p(\$v) { echo is_bool(\$v) ? (\$v ? 'true' : 'false') : \$v, \"\\n\"; }\n{$php}";
+    eval("namespace Memory{$i};\n{$twin}");
+    if (!modes("random memory {$i}", $ceb, (string) ob_get_clean())) {
+        // With the same program in PHP beside it, to look into.
+        $place = sys_get_temp_dir() . "/ceb-failed-{$seed}-{$share}";
+        file_put_contents("{$place}.ceb", $ceb);
+        file_put_contents("{$place}.php", "<?php\n{$twin}");
+        echo "  the program is {$place}.ceb, and {$place}.php does the same\n";
+        break;
+    }
+}

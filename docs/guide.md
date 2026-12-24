@@ -15,7 +15,7 @@ print(2 > 1)         // -> true
 
 `int` is a whole number, 64-bit. `bool` is `true` or `false`. Nothing is converted: `if 1 {` is refused, write `if x != 0 {`.
 
-`string` is text and `list<int>` is a list of `int`. Your own types are structs.
+`string` is text and `list<int>` is a list of `int`. `string?` is a text or nothing: see [missing values](#missing-values). Your own types are structs and enums.
 
 ## Variables
 
@@ -33,7 +33,7 @@ Also `-=`, `*=`, `/=` and `%=`. There is no `++`. A name cannot be used again wh
 
 ## Operators
 
-From the ones that bind tightest: `-x` `!x`, then `*` `/` `%`, then `+` `-`, then `==` `!=` `<` `<=` `>` `>=`, then `&&`, then `||`. Comparisons do not chain: write `a < b && b < c`.
+From the ones that bind tightest: `-x` `!x`, then `*` `/` `%`, then `+` `-`, then `==` `!=` `<` `<=` `>` `>=`, then `&&`, then `||`, then `??`. Comparisons do not chain: write `a < b && b < c`.
 
 ## Text
 
@@ -53,6 +53,21 @@ for word in "a b c".split(" ") {
 
 `.len` counts bytes, so `"é".len` is 2.
 
+```ceb
+let line = " Buy milk, Buy bread "
+print(line.trim())                   // -> Buy milk, Buy bread
+print(line.contains("milk"))         // -> true
+print(line.trim().startsWith("Buy")) // -> true
+print(line.trim().endsWith("Buy"))   // -> false
+print(line.trim().replace("Buy", "Get")) // -> Get milk, Get bread
+print("Dau".lower() + "Dau".upper()) // -> dauDAU
+print(["a", "b"].join(", "))         // -> a, b
+print("42".toInt() ?? 0)             // -> 42
+print("4 2".toInt() ?? 0)            // -> 0
+```
+
+`lower` and `upper` change only the letters `a` to `z`. `toInt` gives an `int?`: a number is digits with or without a `-` before them, and nothing else.
+
 ## Lists
 
 ```ceb
@@ -69,6 +84,15 @@ print(empty.len)                     // -> 0
 ```
 
 The first item is `[0]`. A place that is not there stops the program. An empty list needs its type written.
+
+When it is not sure that there is one, `get` gives an item and `pop` takes the last one out. Both may give nothing, so they give a `string?` here:
+
+```ceb
+var names = ["Dau", "Bang"]
+print(names.get(5) ?? "nobody")      // -> nobody
+print(names.pop() ?? "nobody")       // -> Bang
+print(names.len)                     // -> 1
+```
 
 ## Structs
 
@@ -92,6 +116,94 @@ print(before.tags[0])                // -> admin
 ```
 
 Every value is a copy of its own: changing `user` does not change `before`. Only a `var`, or something in one, can change. Lists and structs cannot be compared or printed as a whole.
+
+## Missing values
+
+There is no null. A value that may be missing has a type with `?`, and is `none` when it is. It cannot be used before the program says what counts when it is missing:
+
+```ceb
+struct Todo { title: string, note: string? = none }
+
+fn find(todos: list<Todo>, title: string): Todo? {
+    for todo in todos {
+        if todo.title == title { return todo }
+    }
+    none
+}
+
+let todos = [Todo { title: "milk", note: "two" }, Todo { title: "bread" }]
+for title in ["milk", "bread", "tea"] {
+    let todo = find(todos, title) ?? continue
+    if let note = todo.note {
+        print("{title}: {note}")     // -> milk: two
+    } else {
+        print("{title}: no note")    // -> bread: no note
+    }
+}
+print(find(todos, "tea") == none)    // -> true
+```
+
+- `a ?? b` is `a` when it is there, and else `b`. In place of `b` can stand `return`, `break`, `continue` or `fail`, and only then `b` is worked out.
+- `if let name = a { ... } else { ... }` gives it a name where it is there.
+- `== none` and `!= none` ask only whether it is there.
+
+`??` is not for failures: "not there" and "could not look" are different things.
+
+## Enums
+
+An enum is one of several things, each with or without data.
+
+```ceb
+enum Status { Open, Done }
+
+enum Shape {
+    Rectangle { width: int, height: int }
+    Square { side: int }
+    Empty
+}
+
+fn area(shape: Shape): int {
+    match shape {
+        Rectangle { width, height } -> width * height
+        Square { side } -> side * side
+        Empty -> 0
+    }
+}
+
+print(area(Shape.Square { side: 3 }))          // -> 9
+print(area(Shape.Rectangle { width: 2, height: 4 })) // -> 8
+let status = Status.Open
+print(status)                                  // -> Open
+print(status == Status.Done)                   // -> false
+```
+
+An enum without any data can be printed and compared, and is its name in JSON.
+
+## Match
+
+`match` takes the first arm that fits. It has to cover everything, and `_` is for all the rest. An arm is one expression or a block. A `match` can be a value, like an `if`.
+
+```ceb
+fn size(n: int): string {
+    match n {
+        0 -> "none"
+        1 | 2 | 3 -> "few"
+        _ -> "many"
+    }
+}
+print(size(2))                                 // -> few
+
+for path in ["/", "/todos/5", "/a/b/c"] {
+    let answer = match path.split("/") {
+        ["", ""] -> "home"
+        ["", "todos", id] -> "todo {id}"
+        _ -> "not found"
+    }
+    print(answer)                              // -> home todo 5 not found
+}
+```
+
+It looks at an enum, an `int`, a `string`, a `bool` or a list. In a list a name stands for any item, and the length has to be the same. The fields of a variant can get another name: `Square { side: s }`.
 
 ## If
 
@@ -196,7 +308,7 @@ An arm names the fields it uses, `TooFew { left }`, and can give one another nam
 
 ## JSON
 
-`json.write` makes JSON of any value, and `json.read` makes a value of JSON. What it reads is the type it is for, so that has to be written. A field with a default may be missing, and fields that the struct does not have are ignored.
+`json.write` makes JSON of any value, and `json.read` makes a value of JSON. What it reads is the type it is for, so that has to be written. A field with a default may be missing, and so may one with a type like `string?`, which then is `none`. `none` is `null` in JSON. Fields that the struct does not have are ignored.
 
 ```ceb
 struct Todo { title: string, done: bool = false, tags: list<string> = [] }
@@ -230,7 +342,7 @@ http.serve("127.0.0.1:8080", handle)?
 
 `http.serve` calls the function for each request, until Ctrl+C. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
 
-- `http.Request` has `method`, `path`, `query` (what comes after the `?`) and `body`, all text. `http.header(request, "Accept")` gives a header, or `""`.
+- `http.Request` has `method`, `path`, `query` (what comes after the `?`) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`.
 - `http.Response` has `status` (200), `type` (plain text), `body` and `headers`, a `list<http.Header>` with `name` and `value`.
 - `path` and `query` are as they were sent, with `%20` for a space.
 - A request can have 64 KB of headers and 1 MB of body. Text that is not UTF-8 is refused.
@@ -266,7 +378,7 @@ print(show(1).status)
 
 - `mysql.query` gives a list, `mysql.one` the first row or fails with `mysql.NoRow`, and `mysql.run` is for all that gives no rows: it gives `changed`, how many rows, and `id`, the number of a new one. It fails with `mysql.Duplicate` when something may be there only once.
 - A row becomes the struct that is written, by the names of its columns. Every field needs a column; other columns are ignored. For one column it can also be an `int`, `string` or `bool`.
-- Numbers become `int`, dates and decimals `string`. There is no null yet: use `coalesce`. There is no `float` yet: use `cast(... as char)`.
+- Numbers become `int`, dates and decimals `string`. A column that can be null needs a type like `string?`, and `none` as a value is written as null. There is no `float` yet: use `cast(... as char)`.
 - A value inside the text of a statement, `"... where id = {id}"`, is refused. That is how strangers get to write statements of their own.
 - A wrong statement or a database that is gone is not a failure to handle. It ends the request with the status 500 and says why, with the line.
 - For a transaction, `mysql.run("start transaction")` and `mysql.run("commit")`. One that a request does not end is rolled back.
@@ -279,4 +391,4 @@ One process runs for each processor, and requests share nothing. There is no HTT
 
 ## Mistakes while running
 
-These are not failures, and cannot be caught. A result that does not fit in an `int`, a division by zero, a place that is not in a list, and calls that go too deep stop the program with the line and exit status 1.
+These are not failures, and cannot be caught. A result that does not fit in an `int`, a division by zero, a place that is not in a list, calls that go too deep, and values with hundreds of thousands of others inside each other stop the program with the line and exit status 1.

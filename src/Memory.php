@@ -262,7 +262,8 @@ final class Memory
         }
 
         $type = $this->routine->types[$value];
-        $types = $type->item !== null ? array_fill(0, count($step->values), $type->item) : array_column($type->fields, 'type');
+        $type = $type->inner ?? $type;
+        $types = $step->types ?? ($type->item !== null ? array_fill(0, count($step->values), $type->item) : array_column($type->fields, 'type'));
         $steps = $values = [];
         foreach ($step->values as $index => $part) {
             if ($types[$index]->isInMemory()) {
@@ -358,6 +359,10 @@ final class Memory
         }
         if ($step instanceof Call && $step->changes !== null && $step->arguments === [$step->changes]) {
             // Freeing a variable at the end of its scope is no use of it.
+            return $needed;
+        }
+        if ($step instanceof Copy && isset($this->routine->owners[$step->value]) && !$this->routine->types[$step->result]->isInMemory()) {
+            // Nor is keeping its address, to free it once it has another value.
             return $needed;
         }
         foreach ($step->reads() as $value) {

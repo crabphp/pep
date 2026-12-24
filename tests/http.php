@@ -92,7 +92,7 @@ $post = static fn(string $target, string $body): string => "POST {$target} HTTP/
 // Requests that are right.
 [$status, $headers, $body] = ask("PUT /a%20b?x=1&y=2?3 HTTP/1.1\r\nHost: x\r\nuser-AGENT: \t me \r\nX-Tab: a\tb\r\nContent-Length: 5\r\n\r\nh\"\n\xC3\xA9");
 same('status', 200, $status);
-same('what the handler sees', ['method' => 'PUT', 'path' => '/a%20b', 'query' => 'x=1&y=2?3', 'agent' => 'me', 'missing' => '', 'length' => 5, 'body' => "h\"\n\u{e9}"], json_decode($body, true));
+same('what the handler sees', ['method' => 'PUT', 'path' => '/a%20b', 'query' => 'x=1&y=2?3', 'agent' => 'me', 'missing' => null, 'length' => 5, 'body' => "h\"\n\u{e9}"], json_decode($body, true));
 same('type', 'application/json', $headers['content-type']);
 same('date', true, abs(strtotime($headers['date']) - time()) <= 2 && gmdate('D, d M Y H:i:s', strtotime($headers['date'])) . ' GMT' === $headers['date']);
 same('stays open', false, isset($headers['connection']));

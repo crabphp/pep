@@ -1,0 +1,283 @@
+<?php
+
+declare(strict_types=1);
+
+// The language without memory: numbers, control flow, functions, and every mistake the checker finds.
+
+use Ceb\Compiler;
+
+require __DIR__ . '/../support.php';
+
+// Programs that work.
+foreach ([
+    'print(1 + 2 * 3)' => "7\n",
+    'print((1 + 2) * 3)' => "9\n",
+    'print(10 - 3 - 2)' => "5\n",
+    'print(100 / 10 / 2)' => "5\n",
+    'print(7 / 2)' => "3\n",
+    'print(-7 / 2)' => "-3\n",
+    'print(-7 % 3)' => "-1\n",
+    'print(7 % -3)' => "1\n",
+    'print(--5)' => "5\n",
+    'print(-(2 + 3))' => "-5\n",
+    'print(-0)' => "0\n",
+    'print(9223372036854775807)' => "9223372036854775807\n",
+    'print(-9223372036854775808)' => "-9223372036854775808\n",
+    'print(-9223372036854775808 % -1)' => "0\n",
+    "print(1 +\n  2)" => "3\n",
+    "print(\n  1\n  + 2\n)\n" => "3\n",
+    "// note\n\nprint(1) // one\r\nprint(2)" => "1\n2\n",
+    '' => '',
+    "let a = 2\nvar b: int = a\nb += 3\nb -= 1\nb *= 5\nb /= 3\nb %= 4\nprint(b)" => "2\n",
+    "print(true)\nprint(!true)\nprint(1 < 2 && 2 <= 2)\nprint(1 > 2 || 2 >= 3)\nprint(true == false)\nprint(true != false)" => "true\nfalse\ntrue\nfalse\nfalse\ntrue\n",
+    "fn t(n: int): bool {\n print(n)\n true }\nprint(false && t(1))\nprint(true || t(2))\nprint(t(3) && !t(4))" => "false\ntrue\n3\n4\nfalse\n",
+    "var x = 1\nprint(x + if true { x = 10\n x } else { 0 })\nprint(x)" => "11\n10\n",
+    "fn add(a: int, b: int): int { a * 100 + b }\nvar x = 1\nprint(add(x, if x == 1 { x = 7\n x } else { 0 }))" => "107\n",
+    "var x = 1\nx += if true { x = 50\n 2 } else { 0 }\nprint(x)" => "3\n",
+    "var x = 5\nx = if x == 5 { x + 1 } else { x }\nprint(x)" => "6\n",
+    "for i in 0..3 { for j in i..3 { if j == 1 { continue }\n print(i * 10 + j) } }" => "0\n2\n12\n22\n",
+    "let a = 1 == 2\nif a { print(1) }\nprint(a)" => "false\n",
+    "for i in 5..2 { print(i) }\nfor i in 9223372036854775806..9223372036854775807 { print(i) }" => "9223372036854775806\n",
+    "var n = 3\nfor i in 0..n { n = 10\n print(i) }" => "0\n1\n2\n",
+    "fn f(): int { while true { return 4 } }\nprint(f())" => "4\n",
+    "fn even(n: int): bool { if n == 0 { true } else { odd(n - 1) } }\nfn odd(n: int): bool { if n == 0 { false } else { even(n - 1) } }\nprint(even(10001))" => "false\n",
+    "fn f(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int): int { a - b * c + d - e * f + g - h }\nprint(f(1, 2, 3, 4, 5, 6, 7, 8))" => "-32\n",
+    "fn f(\n  a: int,\n  b: int,\n): int {\n  a -\n    b\n}\nprint(f(\n 5,\n 3,\n))" => "2\n",
+    "fn f(n: int) { if n == 0 { return }\n print(n)\n f(n - 1) }\nf(2)" => "2\n1\n",
+    "fn f(n: int): int { print(n)\n n }\nf(3)" => "3\n",
+    "for i in 0..2 { let a = i\n print(a) }\nfor i in 0..1 { let a = true\n print(a) }" => "0\n1\ntrue\n",
+    "for i in 0..2000 { print(true)\n print(12345678) }" => str_repeat("true\n12345678\n", 2000),
+    'print(' . str_repeat('1 + ', 5000) . '1)' => "5001\n",
+] as $source => $expected) {
+    same(substr($source, 0, 60), [$expected, '', 0], program((string) $source));
+}
+
+// Mistakes only a running program can make. What came before is still printed.
+foreach ([
+    "print(1)\nprint(4 / 0)" => ["1\n", "test.ceb:2:9  Division by zero.\n", 1],
+    'print(4 % (1 - 1))' => ['', "test.ceb:1:9  Division by zero.\n", 1],
+    'print(9223372036854775807 + 1)' => ['', "test.ceb:1:27  This result does not fit in an int.\n", 1],
+    'print(-9223372036854775808 - 1)' => ['', "test.ceb:1:28  This result does not fit in an int.\n", 1],
+    'print(-9223372036854775808 / -1)' => ['', "test.ceb:1:28  This result does not fit in an int.\n", 1],
+    'print(-(-9223372036854775808))' => ['', "test.ceb:1:7  This result does not fit in an int.\n", 1],
+    "fn f(n: int): int { f(n + 1) + 1 }\nprint(1)\nprint(f(0))" => ["1\n", "test.ceb:1:4  Too many calls inside each other.\n", 1],
+    "var x = 9223372036854775807\nx += 1" => ['', "test.ceb:2:1  This result does not fit in an int.\n", 1],
+    'print(4294967296 * 4294967296)' => ['', "test.ceb:1:18  This result does not fit in an int.\n", 1],
+] as $source => $expected) {
+    same($source, $expected, program($source));
+}
+
+// Programs that are refused: line, column, message, what to write.
+foreach ([
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nf()" => [[4, 1, '`f` can fail with `A` and `B`. Pass that on with `?`, or handle it with `catch`.', 'f(...)?']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f() catch { A -> 1 }" => [[4, 13, '`f` can also fail with `B`. Handle it, or pass it on with `?` after the `}`.', 'B -> ...']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfn g(): int { f()? }" => [[4, 18, 'This function has to say that it can fail with `A` and `B`.', 'fails A, B']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfn g() fails A { fail B { n: 1 } }" => [[4, 18, 'This function has to say that it can fail with `B`.', 'fails A, B']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfn g() { }\ng()?" => [[5, 4, '`g` cannot fail. Remove the `?`.', null]],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfn g() { }\ng() catch { A -> 1 }" => [[5, 5, '`g` cannot fail. Remove the `catch`.', null]],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f() catch { _ -> 1, A -> 2 }" => [[4, 29, 'This is never reached: every failure is handled already.', null]],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f() catch { A -> 1, A -> 2, B -> 3 }" => [[4, 29, '`A` is handled twice.', null]],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f() catch { _ -> 1 }?" => [[4, 29, 'Every failure is handled, so there is nothing for `?` to pass on. Remove it.', null]],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f() catch { A -> true, B -> 1 }" => [[4, 26, '`f` gives an `int`, and this is a `bool`.', null]],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f() catch { A -> print(1), B -> 1 }" => [[4, 26, 'This must give an `int` in place of the result, or leave.', null]],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet n = 1\nlet x = f() catch { A -> 1, B { n } -> n }" => [[5, 33, 'There is already a variable `n` here. Give the field another name.', 'n: other']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f() catch { _ { n } -> 1 }" => [[4, 25, '`_` is for any failure, so it has no fields.', null]],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfail B" => [[4, 6, '`B` needs its field `n`.', 'n: ...']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfail C" => [[4, 6, 'There is no error `C`.', 'error C']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = A { }" => [[4, 9, '`A` is an error.', 'fail A']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfn g(a: A) { }" => [[4, 9, '`A` is an error, and those are only for `fail`, `fails` and `catch`.', null]],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nstruct S { }\nfn g() fails S { }" => [[5, 14, '`S` is a struct, not an error.', 'error S']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = 1?" => [[4, 10, '`?` goes right after a call, and passes its failure on.', 'find(1)?']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f()? catch { A -> 1 }" => [[4, 14, '`catch` goes right after a call, without a `?` before it.', 'find(1) catch {']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nthrow 1" => [[4, 1, 'Ceb has no exceptions.', 'fail NotFound']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfail A\nprint(1)" => [[5, 1, 'This is never reached.', null]],
+    'let x = true ? 1 : 2' => [[1, 14, 'Ceb has no `? :`. An `if` has a value.', 'let x = if a { 1 } else { 2 }']],
+    'print($x)' => [[1, 7, 'Ceb has no `$` on variables.', 'x']],
+    'print(1);' => [[1, 9, 'Ceb has no semicolons. A statement ends with its line.', null]],
+    '<?php' => [[1, 1, 'A Ceb file has no opening tag. Remove it.', null]],
+    'echo 1' => [[1, 1, 'Ceb has no `echo`.', 'print(1 + 2)']],
+    '# hi' => [[1, 1, 'A comment starts with `//`.', '// a comment']],
+    "print('hi')" => [[1, 7, 'A text stands in `"`.', '"hello"']],
+    'print("hi)' => [[1, 11, 'This text is never closed.', '"']],
+    'print("a\q")' => [[1, 9, 'After a `\\` in a text comes n, t, r, `\\`, `"`, `{` or `}`.', '\\\\']],
+    'print("a{}")' => [[1, 9, 'There is nothing between these braces. For a plain brace write `\{`.', '\{']],
+    'print("a" . "b")' => [[1, 11, 'Ceb joins text with `+`, or puts values in it.', '"Hello {name}"']],
+    "let n = 5\nprint(\"a\" + n)" => [[2, 13, '`+` joins two texts, and this is an `int`.', '"{n}"']],
+    'let a = []' => [[1, 9, 'An empty list does not tell what goes in it. Write the type.', 'let names: list<string> = []']],
+    'let a = [1, true]' => [[1, 13, 'This list has an `int` in it, and this is a `bool`.', null]],
+    "let a = [1]\na.push(2)" => [[2, 1, '`a` cannot change. Only a `var` can.', 'var a = ...']],
+    "let a = [1]\na[0] = 2" => [[2, 1, '`a` cannot change. Only a `var` can.', 'var a = ...']],
+    'print([1])' => [[1, 7, '`print` can show `string`, `int`, `bool` and an enum without data, and this is a `list<int>`.', null]],
+    'print("a".length)' => [[1, 11, 'A `string` has no `length`.', 'len']],
+    'struct A { b: B }
+struct B { a: A }' => [[1, 8, '`A` contains itself, without end. Put it in a list, or let it be missing with `?`.', 'list<A>'], [2, 8, '`B` contains itself, without end. Put it in a list, or let it be missing with `?`.', 'list<B>']],
+    "struct A { n: int }\nlet a = A { }" => [[2, 9, '`A` needs its field `n`.', 'n: ...']],
+    "struct A { n: int }\nlet a = A { n: 1, m: 2 }" => [[2, 19, '`A` has no field `m`. It has `n`.', null]],
+    "struct A { n: int }\nlet a = A { n: true }" => [[2, 16, '`n` needs an `int`, and this is a `bool`.', null]],
+    'struct user { }' => [[1, 8, 'The name of a struct starts with a capital.', 'struct User {']],
+    'let Name = 1' => [[1, 5, 'Only the names of your types start with a capital.', 'name']],
+    'let a: list = [1]' => [[1, 8, 'A list needs the type of its items.', 'list<int>']],
+    "let x = 1\nx = 2" => [[2, 1, '`x` cannot change. Only a `var` can.', 'var x = ...']],
+    "fn f(a: int) { a = 2 }" => [[1, 16, '`a` cannot change. Only a `var` can.', 'var a = ...']],
+    "x = 2" => [[1, 1, 'There is no variable `x`.', 'var x = ...']],
+    "var x = 1\nx = true" => [[2, 5, '`x` is an `int`, but this is a `bool`.', null]],
+    "let x: bool = 1" => [[1, 15, '`x` is a `bool`, but this is an `int`.', null]],
+    "let x: Int = 1" => [[1, 8, 'There is no type `Int`.', 'int']],
+    "let x = 1\nlet x = 2" => [[2, 5, 'There is already a variable `x` here. Choose another name.', null]],
+    "let x = y\nprint(x)" => [[1, 9, 'There is nothing called `y`.', null], [2, 7, '`x` has a mistake in its own line.', null]],
+    "if 1 { print(1) }" => [[1, 4, 'The condition of an `if` needs a `bool`, and this is an `int`.', null]],
+    "var x = 1\nif x = 1 { print(1) }" => [[2, 6, 'To compare, use `==`.', '==']],
+    "if true { print(1) }\nelse { print(2) }" => [[2, 1, 'An `else` goes on the line of the `}` before it.', '} else {']],
+    "print(1 === 1)" => [[1, 9, 'Ceb compares with `==`. It never converts types.', '==']],
+    "print(1 == true)" => [[1, 9, '`==` compares two of the same type, not `int` and `bool`.', null]],
+    "print(1 < 2 < 3)" => [[1, 13, 'Comparisons cannot be chained.', 'a < b && b < c']],
+    "var i = 0\ni++" => [[2, 2, 'Ceb has no `++`.', 'i += 1']],
+    "var i = 0\nif true { i-- }" => [[2, 12, 'Ceb has no `--` after a variable.', 'i -= 1']],
+    "let x = if true { 1 }" => [[1, 9, 'An `if` used as a value needs an `else`.', null]],
+    "let x = if true { 1 } else { false }" => [[1, 9, 'One side of this `if` is `int` and the other `bool`.', null]],
+    "break" => [[1, 1, '`break` works only in a loop.', null]],
+    "return 1" => [[1, 1, '`return` works only in a function.', null]],
+    "while true { break\n print(1) }" => [[2, 2, 'This is never reached.', null]],
+    "fn f(): int { print(1) }" => [[1, 15, '`f` must give back an `int`, but it can end here without one.', null]],
+    "fn f(n: int): int { if n > 1 { 2 } }" => [[1, 21, '`f` must give back an `int`, but it can end here without one.', null]],
+    "fn f(): int { true }" => [[1, 15, '`f` gives back an `int`, not a `bool`.', null]],
+    "fn f() { 1 }" => [[1, 10, 'This value is not used. To give it back, the function needs a result type.', '): int {']],
+    "fn f(): void { }" => [[1, 9, 'A function that gives nothing back has no result type.', null]],
+    "fn f(a) { }" => [[1, 6, 'The parameter `a` needs a type.', 'a: int']],
+    "fn f() { }\nfn f() { }" => [[2, 4, 'There is already a function `f`.', null]],
+    "fn f(a: int) { }\nf()" => [[2, 1, '`f` takes 1 value, and got 0.', null]],
+    "fn f(a: int) { }\nf(true)" => [[2, 3, '`f` needs an `int`, and this is a `bool`.', null]],
+    "let x = 1\nfn f(): int { x }" => [[2, 15, 'A function does not see `x`, which is outside it. Pass it as a parameter.', null]],
+    "if true { fn f() { } }" => [[1, 14, 'A function cannot be inside another block. Move it to the top level.', null]],
+    "fn f(a: int) -> int { a }" => [[1, 14, 'The result type of a function comes after `:`.', 'fn add(a: int, b: int): int {']],
+    "function f() { }\nprint(1)" => [[1, 1, 'A function starts with `fn`.', 'fn add(a: int, b: int): int {']],
+    "if null == 1 { }" => [[1, 4, 'Ceb has no null. What may be missing has a type like `string?`, and is `none` then.', 'none']],
+    "print(1)\n}" => [[2, 1, 'This `}` closes nothing.', null]],
+    "while true {\nprint(1)" => [[1, 12, 'This `{` is never closed.', null]],
+    "if true {\n print(a)\n print(1 +)\n}\nprint(2 +)" => [[3, 11, 'Expected a value, found `)`.', null], [5, 10, 'Expected a value, found `)`.', null]],
+    "if true { print(a) }\nprint(1)\nprint(b)" => [[1, 17, 'There is nothing called `a`.', null], [3, 7, 'There is nothing called `b`.', null]],
+    "let while = 1" => [[1, 5, '`while` is a word of the language. Choose another name.', null]],
+    'print(1.5)' => [[1, 7, 'Ceb has only whole numbers for now.', null]],
+    'print(007)' => [[1, 7, 'A number does not start with 0.', '7']],
+    'print(0x1F)' => [[1, 7, '`0x1F` is not a number. Use only the digits 0 to 9.', null]],
+    'print(9223372036854775808)' => [[1, 7, 'This number does not fit in an int. An int goes from -9223372036854775808 to 9223372036854775807.', null]],
+    '1 + 2' => [[1, 3, 'This value is not used.', 'print(...)']],
+    'print(x)' => [[1, 7, 'There is nothing called `x`.', null]],
+    'print()' => [[1, 1, '`print` takes one value, and got 0.', null]],
+    'print(1, 2)' => [[1, 1, '`print` takes one value, and got 2.', null]],
+    'print(print(1))' => [[1, 7, '`print` gives no value back.', null]],
+    'hello(1)' => [[1, 1, 'There is no function `hello`.', null]],
+    'print(1' => [[1, 6, 'This `(` is never closed.', null]],
+    'print(1 2)' => [[1, 9, 'Expected `)`, found `2`.', null]],
+    'print(1) print(2)' => [[1, 10, 'Expected the end of the line, found `print`.', null]],
+    'print(1 + )' => [[1, 11, 'Expected a value, found `)`.', null]],
+    'print(é)' => [[1, 7, 'Ceb does not know `é`.', null]],
+    "print(1 + *)\nprint(2)\nprint(3 3)" => [[1, 11, 'Expected a value, found `*`.', null], [3, 9, 'Expected `)`, found `3`.', null]],
+    "print(\xFF)" => [[1, 1, 'This file is not valid UTF-8 text.', null]],
+    'print(' . str_repeat('(', 300) . '1' . str_repeat(')', 300) . ')' => [[1, 206, 'This is nested too deeply. Split it up.', null]],
+] as $source => $expected) {
+    $problems = array_map(
+        static fn(Ceb\Problem $p): array => [$p->position->line, $p->position->column, $p->getMessage(), $p->write],
+        (new Compiler($source, 'test.ceb'))->check(),
+    );
+    same('refuse ' . substr($source, 0, 50), $expected, $problems);
+}
+
+// Dividing by a fixed number is a multiplication, which has to be right at every edge.
+$source = $expected = '';
+foreach ([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 25, 60, 64, 100, 125, 625, 641, 1000, 1024, 3600, 65535, 65536, 65537, 86400, 1000003, 0x40000000, 0x40000001, 0x7FFFFFFE, 0x7FFFFFFF, 0x80000000, mt_rand(2, 0x7FFFFFFF), mt_rand(2, 0x7FFFFFFF)] as $by) {
+    $near = intdiv(PHP_INT_MAX, $by) * $by;
+    foreach ([0, 1, $by - 1, $by, $by + 1, 2 * $by - 1, PHP_INT_MAX, PHP_INT_MAX - 1, $near, $near - 1, mt_rand(), mt_rand() * mt_rand()] as $number) {
+        foreach ([$number, -$number, ...($number === PHP_INT_MAX ? [PHP_INT_MIN] : [])] as $signed) {
+            $source .= "print({$signed} / {$by})\nprint({$signed} % {$by})\n";
+            $expected .= intdiv($signed, $by) . "\n" . $signed % $by . "\n";
+        }
+    }
+}
+same('division by a fixed number', [$expected, '', 0], program($source));
+
+// Random expressions against PHP. PHP gives a float when an int overflows, which is how we know.
+function random_expression(int $depth): array
+{
+    if ($depth === 0 || mt_rand(0, 5) === 0) {
+        $value = match (mt_rand(0, 5)) {
+            0 => mt_rand(-3, 3),
+            1 => [PHP_INT_MAX, PHP_INT_MIN, PHP_INT_MAX - 1, PHP_INT_MIN + 1][mt_rand(0, 3)],
+            2 => mt_rand(-4_000_000_000, 4_000_000_000),
+            default => mt_rand(-1000, 1000),
+        };
+        return [(string) $value, $value];
+    }
+    [$leftText, $left] = random_expression($depth - 1);
+    [$rightText, $right] = random_expression($depth - 1);
+    $operator = '+-*/%'[mt_rand(0, 4)];
+    $value = match (true) {
+        !is_int($left) => $left,
+        !is_int($right) => $right,
+        ($operator === '/' || $operator === '%') && $right === 0 => 'Division by zero.',
+        $operator === '+' => $left + $right,
+        $operator === '-' => $left - $right,
+        $operator === '*' => $left * $right,
+        $operator === '%' => $right === -1 ? 0 : $left % $right,
+        $right === -1 => -$left,
+        default => intdiv($left, $right),
+    };
+
+    return ["({$leftText} {$operator} {$rightText})", is_float($value) ? 'This result does not fit in an int.' : $value];
+}
+
+$source = $expected = '';
+$stopping = 0;
+for ($i = 0; $i < 20_000; $i++) {
+    [$text, $value] = random_expression(4);
+    if (is_int($value)) {
+        $source .= "print({$text})\n";
+        $expected .= "{$value}\n";
+    } elseif ($stopping++ < 200) {
+        [$output, $errors, $status] = program("print({$text})");
+        same($text, ['', $value, 1], [$output, trim(explode('  ', $errors, 2)[1] ?? $errors), $status]);
+    }
+}
+[$output, $errors, $status] = program($source);
+same('random programs', [md5($expected), '', 0], [md5($output), $errors, $status]);
+
+// More values at once than there are registers: across calls, in loops, and as parameters in every order.
+$many = range(0, 29);
+$names = array_map(static fn(int $i): string => "v{$i}", $many);
+$source = "fn same(n: int): int { n }\nfn twice(n: int): int { same(n) + same(n) }\n";
+foreach ($many as $i) {
+    $source .= ($i % 2 === 0 ? 'let' : 'var') . " v{$i} = twice({$i} + 1)\n";
+}
+$source .= 'print(' . implode(' + ', $names) . ")\n"
+    . 'print(' . implode(' - (', $names) . str_repeat(')', 29) . ")\n"
+    . "for i in 0..3 { for j in 0..2 {\n" . implode("\n", array_map(static fn(int $i): string => 'v' . (2 * $i + 1) . " += twice(v{$i} + i * j) - v{$i}", range(0, 14)))
+    . "\n} }\nprint(" . implode(' * 3 % 1000003 + ', $names) . ")\n";
+$v = array_map(static fn(int $i): int => 2 * ($i + 1), $many);
+$expected = array_sum($v) . "\n" . array_reduce(array_reverse($v), static fn(?int $sum, int $n): int => $sum === null ? $n : $n - $sum) . "\n";
+for ($i = 0; $i < 3; $i++) {
+    for ($j = 0; $j < 2; $j++) {
+        for ($k = 0; $k < 15; $k++) {
+            $v[2 * $k + 1] += 2 * ($v[$k] + $i * $j) - $v[$k];
+        }
+    }
+}
+$last = array_pop($v);
+$expected .= array_sum(array_map(static fn(int $n): int => $n * 3 % 1000003, $v)) + $last . "\n";
+same('more values than registers', [$expected, '', 0], program($source));
+
+for ($count = 1; $count <= 10; $count++) {
+    // The parameters are passed on in another order each time, so that registers have to change places.
+    $parameters = array_map(static fn(int $i): string => "p{$i}", range(1, $count));
+    $show = static fn(array $p): string => array_reduce($p, static fn(string $sum, string $n): string => $sum === '' ? $n : "({$sum}) * 11 + {$n}", '');
+    $source = "fn show({$parameters[0]}: int" . implode('', array_map(static fn(string $p): string => ", {$p}: int", array_slice($parameters, 1))) . "): int { {$show($parameters)} }\n";
+    $expected = '';
+    $calls = '';
+    for ($round = 0; $round < 8; $round++) {
+        $order = $parameters;
+        shuffle($order);
+        $source .= "fn r{$round}(" . implode(', ', array_map(static fn(string $p): string => "{$p}: int", $parameters)) . '): int { show(' . implode(', ', $order) . ") }\n";
+        $calls .= "print(r{$round}(" . implode(', ', range(1, $count)) . "))\n";
+        $expected .= array_reduce($order, static fn(int $sum, string $p): int => $sum * 11 + (int) substr($p, 1), 0) . "\n";
+    }
+    same("{$count} parameters in any order", [$expected, '', 0], program($source . $calls));
+}

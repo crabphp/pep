@@ -1,0 +1,163 @@
+<?php
+
+declare(strict_types=1);
+
+// Values that may be missing, enums, `match`, and what texts and lists can do.
+
+use Ceb\Compiler;
+
+require __DIR__ . '/../support.php';
+
+$shape = "enum Shape {\n Box { w: int, h: int = 2 }\n Label { text: string, tags: list<string> = [] }\n Group { of: list<Shape> }\n Empty\n}\n";
+$status = "enum Status { Open, Done, Late }\n";
+$todo = $status . "struct Todo { title: string, note: string? = none, count: int? = none, status: Status = Status.Open }\n";
+foreach ([
+    // Missing values.
+    'there or not' => ["fn f(n: int): string? { if n > 1 { return \"n{n}\" }\n none }\nfor i in 0..4 { print(f(i) ?? \"no\") }", "no\nno\nn2\nn3\n"],
+    'a number that is 0 is there' => ["fn f(n: int): int? { if n < 0 { none } else { n } }\nprint(f(-1) ?? 7)\nprint(f(0) ?? 7)\nlet x: bool? = false\nprint(x ?? true)\nprint(x == none)", "7\n0\nfalse\nfalse\n"],
+    'if let' => ["fn f(n: int): string? { if n > 1 { \"n{n}\" } else { none } }\nfor i in 1..3 { if let x = f(i) { print(x) } else { print(\"-\") } }\nlet y = if let x = f(5) { x.len } else { 0 }\nprint(y)", "-\nn2\n2\n"],
+    'the other side only when needed' => ["fn say(n: int): int { print(n)\n n }\nlet a: int? = 1\nlet b: int? = none\nprint(a ?? say(5))\nprint(b ?? say(6))", "1\n6\n6\n"],
+    'leave with ??' => ["fn f(x: int?): int { let n = x ?? return -1\n n * 2 }\nprint(f(4))\nprint(f(none))\nfor i in 0..4 { let s = [\"a\", \"b\"].get(i * 2 - 1) ?? continue\n print(s) }", "8\n-1\nb\n"],
+    'fail with ??' => ["error Missing { id: int }\nfn f(x: string?): string fails Missing { x ?? fail Missing { id: 5 } }\nprint(f(\"a\") catch { _ -> \"none\" })\nprint(f(none) catch { Missing { id } -> \"{id}\" })", "a\n5\n"],
+    'one after the other' => ["let a: string? = none\nlet b: string? = \"b{1}\"\nprint(a ?? b ?? \"c\")\nprint(a ?? a ?? \"c\")", "b1\nc\n"],
+    'a variable that comes and goes' => ["var s: string? = none\nfor i in 0..5 { s = if i % 2 == 0 { \"s{i}\" } else { none }\n print(s ?? \"-\") }\ns = none\nprint(s == none)\nvar n: int? = 5\nn = (n ?? 0) + 1\nprint(n ?? 0)\nn = none\nprint(n != none)", "s0\n-\ns2\n-\ns4\ntrue\n6\nfalse\n"],
+    'in a struct' => [$todo . "var t = Todo { title: \"a\" }\nlet old = t\nt.note = \"n{1}\"\nt.count = 3\nt.status = Status.Late\nprint(\"{old.note ?? \"-\"} {old.count ?? 0} {old.status} {t.note ?? \"-\"} {t.count ?? 0} {t.status}\")\nt.note = none\nprint(t.note ?? \"gone\")", "- 0 Open n1 3 Late\ngone\n"],
+    'a chain of itself' => ["struct Node { n: int, next: Node? = none }\nvar root: Node? = none\nfor i in 0..5 { root = Node { n: i, next: root } }\nvar at = root\nvar sum = \"\"\nwhile true { let node = at ?? break\n sum += \"{node.n}\"\n at = node.next }\nprint(sum)", "43210\n"],
+    'a list of those' => ["var l: list<string?> = [\"a\", none, \"c{1}\"]\nl.push(none)\nl[0] = none\nfor x in l { print(x ?? \"-\") }\nlet m: list<int?> = [1, none, 0]\nfor x in m { print(x ?? -1) }", "-\n-\nc1\n-\n1\n-1\n0\n"],
+    'a list that may be missing' => ["fn f(n: int): list<string>? { if n == 0 { return none }\n [\"x{n}\"] }\nprint((f(1) ?? [\"\"])[0])\nprint((f(0) ?? []).len)", "x1\n0\n"],
+    'a parameter' => ["fn f(a: string?, b: int?): string { (a ?? \"-\") + \"{b ?? 0}\" }\nprint(f(none, none) + f(\"x\", 5))", "-0x5\n"],
+    'kept after what it came from' => ["var l = [\"a{1}\", \"b{2}\"]\nlet x = l.get(1)\nlet y = l.pop()\nl = []\nprint((x ?? \"-\") + (y ?? \"-\"))\nprint(l.pop() ?? \"empty\")", "b2b2\nempty\n"],
+    'a failure and a missing value' => ["error A\nfn f(n: int): string? fails A { if n == 0 { fail A }\n if n == 1 { return none }\n \"x{n}\" }\nfor i in 0..3 { print(f(i) catch { A -> \"failed\" } ?? \"none\") }", "failed\nnone\nx2\n"],
+    'put into one that may be missing' => ["error A\nfn f(n: int): int fails A { if n == 0 { fail A }\n n }\nfn g(n: int): int? fails A { let x: int? = f(n)?\n x }\nlet a: int? = f(1) catch { A -> none }\nlet b: int? = f(0) catch { A -> none }\nprint((a ?? 9) * 10 + (b ?? 9))\nprint((g(3) catch { _ -> 8 }) ?? 0)", "19\n3\n"],
+
+    // Enums.
+    'the names of an enum' => [$status . "for s in [Status.Open, Status.Done, Status.Late] { print(s)\n print(\"<{s}>\") }\nprint(Status.Open == Status.Open)\nlet a = Status.Done\nprint(a == Status.Open || a != Status.Done)", "Open\n<Open>\nDone\n<Done>\nLate\n<Late>\ntrue\nfalse\n"],
+    'an enum with data' => [$shape . "fn say(s: Shape): string { match s { Box { w, h } -> \"{w}x{h}\", Label { text, tags } -> text + \"{tags.len}\", Group { of } -> { var out = \"(\"\n for x in of { out += say(x) + \" \" }\n out + \")\" }, Empty -> \"-\" } }\nvar all = [Shape.Box { w: 1 }, Shape.Label { text: \"l{1}\", tags: [\"a\", \"b\"] }, Shape.Empty]\nall.push(Shape.Group { of: all })\nlet g = Shape.Group { of: all }\nall[0] = Shape.Empty\nall = []\nprint(say(g))", "(1x2 l12 - (1x2 l12 - ) )\n"],
+    'a variable of an enum' => [$shape . "var s = Shape.Empty\nfor i in 0..4 { s = match s { Empty -> Shape.Box { w: i }, Box { w } -> Shape.Label { text: \"w{w}\" }, Label { text } -> Shape.Group { of: [s, Shape.Label { text: text + \"!\" }] }, _ -> Shape.Empty } }\nprint(match s { Empty -> \"empty\", _ -> \"other\" })", "empty\n"],
+    'a part of an enum outlives it' => [$shape . "var s = Shape.Label { text: \"a{1}\", tags: [\"t{2}\"] }\nlet t = match s { Label { text, tags } -> { s = Shape.Empty\n tags[0] + text }, _ -> \"\" }\nprint(t)\nprint(match s { Empty -> 1, _ -> 2 })", "t2a1\n1\n"],
+    'match goes on what was' => [$status . "var s = Status.Open\nmatch s { Open -> { s = Status.Done\n print(s) }, Done -> print(\"wrong\"), Late -> {} }\nprint(s)", "Done\nDone\n"],
+
+    'a variant and then a block' => [$status . "let s = Status.Open\nif s == Status.Open { print(1) }\nif s != Status.Open { }\nwhile s == Status.Late {\n print(2)\n}\nfn f(): int {\n if Status.Done == Status.Open { return 1 }\n 2\n}\nprint(f())", "1\n2\n"],
+    'an enum and a struct in each other' => ["struct S { e: E, n: int }\nenum E { End, More { s: S } }\nlet s = S { e: E.More { s: S { e: E.End, n: 1 } }, n: 2 }\nprint(s.n + match s.e { End -> 0, More { s: inner } -> inner.n * 10 })", "12\n"],
+
+    // Match.
+    'match numbers' => ["for i in -1..5 { print(match i { 0 -> \"zero\", 1 | 2 -> \"few\", -1 -> \"less\", _ -> \"many\" }) }", "less\nzero\nfew\nfew\nmany\nmany\n"],
+    'match texts' => ["for s in [\"a\", \"bc\", \"\", \"x\"] { match s { \"a\" | \"bc\" -> print(1), \"\" -> print(2), _ -> print(s) } }", "1\n1\n2\nx\n"],
+    'match truth' => ["for i in 0..2 { print(match i == 1 { true -> \"yes\", false -> \"no\" }) }", "no\nyes\n"],
+    'match lists' => ["for p in [\"/\", \"/todos\", \"/todos/5\", \"/todos/5/x\", \"/a/5\"] { print(match p.split(\"/\") { [\"\", \"\"] -> \"home\", [_, \"todos\"] -> \"all\", [\"\", \"todos\", id] -> \"one {id}\", [_, _, _, last] -> last, _ -> \"none\" }) }", "home\nall\none 5\nx\nnone\n"],
+    'match leaves a loop' => ["var out = \"\"\nfor i in 0..9 { let t = \"{i}\"\n out += match i { 1 | 3 -> continue, 6 -> break, _ -> t } }\nprint(out)\nfn f(n: int): string { match n { 0 -> return \"zero\", _ -> {} }\n \"other\" }\nprint(f(0) + f(1))", "0245\nzeroother\n"],
+    'match numbers in a list' => ["for l in [[1, 2], [1, 3], [2], []] { print(match l { [1, 2] -> 0, [1, n] -> n, [n] -> n * 10, _ -> -1 }) }", "0\n3\n20\n-1\n"],
+
+    // Texts and lists.
+    'parts of a text' => ["let s = \" Hello, World \"\nprint(\"<{s.trim()}>\")\nprint(s.contains(\"lo, W\"))\nprint(s.contains(\"\"))\nprint(\"\".contains(\"a\"))\nprint(s.trim().startsWith(\"Hell\") && !s.startsWith(\"Hell\"))\nprint(s.trim().endsWith(\"World\") && !s.endsWith(\"World\"))\nprint(s.lower() + s.upper())\nprint(\"a-b--c\".replace(\"-\", \"+++\"))\nprint(\"aaa\".replace(\"aa\", \"\"))\nprint(\"abc\".replace(\"\", \"x\"))", "<Hello, World>\ntrue\ntrue\nfalse\ntrue\ntrue\n hello, world  HELLO, WORLD \na+++b++++++c\na\nabc\n"],
+    'a text as a number' => ["for s in [\"0\", \"-0\", \"007\", \"12\", \"-5\", \"\", \"-\", \"+1\", \" 1\", \"1 \", \"1.0\", \"1e3\", \"9223372036854775807\", \"9223372036854775808\", \"-9223372036854775808\", \"-9223372036854775809\", \"99999999999999999999\"] { if let n = s.toInt() { print(n) } else { print(\"no\") } }", "0\n0\n7\n12\n-5\nno\nno\nno\nno\nno\nno\nno\n9223372036854775807\nno\n-9223372036854775808\nno\nno\n"],
+    'join' => ["print([\"a\", \"b\", \"c\"].join(\", \"))\nprint([\"a\"].join(\", \"))\nlet none1: list<string> = []\nprint(\"<{none1.join(\"x\")}>\")\nprint(\"a b c\".split(\" \").join(\"\"))", "a, b, c\na\n<>\nabc\n"],
+    'get' => ["let l = [10, 0, 30]\nprint(l.get(1) ?? -1)\nprint(l.get(3) ?? -1)\nprint(l.get(-1) ?? -1)\nlet n = [[1], [2, 3]]\nprint((n.get(1) ?? []).len)", "0\n-1\n-1\n2\n"],
+    'pop' => ["var l: list<int> = []\nfor i in 0..100 { l.push(i) }\nvar sum = 0\nwhile l.len > 0 { sum += l.pop() ?? 0\n if l.len % 10 == 5 { l.push(1000)\n sum -= l.pop() ?? 0 } }\nprint(sum)\nprint(l.pop() == none)\nstruct P { l: list<string> }\nvar p = P { l: [\"a{1}\", \"b{1}\"] }\nlet q = p\nlet x = p.l.pop()\nprint((x ?? \"\") + \"{p.l.len}{q.l.len}\")\nvar deep = [[\"a\"], [\"b\", \"c\"]]\nlet c = deep[1].pop() ?? \"\"\nprint(c + \"{deep[1].len}\")\nlet row = deep.pop() ?? []\nprint(row.len + deep.len)", null],
+    'JSON' => [$todo . "let t: Todo = json.read(\"\\{\\\"title\\\":\\\"a\\\",\\\"count\\\":0,\\\"status\\\":\\\"Late\\\",\\\"note\\\":null\\}\")?\nprint(json.write(t))\nprint(t.note == none && t.count != none)\nlet all: list<int?> = json.read(\"[1,null,0]\")?\nprint(json.write(all))\nlet n: list<Todo?> = json.read(\"[null,\\{\\\"title\\\":\\\"n\\\"\\}]\")?\nprint(json.write(n))\nfn last() {\nlet s: Todo = json.read(\"\\{\\\"title\\\":\\\"\\\",\\\"status\\\":\\\"late\\\"\\}\") catch { json.Invalid { field, problem } -> { print(field + \" \" + problem)\n return } }\nprint(s.title)\n}\nlast()", "{\"title\":\"a\",\"note\":null,\"count\":0,\"status\":\"Late\"}\ntrue\n[1,null,0]\n[null,{\"title\":\"n\",\"note\":null,\"count\":null,\"status\":\"Open\"}]\nstatus is none of Open, Done, Late\n"],
+] as $name => [$source, $expected]) {
+    if ($name === 'pop') {
+        $l = range(0, 99);
+        for ($sum = 0; $l !== [];) {
+            $sum += array_pop($l);
+            $sum -= count($l) % 10 === 5 ? 1000 : 0;
+        }
+        $expected = "{$sum}\ntrue\nb112\nc1\n2\n";
+    }
+    modes($name, $source, $expected);
+}
+
+// Values deep inside each other are moved and not copied, and what is too deep ends the program with a message.
+$node = "struct Node { n: int, next: Node? = none }\n";
+$list = "struct Many { inside: list<Many> = [] }\n";
+foreach ([
+    'a chain in a variable' => [$node . "var root = Node { n: 0 }\nfor i in 0..100000 { root = Node { n: i, next: root } }\nprint(root.n)", "99999\n"],
+    'a chain in a function' => [$node . "fn make(n: int): Node? { var root: Node? = none\n for i in 0..n { let next = Node { n: i, next: root }\n root = next }\n root }\nprint(if make(50000) == none { 0 } else { 1 })", "1\n"],
+    'lists in lists' => [$list . "var root = Many { }\nfor i in 0..100000 { var next: list<Many> = []\n next.push(root)\n root = Many { inside: next } }\nprint(root.inside.len)", "1\n"],
+] as $name => [$source, $expected]) {
+    same($name, [$expected, '', 0], program($source));
+}
+foreach ([
+    'keep' => "let copy = root\nvar other = copy\nother = Node { n: 1 }",
+    'write' => 'print(json.write(root).len)',
+    'free' => '',
+] as $name => $rest) {
+    [, $errors, $code] = program($node . "var root = Node { n: 0 }\nfor i in 0..3000000 { root = Node { n: i, next: root } }\n{$rest}");
+    same("too deep to {$name}", ["test.ceb  A value is nested too deeply.\n", 1], [$errors, $code]);
+}
+
+// Random texts, against PHP.
+$random = static function (): string {
+    $text = '';
+    for ($i = [0, 1, 3, 8, 30][mt_rand(0, 4)]; $i > 0; $i--) {
+        $text .= ['a', 'b', 'ab', 'A', 'Z', ' ', "\t", "\n", '-', ',', 'é', 'É', '0', '7', '@', '[', '`', '{'][mt_rand(0, 17)];
+    }
+
+    return $text;
+};
+$source = $expected = '';
+$write = static fn(string $text): string => '"' . strtr($text, ['{' => '\\{', "\n" => '\\n', "\t" => '\\t']) . '"';
+for ($i = 0; $i < 400; $i++) {
+    [$a, $b, $c] = [$random(), mt_rand(0, 1) ? ['a', 'b', 'ab', ' ', '-', ''][mt_rand(0, 5)] : $random(), $random()];
+    if ($a !== '' && mt_rand(0, 2) === 0) {
+        // One that is there.
+        $b = mb_substr($a, mt_rand(0, mb_strlen($a) - 1), mt_rand(1, 3));
+    }
+    [$x, $y, $z] = [$write($a), $write($b), $write($c)];
+    $source .= "print(\"<{{$x}.trim()}|{{$x}.lower()}|{{$x}.upper()}|{{$x}.replace({$y}, {$z})}|{{$x}.contains({$y})}|{{$x}.startsWith({$y})}|{{$x}.endsWith({$y})}|{({$x}.split({$y})).join({$z})}|{{$x}.toInt() ?? 5}>\")\n";
+    $number = preg_match('/^-?[0-9]{1,18}$/D', $a) === 1 ? (int) $a : (preg_match('/^-?[0-9]+$/D', $a) === 1 ? null : 5);
+    if ($number === null) {
+        $source = substr($source, 0, (int) strrpos(rtrim($source), "\n") + 1);
+        continue;
+    }
+    $show = static fn(bool $is): string => $is ? 'true' : 'false';
+    $expected .= '<' . trim($a, " \t\n\v\f\r") . '|' . strtolower($a) . '|' . strtoupper($a) . '|' . str_replace($b, $c, $a) . "|{$show(str_contains($a, $b))}|{$show(str_starts_with($a, $b))}|{$show(str_ends_with($a, $b))}|" . ($b === '' ? $a : str_replace($b, $c, $a)) . "|{$number}>\n";
+}
+same('random texts', [$expected, '', 0], program($source));
+
+// What is refused.
+foreach ([
+    'let a = none' => '1:9 `none` alone does not tell what is missing. Write the type. Write: let note: string? = none',
+    "let a: string? = none\nprint(a)" => '2:7 This may be missing: it is a `string?`. Say what to show then. Write: a ?? ...',
+    "let a: string? = none\nprint(a.len)" => '2:7 This may be missing: it is a `string?`. Use `if let`, or give another value with `??`. Write: if let value = a {',
+    "let a: int? = 1\nprint(a + 1)" => '2:7 `+` needs an `int`, and this is an `int?`. Write: a ?? ...',
+    "fn f(a: string) {}\nlet a: string? = none\nf(a)" => '3:3 `f` needs a `string`, and this is a `string?`. Write: a ?? ...',
+    "let a = 1 ?? 2" => '1:11 This is an `int`, and always there. Remove the `??`.',
+    "let a: int? = 1\nlet b = a ?? \"x\"" => '2:14 On the left of `??` is an `int?`, and this is a `string`.',
+    "if let a = 5 { print(a) }" => '1:12 This is an `int`, and always there. `if let` is for what may be missing. Write: let a = ...',
+    "let a: int?? = 1" => '1:11 One `?` is enough: a value is there or not. Write: ?',
+    "let a: int? = 1\nlet b: int? = 2\nprint(a == b)" => '3:9 `==` compares two values, and one of these may be missing. Say what counts then with `??`, or compare with `none`. Write: (... ?? "") == ...',
+    'print(1 == none)' => '1:9 This is an `int`, and always there.',
+    'match 5 { 1 -> print(1) }' => '1:1 A `match` on an `int` needs an arm for all others. Write: _ -> ...',
+    'match true { true -> print(1) }' => '1:1 This `match` does not handle `false`. Write: false -> ...',
+    "{$status}match Status.Open { Open -> print(1), Late -> print(2) }" => '2:1 This `match` does not handle `Done`. Write: Done -> ...',
+    "{$status}match Status.Open { Open -> print(1), Open -> print(3), _ -> print(2) }" => '2:39 This is handled already, above.',
+    "{$status}match Status.Open { Closed -> print(1), _ -> print(2) }" => '2:21 `Status` has no variant `Closed`, but `Open`, `Done` and `Late`.',
+    "{$status}print(Status.Closed)" => '2:7 `Status` has no variant `Closed`, but `Open`, `Done` and `Late`.',
+    "{$status}let s = Status.Open { a: 1 }" => '2:23 `Status.Open` has no field `a`.',
+    "{$shape}print(Shape.Empty)" => '7:7 `print` can show `string`, `int`, `bool` and an enum without data, and this is a `Shape`.',
+    "{$shape}print(Shape.Empty == Shape.Empty)" => '7:19 `==` does not compare lists, structs and enums with data. Use `match` for an enum.',
+    "{$shape}let s = Shape.Box" => '7:9 `Shape.Box` needs its field `w`. Write: w: ...',
+    "{$shape}let s = Shape.Box { h: 1 }" => '7:9 `Shape.Box` needs its field `w`. Write: w: ...',
+    "{$shape}match Shape.Empty { Box { x } -> print(x), _ -> {} }" => '7:27 `Box` has no field `x`, but `w` and `h`.',
+    "{$shape}match Shape.Empty { Box { w } | Empty -> print(1), _ -> {} }" => '7:21 An arm for several patterns cannot take names from one of them.',
+    "{$shape}print(json.write(Shape.Empty))" => '7:18 `Shape` is an enum with data, which has no usual form in JSON. Put it into a struct of your own.',
+    'match 1 { _ -> print(1), 2 -> print(2) }' => '1:26 This is never reached: everything is handled already.',
+    'match "a" { 1 -> print(1), _ -> print(2) }' => '1:13 This looks for an `int`, and the value is a `string`.',
+    'let a = match 1 { 1 -> "a", _ -> 2 }' => '1:29 This arm gives an `int`, and those before it a `string`.',
+    "let l = [1]\nl.pop()" => '2:1 `l` cannot change. Only a `var` can. Write: var l = ...',
+    'print([1].join(","))' => '1:11 A `list<int>` has no `join(...)`.',
+    'print("a".nothing())' => '1:11 A `string` has no `nothing(...)`.',
+    'print("a".trim(1))' => '1:11 `trim` takes 0 values, and got 1.',
+    'switch 1 { }' => '1:1 Ceb has no `switch`. Write: match status {',
+    'enum E { A, A }' => '1:13 `E` already has a variant `A`.',
+    'enum E { }' => '1:6 An enum needs at least one variant.',
+    'let x = null' => '1:9 Ceb has no null. What may be missing has a type like `string?`, and is `none` then. Write: none',
+    "var l = [1]\nl.pop() + 1" => '2:3 `+` needs an `int`, and this is an `int?`. Write: ... ?? ...',
+] as $source => $expected) {
+    $problems = array_map(
+        static fn(Ceb\Problem $p): string => "{$p->position->line}:{$p->position->column} {$p->getMessage()}" . ($p->write === null ? '' : " Write: {$p->write}"),
+        (new Compiler($source, 'test.ceb'))->check(),
+    );
+    same("refuse {$source}", $expected, implode(' + ', $problems));
+}

@@ -6,11 +6,11 @@
 - The compiler is PHP 8.4, with no 8.5 features, until it is rewritten in Ceb.
 - If the memory pass cannot prove a copy is unneeded, it copies.
 - An error message says what to write instead.
-- Run `php tests/run.php` before every commit. It prints its seed; pass it back to repeat a failure.
+- Run `php tests/run.php` before every commit. It prints its seed; pass it back to repeat a failure, with the name of a part to run only that one.
 - After a change to `src/std/http.ceb` or to machine code also run `php tests/http.php`, and with `slow` when it is about time limits.
 - After a change to tasks or to `src/std/mysql.ceb` also run `tests/mysql.php`, with a database that may be written to. Its first lines say how.
 - Between two places where a task may wait, others run. Never leave something half done in memory that tasks share.
-- A new feature of the language also goes into the random programs in `tests/run.php`, in the same commit.
+- A new feature of the language also goes into the random programs in `tests/parts/random-memory.php`, in the same commit.
 - A change to machine code or memory needs more than one run of the tests, with different seeds. Compare speed with `php bench/run.php`, and only when its answers agree.
 - `docs/guide.md` describes only what works, and the tests run its examples. `docs/design.md` is what is planned.
 - Keep `docs/` true: change the document in the same commit as the behavior, and never state a speed that was not measured.

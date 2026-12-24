@@ -29,6 +29,7 @@ use Ceb\Ir\Release;
 use Ceb\Ir\ReturnValue;
 use Ceb\Ir\Routine;
 use Ceb\Ir\StaticText;
+use Ceb\Ir\StaticWord;
 use Ceb\Ir\Step;
 use Ceb\Ir\Stop;
 use Ceb\Ir\Store;
@@ -245,6 +246,11 @@ final class Generator
             // The runtime never goes deep, and has the reserve.
             $a->absolute('3B', Registers::RSP, Layout::STACK_END); // cmp rsp, [stack end]
             $this->stopIf('0F 82', $this->routine->position, 'Too many calls inside each other.'); // jb
+        } elseif (Runtime::goesDeep($this->routine->name)) {
+            // It calls itself for what is inside a value. The last 16 KiB are for what it calls besides.
+            $a->memory('8D', self::RAX, Registers::RSP, 49152); // lea rax, [rsp + 49152]
+            $a->absolute('3B', self::RAX, Layout::STACK_END); // cmp rax, [stack end]
+            $a->jump('0F 82', $this->stop("{$this->file}  A value is nested too deeply.\n")); // jb
         }
         foreach ($this->saved as $index => $register) {
             $a->memory('89', $register, self::RBP, $this->savedAt($index)); // mov [saved], register
@@ -485,6 +491,7 @@ final class Generator
             $step instanceof Call => $this->call($step),
             $step instanceof PrintValue => $this->print($step),
             $step instanceof StaticText => $this->staticText($step),
+            $step instanceof StaticWord => $this->staticData($step->result, pack('P', $step->word)),
             $step instanceof PlaceText => $this->staticText(new StaticText($step->result, $this->placeOf($step->position))),
             $step instanceof FunctionAddress => $this->functionAddress($step),
             $step instanceof Build => $this->build($step),
@@ -868,10 +875,15 @@ final class Generator
 
     private function staticText(StaticText $step): void
     {
-        $register = $this->resultIn($step->result);
-        // lea register, text
-        $this->assembler->text(sprintf('%02X 8D %02X', $register > 7 ? 0x4C : 0x48, (($register & 7) << 3) + 5), pack('PP', 0, strlen($step->text)) . $step->text);
-        $this->finish($step->result, $register);
+        $this->staticData($step->result, pack('PP', 0, strlen($step->text)) . $step->text);
+    }
+
+    private function staticData(int $result, string $data): void
+    {
+        $register = $this->resultIn($result);
+        // lea register, data
+        $this->assembler->text(sprintf('%02X 8D %02X', $register > 7 ? 0x4C : 0x48, (($register & 7) << 3) + 5), $data);
+        $this->finish($result, $register);
     }
 
     private function functionAddress(FunctionAddress $step): void

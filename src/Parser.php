@@ -13,6 +13,7 @@ use Ceb\Ast\CatchArm;
 use Ceb\Ast\CatchFailures;
 use Ceb\Ast\Compare;
 use Ceb\Ast\Declaration;
+use Ceb\Ast\EnumDeclaration;
 use Ceb\Ast\Expression;
 use Ceb\Ast\Fail;
 use Ceb\Ast\Field;
@@ -20,23 +21,30 @@ use Ceb\Ast\ForItem;
 use Ceb\Ast\ForRange;
 use Ceb\Ast\FunctionDeclaration;
 use Ceb\Ast\IfElse;
+use Ceb\Ast\IfLet;
 use Ceb\Ast\Integer;
 use Ceb\Ast\Item;
 use Ceb\Ast\Leave;
 use Ceb\Ast\ListOf;
 use Ceb\Ast\Logic;
+use Ceb\Ast\MatchArm;
+use Ceb\Ast\MatchOn;
 use Ceb\Ast\MethodCall;
 use Ceb\Ast\Name;
 use Ceb\Ast\Negate;
 use Ceb\Ast\Node;
 use Ceb\Ast\Not;
+use Ceb\Ast\Nothing;
+use Ceb\Ast\OrElse;
 use Ceb\Ast\Parameter;
+use Ceb\Ast\Pattern;
 use Ceb\Ast\Propagate;
 use Ceb\Ast\ReturnResult;
 use Ceb\Ast\StructDeclaration;
 use Ceb\Ast\StructOf;
 use Ceb\Ast\Text;
 use Ceb\Ast\TypeName;
+use Ceb\Ast\VariantOf;
 use Ceb\Ast\WhileLoop;
 
 /** Tokens to a tree. After a mistake it goes on with the next statement. */
@@ -55,6 +63,7 @@ final class Parser
         'throw' => ['Ceb has no exceptions.', 'fail NotFound'],
         'try' => ['Ceb has no `try`. Handle a failure right after the call.', 'find(1) catch {'],
         'const' => ['A value that never changes is a `let`.', 'let x = 1'],
+        'switch' => ['Ceb has no `switch`.', 'match status {'],
         'elseif' => ['Ceb has no `elseif`.', '} else if x > 1 {'],
         'elif' => ['Ceb has no `elif`.', '} else if x > 1 {'],
     ];
@@ -155,6 +164,8 @@ final class Parser
                     return $this->function();
                 case 'struct':
                     return $this->struct();
+                case 'enum':
+                    return $this->enum();
                 case 'while':
                     $this->take();
                     return new WhileLoop($token->position, $this->condition(), $this->block());
@@ -293,20 +304,14 @@ final class Parser
         if ($isError && !$this->at(TokenKind::OpenBlock)) {
             return new StructDeclaration($name->position, $name->text, [], true);
         }
-        $open = $this->expect(TokenKind::OpenBlock);
+        return new StructDeclaration($name->position, $name->text, $this->declaredFields(), $isError);
+    }
+
+    /** @return list<array{Position, string, TypeName, ?Expression}> */
+    private function declaredFields(): array
+    {
         $fields = [];
-        while (true) {
-            // Fields stand on lines of their own, or have a comma between them.
-            while ($this->at(TokenKind::Newline) || $this->at(TokenKind::Comma)) {
-                $this->index++;
-            }
-            if ($this->at(TokenKind::End)) {
-                throw new Problem($open->position, 'This `{` is never closed.');
-            }
-            if ($this->at(TokenKind::CloseBlock)) {
-                $this->take();
-                return new StructDeclaration($name->position, $name->text, $fields, $isError);
-            }
+        $this->each(function () use (&$fields): void {
             $field = $this->ownName('a field');
             if (!$this->at(TokenKind::Colon)) {
                 throw new Problem($field->position, "The field `{$field->text}` needs a type.", "{$field->text}: string");
@@ -319,10 +324,58 @@ final class Parser
                 $default = $this->expression();
             }
             $fields[] = [$field->position, $field->text, $type, $default];
+        });
+
+        return $fields;
+    }
+
+    private function enum(): EnumDeclaration
+    {
+        $this->take();
+        $name = $this->name('a name for the enum');
+        if (!self::isCapital($name->text)) {
+            throw new Problem($name->position, 'The name of an enum starts with a capital.', 'enum ' . ucfirst($name->text) . ' {');
+        }
+        $variants = [];
+        $this->each(function () use (&$variants): void {
+            $variant = $this->name('a variant');
+            if (!self::isCapital($variant->text)) {
+                throw new Problem($variant->position, 'The name of a variant starts with a capital.', ucfirst($variant->text));
+            }
+            $variants[] = [$variant->position, $variant->text, $this->at(TokenKind::OpenBlock) ? $this->declaredFields() : []];
+        });
+
+        return new EnumDeclaration($name->position, $name->text, $variants);
+    }
+
+    /**
+     * What stands in `{ }` on lines of its own, or with commas between.
+     *
+     * @param \Closure(): void $one
+     */
+    private function each(\Closure $one): void
+    {
+        $open = $this->expect(TokenKind::OpenBlock);
+        // Lines end again, even when this is inside brackets.
+        $brackets = $this->open;
+        $this->open = 0;
+        while (true) {
+            while ($this->at(TokenKind::Newline) || $this->at(TokenKind::Comma)) {
+                $this->index++;
+            }
+            if ($this->at(TokenKind::End)) {
+                throw new Problem($open->position, 'This `{` is never closed.');
+            }
+            if ($this->at(TokenKind::CloseBlock)) {
+                break;
+            }
+            $this->nested($one);
             if (!in_array($this->current()->kind, [TokenKind::Newline, TokenKind::Comma, TokenKind::CloseBlock, TokenKind::End], true)) {
                 throw new Problem($this->current()->position, "Expected the end of the line, found {$this->current()->describe()}.");
             }
         }
+        $this->take();
+        $this->open = $brackets;
     }
 
     private function for(): ForRange|ForItem
@@ -346,9 +399,15 @@ final class Parser
         return new ForRange($name->position, $name->text, $from, $this->expression(), $this->block());
     }
 
-    private function if(): IfElse
+    private function if(): IfElse|IfLet
     {
         $if = $this->take();
+        $isLet = $this->atWord('let');
+        if ($isLet) {
+            $this->take();
+            $name = $this->ownName('a name for the value');
+            $this->expect(TokenKind::Assign);
+        }
         $condition = $this->condition();
         $then = $this->block();
         $else = null;
@@ -358,7 +417,7 @@ final class Parser
             $else = $this->atWord('if') ? new Block($word->position, [$this->nested($this->if(...))]) : $this->block();
         }
 
-        return new IfElse($if->position, $condition, $then, $else);
+        return $isLet ? new IfLet($name->position, $name->text, $condition, $then, $else) : new IfElse($if->position, $condition, $then, $else);
     }
 
     private function condition(): Expression
@@ -390,14 +449,25 @@ final class Parser
     private function type(): TypeName
     {
         $name = $this->name('a type');
-        if (!$this->at(TokenKind::Less)) {
-            return new TypeName($name->position, $name->text);
+        $of = [];
+        if ($this->at(TokenKind::Less)) {
+            $this->take();
+            $of[] = $this->nested($this->type(...));
+            if ($this->at(TokenKind::Comma)) {
+                $this->take();
+                $of[] = $this->nested($this->type(...));
+            }
+            $this->expect(TokenKind::Greater);
         }
-        $this->take();
-        $item = $this->nested($this->type(...));
-        $this->expect(TokenKind::Greater);
+        if ($this->at(TokenKind::OrElse)) {
+            throw new Problem($this->current()->position, 'One `?` is enough: a value is there or not.', '?');
+        }
+        $isMaybe = $this->at(TokenKind::Question);
+        if ($isMaybe) {
+            $this->take();
+        }
 
-        return new TypeName($name->position, $name->text, $item);
+        return new TypeName($name->position, $name->text, $of, $isMaybe);
     }
 
     private function name(string $what): Token
@@ -435,6 +505,20 @@ final class Parser
     }
 
     private function expression(): Expression
+    {
+        $value = $this->or();
+        if (!$this->continues(TokenKind::OrElse)) {
+            return $value;
+        }
+        $operator = $this->takeOperator();
+        $leaves = $this->current()->kind === TokenKind::Keyword && in_array($this->current()->text, ['return', 'break', 'continue'], true);
+        // From the right, so that `a ?? b ?? c` tries one after the other.
+        $other = $leaves ? $this->statement() : $this->nested($this->expression(...));
+
+        return new OrElse($operator->position, $value, new Block($other->position, [$other]));
+    }
+
+    private function or(): Expression
     {
         $left = $this->and();
         while ($this->continues(TokenKind::Or)) {
@@ -510,6 +594,8 @@ final class Parser
                     'true', 'false' => $this->parts(new Boolean($this->take()->position, $token->text === 'true')),
                     'if' => $this->if(),
                     'fail' => $this->fail(),
+                    'match' => $this->match(),
+                    'none' => new Nothing($this->take()->position),
                     default => throw new Problem($token->position, "Expected a value, found `{$token->text}`."),
                 };
             }
@@ -593,27 +679,10 @@ final class Parser
         if (!$value instanceof Call) {
             throw new Problem($catch->position, '`catch` goes right after a call' . ($value instanceof Propagate ? ', without a `?` before it.' : '.'), 'find(1) catch {');
         }
-        $open = $this->expect(TokenKind::OpenBlock);
-        $brackets = $this->open;
-        $this->open = 0;
         $arms = [];
-        while (true) {
-            while ($this->at(TokenKind::Newline) || $this->at(TokenKind::Comma)) {
-                $this->index++;
-            }
-            if ($this->at(TokenKind::End)) {
-                throw new Problem($open->position, 'This `{` is never closed.');
-            }
-            if ($this->at(TokenKind::CloseBlock)) {
-                break;
-            }
-            $arms[] = $this->nested($this->arm(...));
-            if (!in_array($this->current()->kind, [TokenKind::Newline, TokenKind::Comma, TokenKind::CloseBlock, TokenKind::End], true)) {
-                throw new Problem($this->current()->position, "Expected the end of the line, found {$this->current()->describe()}.");
-            }
-        }
-        $this->take();
-        $this->open = $brackets;
+        $this->each(function () use (&$arms): void {
+            $arms[] = $this->arm();
+        });
         $passesOn = $this->at(TokenKind::Question) ? $this->take()->position : null;
 
         return new CatchFailures($catch->position, $value, $arms, $passesOn);
@@ -622,19 +691,97 @@ final class Parser
     private function arm(): CatchArm
     {
         $name = $this->name('the name of an error');
+        $fields = $this->at(TokenKind::OpenBlock) ? $this->boundFields() : [];
+
+        return new CatchArm($name->position, $name->text === '_' ? null : $name->text, $fields, $this->armBody("{$name->text} -> ..."));
+    }
+
+    private function armBody(string $write): Block
+    {
+        if (!$this->at(TokenKind::Arrow)) {
+            throw new Problem($this->current()->position, "Expected `->`, found {$this->current()->describe()}.", $write);
+        }
+        $arrow = $this->takeOperator();
+
+        return $this->at(TokenKind::OpenBlock) ? $this->block() : new Block($arrow->position, [$this->statement()]);
+    }
+
+    /**
+     * `{ left, name: product }`
+     *
+     * @return list<array{Position, string, string}>
+     */
+    private function boundFields(): array
+    {
         $fields = [];
-        if ($this->at(TokenKind::OpenBlock)) {
+        $open = $this->take();
+        $this->open++;
+        $this->skipNewlines();
+        while (!$this->at(TokenKind::CloseBlock)) {
+            $field = $this->ownName('the name of a field');
+            $given = $field;
+            if ($this->at(TokenKind::Colon)) {
+                $this->take();
+                $given = $this->ownName('another name for it');
+            }
+            $fields[] = [$given->position, $field->text, $given->text];
+            $this->skipNewlines();
+            if (!$this->at(TokenKind::Comma)) {
+                break;
+            }
+            $this->take();
+            $this->skipNewlines();
+        }
+        $this->open--;
+        $this->close($open, TokenKind::CloseBlock);
+
+        return $fields;
+    }
+
+    private function match(): MatchOn
+    {
+        $match = $this->take();
+        $subject = $this->expression();
+        $arms = [];
+        $this->each(function () use (&$arms): void {
+            $patterns = [$this->pattern(false)];
+            while ($this->at(TokenKind::Pipe)) {
+                $this->takeOperator();
+                $patterns[] = $this->pattern(false);
+            }
+            $arms[] = new MatchArm($patterns[0]->position, $patterns, $this->armBody('_ -> ...'));
+        });
+
+        return new MatchOn($match->position, $subject, $arms);
+    }
+
+    private function pattern(bool $inList): Pattern
+    {
+        $token = $this->current();
+        if ($token->kind === TokenKind::Integer || $token->kind === TokenKind::Minus) {
+            $this->take();
+            if ($token->kind === TokenKind::Minus && !$this->at(TokenKind::Integer)) {
+                throw new Problem($token->position, 'Expected a number after `-`.');
+            }
+
+            return new Pattern($token->position, $token->kind === TokenKind::Minus ? $this->negative($token) : $this->integer($token, $token->text));
+        }
+        if ($token->kind === TokenKind::Quote) {
+            return new Pattern($token->position, $this->text($this->take()));
+        }
+        if ($token->kind === TokenKind::Keyword && in_array($token->text, ['true', 'false'], true)) {
+            return new Pattern($token->position, new Boolean($this->take()->position, $token->text === 'true'));
+        }
+        if ($token->kind === TokenKind::Keyword && $token->text === 'none') {
+            throw new Problem($token->position, 'For a value that may be missing use `if let` or `??`.', 'if let value = ... {');
+        }
+        if ($token->kind === TokenKind::OpenList && !$inList) {
             $open = $this->take();
             $this->open++;
+            $items = [];
             $this->skipNewlines();
-            while (!$this->at(TokenKind::CloseBlock)) {
-                $field = $this->ownName('the name of a field');
-                $given = $field;
-                if ($this->at(TokenKind::Colon)) {
-                    $this->take();
-                    $given = $this->ownName('another name for it');
-                }
-                $fields[] = [$given->position, $field->text, $given->text];
+            while (!$this->at(TokenKind::CloseList)) {
+                $items[] = $this->pattern(true);
                 $this->skipNewlines();
                 if (!$this->at(TokenKind::Comma)) {
                     break;
@@ -643,15 +790,27 @@ final class Parser
                 $this->skipNewlines();
             }
             $this->open--;
-            $this->close($open, TokenKind::CloseBlock);
-        }
-        if (!$this->at(TokenKind::Arrow)) {
-            throw new Problem($this->current()->position, "Expected `->`, found {$this->current()->describe()}.", "{$name->text} -> ...");
-        }
-        $arrow = $this->takeOperator();
-        $body = $this->at(TokenKind::OpenBlock) ? $this->block() : new Block($arrow->position, [$this->statement()]);
+            $this->close($open, TokenKind::CloseList);
 
-        return new CatchArm($name->position, $name->text === '_' ? null : $name->text, $fields, $body);
+            return new Pattern($open->position, items: $items);
+        }
+        $name = $this->name('something to compare with');
+        if ($name->text === '_') {
+            return new Pattern($name->position);
+        }
+        if (self::isCapital($name->text) && !$inList) {
+            if ($this->at(TokenKind::Dot)) {
+                // `Shape.Square` in full is a habit from other languages. Here the enum is known.
+                throw new Problem($name->position, 'Only the name of the variant is needed here.', $this->tokens[$this->index + 1]->text);
+            }
+
+            return new Pattern($name->position, variant: $name->text, fields: $this->at(TokenKind::OpenBlock) ? $this->boundFields() : []);
+        }
+        if (!$inList) {
+            throw new Problem($name->position, "`{$name->text}` is nothing to compare with. Use a value, a variant, or `_` for all others.", '_');
+        }
+
+        return new Pattern($name->position, name: $name->text);
     }
 
     private function fail(): Fail
@@ -806,9 +965,31 @@ final class Parser
             return new Call($name->position, $name->text, $this->arguments());
         }
 
+        if (self::isCapital($name->text) && $this->at(TokenKind::Dot)) {
+            $this->take();
+            $variant = $this->name('a variant');
+            // In `if status == Status.Open {` a block starts, and no block starts with a name and `:`.
+            $fields = $this->opensFields() ? $this->structOf($variant)->fields : [];
+
+            return new VariantOf($name->position, $name->text, $variant->text, $fields);
+        }
+
         return self::isCapital($name->text) && $this->at(TokenKind::OpenBlock)
             ? $this->structOf($name)
             : new Name($name->position, $name->text);
+    }
+
+    private function opensFields(): bool
+    {
+        if (!$this->at(TokenKind::OpenBlock)) {
+            return false;
+        }
+        $next = $this->index + 1;
+        while ($this->tokens[$next]->kind === TokenKind::Newline) {
+            $next++;
+        }
+
+        return $this->tokens[$next]->kind === TokenKind::Name && $this->tokens[$next + 1]->kind === TokenKind::Colon;
     }
 
     private function close(Token $open, TokenKind $close = TokenKind::Close): void
@@ -848,12 +1029,12 @@ final class Parser
     {
         $this->endOfLineInBrackets();
         if ($this->at(TokenKind::Newline)) {
-            // Nothing else can start with `&&` or `||`, so such a line goes on with the one before it.
+            // Nothing else can start with `&&`, `||` or `??`, so such a line goes on with the one before it.
             $next = $this->index;
             while ($this->tokens[$next]->kind === TokenKind::Newline) {
                 $next++;
             }
-            if (in_array($this->tokens[$next]->kind, [TokenKind::And, TokenKind::Or], true)) {
+            if (in_array($this->tokens[$next]->kind, [TokenKind::And, TokenKind::Or, TokenKind::OrElse], true)) {
                 $this->index = $next;
             }
         }
