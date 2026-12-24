@@ -10,5 +10,7 @@ final readonly class Position
     public function __construct(
         public int $line,
         public int $column,
+        /** The file of the standard library it is in, or null for the program itself. */
+        public ?string $file = null,
     ) {}
 }

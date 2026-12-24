@@ -154,7 +154,6 @@ final class Parser
                 case 'fn':
                     return $this->function();
                 case 'struct':
-                case 'error':
                     return $this->struct();
                 case 'while':
                     $this->take();
@@ -175,6 +174,10 @@ final class Parser
         }
         if ($token->kind === TokenKind::Name) {
             $next = $this->tokens[$this->index + 1];
+            if ($token->text === 'error' && in_array($next->kind, [TokenKind::Name, TokenKind::Keyword], true)) {
+                // Only here: `let error = ...` is far too useful to refuse.
+                return $this->struct();
+            }
             // As a name of your own, such as in `class = 1`, the word is fine.
             if (isset(self::HABITS[$token->text]) && in_array($next->kind, [TokenKind::Name, TokenKind::Integer, TokenKind::Quote, TokenKind::Keyword], true)) {
                 throw new Problem($token->position, ...self::HABITS[$token->text]);
@@ -414,6 +417,9 @@ final class Parser
     private function ownName(string $what): Token
     {
         $name = $this->name($what);
+        if (in_array($name->text, Lexer::MODULES, true)) {
+            throw new Problem($name->position, "`{$name->text}` is a part of the standard library. Choose another name.");
+        }
         if (self::isCapital($name->text)) {
             throw new Problem($name->position, 'Only the names of your types start with a capital.', lcfirst($name->text));
         }
@@ -423,6 +429,8 @@ final class Parser
 
     private static function isCapital(string $name): bool
     {
+        // Of `http.Request` it is the R that counts.
+        $name = substr($name, (int) strrpos(".{$name}", '.'));
         return $name[0] >= 'A' && $name[0] <= 'Z';
     }
 
@@ -839,6 +847,16 @@ final class Parser
     private function continues(TokenKind ...$kinds): bool
     {
         $this->endOfLineInBrackets();
+        if ($this->at(TokenKind::Newline)) {
+            // Nothing else can start with `&&` or `||`, so such a line goes on with the one before it.
+            $next = $this->index;
+            while ($this->tokens[$next]->kind === TokenKind::Newline) {
+                $next++;
+            }
+            if (in_array($this->tokens[$next]->kind, [TokenKind::And, TokenKind::Or], true)) {
+                $this->index = $next;
+            }
+        }
 
         return in_array($this->current()->kind, $kinds, true);
     }

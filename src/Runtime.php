@@ -28,6 +28,13 @@ final class Runtime
         '@fill' => [3, false],
         '@equal' => [3, true],
         '@find_byte' => [3, true],
+        '@find_escape' => [2, true],
+        '@find_control' => [2, true],
+        '@and' => [2, true],
+        '@or' => [2, true],
+        '@shift_right' => [2, true],
+        '@flush' => [0, false],
+        '@guarded' => [2, true],
         '@log2' => [1, true],
         '@double' => [2, true],
         '@get' => [1, true],
@@ -46,6 +53,66 @@ final class Runtime
     private array $written = [];
 
     private string $source = '';
+
+    /** @var array<string, true> The routines that there are already. */
+    private array $given = [];
+
+    /** The number of the error `json.Invalid`. */
+    private int $invalid = 0;
+
+    /**
+     * What the standard library can call.
+     *
+     * @return array<string, Signature>
+     */
+    public static function signatures(): array
+    {
+        $signatures = self::rawSignatures();
+        preg_match_all('/^fn (@\w+)\((.*?)\)(?:: (\w+))? \{/m', (string) file_get_contents(__DIR__ . '/runtime.ceb'), $found, PREG_SET_ORDER);
+        foreach ($found as $function) {
+            $signatures[$function[1]] = new Signature(
+                $function[2] === '' ? [] : array_fill(0, substr_count($function[2], ':'), Type::int()),
+                match ($function[3] ?? '') {
+                    'int' => Type::int(),
+                    'bool' => Type::bool(),
+                    default => Type::nothing(),
+                },
+            );
+        }
+
+        return $signatures;
+    }
+
+    /** @return array<string, Signature> */
+    private static function rawSignatures(): array
+    {
+        $signatures = array_map(static fn(array $raw): Signature => new Signature(
+            $raw[0] === 0 ? [] : array_fill(0, $raw[0], Type::int()),
+            $raw[1] ? Type::int() : Type::nothing(),
+        ), self::RAW);
+        // The word that stands for a value, and back.
+        $signatures['@word'] = new Signature([Type::anything()], Type::int());
+        $signatures['@value'] = new Signature([Type::int()], Type::anything());
+
+        return $signatures;
+    }
+
+    public static function writeJson(Type $type): string
+    {
+        return self::name('write_json', $type);
+    }
+
+    /** Reads a whole text as one value, and leaves behind whether that failed. */
+    public static function readJson(Type $type): string
+    {
+        return self::name('parse_json', $type);
+    }
+
+    /** Gives what a field is when JSON leaves it out. The lowering makes it, from the source of the program. */
+    public static function default(Type $struct, string $field): string
+    {
+        return self::name('default', $struct) . "__{$field}";
+    }
 
     /** Copies into owned memory. */
     public static function keep(Type $type): string
@@ -81,7 +148,7 @@ final class Runtime
             return "@{$work}_text";
         }
 
-        return $type->item !== null ? self::name($work, $type->item) . '_list' : "@{$work}_{$type->name}";
+        return $type->item !== null ? self::name($work, $type->item) . '_list' : "@{$work}_" . strtr($type->name, '.', '_');
     }
 
     /**
@@ -90,9 +157,10 @@ final class Runtime
      * @param list<Routine> $routines
      * @return list<Routine>
      */
-    public static function routines(array $routines, int $checking): array
+    public static function routines(array $routines, Checked $checked, int $checking): array
     {
         $runtime = new self();
+        $runtime->invalid = $checked->errors['json.Invalid']->error ?? 0;
         $calls = [];
         foreach ($routines as $routine) {
             foreach ($routine->types as $type) {
@@ -104,21 +172,26 @@ final class Runtime
         if ($calls === [] && !array_any($routines, self::usesMemory(...))) {
             return [];
         }
+        // The functions of the standard library may have such names too.
+        $calls = array_diff_key($calls, $runtime->given = array_fill_keys(array_column($routines, 'name'), true));
         $calls += ['@start' => true] + ($checking === 0 ? [] : ['@report' => true]);
 
         $source = $runtime->needed(array_keys($calls), $checking);
         $lexer = new Lexer($source, true);
         $parser = new Parser($lexer->tokens());
         $script = $parser->script();
-        $checker = new Checker(array_map(static fn(array $raw): Signature => new Signature(
-            array_fill(0, $raw[0], Type::int()),
-            $raw[1] ? Type::int() : Type::nothing(),
-        ), self::RAW));
+        $signatures = self::rawSignatures();
+        foreach (array_keys($runtime->given) as $name) {
+            if (str_starts_with($name, '@default_')) {
+                $signatures[$name] = new Signature([], Type::int());
+            }
+        }
+        $checker = new Checker($signatures);
         $checked = $checker->check($script);
         foreach ([...$lexer->problems, ...$parser->problems, ...$checker->problems] as $problem) {
             throw new \LogicException("runtime:{$problem->position->line}: {$problem->getMessage()}");
         }
-        $needed = array_slice((new Lowering($checked))->lower(), 1);
+        $needed = (new Lowering($checked))->lowerAll();
         foreach ($needed as $routine) {
             Memory::manage($routine, false);
             self::foldOffsets($routine);
@@ -142,7 +215,7 @@ final class Runtime
         $source = [];
         while ($names !== []) {
             $name = array_pop($names);
-            if (isset($source[$name]) || isset(self::RAW[$name])) {
+            if (isset($source[$name]) || isset(self::RAW[$name]) || isset($this->given[$name]) || $name === '@word' || $name === '@value') {
                 continue;
             }
             $source[$name] = $functions[$name] ?? throw new \LogicException("The runtime has no {$name}.");
@@ -187,8 +260,11 @@ final class Runtime
      * can add a fixed number to an address by itself. Only for the runtime,
      * where adding cannot overflow.
      */
-    private static function foldOffsets(Routine $routine): void
+    public static function foldOffsets(Routine $routine): void
     {
+        if (($routine->name[0] ?? '') !== '@') {
+            return;
+        }
         $written = $constants = $sums = $used = [];
         foreach ($routine->blocks as $block) {
             foreach ($block->steps as $step) {
@@ -237,10 +313,16 @@ final class Runtime
 
     private function write(Type $type): void
     {
-        if ($type === Type::string() || $type === Type::resultOrError() || !$type->isInMemory() || isset($this->written[$type->name])) {
+        if ($type === Type::resultOrError() || $type === Type::handler() || $type === Type::functionName() || $type === Type::anything() || isset($this->written[$type->name])) {
             return;
         }
         $this->written[$type->name] = true;
+        if ($this->invalid > 0) {
+            $this->json($type);
+        }
+        if ($type === Type::string() || !$type->isInMemory()) {
+            return;
+        }
         if ($type->item !== null) {
             $this->write($type->item);
             $this->list($type, $type->item);
@@ -250,6 +332,52 @@ final class Runtime
             $this->write($field['type']);
         }
         $this->struct($type);
+    }
+
+    private function json(Type $type): void
+    {
+        $read = self::name('read_json', $type);
+        $this->source .= 'fn ' . self::readJson($type) . "(text: int): int {\n@json_start(text)\nlet value = {$read}()\n"
+            . "if @json_next() != -1 { @json_fail(@word(\"has something after its end\")) }\n"
+            . "if @get(52) == 0 {\n@set(" . self::ERROR . ", 0)\nreturn value\n}\n"
+            . 'let error = @json_error()' . "\n@set(" . self::ERROR . ", {$this->invalid})\nerror\n}\n";
+        if ($type->item !== null) {
+            $write = self::writeJson($type->item);
+            $readItem = self::name('read_json', $type->item);
+            $this->source .= 'fn ' . self::writeJson($type) . "(at: int, list: int): int {\n@store_byte(at, 91)\nvar to = at + 1\n"
+                . "for i in 0..@load(list + 8) {\nif i != 0 {\n@store_byte(to, 44)\nto += 1\n}\nto = {$write}(to, @item(list, i))\n}\n@store_byte(to, 93)\nto + 1\n}\n"
+                // How many there will be is not known, so the list doubles when it is full.
+                . "fn {$read}(): int {\nif @json_open(91, @word(\"needs a list\")) == 0 { return 0 }\nvar room = 8\nvar list = @scratch(80)\nvar count = 0\nvar more = @json_first(93)\n"
+                . "while more == 1 {\nlet value = {$readItem}()\nif @get(52) != 0 {\n@json_item(count)\nreturn 0\n}\n"
+                . "if count == room {\nroom *= 2\nlet larger = @scratch(16 + room * 8)\n@copy(larger + 16, list + 16, count * 8)\nlist = larger\n}\n"
+                . "@set_item(list, count, value)\ncount += 1\nmore = @json_more(93)\n}\n@store(list, 0)\n@store(list + 8, count)\nlist\n}\n";
+        }
+        if ($type->isStruct) {
+            $this->jsonOfStruct($type, $read);
+        }
+    }
+
+    private function jsonOfStruct(Type $type, string $read): void
+    {
+        $write = 'fn ' . self::writeJson($type) . "(at: int, value: int): int {\nvar to = at\n";
+        $variables = $keys = $missing = $fill = '';
+        $number = 0;
+        foreach ($type->fields as $name => $field) {
+            $key = ($number === 0 ? '{' : ',') . "\"{$name}\":";
+            $write .= '@copy(to, @word("' . addcslashes($key, '"{') . '") + 16, ' . strlen($key) . ")\nto += " . strlen($key) . "\n"
+                . 'to = ' . self::writeJson($field['type']) . '(to, @load(value + ' . 8 * $number . "))\n";
+            $variables .= "var f{$number} = 0\nvar has{$number} = 0\n";
+            $keys .= ($number === 0 ? '' : ' else ') . 'if length == ' . strlen($name) . " && @equal(@get(55), @word(\"{$name}\") + 16, " . strlen($name) . ") == 1 {\n"
+                . "f{$number} = " . self::name('read_json', $field['type']) . "()\nhas{$number} = 1\n@json_inside(@word(\"{$name}\"))\n}";
+            $missing .= "if has{$number} == 0 { " . ($field['default'] === null ? "@json_missing(@word(\"{$name}\"))" : "f{$number} = " . self::default($type, $name) . '()') . " }\n";
+            $fill .= '@store(new + ' . 8 * $number . ", f{$number})\n";
+            $number++;
+        }
+        $write .= $number === 0 ? "@store_byte(to, 123)\nto += 1\n" : '';
+        $this->source .= "{$write}@store_byte(to, 125)\nto + 1\n}\n"
+            . "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\n{$variables}var more = @json_first(125)\nwhile more == 1 {\nlet length = @json_key()\n"
+            . ($keys === '' ? '@json_skip()' : "{$keys} else { @json_skip() }") . "\nmore = @json_more(125)\n}\nif @get(52) != 0 { return 0 }\n{$missing}if @get(52) != 0 { return 0 }\n"
+            . 'let new = @scratch(' . 8 * max(1, $number) . ")\n{$fill}new\n}\n";
     }
 
     private function list(Type $type, Type $item): void

@@ -22,6 +22,9 @@ final class Layout
     /** The first of them. */
     public const int SCRATCH_END = self::WORDS;
 
+    /** The stack of a call that a mistake ends, instead of the program; 0 outside of one. */
+    public const int GUARD = self::WORDS + 62 * 8;
+
     /** How many bytes are in the buffer: the last word, which the runtime does not use. */
     public const int BUFFERED = self::WORDS + 63 * 8;
 

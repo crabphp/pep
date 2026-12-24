@@ -41,8 +41,9 @@ final readonly class Compiler
         $routines = (new Lowering($checked))->lower();
         foreach ($routines as $routine) {
             Memory::manage($routine, $this->copyAll);
+            Runtime::foldOffsets($routine);
         }
-        array_push($routines, ...Runtime::routines($routines, $this->checking));
+        array_push($routines, ...Runtime::routines($routines, $checked, $this->checking));
         $assembler = (new Generator($this->file, $place, $this->checking !== 0))->generate($routines);
 
         return Elf::build($assembler);
@@ -61,8 +62,14 @@ final readonly class Compiler
         if ($parser->problems !== []) {
             return [null, $parser->problems];
         }
-        $checker = new Checker();
-        $checked = $checker->check($script);
+        $library = Library::load($tokens);
+        $checker = new Checker($library === [] ? [] : Runtime::signatures());
+        $checked = $checker->check($library === [] ? $script : new Ast\Block($script->position, [...$script->statements, ...$library]));
+        foreach ($checker->problems as $problem) {
+            if ($problem->position->file !== null) {
+                throw new \LogicException("{$problem->position->file}:{$problem->position->line}: {$problem->getMessage()}");
+            }
+        }
 
         return [$checker->problems === [] ? $checked : null, $checker->problems];
     }

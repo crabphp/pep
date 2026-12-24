@@ -15,6 +15,9 @@ final class Routines
         self::copy($a);
         self::equal($a);
         self::findByte($a);
+        self::find($a, '@find_escape', [0x22, 0x5C]);
+        self::find($a, '@find_control', [0x7F]);
+        self::guarded($a);
     }
 
     /** Ends the program with the message at rbx, of r14 bytes. What was printed before the mistake comes out first. */
@@ -46,6 +49,9 @@ final class Routines
         $a->emit('BF 02 00 00 00');                         // mov edi, 2
         $a->jump('E8', 'write');                            // call write
         $a->label('fail');
+        $a->absolute('83', 7, Layout::GUARD);               // cmp qword [guard], 0
+        $a->emit('00');
+        $a->jump('0F 85', 'guard.stopped');                 // jne
         $a->emit('BF 01 00 00 00');                         // mov edi, 1
         $a->label('exit');
         $a->emit('B8 E7 00 00 00');                         // mov eax, 231 (exit_group)
@@ -111,6 +117,7 @@ final class Routines
 
     private static function flush(Assembler $a): void
     {
+        $a->label('@flush');
         $a->label('flush');
         $a->emit('BE');                                     // mov esi, buffer
         $a->int32(Layout::BUFFER);
@@ -222,5 +229,88 @@ final class Routines
         $a->label('find.done');
         $a->emit('48 89 D0');                               // mov rax, rdx
         $a->emit('C3');                                     // ret
+    }
+
+    /**
+     * How far the first of these bytes, or of those below 32, is from rdi; rcx if there is none in rcx bytes.
+     * Sixteen at a time, with SSE2, which every x86-64 processor has.
+     *
+     * @param list<int> $bytes
+     */
+    private static function find(Assembler $a, string $name, array $bytes): void
+    {
+        $a->label($name);
+        $a->emit('31 D2');                                  // xor edx, edx
+        foreach ([0x1F, ...$bytes] as $index => $byte) {
+            $a->emit('B8' . str_repeat(sprintf('%02X', $byte), 4)); // mov eax, the byte four times
+            $a->emit(sprintf('66 0F 6E %02X', 0xD0 + 8 * $index)); // movd xmm2 + index, eax
+            $a->emit(sprintf('66 0F 70 %02X 00', 0xD2 + 9 * $index)); // pshufd: everywhere in it
+        }
+        $a->label("{$name}.many");
+        $a->emit('48 8D 42 10');                            // lea rax, [rdx + 16]
+        $a->emit('48 39 C8');                               // cmp rax, rcx
+        $a->jump('0F 87', "{$name}.one");                   // ja
+        $a->emit('F3 0F 6F 04 17');                         // movdqu xmm0, [rdi + rdx]
+        $a->emit('66 0F 6F C8');                            // movdqa xmm1, xmm0
+        $a->emit('66 0F DA CA');                            // pminub xmm1, xmm2
+        $a->emit('66 0F 74 C8');                            // pcmpeqb xmm1, xmm0: where the byte is at most 31
+        foreach ($bytes as $index => $byte) {
+            $a->emit('66 0F 6F E8');                        // movdqa xmm5, xmm0
+            $a->emit(sprintf('66 0F 74 %02X', 0xEB + $index)); // pcmpeqb xmm5, xmm3 + index
+            $a->emit('66 0F EB CD');                        // por xmm1, xmm5
+        }
+        $a->emit('66 0F D7 C1');                            // pmovmskb eax, xmm1
+        $a->emit('85 C0');                                  // test eax, eax
+        $a->jump('0F 85', "{$name}.found");                 // jnz
+        $a->emit('48 83 C2 10');                            // add rdx, 16
+        $a->jump('E9', "{$name}.many");                     // jmp
+        $a->label("{$name}.found");
+        $a->emit('0F BC C0');                               // bsf eax, eax
+        $a->emit('48 01 D0');                               // add rax, rdx
+        $a->emit('C3');                                     // ret
+        $a->label("{$name}.one");
+        $a->emit('48 39 CA');                               // cmp rdx, rcx
+        $a->jump('0F 83', "{$name}.done");                  // jae
+        $a->emit('0F B6 04 17');                            // movzx eax, byte [rdi + rdx]
+        $a->emit('3C 1F');                                  // cmp al, 31
+        $a->jump('0F 86', "{$name}.done");                  // jbe
+        foreach ($bytes as $byte) {
+            $a->emit(sprintf('3C %02X', $byte));            // cmp al, byte
+            $a->jump('0F 84', "{$name}.done");              // je
+        }
+        $a->emit('48 FF C2');                               // inc rdx
+        $a->jump('E9', "{$name}.one");                      // jmp
+        $a->label("{$name}.done");
+        $a->emit('48 89 D0');                               // mov rax, rdx
+        $a->emit('C3');                                     // ret
+    }
+
+    /** Calls the function at rdi with rsi. A mistake in it ends that call and gives 0, not the program. */
+    private static function guarded(Assembler $a): void
+    {
+        $a->label('@guarded');
+        $a->emit('53 55 41 54 41 55 41 56 41 57');          // push rbx, rbp, r12, r13, r14, r15
+        $a->absolute('89', Registers::RSP, Layout::GUARD);  // mov [guard], rsp
+        $a->emit('48 89 F8');                               // mov rax, rdi
+        $a->emit('48 89 F7');                               // mov rdi, rsi
+        $a->emit('FF D0');                                  // call rax
+        $a->label('guard.end');
+        $a->absolute('C7', 0, Layout::GUARD);               // mov qword [guard], 0
+        $a->int32(0);
+        $a->emit('41 5F 41 5E 41 5D 41 5C 5D 5B');          // pop them
+        $a->emit('C3');                                     // ret
+        $a->label('guard.stopped');
+        $a->absolute('8B', Registers::RSP, Layout::GUARD);  // mov rsp, [guard]
+        // Calls without end have used all of the stack. madvise gives the part below back to Linux.
+        $a->emit('BF');                                     // mov edi, the first whole page of it
+        $a->int32(intdiv(Layout::STACK_START + 4095, 4096) * 4096);
+        $a->emit('48 8D 74 24 80');                         // lea rsi, [rsp - 128]
+        $a->emit('48 29 FE');                               // sub rsi, rdi
+        $a->emit('48 81 E6 00 F0 FF FF');                   // and rsi, -4096
+        $a->emit('BA 04 00 00 00');                         // mov edx, 4 (do not need)
+        $a->emit('B8 1C 00 00 00');                         // mov eax, 28 (madvise)
+        $a->emit('0F 05');                                  // syscall
+        $a->emit('31 C0');                                  // xor eax, eax
+        $a->jump('E9', 'guard.end');                        // jmp
     }
 }

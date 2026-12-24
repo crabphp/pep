@@ -85,6 +85,10 @@ final class Checker
     {
         $this->declarations = array_filter($script->statements, static fn(Node $node): bool => $node instanceof FunctionDeclaration);
         $this->structs($script);
+        if (isset($this->structs['json.Invalid'])) {
+            $this->functions['json.write'] = new Signature([Type::anything()], Type::string());
+            $this->functions['json.read'] = new Signature([Type::string()], Type::anything(), ['json.Invalid' => $this->structs['json.Invalid']]);
+        }
         foreach ($this->declarations as $declaration) {
             $this->attempt(fn() => $this->signature($declaration));
         }
@@ -204,6 +208,9 @@ final class Checker
 
     private function type(TypeName $name): Type
     {
+        if ($name->name === 'http.Handler' && $name->position->file !== null) {
+            return Type::handler();
+        }
         if ($name->item !== null) {
             if ($name->name !== 'list') {
                 throw new Problem($name->position, "`{$name->name}` takes no type in `< >`.");
@@ -300,7 +307,7 @@ final class Checker
             return $this->if($node, $wants, $expected);
         }
         if ($node instanceof CatchFailures) {
-            return $this->catch($node, $wants);
+            return $this->catch($node, $wants, $wants ? $expected : null);
         }
         if ($node instanceof Fail) {
             return $this->fail($node);
@@ -365,9 +372,9 @@ final class Checker
         // The result of a call may be ignored: it can be made for what it does.
         $isCall = $node instanceof Call || $node instanceof MethodCall || $node instanceof Propagate;
         $type = match (true) {
-            $node instanceof Call => $this->call($node),
+            $node instanceof Call => $this->call($node, false, $wants ? $expected : null),
             $node instanceof MethodCall => $this->method($node),
-            $node instanceof Propagate => $this->propagate($node),
+            $node instanceof Propagate => $this->propagate($node, $wants ? $expected : null),
             default => $this->value($node, $wants ? $expected : null),
         };
         $this->types[$node] = $type;
@@ -519,9 +526,9 @@ final class Checker
         return $quoted === [] ? $last : implode(', ', $quoted) . " and {$last}";
     }
 
-    private function propagate(Propagate $node): Type
+    private function propagate(Propagate $node, ?Type $expected): Type
     {
-        $type = $this->call($node->call, true);
+        $type = $this->call($node->call, true, $expected);
         $fails = $this->functions[$node->call->function]->fails ?? [];
         if ($fails === []) {
             throw new Problem($node->position, "`{$node->call->function}` cannot fail. Remove the `?`.");
@@ -531,10 +538,10 @@ final class Checker
         return $type;
     }
 
-    private function catch(CatchFailures $node, bool $wants): Type
+    private function catch(CatchFailures $node, bool $wants, ?Type $expected): Type
     {
         $name = $node->call->function;
-        $type = $this->call($node->call, true);
+        $type = $this->call($node->call, true, $expected);
         $left = $fails = $this->functions[$name]->fails ?? [];
         if ($fails === []) {
             throw new Problem($node->position, "`{$name}` cannot fail. Remove the `catch`.");
@@ -627,11 +634,11 @@ final class Checker
             $node instanceof Binary => $this->binary($node),
             $node instanceof Logic => $this->both($node->left, $node->right, Type::bool(), $node->and ? '`&&`' : '`||`'),
             $node instanceof Compare => $this->compare($node),
-            $node instanceof Call => $this->call($node),
+            $node instanceof Call => $this->call($node, false, $expected),
             $node instanceof MethodCall => $this->method($node),
             $node instanceof IfElse => $this->if($node, true, $expected),
-            $node instanceof Propagate => $this->propagate($node),
-            $node instanceof CatchFailures => $this->catch($node, true),
+            $node instanceof Propagate => $this->propagate($node, $expected),
+            $node instanceof CatchFailures => $this->catch($node, true, $expected),
             $node instanceof Fail => $this->fail($node),
             $node instanceof Text => $this->textOf($node),
             $node instanceof ListOf => $this->listOf($node, $expected),
@@ -869,8 +876,34 @@ final class Checker
         return new Problem($position, "A function does not see `{$name}`, which is outside it. Pass it as a parameter.");
     }
 
-    /** @param bool $isHandled Whether a `?` or a `catch` is there for its failures. */
-    private function call(Call $node, bool $isHandled = false): Type
+    /** The name of a function, given to another that will call it. */
+    private function handler(Expression $node, string $for): void
+    {
+        $name = $node instanceof Name && !isset($this->variables[$node->name]) ? $node->name : '';
+        $signature = $this->functions[$name]
+            ?? throw new Problem($node->position, "`{$for}` takes the name of a function here.", 'handle');
+        $wanted = [$this->structs['http.Request']];
+        if ($signature->parameters !== $wanted || $signature->result !== $this->structs['http.Response']) {
+            throw new Problem($node->position, "`{$name}` has to take a request and give a response.", "fn {$name}(request: http.Request): http.Response {");
+        }
+        if ($signature->fails !== []) {
+            throw new Problem($node->position, "`{$name}` can fail with " . self::names($signature->fails) . ', and nobody is there to handle that. Make a response of it with `catch`.');
+        }
+        $this->types[$node] = Type::functionName();
+    }
+
+    private function needJson(Type $type, Position $position): void
+    {
+        if ($type === Type::handler() || $type->error > 0 || !$type->hasValue()) {
+            throw new Problem($position, "{$type->described()} cannot be JSON.");
+        }
+    }
+
+    /**
+     * @param bool $isHandled Whether a `?` or a `catch` is there for its failures.
+     * @param ?Type $expected What it is to give, which only `json.read` asks about.
+     */
+    private function call(Call $node, bool $isHandled = false, ?Type $expected = null): Type
     {
         $count = count($node->arguments);
         if ($node->function === 'print') {
@@ -888,9 +921,27 @@ final class Checker
         if ($count !== $wanted) {
             throw new Problem($node->position, "`{$node->function}` takes {$wanted} " . ($wanted === 1 ? 'value' : 'values') . ", and got {$count}.");
         }
+        $result = $signature->result;
         foreach ($node->arguments as $index => $argument) {
-            $this->expect($argument, $signature->parameters[$index], "`{$node->function}`");
+            $parameter = $signature->parameters[$index];
+            if ($parameter === Type::anything()) {
+                $given = $this->value($argument);
+                if ($node->function === 'json.write') {
+                    $this->needJson($given, $argument->position);
+                }
+            } elseif ($parameter === Type::handler()) {
+                $this->handler($argument, $node->function);
+            } else {
+                $this->expect($argument, $parameter, "`{$node->function}`");
+            }
         }
+        if ($result === Type::anything()) {
+            $result = $expected ?? throw new Problem($node->position, "`{$node->function}` has to know what to give. Write the type.", "let value: User = {$node->function}(...)" . ($signature->fails === [] ? '' : '?'));
+            if ($node->function === 'json.read') {
+                $this->needJson($result, $node->position);
+            }
+        }
+        $this->types[$node] = $result;
 
         if ($signature->fails !== [] && !$isHandled) {
             throw new Problem(
@@ -900,6 +951,6 @@ final class Checker
             );
         }
 
-        return $signature->result;
+        return $result;
     }
 }

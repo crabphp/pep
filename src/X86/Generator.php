@@ -18,6 +18,7 @@ use Ceb\Ir\Constant;
 use Ceb\Ir\Copy;
 use Ceb\Ir\Duplicate;
 use Ceb\Ir\Ending;
+use Ceb\Ir\FunctionAddress;
 use Ceb\Ir\Jump;
 use Ceb\Ir\Load;
 use Ceb\Ir\LoadItem;
@@ -56,14 +57,15 @@ final class Generator
     private const int RSI = Registers::RSI;
     private const int RDI = Registers::RDI;
 
-    /** Raw operations that are a few instructions too long to repeat at each use. */
-    private const array COPYING = ['@copy', '@equal', '@find_byte'];
-
     /** The registers where an instruction, or Linux, wants each argument. */
     private const array FIXED = [
         '@copy' => [self::RDI, self::RSI, self::RCX],
         '@equal' => [self::RDI, self::RSI, self::RCX],
         '@find_byte' => [self::RDI, self::RAX, self::RCX],
+        '@find_escape' => [self::RDI, self::RCX],
+        '@find_control' => [self::RDI, self::RCX],
+        '@guarded' => [self::RDI, self::RSI],
+        '@flush' => [],
         '@fill' => [self::RDI, self::RAX, self::RCX],
         '@syscall' => [self::RAX, self::RDI, self::RSI, self::RDX, 10, 8, 9],
     ];
@@ -480,6 +482,7 @@ final class Generator
             $step instanceof Call => $this->call($step),
             $step instanceof PrintValue => $this->print($step),
             $step instanceof StaticText => $this->staticText($step),
+            $step instanceof FunctionAddress => $this->functionAddress($step),
             $step instanceof Build => $this->build($step),
             $step instanceof BuildOwned => $this->buildOwned($step),
             $step instanceof Load => $this->load($step),
@@ -746,6 +749,19 @@ final class Generator
                     $this->finish($step->result, self::RAX);
                 }
                 break;
+            case '@and':
+            case '@or':
+                $this->move(self::RCX, $arguments[1]);
+                $this->move(self::RAX, $arguments[0]);
+                $a->emit($step->function === '@and' ? '48 21 C8' : '48 09 C8'); // and rax, rcx or or rax, rcx
+                $this->finish($step->result ?? throw new \LogicException(), self::RAX);
+                break;
+            case '@shift_right':
+                $this->move(self::RCX, $arguments[1]);
+                $this->move(self::RAX, $arguments[0]);
+                $a->emit('48 D3 E8');                       // shr rax, cl
+                $this->finish($step->result ?? throw new \LogicException(), self::RAX);
+                break;
             case '@log2':
             case '@double':
                 $this->move(self::RAX, $arguments[0]);
@@ -846,6 +862,12 @@ final class Generator
         // lea register, text
         $this->assembler->text(sprintf('%02X 8D %02X', $register > 7 ? 0x4C : 0x48, (($register & 7) << 3) + 5), pack('PP', 0, strlen($step->text)) . $step->text);
         $this->finish($step->result, $register);
+    }
+
+    private function functionAddress(FunctionAddress $step): void
+    {
+        $this->assembler->jump('48 8D 05', self::name($step->function)); // lea rax, function
+        $this->finish($step->result, self::RAX);
     }
 
     private function build(Build $step): void
@@ -987,6 +1009,10 @@ final class Generator
 
     private function placeOf(Position $position): string
     {
+        if ($position->file !== null) {
+            return "{$position->file}:{$position->line}  ";
+        }
+
         return $this->inRuntime() ? "runtime.ceb:{$position->line}  " : "{$this->file}:{$position->line}:{$position->column}  ";
     }
 

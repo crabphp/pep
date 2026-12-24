@@ -62,6 +62,12 @@ final class Lowering
     public const string SCRIPT = '';
 
     private Routine $routine;
+
+    /** @var array<string, true> The functions that are called and not looked at yet. */
+    private array $called = [];
+
+    /** @var list<Type> The types that are read from JSON, and what those are made of. */
+    private array $read = [];
     private Block $block;
 
     /** How many blocks there are, over all routines. */
@@ -80,23 +86,70 @@ final class Lowering
         private readonly Checked $program,
     ) {}
 
-    /** @return list<Routine> The script first. */
+    /** @return list<Routine> The script first, and then the functions that it can reach. */
     public function lower(): array
     {
-        $script = $this->program->script;
-        $routines = [$this->routine(self::SCRIPT, $script, [])];
-        foreach ($script->statements as $statement) {
+        $functions = [];
+        foreach ($this->program->script->statements as $statement) {
             if ($statement instanceof FunctionDeclaration) {
-                $names = array_map(static fn(Ast\Parameter $parameter): string => $parameter->name, $statement->parameters);
-                $routines[] = $this->routine($statement->name, $statement->body, $names, $statement->position);
+                $functions[$statement->name] = $statement;
+            }
+        }
+        $routines = [self::SCRIPT => $this->routine(self::SCRIPT, $this->program->script, [])];
+        while ($this->called !== []) {
+            $name = array_key_first($this->called);
+            unset($this->called[$name]);
+            // One that is not here is in the runtime.
+            if (!isset($routines[$name]) && isset($functions[$name])) {
+                $routines[$name] = $this->declared($functions[$name]);
+            }
+        }
+
+        return [...array_values($routines), ...$this->defaults()];
+    }
+
+    /** @return list<Routine> A function for each field that JSON may leave out. */
+    private function defaults(): array
+    {
+        $routines = $seen = [];
+        while ($this->read !== []) {
+            $type = array_pop($this->read);
+            if ($type->item !== null) {
+                $this->read[] = $type->item;
+            }
+            if (!$type->isStruct || in_array($type, $seen, true)) {
+                continue;
+            }
+            $seen[] = $type;
+            foreach ($type->fields as $name => $field) {
+                $this->read[] = $field['type'];
+                if ($field['default'] !== null) {
+                    $block = new Ast\Block($field['default']->position, [$field['default']]);
+                    $routines[] = $this->routine(Runtime::default($type, $name), $block, [], null, $field['type']);
+                }
             }
         }
 
         return $routines;
     }
 
+    /** @return list<Routine> Every function there is. */
+    public function lowerAll(): array
+    {
+        $declarations = array_filter($this->program->script->statements, static fn(Node $node): bool => $node instanceof FunctionDeclaration);
+
+        return array_values(array_map($this->declared(...), $declarations));
+    }
+
+    private function declared(FunctionDeclaration $function): Routine
+    {
+        $names = array_map(static fn(Ast\Parameter $parameter): string => $parameter->name, $function->parameters);
+
+        return $this->routine($function->name, $function->body, $names, $function->position);
+    }
+
     /** @param list<string> $parameters */
-    private function routine(string $name, Ast\Block $body, array $parameters, ?Position $position = null): Routine
+    private function routine(string $name, Ast\Block $body, array $parameters, ?Position $position = null, ?Type $gives = null): Routine
     {
         $this->routine = new Routine($name, $position ?? $body->position);
         $this->loops = $this->owned = $this->variables = [];
@@ -110,7 +163,8 @@ final class Lowering
         if ($name !== self::SCRIPT && $name[0] !== '@') {
             $this->routine->mark = $this->mark();
         }
-        $result = $signature !== null && $signature->result->hasValue() ? $this->allocate($signature->result) : null;
+        $gives ??= $signature?->result;
+        $result = $gives !== null && $gives->hasValue() ? $this->allocate($gives) : null;
         $this->block($body, $result);
         $this->leave($result);
 
@@ -481,7 +535,7 @@ final class Lowering
     /** Where the value is. For a variable that is the variable itself. */
     private function value(Expression $node): int
     {
-        if ($node instanceof Name && !isset($this->routine->owners[$this->variables[$node->name]])) {
+        if ($node instanceof Name && $this->type($node) !== Type::functionName() && !isset($this->routine->owners[$this->variables[$node->name]])) {
             return $this->variables[$node->name];
         }
         $result = $this->allocate($this->type($node));
@@ -496,6 +550,9 @@ final class Lowering
             $this->add(new Constant($result, $node->value));
         } elseif ($node instanceof Boolean) {
             $this->add(new Constant($result, (int) $node->value));
+        } elseif ($node instanceof Name && $this->type($node) === Type::functionName()) {
+            $this->called[$node->name] = true;
+            $this->add(new Ir\FunctionAddress($result, $node->name));
         } elseif ($node instanceof Name) {
             $this->add(new Copy($result, $this->variables[$node->name]));
         } elseif ($node instanceof Negate) {
@@ -653,7 +710,32 @@ final class Lowering
             $this->add(new PrintValue($this->value($node->arguments[0]), $this->program->types[$node->arguments[0]]));
             return;
         }
+        if ($node->function === '@word' || $node->function === '@value') {
+            // The same word under another type. Only the standard library can say that.
+            $value = $this->value($node->arguments[0]);
+            if ($result !== null) {
+                $this->add(new Copy($result, $value));
+            }
+            return;
+        }
+        if ($node->function === 'json.write') {
+            $this->writeJson($node, $result);
+            return;
+        }
+        $this->called[$node->function] = true;
         $this->add(new Ir\Call($result, $node->function, $this->operands($node->arguments)));
+    }
+
+    /** Written straight to the end of scratch memory, where nothing else can come between. */
+    private function writeJson(Ast\Call $node, ?int $result): void
+    {
+        $value = $this->value($node->arguments[0]);
+        $at = $this->allocate(Type::int());
+        $this->add(new Ir\Call($at, '@begin_json', []));
+        $end = $this->allocate(Type::int());
+        $this->add(new Ir\Call($end, Runtime::writeJson($this->type($node->arguments[0])), [$at, $value]));
+        $text = $result ?? $this->allocate(Type::string());
+        $this->add(new Ir\Call($text, '@end_json', [$end]));
     }
 
     /**
@@ -666,7 +748,13 @@ final class Lowering
     private function callThatFails(Ast\Call $node, ?int $result, Block $worked, Block $failed): array
     {
         $given = $this->allocate(Type::resultOrError());
-        $this->add(new Ir\Call($given, $node->function, $this->operands($node->arguments)));
+        $function = $node->function;
+        if ($function === 'json.read') {
+            $function = Runtime::readJson($this->type($node));
+            $this->read[] = $this->type($node);
+        }
+        $this->called[$function] = true;
+        $this->add(new Ir\Call($given, $function, $this->operands($node->arguments)));
         $error = $this->allocate(Type::int());
         $this->add(new Ir\Call($error, '@get', [$this->constant(Runtime::ERROR)]));
         $this->end(new BranchCompare(Comparison::Equal, $error, $this->constant(0), $worked, $failed));

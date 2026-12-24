@@ -11,7 +11,7 @@ final class Lexer
     private const array LATER = ['match', 'enum', 'test', 'none'];
 
     private const array KEYWORDS = [
-        'let', 'var', 'fn', 'struct', 'error', 'fail', 'fails', 'catch', 'return', 'if', 'else', 'while', 'for', 'in', 'break', 'continue', 'true', 'false',
+        'let', 'var', 'fn', 'struct', 'fail', 'fails', 'catch', 'return', 'if', 'else', 'while', 'for', 'in', 'break', 'continue', 'true', 'false',
     ];
 
     /** @var list<Problem> */
@@ -31,10 +31,17 @@ final class Lexer
      */
     private array $texts = [];
 
-    /** @param bool $runtime Whether names may start with `@`, as those of the runtime do. */
+    /** The parts of the standard library. `http.serve` is one name. */
+    public const array MODULES = ['http', 'json'];
+
+    /**
+     * @param bool $runtime Whether names may start with `@`, as those of the runtime do.
+     * @param ?string $file The file, when it is one of the standard library.
+     */
     public function __construct(
         private readonly string $source,
         private readonly bool $runtime = false,
+        private readonly ?string $file = null,
     ) {}
 
     /** @return list<Token> */
@@ -99,6 +106,9 @@ final class Lexer
         }
         if (preg_match('/\G[0-9][0-9A-Za-z_]*(\.[0-9]+)?/', $this->source, $match, 0, $this->offset) === 1) {
             return $this->number($match[0], $position);
+        }
+        if (preg_match('/\G(?:' . implode('|', self::MODULES) . ')\.[A-Za-z_][A-Za-z0-9_]*/', $this->source, $match, 0, $this->offset) === 1) {
+            return $this->token(TokenKind::Name, $match[0], $position);
         }
         if (preg_match($this->runtime ? '/\G@?[A-Za-z_][A-Za-z0-9_]*/' : '/\G[A-Za-z_][A-Za-z0-9_]*/', $this->source, $match, 0, $this->offset) === 1) {
             if (in_array($match[0], self::LATER, true)) {
@@ -220,6 +230,6 @@ final class Lexer
             }
         }
 
-        return new Position($this->line, $this->column);
+        return new Position($this->line, $this->column, $this->file);
     }
 }

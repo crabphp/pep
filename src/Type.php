@@ -60,6 +60,24 @@ final class Type
         return self::$simple['result or error'] ??= new self('result or error');
     }
 
+    /** The name of a function where a handler is wanted, and not a variable that has one. */
+    public static function functionName(): self
+    {
+        return self::$simple['function name'] ??= new self('function name');
+    }
+
+    /** Any type at all, for the few functions that the compiler writes for each type. */
+    public static function anything(): self
+    {
+        return self::$simple['anything'] ??= new self('anything');
+    }
+
+    /** A function that answers a request: `fn(http.Request): http.Response`. */
+    public static function handler(): self
+    {
+        return self::$simple['http.Handler'] ??= new self('http.Handler');
+    }
+
     public static function list(self $item): self
     {
         return $item->list ??= new self("list<{$item->name}>", $item);

@@ -179,32 +179,7 @@ fn @same_text(a: int, b: int): int {
     @equal(a + 16, b + 16, length)
 }
 
-fn @int_text(number: int): int {
-    // Counts the digits by comparing, below 0 as the smallest int has no positive counterpart.
-    let below = if number < 0 { number } else { -number }
-    var digits = 1
-    var limit = -10
-    while below <= limit {
-        digits += 1
-        if digits == 19 { break }
-        limit *= 10
-    }
-    let length = if number < 0 { digits + 1 } else { digits }
-    let new = @scratch(16 + length)
-    @store(new, 0)
-    @store(new + 8, length)
-    var at = new + 16 + length
-    var rest = number
-    while true {
-        at -= 1
-        let digit = rest % 10
-        @store_byte(at, 48 + if digit < 0 { -digit } else { digit })
-        rest /= 10
-        if rest == 0 { break }
-    }
-    if number < 0 { @store_byte(new + 16, 45) }
-    new
-}
+fn @int_text(number: int): int { @end_json(@write_json_int(@begin_json(), number)) }
 
 fn @part(text: int, from: int, to: int): int {
     let new = @scratch(16 + to - from)
@@ -265,6 +240,451 @@ fn @push(place: int, value: int) {
     }
     @store(target + size, value)
     @store(target + 8, length + 1)
+}
+
+// JSON
+//
+// It is written straight to the end of scratch memory: @begin_json gives where,
+// each @write_json_... gives where the next one goes on, and @end_json makes a
+// text of it. In between nothing else may use scratch memory.
+
+fn @begin_json(): int { @get(0) + 16 }
+
+fn @end_json(end: int): int {
+    let size = end - @get(0)
+    let text = @scratch(size)
+    @store(text, 0)
+    @store(text + 8, size - 16)
+    text
+}
+
+fn @write_json_int(at: int, number: int): int {
+    // Counts the digits by comparing, below 0 as the smallest int has no positive counterpart.
+    let below = if number < 0 { number } else { -number }
+    var digits = 1
+    var limit = -10
+    while below <= limit {
+        digits += 1
+        if digits == 19 { break }
+        limit *= 10
+    }
+    if number < 0 { @store_byte(at, 45) }
+    let end = at + digits + if number < 0 { 1 } else { 0 }
+    var place = end
+    var rest = below
+    for i in 0..digits {
+        place -= 1
+        let next = rest / 10
+        @store_byte(place, 48 + next * 10 - rest)
+        rest = next
+    }
+    end
+}
+
+fn @write_json_bool(at: int, value: int): int {
+    if value != 0 {
+        @copy(at, @word("true") + 16, 4)
+        return at + 4
+    }
+    @copy(at, @word("false") + 16, 5)
+    at + 5
+}
+
+fn @write_json_text(at: int, text: int): int {
+    let length = @load(text + 8)
+    // At worst every byte becomes six.
+    if at + length * 6 > 35253091500000 { @no_memory() }
+    @store_byte(at, 34)
+    var to = at + 1
+    var from = text + 16
+    var left = length
+    while true {
+        let clean = @find_escape(from, left)
+        @copy(to, from, clean)
+        to += clean
+        if clean == left { break }
+        to = @write_escape(to, @load_byte(from + clean))
+        from += clean + 1
+        left -= clean + 1
+    }
+    @store_byte(to, 34)
+    to + 1
+}
+
+fn @write_escape(at: int, byte: int): int {
+    @store_byte(at, 92)
+    let short = if byte == 34 || byte == 92 { byte } else if byte == 10 { 110 } else if byte == 13 { 114 } else if byte == 9 { 116 } else { 0 }
+    if short != 0 {
+        @store_byte(at + 1, short)
+        return at + 2
+    }
+    @copy(at + 1, @word("u00") + 16, 3)
+    @store_byte(at + 4, 48 + byte / 16)
+    let low = byte % 16
+    @store_byte(at + 5, if low < 10 { 48 + low } else { 87 + low })
+    at + 6
+}
+
+// Reading. Word 50 is where it is and 51 the end, 52 what is wrong or 0, 53
+// the field that it is wrong in or 0, 54 how deep it is, 55 where a key is.
+// After a mistake it goes to the end at once, where everything else stops too.
+
+fn @json_fail(problem: int): int {
+    if @get(52) == 0 { @set(52, problem) }
+    @set(50, @get(51))
+    0
+}
+
+// The next character that is not a space, or -1.
+fn @json_next(): int {
+    let end = @get(51)
+    var at = @get(50)
+    while at < end {
+        let byte = @load_byte(at)
+        if byte > 32 || (byte != 32 && byte != 10 && byte != 13 && byte != 9) {
+            @set(50, at)
+            return byte
+        }
+        at += 1
+    }
+    @set(50, at)
+    -1
+}
+
+fn @json_open(bracket: int, problem: int): int {
+    if @json_next() != bracket { return @json_fail(problem) }
+    @set(50, @get(50) + 1)
+    let depth = @get(54) + 1
+    @set(54, depth)
+    if depth > 100 { return @json_fail(@word("is nested too deeply")) }
+    1
+}
+
+// Whether there is something before the closing bracket.
+fn @json_first(bracket: int): int {
+    if @json_next() != bracket { return if @get(52) == 0 { 1 } else { 0 } }
+    @json_close()
+}
+
+fn @json_close(): int {
+    @set(50, @get(50) + 1)
+    @set(54, @get(54) - 1)
+    0
+}
+
+// Whether something comes after a comma.
+fn @json_more(bracket: int): int {
+    let next = @json_next()
+    if next == bracket { return @json_close() }
+    if next != 44 { return @json_fail(@word(if next == -1 { "ends too early" } else { "has something wrong in it, such as a missing comma" })) }
+    @set(50, @get(50) + 1)
+    1
+}
+
+// Reads `"name":`, leaves in word 55 where the name is and gives its length.
+fn @json_key(): int {
+    if @json_next() != 34 { return @json_fail(@word("needs a name in quotes for each field")) }
+    let start = @get(50) + 1
+    let left = @get(51) - start
+    let length = @find_escape(start, left)
+    var found = length
+    if length < left && @load_byte(start + length) == 34 {
+        @set(55, start)
+        @set(50, start + length + 1)
+    } else {
+        let name = @read_json_text()
+        if name == 0 { return 0 }
+        @set(55, name + 16)
+        found = @load(name + 8)
+    }
+    if @json_next() != 58 { return @json_fail(@word("needs a `:` after the name of a field")) }
+    @set(50, @get(50) + 1)
+    found
+}
+
+// After a field was read: if it was wrong, says where.
+fn @json_inside(name: int) {
+    if @get(52) == 0 { return }
+    let inner = @get(53)
+    if inner == 0 {
+        @set(53, name)
+        return
+    }
+    let path = @join(name, @word(if @load_byte(inner + 16) == 91 { "" } else { "." }))
+    @extend(path, inner)
+    @set(53, path)
+}
+
+fn @json_item(index: int) {
+    let place = @join(@word("["), @int_text(index))
+    let whole = @join(place, @word("]"))
+    @json_inside(whole)
+}
+
+fn @json_missing(name: int): int {
+    if @get(52) == 0 {
+        @set(53, name)
+        @json_fail(@word("is missing"))
+    }
+    0
+}
+
+// What is known about it, as the fields of the error `json.Invalid`.
+fn @json_error(): int {
+    let error = @scratch(16)
+    @store(error, if @get(53) == 0 { @word("") } else { @get(53) })
+    @store(error + 8, @get(52))
+    error
+}
+
+fn @json_start(text: int) {
+    @set(50, text + 16)
+    @set(51, text + 16 + @load(text + 8))
+    @set(52, 0)
+    @set(53, 0)
+    @set(54, 0)
+}
+
+fn @read_json_int(): int {
+    let first = @json_next()
+    let end = @get(51)
+    var at = @get(50)
+    if first == 45 { at += 1 }
+    let start = at
+    // Below 0, as there is one more number there.
+    var value = 0
+    while at < end {
+        let digit = @load_byte(at) - 48
+        if digit < 0 || digit > 9 { break }
+        if value < -922337203685477580 || (value == -922337203685477580 && digit > 8) { return @json_fail(@word("is too large a number")) }
+        value = value * 10 - digit
+        at += 1
+    }
+    if at == start || (at > start + 1 && @load_byte(start) == 48) { return @json_fail(@word("needs a whole number")) }
+    if at < end {
+        let after = @load_byte(at)
+        if after == 46 || after == 101 || after == 69 { return @json_fail(@word("needs a whole number")) }
+    }
+    if first != 45 && value == -9223372036854775808 { return @json_fail(@word("is too large a number")) }
+    @set(50, at)
+    if first == 45 { value } else { -value }
+}
+
+fn @json_word(text: int, length: int): int {
+    let at = @get(50)
+    if at + length > @get(51) || @equal(at, text + 16, length) == 0 { return 0 }
+    @set(50, at + length)
+    1
+}
+
+fn @read_json_bool(): int {
+    let first = @json_next()
+    if first == 116 && @json_word(@word("true"), 4) == 1 { return 1 }
+    if first == 102 && @json_word(@word("false"), 5) == 1 { return 0 }
+    @json_fail(@word("needs true or false"))
+}
+
+fn @read_json_text(): int {
+    if @json_next() != 34 { return @json_fail(@word("needs a text")) }
+    let start = @get(50) + 1
+    let left = @get(51) - start
+    let length = @find_escape(start, left)
+    if length == left { return @json_fail(@word("has a text that never ends")) }
+    if @load_byte(start + length) != 34 { return @read_json_escaped(start, left) }
+    if !@is_utf8(start, length) { return @json_fail(@word("is not valid UTF-8")) }
+    @set(50, start + length + 1)
+    let text = @scratch(16 + length)
+    @store(text, 0)
+    @store(text + 8, length)
+    @copy(text + 16, start, length)
+    text
+}
+
+fn @read_json_escaped(start: int, left: int): int {
+    // It only gets shorter, and what is too much goes back at the end.
+    let text = @scratch(16 + left)
+    var to = text + 16
+    var at = start
+    let end = start + left
+    while true {
+        let clean = @find_escape(at, end - at)
+        @copy(to, at, clean)
+        at += clean
+        to += clean
+        if at == end { return @json_fail(@word("has a text that never ends")) }
+        let byte = @load_byte(at)
+        if byte == 34 { break }
+        if byte < 32 { return @json_fail(@word("has a text with a new line or another control character in it")) }
+        if at + 1 >= end { return @json_fail(@word("has a text that never ends")) }
+        let what = @load_byte(at + 1)
+        at += 2
+        if what == 117 {
+            var code = @json_hex(at, end)
+            at += 4
+            if code >= 55296 && code < 56320 && at + 6 <= end && @load_byte(at) == 92 && @load_byte(at + 1) == 117 {
+                let second = @json_hex(at + 2, end)
+                if second >= 56320 && second < 57344 {
+                    code = 65536 + (code - 55296) * 1024 + second - 56320
+                    at += 6
+                }
+            }
+            if code < 0 || (code >= 55296 && code < 57344) { return @json_fail(@word("has a wrong `\\u` in a text")) }
+            to = @write_utf8(to, code)
+        } else {
+            let plain = if what == 110 { 10 } else if what == 116 { 9 } else if what == 114 { 13 } else if what == 98 { 8 } else if what == 102 { 12 } else if what == 34 || what == 92 || what == 47 { what } else { -1 }
+            if plain < 0 { return @json_fail(@word("has a wrong `\\` in a text")) }
+            @store_byte(to, plain)
+            to += 1
+        }
+    }
+    let length = to - text - 16
+    if !@is_utf8(text + 16, length) { return @json_fail(@word("is not valid UTF-8")) }
+    @set(50, at + 1)
+    @set(0, text)
+    @scratch(16 + length)
+    @store(text, 0)
+    @store(text + 8, length)
+    text
+}
+
+// Four digits, or -1.
+fn @json_hex(at: int, end: int): int {
+    if at + 4 > end { return -1 }
+    var value = 0
+    for i in 0..4 {
+        let byte = @load_byte(at + i)
+        let digit = if byte >= 48 && byte <= 57 { byte - 48 } else if byte >= 97 && byte <= 102 { byte - 87 } else if byte >= 65 && byte <= 70 { byte - 55 } else { -1 }
+        if digit < 0 { return -1 }
+        value = value * 16 + digit
+    }
+    value
+}
+
+fn @write_utf8(at: int, code: int): int {
+    if code < 128 {
+        @store_byte(at, code)
+        return at + 1
+    }
+    if code < 2048 {
+        @store_byte(at, 192 + code / 64)
+        @store_byte(at + 1, 128 + code % 64)
+        return at + 2
+    }
+    if code < 65536 {
+        @store_byte(at, 224 + code / 4096)
+        @store_byte(at + 1, 128 + code / 64 % 64)
+        @store_byte(at + 2, 128 + code % 64)
+        return at + 3
+    }
+    @store_byte(at, 240 + code / 262144)
+    @store_byte(at + 1, 128 + code / 4096 % 64)
+    @store_byte(at + 2, 128 + code / 64 % 64)
+    @store_byte(at + 3, 128 + code % 64)
+    at + 4
+}
+
+fn @is_utf8(from: int, length: int): bool {
+    let end = from + length
+    var at = from
+    while at < end {
+        // Eight bytes at once, as nearly all text has none above 127.
+        if at + 8 <= end && @and(@load(at), -9187201950435737472) == 0 {
+            at += 8
+            continue
+        }
+        let byte = @load_byte(at)
+        if byte < 128 {
+            at += 1
+            continue
+        }
+        let more = if byte >= 194 && byte < 224 { 1 } else if byte >= 224 && byte < 240 { 2 } else if byte >= 240 && byte < 245 { 3 } else { 0 }
+        if more == 0 || at + more >= end { return false }
+        let second = @load_byte(at + 1)
+        // Not longer than it has to be, no half of a pair, and not above the last character.
+        if (byte == 224 && second < 160) || (byte == 237 && second > 159) || (byte == 240 && second < 144) || (byte == 244 && second > 143) { return false }
+        for i in 1..more + 1 {
+            if @load_byte(at + i) / 64 != 2 { return false }
+        }
+        at += more + 1
+    }
+    true
+}
+
+// A value of any kind that nobody asked for. It has to be right all the same.
+fn @json_skip(): int {
+    let first = @json_next()
+    if first == 34 {
+        let before = @get(0)
+        @read_json_text()
+        if @get(52) == 0 { @set(0, before) }
+        return 0
+    }
+    if first == 123 || first == 91 {
+        if @json_open(first, 0) == 0 { return 0 }
+        var more = @json_first(first + 2)
+        while more == 1 {
+            if first == 123 { @json_key() }
+            @json_skip()
+            more = @json_more(first + 2)
+        }
+        return 0
+    }
+    if first == 116 && @json_word(@word("true"), 4) == 1 { return 0 }
+    if first == 102 && @json_word(@word("false"), 5) == 1 { return 0 }
+    if first == 110 && @json_word(@word("null"), 4) == 1 { return 0 }
+    if first == 45 || (first >= 48 && first <= 57) { return @json_skip_number() }
+    @json_fail(@word(if first == -1 { "ends too early" } else { "has something in it that is not JSON" }))
+}
+
+fn @json_digits(): int {
+    let end = @get(51)
+    let start = @get(50)
+    var at = start
+    while at < end {
+        let byte = @load_byte(at)
+        if byte < 48 || byte > 57 { break }
+        at += 1
+    }
+    @set(50, at)
+    at - start
+}
+
+fn @json_here(): int { if @get(50) < @get(51) { @load_byte(@get(50)) } else { -1 } }
+
+fn @json_skip_number(): int {
+    if @json_here() == 45 { @set(50, @get(50) + 1) }
+    let zero = @json_here() == 48
+    let digits = @json_digits()
+    var right = digits > 0 && !(zero && digits > 1)
+    if right && @json_here() == 46 {
+        @set(50, @get(50) + 1)
+        right = @json_digits() > 0
+    }
+    if right && (@json_here() == 101 || @json_here() == 69) {
+        @set(50, @get(50) + 1)
+        if @json_here() == 43 || @json_here() == 45 { @set(50, @get(50) + 1) }
+        right = @json_digits() > 0
+    }
+    if right { 0 } else { @json_fail(@word("has a wrong number in it")) }
+}
+
+// For the standard library
+
+fn @call(number: int, a: int, b: int, c: int): int { @syscall(number, a, b, c, 0, 0, 0) }
+
+// Memory of its own, straight from Linux and all zero: not counted before it is touched.
+fn @map_memory(size: int): int {
+    let at = @syscall(9, 0, size, 3, 16418, -1, 0)
+    if at < 0 { @no_memory() }
+    at
+}
+
+fn @copied_text(from: int, length: int): int {
+    let text = @scratch(16 + length)
+    @store(text, 0)
+    @store(text + 8, length)
+    @copy(text + 16, from, length)
+    text
 }
 
 // Only when checking: what is left at the end, for the tests to read.
