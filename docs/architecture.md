@@ -64,4 +64,13 @@ Measured on 2026-12-25 on the development machine, as the median of 60 runs of `
 | `ceb run hello.ceb`, compiling included | 39.4 ms |
 | the built program (883 bytes) | 0.2 ms |
 
-Most of `ceb run` is PHP starting. Compiling costs about 60 µs per line of arithmetic, so 20,000 lines take 1.3 seconds. Goal 2 has not been measured.
+Most of `ceb run` is PHP starting. Compiling costs about 60 µs per line of arithmetic, so 20,000 lines take 1.3 seconds.
+
+The same day, against PHP 8.4 without its JIT, as the median of 7 runs with the same answers:
+
+| | PHP | `ceb run` | built program |
+| --- | --- | --- | --- |
+| `fib(35)`, mostly calls | 547 ms | 144 ms | 99 ms |
+| 50 million loop rounds with `%` | 1065 ms | 639 ms | 593 ms |
+
+These are two small programs, not a promise about real ones.

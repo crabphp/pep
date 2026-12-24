@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ceb;
 
-use Ceb\Ast\Expression;
 use Ceb\X86\Elf;
 use Ceb\X86\Generator;
 
@@ -28,32 +27,32 @@ final readonly class Compiler
      */
     public function compile(): string|array
     {
-        [$statements, $problems] = $this->front();
-        if ($problems !== []) {
+        [$checked, $problems] = $this->front();
+        if ($checked === null) {
             return $problems;
         }
-        $program = (new Lowering())->lower($statements);
-        $assembler = (new Generator($this->file))->generate($program, Elf::MEMORY_ADDRESS);
+        $routines = (new Lowering($checked))->lower();
+        $assembler = (new Generator($this->file))->generate($routines, Elf::MEMORY_ADDRESS);
 
         return Elf::build($assembler, Generator::MEMORY);
     }
 
-    /** @return array{list<Expression>, list<Problem>} */
+    /** @return array{?Checked, list<Problem>} */
     private function front(): array
     {
         $lexer = new Lexer($this->source);
         $tokens = $lexer->tokens();
         if ($lexer->problems !== []) {
-            return [[], $lexer->problems];
+            return [null, $lexer->problems];
         }
         $parser = new Parser($tokens);
-        $statements = $parser->statements();
+        $script = $parser->script();
         if ($parser->problems !== []) {
-            return [[], $parser->problems];
+            return [null, $parser->problems];
         }
         $checker = new Checker();
-        $checker->check($statements);
+        $checked = $checker->check($script);
 
-        return [$statements, $checker->problems];
+        return [$checker->problems === [] ? $checked : null, $checker->problems];
     }
 }

@@ -19,12 +19,13 @@ for user in users {
 }
 ```
 
-**Status: step 1 of the [plan](docs/plan.md).** Ceb is an experiment, and the program above does not run yet. What works is whole-number arithmetic and `print`:
+**Status: step 2 of the [plan](docs/plan.md).** Ceb is an experiment, and the program above does not run yet: text, lists and structs come next. Whole numbers, `bool`, variables, `if`, loops and functions work, and the [guide](docs/guide.md) shows all of it:
 
 ```sh
-bin/ceb run examples/hello.ceb                # print(1 + 2 * 3)
-bin/ceb build examples/hello.ceb -o hello     # one small file that needs nothing else
-bin/ceb check examples/hello.ceb --json
+bin/ceb run examples/fib.ceb
+bin/ceb build examples/fib.ceb -o fib     # one small file that needs nothing else
+bin/ceb check examples/fib.ceb --json
+bin/ceb guide
 php tests/run.php
 ```
 
@@ -42,7 +43,8 @@ Ceb is a language, not a web framework. Routes, validation and sessions belong i
 
 ## Documents
 
-- [Design](docs/design.md): the language, and what is still undecided
+- [Guide](docs/guide.md): what works today
+- [Design](docs/design.md): the language as planned, and what is still undecided
 - [Memory](docs/memory.md): how it works without a GC
 - [Architecture](docs/architecture.md): the compiler and the runtime
 - [Plan](docs/plan.md): what gets built, in which order

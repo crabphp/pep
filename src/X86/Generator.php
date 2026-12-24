@@ -4,18 +4,30 @@ declare(strict_types=1);
 
 namespace Ceb\X86;
 
+use Ceb\Comparison;
+use Ceb\Ir\Block;
+use Ceb\Ir\Branch;
+use Ceb\Ir\BranchCompare;
 use Ceb\Ir\Calculate;
+use Ceb\Ir\Call;
+use Ceb\Ir\Compare;
 use Ceb\Ir\Constant;
-use Ceb\Ir\PrintInteger;
-use Ceb\Ir\Program;
+use Ceb\Ir\Copy;
+use Ceb\Ir\Ending;
+use Ceb\Ir\Jump;
+use Ceb\Ir\PrintValue;
+use Ceb\Ir\ReturnValue;
+use Ceb\Ir\Routine;
+use Ceb\Ir\Step;
 use Ceb\Operator;
 use Ceb\Position;
+use Ceb\Type;
 
 /**
  * IR to x86-64 machine code. Every value has its own place on the stack.
  *
- * r13 holds the address of the output buffer and r12 the bytes in it, for the
- * whole program.
+ * For the whole program r13 holds the address of the output buffer, r12 the
+ * bytes in it, and r15 how far down the stack may go.
  */
 final class Generator
 {
@@ -24,7 +36,13 @@ final class Generator
     /** Room after the buffer in which a number is written, last digit first. */
     private const int DIGITS = 32;
 
-    public const int MEMORY = self::BUFFER + self::DIGITS;
+    /** Ceb brings its own stack, so that how deep calls can go does not depend on the shell. */
+    private const int STACK = 64 * 1024 * 1024;
+
+    /** The part of the stack that only arguments and the runtime use. */
+    private const int STACK_RESERVE = 64 * 1024;
+
+    public const int MEMORY = self::BUFFER + self::DIGITS + self::STACK;
 
     private Assembler $assembler;
     private int $sites = 0;
@@ -36,34 +54,150 @@ final class Generator
         private readonly string $file,
     ) {}
 
-    public function generate(Program $program, int $memoryAddress): Assembler
+    /** @param list<Routine> $routines The script first. */
+    public function generate(array $routines, int $memoryAddress): Assembler
     {
+        $stack = $memoryAddress + self::BUFFER + self::DIGITS;
         $this->assembler = new Assembler();
         $this->assembler->emit('49 BD');                    // mov r13, buffer
         $this->assembler->int64($memoryAddress);
+        $this->assembler->emit('49 BF');                    // mov r15, stack limit
+        $this->assembler->int64($stack + self::STACK_RESERVE);
+        $this->assembler->emit('48 BC');                    // mov rsp, top of the stack
+        $this->assembler->int64($stack + self::STACK);
         $this->assembler->emit('45 31 E4');                 // xor r12d, r12d
-        $this->assembler->emit('48 89 E5');                 // mov rbp, rsp
-        $this->assembler->emit('48 81 EC');                 // sub rsp, size
-        $this->assembler->int32(intdiv($program->values + 1, 2) * 16);
-
-        foreach ($program->steps as $step) {
-            match (true) {
-                $step instanceof Constant => $this->constant($step),
-                $step instanceof Calculate => $this->calculate($step),
-                $step instanceof PrintInteger => $this->print($step),
-                default => throw new \LogicException('No code for ' . $step::class),
-            };
-        }
-
+        $this->assembler->jump('E8', self::name($routines[0]->name)); // call the script
         $this->assembler->jump('E8', 'flush');              // call flush
         $this->assembler->emit('31 FF');                    // xor edi, edi
         $this->exit();
+
+        foreach ($routines as $routine) {
+            $this->routine($routine);
+        }
         $this->stops();
         $this->printInteger();
+        $this->append();
         $this->flush();
         $this->write();
 
         return $this->assembler;
+    }
+
+    private static function name(string $function): string
+    {
+        return "fn {$function}";
+    }
+
+    private function routine(Routine $routine): void
+    {
+        $size = intdiv($routine->values + 1, 2) * 16;
+        if ($size > self::STACK / 2) {
+            throw new \RuntimeException('This program is too large for this version of Ceb.');
+        }
+        $this->assembler->label(self::name($routine->name));
+        $this->assembler->emit('55');                       // push rbp
+        $this->assembler->emit('48 89 E5');                 // mov rbp, rsp
+        $this->assembler->emit('48 81 EC');                 // sub rsp, size
+        $this->assembler->int32($size);
+        $this->assembler->emit('4C 39 FC');                 // cmp rsp, r15
+        $this->stopIf('0F 82', $routine->position, 'Too many calls inside each other.'); // jb
+
+        foreach ($routine->blocks as $index => $block) {
+            $this->assembler->label("block{$block->number}");
+            $ending = $block->ending ?? throw new \LogicException("Block {$block->number} has no ending.");
+            foreach ($block->steps as $step) {
+                $this->step($step);
+            }
+            $this->ending($ending, $routine->blocks[$index + 1] ?? null);
+        }
+    }
+
+    private function step(Step $step): void
+    {
+        match (true) {
+            $step instanceof Constant => $this->constant($step),
+            $step instanceof Copy => $this->copy($step),
+            $step instanceof Calculate => $this->calculate($step),
+            $step instanceof Compare => $this->compare($step),
+            $step instanceof Call => $this->call($step),
+            $step instanceof PrintValue => $this->print($step),
+            default => throw new \LogicException('No code for ' . $step::class),
+        };
+    }
+
+    private function ending(Ending $ending, ?Block $next): void
+    {
+        if ($ending instanceof ReturnValue) {
+            if ($ending->value !== null) {
+                $this->load('48 8B 85', $ending->value);    // mov rax, value
+            }
+            $this->assembler->emit('C9');                   // leave
+            $this->assembler->emit('C3');                   // ret
+            return;
+        }
+        if ($ending instanceof BranchCompare) {
+            $this->load('48 8B 85', $ending->left);         // mov rax, left
+            $this->load('48 3B 85', $ending->right);        // cmp rax, right
+            $jump = sprintf('0F 8%X', self::condition($ending->comparison)); // jump if so
+            $this->assembler->jump($jump, "block{$ending->then->number}");
+            $ending = new Jump($ending->else);
+        } elseif ($ending instanceof Branch) {
+            $this->load('48 83 BD', $ending->condition);    // cmp [condition], 0
+            $this->assembler->emit('00');
+            $this->assembler->jump('0F 85', "block{$ending->then->number}"); // jne
+            $ending = new Jump($ending->else);
+        }
+        if (!$ending instanceof Jump) {
+            throw new \LogicException('No code for ' . $ending::class);
+        }
+        if ($ending->target !== $next) {
+            $this->assembler->jump('E9', "block{$ending->target->number}"); // jmp
+        }
+    }
+
+    /** The last digit of the instructions that ask for this comparison. */
+    private static function condition(Comparison $comparison): int
+    {
+        return match ($comparison) {
+            Comparison::Equal => 0x4,
+            Comparison::NotEqual => 0x5,
+            Comparison::Less => 0xC,
+            Comparison::GreaterOrEqual => 0xD,
+            Comparison::LessOrEqual => 0xE,
+            Comparison::Greater => 0xF,
+        };
+    }
+
+    private function compare(Compare $step): void
+    {
+        $this->load('48 8B 85', $step->left);               // mov rax, left
+        $this->load('48 3B 85', $step->right);              // cmp rax, right
+        $this->assembler->emit(sprintf('0F 9%X C0', self::condition($step->comparison))); // set al if so
+        $this->assembler->emit('0F B6 C0');                 // movzx eax, al
+        $this->store($step->result);
+    }
+
+    private function copy(Copy $step): void
+    {
+        $this->load('48 8B 85', $step->value);              // mov rax, value
+        $this->store($step->result);
+    }
+
+    /**
+     * Arguments go straight to where the called function keeps its first
+     * values: below the return address and the saved rbp.
+     */
+    private function call(Call $step): void
+    {
+        foreach ($step->arguments as $index => $argument) {
+            $this->load('48 8B 85', $argument);             // mov rax, argument
+            $this->assembler->emit('48 89 84 24');          // mov [rsp - place], rax
+            $this->assembler->int32(-24 - 8 * $index);
+        }
+        $this->assembler->jump('E8', self::name($step->function)); // call
+        if ($step->result !== null) {
+            $this->store($step->result);
+        }
     }
 
     private function constant(Constant $step): void
@@ -114,10 +248,23 @@ final class Generator
         $this->assembler->label("divided{$site}");
     }
 
-    private function print(PrintInteger $step): void
+    private function print(PrintValue $step): void
     {
-        $this->load('48 8B 85', $step->value);              // mov rax, value
-        $this->assembler->jump('E8', 'print');              // call print
+        if ($step->type === Type::Integer) {
+            $this->load('48 8B 85', $step->value);          // mov rax, value
+            $this->assembler->jump('E8', 'print');          // call print
+            return;
+        }
+        $site = $this->sites++;
+        $this->load('48 83 BD', $step->value);              // cmp [value], 0
+        $this->assembler->emit('00');
+        $this->assembler->text('48 8D 35', "true\n");       // lea rsi, text
+        $this->assembler->emit('B9 05 00 00 00');           // mov ecx, 5
+        $this->assembler->jump('0F 85', "true{$site}");     // jne
+        $this->assembler->text('48 8D 35', "false\n");      // lea rsi, text
+        $this->assembler->emit('B9 06 00 00 00');           // mov ecx, 6
+        $this->assembler->label("true{$site}");
+        $this->assembler->jump('E8', 'append');             // call append
     }
 
     private function load(string $hex, int $value): void
@@ -166,20 +313,13 @@ final class Generator
     {
         $a = $this->assembler;
         $a->label('print');
-        $a->emit('49 81 FC');                               // cmp r12, last safe start
-        $a->int32(self::BUFFER - self::DIGITS);
-        $a->jump('0F 86', 'print.room');                    // jbe
-        $a->emit('50');                                     // push rax
-        $a->jump('E8', 'flush');                            // call flush
-        $a->emit('58');                                     // pop rax
-        $a->label('print.room');
         $a->emit('49 89 C0');                               // mov r8, rax
         $a->emit('48 85 C0');                               // test rax, rax
         $a->jump('0F 89', 'print.positive');                // jns
         $a->emit('48 F7 D8');                               // neg rax: right for the smallest int too, read unsigned
         $a->label('print.positive');
         $a->emit('49 8D B5');                               // lea rsi, [r13 + end]
-        $a->int32(self::MEMORY);
+        $a->int32(self::BUFFER + self::DIGITS);
         $a->emit('48 FF CE');                               // dec rsi
         $a->emit('C6 06 0A');                               // mov byte [rsi], newline
         $a->emit('B9 0A 00 00 00');                         // mov ecx, 10
@@ -197,8 +337,22 @@ final class Generator
         $a->emit('C6 06 2D');                               // mov byte [rsi], '-'
         $a->label('print.copy');
         $a->emit('49 8D 8D');                               // lea rcx, [r13 + end]
-        $a->int32(self::MEMORY);
-        $a->emit('48 29 F1');                               // sub rcx, rsi
+        $a->int32(self::BUFFER + self::DIGITS);
+        $a->emit('48 29 F1');                               // sub rcx, rsi, and on into append
+    }
+
+    /** Adds rcx bytes from rsi to the buffer: at most DIGITS of them. */
+    private function append(): void
+    {
+        $a = $this->assembler;
+        $a->label('append');
+        $a->emit('49 81 FC');                               // cmp r12, last safe start
+        $a->int32(self::BUFFER - self::DIGITS);
+        $a->jump('0F 86', 'append.room');                   // jbe
+        $a->emit('56 51');                                  // push rsi, push rcx
+        $a->jump('E8', 'flush');                            // call flush
+        $a->emit('59 5E');                                  // pop rcx, pop rsi
+        $a->label('append.room');
         $a->emit('4B 8D 7C 25 00');                         // lea rdi, [r13 + r12]
         $a->emit('49 01 CC');                               // add r12, rcx
         $a->emit('F3 A4');                                  // rep movsb

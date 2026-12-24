@@ -10,6 +10,7 @@ final class Cli
         ceb run <file>               run a program
         ceb build <file> [-o <out>]  write a program Linux can run without Ceb
         ceb check <file> [--json]    look for mistakes only
+        ceb guide                    the whole language, on one page
 
         TEXT;
 
@@ -22,6 +23,7 @@ final class Cli
                 'run' => $this->start($arguments),
                 'build' => $this->build($arguments),
                 'check' => $this->check($arguments),
+                'guide' => $this->guide(),
                 null, 'help', '--help', '-h' => $this->usage(STDOUT, 0),
                 default => $this->usage(STDERR, 2),
             };
@@ -99,6 +101,13 @@ final class Cli
         echo json_encode($list, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), "\n";
 
         return $problems === [] ? 0 : 1;
+    }
+
+    private function guide(): int
+    {
+        readfile(__DIR__ . '/../docs/guide.md');
+
+        return 0;
     }
 
     private function compiler(string $file): Compiler

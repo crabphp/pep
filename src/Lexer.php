@@ -8,7 +8,11 @@ namespace Ceb;
 final class Lexer
 {
     /** Words of the language that this version does not have yet. */
-    private const array LATER = ['let', 'var', 'fn', 'if', 'else', 'for', 'while', 'match', 'struct', 'enum', 'error', 'test', 'return'];
+    private const array LATER = ['match', 'struct', 'enum', 'error', 'test', 'fail', 'fails', 'catch', 'none'];
+
+    private const array KEYWORDS = [
+        'let', 'var', 'fn', 'return', 'if', 'else', 'while', 'for', 'in', 'break', 'continue', 'true', 'false',
+    ];
 
     /** @var list<Problem> */
     public array $problems = [];
@@ -80,17 +84,16 @@ final class Lexer
             if (in_array($match[0], self::LATER, true)) {
                 throw new Problem($position, "This version of Ceb does not have `{$match[0]}` yet.");
             }
-            return $this->token(TokenKind::Name, $match[0], $position);
+            $keyword = in_array($match[0], self::KEYWORDS, true);
+            return $this->token($keyword ? TokenKind::Keyword : TokenKind::Name, $match[0], $position);
         }
         $this->refuseHabit($position);
 
-        $kind = TokenKind::tryFrom($character);
-        if ($kind === null) {
-            preg_match('/\G./us', $this->source, $match, 0, $this->offset);
-            throw new Problem($position, "Ceb does not know `{$match[0]}`.");
+        if (preg_match('/\G(?:\.\.|&&|\|\||[=!<>+\-*\/%]=|[-+*\/%=<>!:(){},])/', $this->source, $match, 0, $this->offset) === 1) {
+            return $this->token(TokenKind::from($match[0]), $match[0], $position);
         }
-
-        return $this->token($kind, $character, $position);
+        preg_match('/\G./us', $this->source, $match, 0, $this->offset);
+        throw new Problem($position, "Ceb does not know `{$match[0]}`.");
     }
 
     private function number(string $text, Position $position): Token
@@ -118,6 +121,12 @@ final class Lexer
             $rest[0] === ';' => ['Ceb has no semicolons. A statement ends with its line.', null],
             $rest[0] === '#', str_starts_with($rest, '/*') => ['A comment starts with `//`.', '// a comment'],
             str_starts_with($rest, '**') => ['Ceb has no `**` operator.', null],
+            str_starts_with($rest, '===') => ['Ceb compares with `==`. It never converts types.', '=='],
+            str_starts_with($rest, '!==') => ['Ceb compares with `!=`. It never converts types.', '!='],
+            str_starts_with($rest, '++') => ['Ceb has no `++`.', 'i += 1'],
+            preg_match('/^--\s*(?:$|[\n})])/', $rest) === 1 => ['Ceb has no `--` after a variable.', 'i -= 1'],
+            $rest[0] === '?' => ['Ceb has no `? :`. An `if` has a value.', 'let x = if a { 1 } else { 2 }'],
+            str_starts_with($rest, '->') => ['The result type of a function comes after `:`.', 'fn add(a: int, b: int): int {'],
             $rest[0] === '"', $rest[0] === "'" => ['Ceb has no text yet, only whole numbers.', null],
             default => null,
         };

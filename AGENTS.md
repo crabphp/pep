@@ -7,4 +7,5 @@
 - If the memory pass cannot prove a copy is unneeded, it copies.
 - An error message says what to write instead.
 - Run `php tests/run.php` before every commit. It prints its seed; pass it back to repeat a failure.
+- `docs/guide.md` describes only what works, and the tests run its examples. `docs/design.md` is what is planned.
 - Keep `docs/` true: change the document in the same commit as the behavior, and never state a speed that was not measured.
