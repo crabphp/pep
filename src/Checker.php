@@ -2120,6 +2120,7 @@ class Checker
 
     private function field(Field $node, ?Type $expected): Type
     {
+        $this->refuseUnknown($node->object, $node->name, null);
         $type = $this->value($node->object);
         if ($type->inner !== null) {
             $this->refuseHidden($node->object, $node->name);
@@ -2152,6 +2153,18 @@ class Checker
             ucfirst($type->described()) . " has no `{$node->name}`.",
             Habits::field($type, $node->name),
         );
+    }
+
+    /**
+     * A name that the library does not have. In the braces of a text it is more likely no name at all.
+     *
+     * @param ?list<Expression> $arguments
+     */
+    private function refuseUnknown(Expression $object, string $name, ?array $arguments): void
+    {
+        if ($object instanceof Name && in_array($object->name, Lexer::MODULES, true) && $this->inText === null && $this->seen($object->name) === null && !isset($this->scriptNames[$object->name])) {
+            Library::refuseUnknown($object, $name, $arguments);
+        }
     }
 
     /** `users.find(...)` below a `let users` is about that variable, as with the names of the library. */
@@ -2208,6 +2221,7 @@ class Checker
                 throw $habit;
             }
         }
+        $this->refuseUnknown($node->object, $node->method, $node->arguments);
         $object = $this->value($node->object);
         if ($object->inner !== null || ($object->isStruct && !isset($object->fields[$node->method])) || $object->isEnum) {
             $this->refuseHidden($node->object, $node->method);
@@ -2518,7 +2532,7 @@ class Checker
         $raw = $this->inText === null ? null : $this->raw($this->inText);
         throw new Problem($node->position, match (true) {
             $this->program?->fileCalled($node->name, $node->position) !== null => "`{$node->name}` is the file `{$this->program->fileCalled($node->name, $node->position)}`. Say what in it, such as `{$node->name}.find(...)`.",
-            in_array($node->name, Lexer::MODULES, true) => "There is no such thing in `{$node->name}`. It has " . self::names(array_fill_keys(Library::names($node->name), true)) . '.',
+            in_array($node->name, Lexer::MODULES, true) => Library::noSuch($node->name),
             in_array(strtolower($node->name), ['null', 'nil', 'undefined'], true) => 'Pep has no null. What may be missing has a type like `string?`, and is `none` then.',
             default => "There is nothing called `{$node->name}`.",
         } . ($this->inText === null ? '' : ' If this `{` is meant as it is, write `\{`' . ($raw === null ? '.' : ', or put the text in `\'`.')), $write ?? $raw, isset($this->broken[$function]));

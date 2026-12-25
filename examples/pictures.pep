@@ -69,7 +69,7 @@ fn handle(request: http.Request): http.Response {
 }
 
 // Pictures of up to 20 MB in one form, and a line for each request.
-http.serveWith(program.env("ADDRESS") ?? "127.0.0.1:8080", handle, http.Settings { bodyLimit: 20 * 1048576, log: true })?
+http.serve(program.env("ADDRESS") ?? "127.0.0.1:8080", handle, http.Settings { bodyLimit: 20 * 1048576, log: true })?
 
 // Tests, for a folder that may be written to: FOLDER=/tmp/pictures pep test examples/pictures.pep
 

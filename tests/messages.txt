@@ -32,6 +32,29 @@ let b = a ?? { ...user, name: "b" }
 4:14 Before the `{` stands which struct it is.
 Write: User { ...user, name: "Dau" }
 ====
+# What had a name of its own before parameters had defaults.
+fn handle(r: http.Request): http.Response { http.text("") }
+http.serveWith("127.0.0.1:8080", handle, http.Settings { log: true })?
+----
+2:1 `http.serveWith` is gone: `http.serve` takes the same values.
+Write: http.serve("127.0.0.1:8080", handle, http.Settings { ... })
+====
+fn handle(r: http.Request): http.Response { http.text("") }
+let server = http.startWith(handle, http.Settings {}, 4)
+----
+2:14 `http.startWith` is gone: `http.start` takes the same values.
+Write: http.start(handle, http.Settings { }, 4)
+====
+print(crypto.hashPasswordWith("a", 13))
+----
+1:7 `crypto.hashPasswordWith` is gone: `crypto.hashPassword` takes the same values.
+Write: crypto.hashPassword("a", 13)
+====
+let go = http.redirectWith
+----
+1:10 `http.redirectWith` is gone: `http.redirect` takes the same values.
+Write: http.redirect
+====
 # Braces in a text.
 print("{")
 ----

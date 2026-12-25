@@ -999,8 +999,8 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 ## Passwords and tokens
 
 - `crypto.hashPassword(password)` gives the hash to keep, and `crypto.checkPassword(password, hash)` says whether a password is right. The hashes are bcrypt, so those of PHP's `password_hash` work and the other way around. Only the first 72 bytes of a password count. Each takes about 0.4 seconds on purpose, in which a server goes on with other requests.
-- `crypto.hashPasswordWith(password, 13)` has a cost of your own, from 10 to 20. `hashPassword` has 12, and each one more takes twice as long. `checkPassword` reads the cost from the hash.
-- Under `pep test` both make hashes with the cost 4, the lowest there is, so that a login in a test takes almost no time. That is decided when a program is compiled: one that `pep run` or `pep build` makes has no such code in it. A hash that stands in the source, or that the application stored, takes as long to check as ever. A cheap one that a test leaves in a database stays cheap, so give tests a database of their own.
+- `crypto.hashPassword(password, 13)` has a cost of your own, from 10 to 20. Without one it is 12, and each one more takes twice as long. `checkPassword` reads the cost from the hash.
+- Under `pep test` all hashes are made with the cost 4, the lowest there is, so that a login in a test takes almost no time. That is decided when a program is compiled: one that `pep run` or `pep build` makes has no such code in it. A hash that stands in the source, or that the application stored, takes as long to check as ever. A cheap one that a test leaves in a database stays cheap, so give tests a database of their own.
 - `crypto.token()` is a text that nobody can guess, for a session or a link in a mail. Keep only its `crypto.sha256(token)` in the database.
 - `crypto.random(1, 6)` is any of these numbers.
 - `crypto.sign(text, key)` is an HMAC with SHA-256, for example of a webhook. Compare it with `crypto.same(a, b)`.
@@ -1107,7 +1107,7 @@ http.serve("127.0.0.1:8080", handle)?
 - `http.Request` has `method`, `path`, `query` (what comes after the `?`), `head` (all headers, as they were sent) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, and `http.cookie(request, "session")` a cookie.
 - `http.client()` says who sent the request that is being answered: an `http.Client` with `address`, such as `192.0.2.5`, and `port`. Behind a proxy that is the proxy. What a proxy says about the client is in a header such as `X-Forwarded-For`, which anybody can send, so read it only when the address is that of your own proxy. In the script it is `127.0.0.1` with the port 0, and in a test as well until [http.setClient](#testing-a-handler) says otherwise.
 - `http.setCookie("session", token, 86400)` makes the header that gives a client a cookie for a day, and 0 seconds take it away. It adds `Path=/; HttpOnly; Secure; SameSite=Lax`: the cookie is for the whole site, no script can read it, and browsers send it only over HTTPS or to `localhost`. The value can be any text: what a cookie cannot have, such as `;`, a space or a new line, is sent as `%3B`, and `http.cookie` gives back the original. The name can have letters, digits and signs such as `-` and `_`; any other is a mistake.
-- `http.Response` has `status` (200), `type` (`text/plain; charset=utf-8`), `body` (empty) and `headers`, a `list<http.Header>` with `name` and `value`. `http.text(body)` and `http.json(body)` make one. `http.redirect("/login")` sends the client elsewhere with the status 303, and `http.redirectWith("/new", 301)` with another one. To add a header, put the response in a `var`: `response.headers.push(http.setCookie(...))`. With a new line in a header or in the type the client gets the status 500 instead, so what a stranger wrote cannot add a header.
+- `http.Response` has `status` (200), `type` (`text/plain; charset=utf-8`), `body` (empty) and `headers`, a `list<http.Header>` with `name` and `value`. `http.text(body)` and `http.json(body)` make one. `http.redirect("/login")` sends the client elsewhere with the status 303, and `http.redirect("/new", 301)` with another one. To add a header, put the response in a `var`: `response.headers.push(http.setCookie(...))`. With a new line in a header or in the type the client gets the status 500 instead, so what a stranger wrote cannot add a header.
 - `path` and `query` are as they were sent, with `%20` for a space. `http.values(request.query)` makes a `map<string, string>` of `page=2&search=red+crab`. Of a name that is there twice the last counts, and `http.allValues(request.query, "tag")` gives both of `tag=a&tag=b` as a `list<string>`. HTML forms send their body in the same form.
 - A request can have 64 KB of headers and 1 MB of body, and has to be complete within 30 seconds. The body can be any bytes. A head that is not UTF-8 is refused.
 
@@ -1185,7 +1185,7 @@ test "what the server answers itself" {
 
 - It is ready when `http.start` returns, and gone when the test ends, however it ends. `http.stop(server)` stops it earlier: what has started still gets its answer, for up to two seconds.
 - What it prints, with its log and the mistakes in the handler, is shown only when the test fails.
-- It has one worker. `http.startWith(handle, settings, 4)` starts four.
+- It has one worker. `http.start(handle, settings, 4)` starts four.
 - It is a process of its own, with a copy of what the test had when it started: so call `mysql.use` before it, and the test does not see what the handler changes in memory, but for what is in `shared`.
 - In a script it works too, until the end of the program. There it prints like the rest of the program.
 
@@ -1194,7 +1194,7 @@ test "what the server answers itself" {
 ```pep server
 fn handle(request: http.Request): http.Response { http.text("{request.body.len}") }
 
-http.serveWith("127.0.0.1:8080", handle, http.Settings { bodyLimit: 20 * 1048576, log: true })?
+http.serve("127.0.0.1:8080", handle, http.Settings { bodyLimit: 20 * 1048576, log: true })?
 ```
 
 - `bodyLimit` is how many bytes a body may have, up to 100 MB. A larger one is refused with the status 413. All of a body is in memory while its request is answered.
@@ -1212,7 +1212,7 @@ fn wrong(status: int, reason: string): http.Response {
 
 fn handle(request: http.Request): http.Response { http.text("Hello") }
 
-http.serveWith("127.0.0.1:8080", handle, http.Settings { problem: wrong })?
+http.serve("127.0.0.1:8080", handle, http.Settings { problem: wrong })?
 ```
 
 It gets the status and its name, such as 413 and `Content Too Large`. That is the case after a mistake in the handler (500), for a request that cannot be read or is too large (400, 413, 414, 417, 431, 501, 505), and when a worker has no room for one more (503). The status stays what it was, whatever the response says. `http.client()` works in it, and `http.asked()` gives the request, as far as it is known, for example to look up the `Origin` in its `head`. After a mistake in the handler (500) that is all of it. Else `body` is always `""`, and so is everything that may be broken or has not arrived: `method`, `path` and `query` when the first line was wrong, and `head` when anything in it was (400, 431) or its end is not there yet. In a test all of it is `""`. It may ask a database. After a mistake in it the client gets the plain text that it would have got without it.

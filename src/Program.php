@@ -332,7 +332,7 @@ final class Program
      *
      * @param list<string> $names
      */
-    private static function nearest(string $wanted, array $names): ?string
+    public static function nearest(string $wanted, array $names): ?string
     {
         // One wrong in three letters.
         $near = null;

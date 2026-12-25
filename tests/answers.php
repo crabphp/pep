@@ -122,7 +122,7 @@ $source = <<<'PEP'
         http.text("right {request.query}")
     }
 
-    http.serveWith("ADDRESS", handle, http.Settings { bodyLimit: 1000, log: true, problem: wrong })?
+    http.serve("ADDRESS", handle, http.Settings { bodyLimit: 1000, log: true, problem: wrong })?
     PEP;
 $given = static fn(int $status, string $reason, string $more = '', string $client = '127.0.0.1'): array => [$status, 'application/json', 'https://shop.example', json_encode(['status' => $status, 'reason' => $reason, 'client' => $client]) . $more];
 $plain = static fn(int $status, string $text): array => [$status, 'text/plain; charset=utf-8', null, "{$text}\n"];
@@ -206,7 +206,7 @@ $source = <<<'PEP'
         http.text("{http.asked() == request}")
     }
     print("before {http.asked() == http.Request { method: "", path: "" }}")
-    http.serveWith("ADDRESS", handle, http.Settings { bodyLimit: 1000, problem: wrong })?
+    http.serve("ADDRESS", handle, http.Settings { bodyLimit: 1000, problem: wrong })?
     PEP;
 $origin = "Origin: https://a.example\r\n";
 $head = "Host: x\r\nX: a\tb\r\n";

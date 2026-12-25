@@ -222,5 +222,5 @@ fn handle(request: http.Request): http.Response {
 }
 
 mysql.use(program.args()[1])
-http.serveWith(program.args()[0], handle, http.Settings { bodyLimit: 3 * 1048576, log: true })?
+http.serve(program.args()[0], handle, http.Settings { bodyLimit: 3 * 1048576, log: true })?
 print("stopped")

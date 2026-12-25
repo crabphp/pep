@@ -36,9 +36,7 @@ fn http.text(body: string): http.Response { http.Response { body: body } }
 fn http.json(body: string): http.Response { http.Response { type: "application/json", body: body } }
 
 // Sends the client to another address, where it asks with GET.
-fn http.redirect(to: string): http.Response { http.redirectWith(to, 303) }
-
-fn http.redirectWith(to: string, status: int): http.Response {
+fn http.redirect(to: string, status: int = 303): http.Response {
     match status {
         301 | 302 | 303 | 307 | 308 -> http.Response { status: status, headers: [http.Header { name: "Location", value: to }] }
         _ -> {
@@ -551,9 +549,7 @@ fn @http_moment(text: int): int {
 }
 
 // Answers requests until it is told to stop, with Ctrl+C or a TERM signal.
-fn http.serve(address: string, handle: fn(http.Request): http.Response) fails http.CannotListen { @http_serve(address, @word(handle), http.Settings {})? }
-
-fn http.serveWith(address: string, handle: fn(http.Request): http.Response, settings: http.Settings) fails http.CannotListen { @http_serve(address, @word(handle), settings)? }
+fn http.serve(address: string, handle: fn(http.Request): http.Response, settings: http.Settings = http.Settings {}) fails http.CannotListen { @http_serve(address, @word(handle), settings)? }
 
 fn @http_serve(address: string, handle: int, settings: http.Settings) fails http.CannotListen {
     if settings.bodyLimit < 0 || settings.bodyLimit > 104857600 {

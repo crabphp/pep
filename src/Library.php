@@ -29,8 +29,13 @@ final class Library
      */
     public const array ONLY_GIVE = [
         'crypto.random', 'crypto.same', 'crypto.sha256', 'crypto.sign', 'crypto.token', 'file.exists', 'file.isFolder', 'file.isLink',
-        'http.allValues', 'http.asked', 'http.client', 'http.cookie', 'http.fields', 'http.header', 'http.headerOf', 'http.isOk', 'http.json', 'http.makeHead', 'http.redirect', 'http.redirectWith', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
+        'http.allValues', 'http.asked', 'http.client', 'http.cookie', 'http.fields', 'http.header', 'http.headerOf', 'http.isOk', 'http.json', 'http.makeHead', 'http.redirect', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
         'json.changed', 'json.isThere', 'json.valueOf', 'json.write', 'program.args', 'program.env', 'shared.count', 'shared.text', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text',
+    ];
+
+    /** What had a name of its own before parameters had defaults, and takes the same values under the other one. */
+    private const array GONE = [
+        'crypto.hashPasswordWith' => 'crypto.hashPassword', 'http.redirectWith' => 'http.redirect', 'http.serveWith' => 'http.serve', 'http.startWith' => 'http.start',
     ];
 
     /** @var array<string, list<string>> */
@@ -68,6 +73,33 @@ final class Library
         if (in_array($name, $object->name === 'int' ? ['max', 'min'] : self::names($object->name), true)) {
             throw new Problem($object->position, "`{$object->name}` is your variable here, so `{$object->name}.{$name}` is not that of Pep. Give the variable another name.", 'let other = ...');
         }
+    }
+
+    /**
+     * `http.serveWith` or `file.raed`, which are not there, when one that is there was likely meant.
+     *
+     * @param ?list<Expression> $arguments Of a call.
+     */
+    public static function refuseUnknown(Name $module, string $name, ?array $arguments): void
+    {
+        $names = self::names($module->name);
+        $instead = self::GONE["{$module->name}.{$name}"] ?? null;
+        if ($instead !== null) {
+            $values = $arguments === null ? '' : '(' . implode(', ', array_map(Habits::text(...), $arguments)) . ')';
+            throw new Problem($module->position, "`{$module->name}.{$name}` is gone: `{$instead}` takes the same values.", $instead . $values);
+        }
+        $near = in_array($name, $names, true) ? null : Program::nearest($name, $names);
+        if ($near !== null) {
+            throw new Problem($module->position, self::noSuch($module->name), "{$module->name}.{$near}");
+        }
+    }
+
+    public static function noSuch(string $module): string
+    {
+        $names = array_map(static fn(string $name): string => "`{$name}`", self::names($module));
+        $last = array_pop($names);
+
+        return "There is no such thing in `{$module}`. It has " . implode(', ', $names) . " and {$last}.";
     }
 
     /**

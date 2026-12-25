@@ -52,7 +52,7 @@ $folder = files(['a.pep' => $handle . <<<'PEP'
         assert http.get(server.address)?.status == 200
     }
     test "two, and one that is stopped" {
-        let one = http.start(handle, http.Settings {})
+        let one = http.start(handle)
         let two = http.start(fn(request) { http.text("two") }, http.Settings {})
         assert one.address != two.address
         assert http.post(one.address, "one")?.body == "one"
@@ -64,14 +64,14 @@ $folder = files(['a.pep' => $handle . <<<'PEP'
     }
     test "what is shared" {
         let count = fn(request: http.Request): http.Response { http.text("{shared.add("asked", 1, 60)}") }
-        let server = http.startWith(count, http.Settings {}, 3)
+        let server = http.start(count, http.Settings {}, 3)
         for i in 1..11 { assert http.get(server.address)?.body == "{i}" }
         assert shared.count("asked") == 10
         assert shared.add("asked", 1, 60) == 11
         assert http.get(server.address)?.body == "12"
     }
     test "many workers" {
-        let server = http.startWith(handle, http.Settings {}, 3)
+        let server = http.start(handle, http.Settings {}, 3)
         assert server.processes.len == 3
         var seen: map<string, bool> = []
         for i in 0..60 { seen[http.headerOf(http.get(server.address)?, "X-Process") ?? ""] = true }
@@ -132,10 +132,10 @@ usleep(200_000);
 same('and with a mistake it is gone too', [1, [], false], [$status, $with($word), $listens($errors)]);
 
 foreach ([
-    'http.startWith(handle, http.Settings {}, 0)' => 'A server beside a program can have 1 to 64 workers. This one has 0.',
+    'http.start(handle, http.Settings {}, 0)' => 'A server beside a program can have 1 to 64 workers. This one has 0.',
     'http.start(handle, http.Settings { bodyLimit: -1 })' => 'The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is -1.',
     'http.setClient(http.Client { address: "203.0.113.9" })' => '`http.setClient` works only in a test. Elsewhere `http.client` says who really asks.',
-    'crypto.hashPasswordWith("a", 9)' => 'The cost of a password hash can be 10 to 20, and this one is 9. Less is too easy to guess, and `pep test` uses the lowest cost by itself.',
+    'crypto.hashPassword("a", 9)' => 'The cost of a password hash can be 10 to 20, and this one is 9. Less is too easy to guess, and `pep test` uses the lowest cost by itself.',
 ] as $source => $message) {
     same($source, ['', "test.pep:10:1  {$message}\n", 1], program("{$handle}\n{$source}"));
 }
@@ -165,7 +165,7 @@ same('nobody', true, str_contains($errors, '`localhost` with the port 0 is nobod
 // Hashes.
 
 $source = <<<'PEP'
-    fn costs(): list<string> { [crypto.hashPassword("a"), crypto.hashPasswordWith("a", 10)].map(fn(hash) { "{hash.slice(0, 7)} {crypto.checkPassword("a", hash)}" }) }
+    fn costs(): list<string> { [crypto.hashPassword("a"), crypto.hashPassword("a", 10)].map(fn(hash) { "{hash.slice(0, 7)} {crypto.checkPassword("a", hash)}" }) }
     print(costs())
     test "cheap" { assert costs() == ["$2y$04$ true", "$2y$04$ true"] }
     PEP;

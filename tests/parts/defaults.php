@@ -95,3 +95,10 @@ same('a mistake in a default', ['', "test.pep:2:17  Division by zero.\n", 1], pr
 // Not compiled as anything else than the same call with the values written out.
 $written = static fn(string $call, string $first): string|array => (new Compiler("fn f(a: int, b: string{$first}): string { \"{a}{b}\" }\nprint(f(5{$call}))\n", 'test.pep'))->compile();
 same('a default costs what the value costs', $written(', "x"', ''), $written('', ' = "x"'));
+
+// The library's own functions have them too. One that is left out is what it would be written out. Only the column of the `?` is
+// another one, which stands in the program.
+$server = static fn(string $settings): string|array => (new Compiler("fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serve(\"127.0.0.1:1\", h{$settings})?\n", 'test.pep'))->compile();
+same('http.serve without settings', true, is_string($server('')) && strlen($server('')) === strlen($server(', http.Settings {}')));
+$hash = static fn(string $cost): string|array => (new Compiler("print(crypto.hashPassword(\"a\"{$cost}))\n", 'test.pep'))->compile();
+same('crypto.hashPassword without a cost', true, is_string($hash('')) && $hash('') === $hash(', 12'));

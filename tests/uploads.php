@@ -9,7 +9,7 @@ use Pep\Compiler;
 $start = static function (string $settings, string $log, array $before = [], int $checking = 0) use ($source, $directory): array {
     $port = free_port();
     $file = "{$directory}/server-{$port}";
-    $text = strtr($source, ['http.serve("ADDRESS", handle)' => "http.serveWith(\"127.0.0.1:{$port}\", handle, http.Settings { {$settings} })", 'DIRECTORY' => $directory]);
+    $text = strtr($source, ['http.serve("ADDRESS", handle)' => "http.serve(\"127.0.0.1:{$port}\", handle, http.Settings { {$settings} })", 'DIRECTORY' => $directory]);
     file_put_contents($file, (new Compiler($text, 'server.pep'))->with($checking, false)->compile());
     chmod($file, 0o700);
     $process = proc_open([...$before, $file], [1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes);
@@ -93,7 +93,7 @@ proc_terminate($process);
 [$none, $process] = $start('bodyLimit: 0', '/dev/null');
 same('no body at all', [200, 200, 413], [ask($get('/'), $none)[0], ask($post('/', ''), $none)[0], ask($post('/', 'a'), $none)[0]]);
 proc_terminate($process);
-file_put_contents("{$directory}/wrong", (new Compiler("fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serveWith(\"127.0.0.1:1\", h, http.Settings { bodyLimit: 104857601 })?", 'a.pep'))->compile());
+file_put_contents("{$directory}/wrong", (new Compiler("fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serve(\"127.0.0.1:1\", h, http.Settings { bodyLimit: 104857601 })?", 'a.pep'))->compile());
 chmod("{$directory}/wrong", 0o700);
 exec("{$directory}/wrong 2>&1", $lines, $status);
 same('a limit that is too high', [['a.pep:2:1  The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is 104857601.'], 1], [$lines, $status]);
