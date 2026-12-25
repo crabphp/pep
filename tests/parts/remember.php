@@ -123,9 +123,9 @@ foreach ([
     'let all: list<fn(): int> = [fn() { all.len }]' => '1:36 There is no `all` yet while its first value is made. A function that calls itself needs a name, at the top level. Write: fn all(...) {',
     "let f = fn(): int { late }\nlet late = 1" => '1:21 There is nothing called `late`.',
     // A function with a name still sees nothing of the script, also one without in it.
-    "let limit = 1\nfn f(): int { limit }" => '2:15 A function does not see `limit`, which is outside it. Pass it as a parameter.',
-    "let limit = 1\nfn f(): fn(): int { fn() { limit } }" => '2:28 A function does not see `limit`, which is outside it. Pass it as a parameter.',
-    "let limit = 1\ntest \"t\" { let f = fn(): int { limit } }" => '2:32 A function does not see `limit`, which is outside it. Pass it as a parameter.',
+    "let limit = 1\nfn f(): int { limit }" => '2:15 A function does not see `limit`, which is outside it. Pass it as a parameter, or let a function give it. Write: fn limit(): int { 1 }',
+    "let limit = 1\nfn f(): fn(): int { fn() { limit } }" => '2:28 A function does not see `limit`, which is outside it. Pass it as a parameter, or let a function give it. Write: fn limit(): int { 1 }',
+    "let limit = 1\ntest \"t\" { let f = fn(): int { limit } }" => '2:32 A function does not see `limit`, which is outside it. Pass it as a parameter, or let a function give it. Write: fn limit(): int { 1 }',
     "let text = \"a\"\nlet f = fn() { text(1) }" => '2:16 `text` is a `string`, and only a function can be called.',
     "let n = 1\nlet f = fn(x: int): int use (n) { x + n }" => '2:25 A function without a name sees the variables around it by itself. Remove the `use (...)`. Write: fn(x) { x + limit }',
     "let n = 1\nlet f = fn(): int { n }\nprint(f)" => '3:7 This is a function, and `print` shows what it gives. Call it. Write: f()',

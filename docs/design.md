@@ -51,6 +51,8 @@ What a value can do is a method of it. One that gives a new value is named after
 
 `"Hello {user.name}"` puts a value in a string. `\{` writes a plain brace.
 
+Who forgets the `\` must not get another program without a word, so a value cannot start with a text, but for a method of one, and cannot be only a number: `"{"` followed by anything, `"[0-9]{3}"` and JSON in a text are refused, with the way to write a plain brace.
+
 A string holds any bytes, as in PHP, so there is no second type for them. Bytes pass through everywhere; only what demands text looks at them, such as JSON and the head of a request. Places in a string count bytes, and what is about characters says so by its name or in the guide.
 
 ## Structs and enums
@@ -71,7 +73,7 @@ let todo = Todo { title: "Learn Pep" }
 let shape = Shape.Square { side: 3 }
 ```
 
-A field may be left out only if it has a default.
+A field may be left out only if it has a default. `Todo { title }` takes the variable of that name, as a pattern does. After a condition, where a `{` starts a block, a variant with fields stands in parentheses.
 There are no classes and no inheritance.
 
 ## Functions
@@ -96,6 +98,7 @@ fn retry(work: fn(int): string fails Timeout): string fails Timeout { ... }
 users.filter(fn(user) { user.age > 18 }).sorted(fn(a, b) { a.name < b.name })
 ```
 
+- A type can have a name, `type Handler = fn(Request): Response`. That is another way to write it and no new type, so nothing is ever converted between the two. It cannot have itself in it. Messages use the name of a function's type, next to what it stands for.
 - It is stored and passed on like any value. A framework keeps its handlers in lists, maps and structs, with nothing in the language that knows about routes.
 - There is one way to write one without a name, `fn(x) { ... }`, with a body like that of any other. The types may be left out where the place it is for says them.
 - A function that fails with less fits where one may fail with more. No other type of a function stands for another one.
@@ -177,6 +180,8 @@ let b = take(stock, "crab", 2) catch { // handle each one
 
 Every function lists what it `fails` with. A failure that reaches the top of the script is printed, and the program ends with status 1.
 
+An arm or a `??` can leave with `return`, `break`, `continue`, `fail` or `program.exit(1)`. The last is a call, but the compiler knows that nothing comes after it. What stands after it is let through, as it can only be there for a compiler that did not know. In the script, which gives nothing back, a `return` would be a second way to say `program.exit(0)`, so it is refused. In a test it ends the test.
+
 A mistake in the program is not a failure and is never listed: a list index out of range, an `int` that overflows, a division by zero. It stops the program with a message and the line. When Pep gets servers, it will end only the request it happened in.
 
 ## Files
@@ -203,14 +208,17 @@ let user = users.find(5)?
 ```
 test "adds" {
     assert add(1, 2) == 3
+    assert find(9) fails NotFound
 }
 ```
+
+`fails` is the word that a function lists its errors with, and says the same here. It takes one error or none, and no fields: those are looked at with `catch`.
 
 ## Made for agents
 
 No model has seen Pep, so the tools have to teach it:
 
-- **Errors that teach.** The compiler recognizes habits from PHP, JavaScript and Rust, and answers with the Pep way.
+- **Errors that teach.** The compiler recognizes habits from PHP, JavaScript and Rust, and answers with the Pep way. A `Write:` line is only there when it is right where it stands; else the message says what there is to choose from. What only comes from another mistake is not told, and one mistake is one message.
 - `pep guide` prints the language guide for the installed version.
 - `pep check --json` prints errors in a form tools can read.
 - `pep fmt` has one style and no settings.
@@ -228,7 +236,6 @@ Pointers, manual memory, null, exceptions, classes, inheritance, macros, build s
 
 ## Decided for later
 
-- **Short names for types**: `type Handler = fn(Request): Response`. They come when real programs write a long one again and again.
 - **Generics** for your own types: not until real libraries need them.
 
 ## Undecided

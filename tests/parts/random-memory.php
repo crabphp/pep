@@ -41,6 +41,12 @@ final class RandomMemory
             . "fn showE(e: E): string { match e { Empty -> \"empty\", Two { t, l } -> t + \"|\" + l.join(\",\"), One { s } -> \"one {s.t}{s.l.len}{s.o ?? \"-\"}\", More { of, o } -> { var out = \"(\"\nfor x in of { out += showE(x) }\nout + (o ?? \"none\") + \")\" } } }\n";
         $pep .= "struct F { f: fn(string): string, t: string, g: (fn(S): S fails Plain, Bad)? = none }\nfn keepS(c: S): S { c }\nfn tail(t: string, l: list<string>): fn(string): string { fn(x) { x + t + \"{l.len}\" } }\nfn pick(f: fn(string): string, g: fn(string): string, t: string): fn(string): string { if t.len % 2 == 0 { f } else { g } }\n";
         $php = "function keepS(\$c) { return \$c; }\nfunction tail(\$t, \$l) { return new Remembering('tailed', [\$t, \$l]); }\nfunction tailed(\$t, \$l, \$x) { return \$x . \$t . count(\$l); }\nfunction pick(\$f, \$g, \$t) { return strlen(\$t) % 2 === 0 ? \$f : \$g; }\n";
+        // Names for types, fields that are only named, and ways that end the program, which nothing takes.
+        $pep .= "type TT = string\ntype TL = list<TT>\ntype TS = S\ntype TM = list<TS>\ntype TO = TT?\ntype TE = E\ntype TD = map<string, TT>\ntype TU = fn(TT): string\ntype TY = TU?\ntype TV = list<TU>\ntype TB = fn(TS): S fails Plain, Bad\n"
+            . "fn makeS(t: TT, l: TL, n: int): S { TS { t, n, l } }\nfn makeE(t: string, l: list<string>): TE { if t.len % 2 == 0 { E.Two { t, l } } else { TE.Two { l\n t } } }\n"
+            . "fn sure(o: TO, t: string): string { o ?? if t.len < 0 { program.exit(9) } else { t } }\nfn longer(l: TL): TL {\nvar m = l\nm.push(\"z\")\nif m.len > 0 { return m }\nprogram.exit(9)\n}\n"
+            . "fn never(t: string, l: list<string>, s: S): S fails Plain, Bad {\nvar kept = l\nkept.push(t)\nif t.len % 2 == 0 { fail Plain }\nfail Bad { t, l: kept, s }\n}\nfn onlyBad(t: TT, l: TL, s: TS): string fails Bad { fail Bad { t, s, l } }\n";
+        $php .= "function makeS(\$t, \$l, \$n) { return ['t' => \$t, 'l' => \$l, 'n' => \$n, 'o' => null, 'f' => 1.0]; }\nfunction makeE(\$t, \$l) { return [1, \$t, \$l]; }\nfunction longer(\$l) { \$l[] = 'z'; return \$l; }\nfunction nothing(...\$given) {}\n";
         for ($i = 0; $i < 3; $i++) {
             [$x, $y] = $i === 0 ? ['', ''] : $this->block([['a', 'T', false]], 0, 0);
             [$p, $q] = $this->value('T', [['a', 'T', false]], $i, 0);
@@ -61,7 +67,8 @@ final class RandomMemory
             // What is only there for a round, and may be remembered by a function that leaves.
             [$early, $late] = $this->value($type, [...$scope, ['z', 'T', false], ['w', 'T', true]], 1, $f);
             [$p, $q] = $this->value($type, $scope, 2, $f);
-            $written = $type === 'U' ? "({$this->type($type)})" : $this->type($type);
+            $written = $this->type($type);
+            $written = $written[0] === 'f' ? "({$written})" : $written;
             // Out of the function in every way: a result or a failure, from inside a loop and at the end.
             [$badPep, $badPhp] = $this->bad($scope, $f);
             [$out, $gone] = mt_rand(0, 2) > 0 ? ["return {$early}", "return {$late}"] : ["fail {$badPep}", "throw {$badPhp}"];
@@ -103,7 +110,7 @@ final class RandomMemory
         $places = $bodies = [];
         preg_match_all('/^fn (f[A-Z])\(/m', $declared, $found);
         $last = end($found[1]);
-        foreach (preg_split('/^(?=(?:fn|struct|enum|error) )/m', $declared, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $part) {
+        foreach (preg_split('/^(?=(?:fn|struct|enum|error|type) )/m', $declared, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $part) {
             preg_match('/^\w+ (\w+)/', $part, $name);
             // Nobody can use the file with the script, and only the script calls the last one.
             $places[$name[1]] = mt_rand($name[1] === $last ? 0 : 1, $count);
@@ -211,6 +218,10 @@ final class RandomMemory
 
     private function type(string $type): string
     {
+        if (mt_rand(0, 3) === 0 && str_contains('TLSMOEDUYVB', $type)) {
+            return "T{$type}";
+        }
+
         return ['T' => 'string', 'L' => 'list<string>', 'S' => 'S', 'M' => 'list<S>', 'O' => 'string?', 'X' => 'S?', 'I' => 'int?', 'E' => 'E', 'D' => 'map<string, string>', 'G' => 'map<int, list<string>>', 'P' => 'P', 'Q' => 'list<P>', 'R' => 'float', 'F' => 'list<float>', 'H' => 'map<string, float>', 'J' => 'float?', 'U' => 'fn(string): string', 'V' => 'list<fn(string): string>', 'W' => 'F', 'Y' => '(fn(string): string)?', 'Z' => 'map<string, fn(string): string>', 'B' => 'fn(S): S fails Plain, Bad', 'A' => 'map<int, list<fn(string): string>>'][$type];
     }
 
@@ -245,6 +256,13 @@ final class RandomMemory
                         $scope[] = [$stored, 'S', true];
                     }
                 }
+            }
+            if (mt_rand(0, 9) === 0) {
+                [$t, $u] = $this->value('T', $scope, 1, $functions);
+                [$l, $m] = $this->value('L', $scope, 1, $functions);
+                [$s, $o] = $this->value('S', $scope, 1, $functions);
+                $pep .= ["assert never({$t}, {$l}, {$s}) fails\n", "assert onlyBad({$t}, {$l}, {$s}) fails Bad\n", "if ({$t}).len < 0 {\nvar gone = {$l}\ngone.push(({$s}).t)\nprogram.exit(9)\n}\n"][$which = mt_rand(0, 2)];
+                $php .= $which === 2 ? "nothing({$u});\n" : "nothing({$u}, {$m}, {$o});\n";
             }
             $type = 'TLSMOXIETLSMDGDGPQRRFFHJUUUVVWWYZBAA'[mt_rand(0, 35)];
             $id = 'v' . $this->names++;
@@ -614,6 +632,12 @@ final class RandomMemory
                     "(strlen({$u}) > 3 ? {$f} : (function () use (&\${$use}) { \${$id} = {$b}; \${$id} = {$d}; return \${$id}; })())",
                 ];
             }
+            if ($kind === 5 && mt_rand(0, 1)) {
+                // The other side ends the program, so it gives nothing.
+                [$t, $u] = $this->value('T', $scope, 0, $functions);
+                [$a, $b] = $this->value($type, $scope, $depth - 1, $functions);
+                return [mt_rand(0, 1) ? "if ({$t}).len < 0 { program.exit(9) } else { {$a} }" : "if ({$t}).len >= 0 { {$a} } else { print(\"never\")\nprogram.exit(9) }", "(strlen({$u}) < 0 ? null : {$b})"];
+            }
             $structs = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'S'));
             if ($kind === 2 && $structs !== [] && ($type === 'T' || $type === 'L')) {
                 $v = $structs[array_rand($structs)][0];
@@ -714,11 +738,12 @@ final class RandomMemory
             [$i, $j] = $depth > 0 ? $this->value('E', $scope, $depth - 1, $functions) : ['E.Empty', '[0]'];
             // Not deeper and deeper, as they are shown whole.
             return [
+                ["makeE({$a}, {$c})", "makeE({$b}, {$d})"],
                 ['E.Empty', '[0]'],
                 ["E.Two { t: {$a}, l: {$c} }", "[1, {$b}, {$d}]"],
                 ["E.One { s: {$e} }", "[2, {$f}]"],
                 ["E.More { of: flat({$i}), o: {$g} }", "[3, flat({$j}), {$h}]"],
-            ][mt_rand(0, 3)];
+            ][mt_rand(0, 4)];
         }
         if ($type === 'T' && $depth > 0 && mt_rand(0, 3) === 0) {
             return $this->taken($scope, $depth, $functions);
@@ -729,6 +754,10 @@ final class RandomMemory
             }
             [$a, $b] = $this->value('T', $scope, $depth - 1, $functions);
             [$c, $d] = $this->value('T', $scope, $depth - 1, $functions);
+            if (mt_rand(0, 7) === 0) {
+                [$o, $p] = $this->value('O', $scope, $depth - 1, $functions);
+                return ["sure({$o}, {$a})", "({$p} ?? {$b})"];
+            }
             if (mt_rand(0, 5) === 0) {
                 [$r, $s] = $this->value('R', $scope, $depth - 1, $functions);
                 $digits = mt_rand(0, 3);
@@ -753,13 +782,18 @@ final class RandomMemory
             [$c, $d] = $this->value('L', $scope, max(0, $depth - 1), $functions);
             [$e, $f] = $this->value('O', $scope, max(0, $depth - 1), $functions);
             [$r, $s] = $this->value('R', $scope, max(0, $depth - 1), $functions);
-            return match (mt_rand(0, 4)) {
+            return match (mt_rand(0, 5)) {
+                5 => ["makeS({$a}, {$c}, {$number})", "makeS({$b}, {$d}, {$same})"],
                 0 => ["S { t: {$a} }", "['t' => {$b}, 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0]"],
                 3 => ["S { t: {$a}, f: {$r} }", "['t' => {$b}, 'l' => [], 'n' => 7, 'o' => null, 'f' => {$s}]"],
                 4 => ["again(S { f: {$r}, t: {$a}, o: {$e}, l: {$c} })", "['f' => {$s}, 't' => {$b}, 'o' => {$f}, 'l' => {$d}, 'n' => 7]"],
                 1 => ["S { l: {$c}, t: {$a}, n: {$number} }", "['l' => {$d}, 't' => {$b}, 'n' => {$same}, 'o' => null, 'f' => 1.0]"],
                 2 => ["S { o: {$e}, t: {$a}, n: {$number} }", "['o' => {$f}, 't' => {$b}, 'n' => {$same}, 'l' => [], 'f' => 1.0]"],
             };
+        }
+        if ($type === 'L' && $depth > 0 && mt_rand(0, 5) === 0) {
+            [$a, $b] = $this->value('L', $scope, 0, $functions);
+            return ["longer({$a})", "longer({$b})"];
         }
         $pep = $php = [];
         for ($i = mt_rand(1, 3); $i > 0; $i--) {

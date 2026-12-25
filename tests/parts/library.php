@@ -164,6 +164,10 @@ foreach ($examples[2] as $index => $example) {
     [$output, $errors, $status] = program($example, files($others) . '/guide.pep');
     $others = [];
     same('guide: ' . (string) strtok($example, "\n"), [implode(' ', $shown[1]), '', 0], [strtr(trim($output), "\n", ' '), $errors, $status]);
+    if (str_contains($example, 'test "')) {
+        [$output, , $status] = execute([(string) realpath(__DIR__ . '/../../bin/pep'), 'test', files(['guide.pep' => $example]) . '/guide.pep']);
+        same('tests in the guide: ' . (string) strtok($example, "\n"), 0, $status === 0 && str_contains($output, ' tests passed') ? 0 : $output);
+    }
 }
 
 preg_match_all('/```pep server\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);

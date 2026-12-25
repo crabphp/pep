@@ -22,4 +22,16 @@ final readonly class TypeName extends Node
     ) {
         parent::__construct($position);
     }
+
+    /** As it stands in the source, for a message. */
+    public function written(): string
+    {
+        $of = implode(', ', array_map(static fn(self $type): string => $type->written(), $this->of));
+        if ($this->name !== 'fn') {
+            return $this->name . ($of === '' ? '' : "<{$of}>") . ($this->isMaybe ? '?' : '');
+        }
+        $text = "fn({$of})" . ($this->result === null ? '' : ': ' . $this->result->written()) . ($this->fails === [] ? '' : ' fails ' . implode(', ', array_column($this->fails, 1)));
+
+        return $this->isMaybe ? "({$text})?" : $text;
+    }
 }

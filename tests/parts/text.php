@@ -227,7 +227,7 @@ $refused = [
     'let a = s.slice(1, 2, 3)' => '1:11 `slice` takes 1 or 2 values, and got 3.',
     'let a = s.slice("a")' => '1:17 `slice` needs an `int`, and this is a `string`.',
     'let a = s.charLen()' => '1:11 `charLen` is not called. Write: charLen',
-    'let a = s.padLeft(3)' => '1:11 `padLeft` takes 2 values, and got 1.',
+    'let a = s.padLeft(3)' => '1:11 `padLeft` takes 2 values, and got 1. Write: s.padLeft(3, " ")',
     'let a = s.fromBytes()' => '1:11 A `string` has no `fromBytes(...)`.',
     'let a = ["a"].fromBytes()' => '1:15 A `list<string>` has no `fromBytes(...)`.',
     'let a = s.trim' => '1:11 `trim` is called with `( )`. As a value, write a function that calls it: `fn(x) { x.trim() }`. Write: trim()',

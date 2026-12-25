@@ -2,7 +2,7 @@
 
 This is all of Pep that works in this version. Every example runs as written, and `// ->` shows what it prints.
 
-A program runs from top to bottom. A statement ends with its line: no semicolons, no `$`. A line goes on after an operator, a comma, or inside `( )`, and when the next one starts with `.`, `&&` or `||`.
+A program runs from top to bottom. A statement ends with its line: no semicolons, no `$`. A line goes on after an operator, a comma, or inside `( )` and `[ ]`, and when the next one starts with `.`, `&&`, `||` or `??`. No line starts with a `+`: put it at the end of the one before.
 
 ```pep
 print(1 + 2 * 3)     // -> 7
@@ -114,6 +114,14 @@ for word in "a b c".split(" ") {
 }
 ```
 
+```pep
+let id = 5
+print("/users/\{id} is /users/{id}")  // -> /users/{id} is /users/5
+print("\{\"id\":{id}}")               // -> {"id":5}
+print("one, " +
+    "two")                           // -> one, two
+```
+
 `.len` counts bytes, so `"é".len` is 2. `.charLen` counts characters.
 
 ```pep
@@ -129,7 +137,7 @@ print("42".toInt() ?? 0)             // -> 42
 print("4 2".toInt() ?? 0)            // -> 0
 ```
 
-`lower` and `upper` change only the letters `a` to `z`. `toInt` gives an `int?`: a number is digits with or without a `-` before them, and nothing else. `toInt(16)` reads them with another base, without a `0x`. `toFloat` gives a `float?` and also takes a point with digits after it and an exponent. What is too large is `none` for both.
+`split("")` does not split: it gives a list with all of the text, and `chars()` one with each character. `lower` and `upper` change only the letters `a` to `z`. `toInt` gives an `int?`: a number is digits with or without a `-` before them, and nothing else. `toInt(16)` reads them with another base, without a `0x`. `toFloat` gives a `float?` and also takes a point with digits after it and an exponent. What is too large is `none` for both.
 
 ```pep
 let path = "photos/crab.jpg"
@@ -277,6 +285,8 @@ print(before.name)                   // -> Dau
 print(before.tags[0])                // -> admin
 ```
 
+Where a variable has the name of the field, the name alone is enough: `User { name, age: 20 }`.
+
 Every value is a copy of its own: changing `user` does not change `before`. Only a `var`, or something in one, can change. Lists, maps and structs cannot be printed as a whole; `json.write` makes a text of them.
 
 `==` compares values, and all that is in them. It works on two of any type:
@@ -351,6 +361,8 @@ let status = Status.Open
 print(status)                                  // -> Open
 print(status == Status.Done)                   // -> false
 ```
+
+After the condition of an `if` a `{` starts its block, so a variant with fields stands in parentheses there: `if shape == (Shape.Square { side }) {`.
 
 An enum without any data can be printed and compared, and is its name in JSON and in a database. A variant can have a text of its own for all of that:
 
@@ -522,6 +534,32 @@ print((byPath[request.path] ?? missing)(request))                   // -> Welcom
 - `==` says whether two are the same function, and remember the same. A function cannot be printed, be JSON, be stored in a database or be the key of a map.
 - Those of another file are values too, `users.find`, and so are those of Pep, such as `time.iso`. `print`, `json.write` and the like take more than one type, and the methods of a value belong to it: write a function that calls them.
 
+### Names for types
+
+`type` gives a type a name, for one that is long and comes again and again:
+
+```pep
+struct Request { path: string }
+struct Response { status: int = 200, body: string }
+
+type Handler = fn(Request): Response
+type Middleware = fn(Handler): Handler
+
+fn home(request: Request): Response { Response { body: "Welcome" } }
+fn closed(next: Handler): Handler { fn(request) { Response { status: 503, body: "Come back later" } } }
+
+fn wrapped(handle: Handler, around: list<Middleware>): Handler {
+    var all = handle
+    for one in around { all = one(all) }
+    all
+}
+
+print(wrapped(home, [])(Request { path: "/" }).status)        // -> 200
+print(wrapped(home, [closed])(Request { path: "/" }).status)  // -> 503
+```
+
+It is only another name: a `Handler` and an `fn(Request): Response` are the same type. It can stand for any type, `type Tags = list<string>`, and be used wherever a type is. It cannot have itself in it, which only a struct or an enum can.
+
 ### Functions that remember
 
 A function without a name can use the variables around it. It gets a copy of each when it is made, as with `use ($x)` in PHP, and keeps that as long as it exists itself:
@@ -615,6 +653,21 @@ A call that can fail must be followed by one of these:
 - `catch { ... }` handles it. Each arm gives a value in place of the result, or leaves with `return`, `break`, `continue` or `fail`. `_` is for all others. Every failure needs an arm.
 - `catch { ... }?` handles some and passes the rest on.
 
+A failure that does not matter is handled with an arm that does nothing: `file.delete(path) catch { _ -> {} }`.
+
+The script itself and a test are no functions. The script is left with `program.exit(1)`, which counts as leaving wherever `return` does, and a test with `return`:
+
+```pep
+let name = program.args().first() ?? "Dau"
+let text = file.read("/there/is/no/{name}") catch {
+    file.Problem { problem } -> {
+        print("cannot read it: {problem}")  // -> cannot read it: there is no such file
+        program.exit(0)
+    }
+}
+print(text)
+```
+
 An arm names the fields it uses, `TooFew { left }`, and can give one another name, `TooFew { left: rest }`. There are no exceptions, no `try` and no `throw`.
 
 ## Tests
@@ -630,13 +683,35 @@ test "adds" {
 }
 ```
 
+`assert` can also say that a call fails, and with which error:
+
+```pep
+error NotFound
+error TooFew { left: int }
+
+fn take(stock: int, count: int): int fails NotFound, TooFew {
+    if stock == 0 { fail NotFound }
+    if count > stock { fail TooFew { left: stock } }
+    stock - count
+}
+
+test "takes only what is there" {
+    assert take(0, 1) fails NotFound
+    assert take(2, 5) fails
+    let left = take(2, 5) catch { TooFew { left } -> left, _ -> -1 }
+    assert left == 2
+}
+```
+
+There is no `?` after such a call. Without a name any failure will do. When it does not fail, or with another error, the message says what happened instead. What is in a failure is looked at with `catch`. `return` ends a test early, as passed.
+
 An `assert` that is not so ends its test and shows both sides, as in `This is not so: 4 == 3`, also of lists and structs. A failure that a `?` passes on ends it too. Each test is a process of its own, so nothing is left for the next one. A test sees functions and types, but not the variables of the script.
 
 `pep test` alone runs the tests of every `.pep` file below this folder, and `pep test shop` of those below `shop`. It ends with one line for all of them, and with status 1 when anything failed.
 
 ## More than one file
 
-A file gives others what has `pub` before it: a `fn`, a `struct`, an `enum` or an `error`. This is `shop/users.pep`:
+A file gives others what has `pub` before it: a `fn`, a `struct`, an `enum`, an `error` or a `type`. This is `shop/users.pep`:
 
 ```pep shop/users.pep
 pub struct User { name: string, level: Level = Level.Low }
@@ -695,7 +770,9 @@ let text = file.read(path) catch {
 print(text)                                       // -> there is no such file
 ```
 
-All of these but `file.exists` can fail with `file.Problem`, which has the `path` and the `problem`. `file.write` replaces what was there. `file.list(path)` gives the names in a directory, in order. `file.makeFolder(path)` makes a folder with those above it, and is fine with one that is there. `file.rename(from, to)` also moves, and replaces a file that has the name already. What is read and written can be any bytes.
+These can fail with `file.Problem`, which has the `path` and the `problem`. Only `file.exists`, `file.isFolder` and `file.isLink` cannot. `file.write` replaces what was there. `file.list(path)` gives the names in a directory, in order. `file.makeFolder(path)` makes a folder with those above it, and is fine with one that is there. `file.rename(from, to)` also moves, and replaces a file that has the name already. `file.size(path)` is how many bytes a file has. What is read and written can be any bytes.
+
+`file.isFolder(path)` is also true for a link to a folder. Such a link can lead back up, so a program that goes through all folders below one leaves out what `file.isLink(path)` says is a link.
 
 ## Time
 
@@ -731,7 +808,8 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 - `program.args()` is a list of what stands after the file: `pep run hello.pep Dau`.
 - `program.env("DATABASE_URL")` is a variable of the environment, as a `string?`. Passwords belong there and not in the source.
 - `program.input()` is all that comes in on standard input.
-- `program.exit(1)` ends the program with this status. Without it the status is 0, and 1 after a mistake.
+- `program.warn(text)` writes a line to standard error, for messages that are not part of the result. `print` writes to standard output.
+- `program.exit(1)` ends the program with this status. Without it the status is 0, and 1 after a mistake. It counts as leaving, so it can stand in an arm of a `catch`, after a `??` and at the end of a function that gives something.
 
 ## JSON
 
@@ -771,8 +849,9 @@ http.serve("127.0.0.1:8080", handle)?
 
 `http.serve` calls the function for each request, until Ctrl+C. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
 
-- `http.Request` has `method`, `path`, `query` (what comes after the `?`) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, and `http.cookie(request, "session")` a cookie. `http.setCookie("session", token, 86400)` makes the header that gives a client one for a day. The value can be any text: what a cookie cannot have, such as `;`, a space or a new line, is sent as `%3B`, and `http.cookie` gives back the original. The name can have letters, digits and signs such as `-` and `_`; any other is a mistake.
-- `http.Response` has `status` (200), `type` (plain text), `body` and `headers`, a `list<http.Header>` with `name` and `value`. With a new line in a header or in the type the client gets the status 500 instead, so what a stranger wrote cannot add a header.
+- `http.Request` has `method`, `path`, `query` (what comes after the `?`), `head` (all headers, as they were sent) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, and `http.cookie(request, "session")` a cookie.
+- `http.setCookie("session", token, 86400)` makes the header that gives a client a cookie for a day, and 0 seconds take it away. It adds `Path=/; HttpOnly; Secure; SameSite=Lax`: the cookie is for the whole site, no script can read it, and browsers send it only over HTTPS or to `localhost`. The value can be any text: what a cookie cannot have, such as `;`, a space or a new line, is sent as `%3B`, and `http.cookie` gives back the original. The name can have letters, digits and signs such as `-` and `_`; any other is a mistake.
+- `http.Response` has `status` (200), `type` (`text/plain; charset=utf-8`), `body` (empty) and `headers`, a `list<http.Header>` with `name` and `value`. `http.text(body)` and `http.json(body)` make one. `http.redirect("/login")` sends the client elsewhere with the status 303, and `http.redirectWith("/new", 301)` with another one. To add a header, put the response in a `var`: `response.headers.push(http.setCookie(...))`. With a new line in a header or in the type the client gets the status 500 instead, so what a stranger wrote cannot add a header.
 - `path` and `query` are as they were sent, with `%20` for a space. `http.values(request.query)` makes a `map<string, string>` of `page=2&search=red+crab`. HTML forms send their body in the same form.
 - A request can have 64 KB of headers and 1 MB of body, and has to be complete within 30 seconds. The body can be any bytes. A head that is not UTF-8 is refused.
 
@@ -798,6 +877,28 @@ http.serve("127.0.0.1:8080", fn(request) { answer(routes, request) })?
 ```
 
 Every request sees the same routes and the same name. As a function cannot change what it remembers, no request can change them for another.
+
+### Testing a handler
+
+A handler is a function, so a test calls it. Every field of an `http.Request` has a default: a GET of `/` with nothing else. `http.makeHead` makes the `head` of headers:
+
+```pep
+fn handle(request: http.Request): http.Response {
+    let name = http.cookie(request, "name") ?? return http.redirect("/login")
+    http.text("Hello {name}, {http.fields(request)["text"] ?? ""}")
+}
+
+test "who has no cookie has to log in" {
+    let response = handle(http.Request { path: "/account" })
+    assert response.status == 303
+    assert response.headers[0] == http.Header { name: "Location", value: "/login" }
+}
+
+test "a form" {
+    let head = http.makeHead(["Cookie": "name=Dau", "Content-Type": "application/x-www-form-urlencoded"])
+    assert handle(http.Request { method: "POST", head, body: "text=a+b" }).body == "Hello Dau, a b"
+}
+```
 
 ### Settings
 
@@ -877,7 +978,7 @@ print(add("crab", 5) catch { mysql.Duplicate { problem } -> 0 })
 print(show(1).status)
 ```
 
-- `mysql.query` gives a list, `mysql.one` the first row or fails with `mysql.NoRow`, and `mysql.run` is for all that gives no rows: it gives `changed`, how many rows, and `id`, the number of a new one. It fails with `mysql.Duplicate` when something may be there only once.
+- `mysql.query` gives a list, `mysql.one` the first row or fails with `mysql.NoRow`, and `mysql.run` is for all that gives no rows: it gives `changed`, how many rows it changed, and `id`, the number of a new one. An `update` to what a row has already does not count, so `changed` is no way to ask whether there is such a row. It fails with `mysql.Duplicate` when something may be there only once. For a statement that never can, write `catch { mysql.Duplicate -> {} }`.
 - A row becomes the struct that is written, by the names of its columns. Every field needs a column; other columns are ignored. For one column it can also be an `int`, `float`, `string`, `bool` or an enum.
 - A field that is an enum takes its text. A list, a map or a struct in a field is JSON in the column. Values after the statement go in the same way, so `mysql.run("update todos set tags = ?", ["home"])` is right.
 - Whole numbers become `int`, or `float` when the field is one. `FLOAT` and `DOUBLE` become `float`, and a `DECIMAL` a `float` or, with every digit, a `string`. Dates are a `string`: see `time.read`. So is a `BLOB`, with its bytes as they are. A column that can be null needs a type like `string?`, and `none` as a value is written as null.
@@ -896,3 +997,21 @@ One process runs for each processor, and requests share nothing. There is no HTT
 These are not failures, and cannot be caught. A result that does not fit in an `int`, a division by zero, also by `0.0`, a shift by more than 63, a place that is not in a list, calls that go too deep, and values with hundreds of thousands of others inside each other stop the program with the line and exit status 1.
 
 So does what a function of the library cannot do, such as `crypto.random(6, 1)`. The line is then that of your call.
+
+## Pep does not have
+
+What people reach for who know other languages, and what to write instead:
+
+- **Methods on your own types.** A function takes the value: `fn total(cart: Cart): int`, and `total(cart)`. Also no classes, no inheritance and no interfaces: use an `enum`, or a field with a function in it.
+- **Constants that functions see.** A `let` of the script is only for the script. Write a function: `fn day(): int { 86400 }`.
+- **Default values and names for parameters.** Take a struct, whose fields can have defaults.
+- **Texts over several lines, and raw texts.** Join lines with `+`, or read a file.
+- **A condition on an arm** of a `match`, such as `n if n > 3 ->`. Put an `if` behind the `->`.
+- **A pattern for a struct or for what may be missing.** Use the fields, and `if let` or `??`.
+- **Two values from one function.** Give a struct, or a list.
+- **`null`, exceptions, `try` and `throw`.** See [missing values](#missing-values) and [failures](#failures).
+- **`? :`, `++`, `;`, `/* */`, `while let` and `0..=3`.** Write an `if` with a value, `i += 1`, nothing, `//`, `?? break` and `0..4`.
+- **A copy with other fields**, such as `{ ...user, name }`. Write `var other = user` and change it.
+- **Generics, `async` and threads.** Each request of a server is on its own, and others go on while it waits.
+- **Regular expressions.** Use `split`, `indexOf`, `slice` and `match` on a list.
+- **Transactions as a block, an ORM and migrations.** Write the SQL.

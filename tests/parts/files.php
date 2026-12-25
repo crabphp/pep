@@ -261,13 +261,13 @@ foreach ([
     "fn f() { return\n fn g() { } }" => '2:5 A function cannot be inside another block. Move it to the top level.',
     'file.read("x")' => '1:1 `file.read` can fail with `file.Problem`. Pass that on with `?`, or handle it with `catch`. Write: file.read(...)?',
     'let file = 1' => '',
-    "let a = 1\ntest \"x\" { assert a == 1 }" => '2:19 A test does not see `a`: it runs without the script. Make what it needs in the test.',
+    "let a = 1\ntest \"x\" { assert a == 1 }" => '2:19 A test does not see `a`: it runs without the script. Make what it needs in the test, or let a function give it. Write: fn a(): int { 1 }',
     'if true { test "x" { } }' => '1:16 A test cannot be inside another block. Move it to the top level.',
     'test "a{(1)}" { }' => '1:6 The name of a test is a plain text. Write: test "adds two numbers" {',
     'assert 1' => '1:8 An `assert` needs a `bool`, and this is an `int`.',
     'let test = 1' => '',
     "var l = [2, 1]\nl.sort()" => '2:3 A list is not sorted where it is. `sorted` gives a new one. Write: l.sorted()',
-    'print("a" < 1)' => '1:13 `<` needs a `string`, and this is an `int`. Write: "{...}"',
+    'print("a" < 1)' => '1:13 `<` needs a `string`, and this is an `int`. Write: "1"',
     'print([true].sorted())' => '1:14 A `list<bool>` has no `sorted(...)`. Write: (...).sorted(fn(a, b) { ... })',
 ] as $source => $expected) {
     same("refuse {$source}", $expected, implode(' + ', array_map(

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Pep;
 
 use Pep\Ast\Assert;
+use Pep\Ast\AssertFails;
 use Pep\Ast\Assignment;
 use Pep\Ast\Binary;
 use Pep\Ast\Boolean;
@@ -45,6 +46,7 @@ use Pep\Ast\StructDeclaration;
 use Pep\Ast\StructOf;
 use Pep\Ast\Test;
 use Pep\Ast\Text;
+use Pep\Ast\TypeDeclaration;
 use Pep\Ast\VariantOf;
 use Pep\Ast\WhileLoop;
 use Pep\Ir\AddressOf;
@@ -60,6 +62,7 @@ use Pep\Ir\Jump;
 use Pep\Ir\Load;
 use Pep\Ir\LoadItem;
 use Pep\Ir\Mark;
+use Pep\Ir\Over;
 use Pep\Ir\PrintValue;
 use Pep\Ir\Release;
 use Pep\Ir\ReturnValue;
@@ -273,6 +276,10 @@ final class Lowering
         $outside = count($this->owned);
         foreach ($block->statements as $index => $statement) {
             $this->statement($statement, $index === $last ? $result : null);
+            if ($this->block->ending !== null) {
+                // What stands after a `program.exit` never runs.
+                break;
+            }
         }
         if ($result !== null && $result === $this->result && count($this->owned) > $outside && $this->routine->types[$result]->isInMemory()) {
             // As with `return`: freed first, a variable that is the result would need a copy to outlive that.
@@ -387,9 +394,14 @@ final class Lowering
             $this->end(new Jump($node->loop ? $break : $continue));
         } elseif ($node instanceof Assert) {
             $this->assert($node);
+        } elseif ($node instanceof AssertFails) {
+            $this->assertFails($node);
         } elseif ($node instanceof ReturnResult) {
+            if (str_starts_with($this->routine->name, self::TEST)) {
+                $this->add(new Ir\Call(null, '@test_passed', []));
+            }
             $this->return($node->value);
-        } elseif (!$node instanceof FunctionDeclaration && !$node instanceof StructDeclaration && !$node instanceof EnumDeclaration && !$node instanceof Test) {
+        } elseif (!$node instanceof FunctionDeclaration && !$node instanceof StructDeclaration && !$node instanceof EnumDeclaration && !$node instanceof TypeDeclaration && !$node instanceof Test) {
             throw new \LogicException('No IR for ' . $node::class);
         }
     }
@@ -432,9 +444,41 @@ final class Lowering
             $this->condition($value, $right, $wrong);
             $this->start($wrong);
         }
-        $text = $this->allocate(Type::string());
-        $this->joinTexts($text, $texts);
-        $this->end(new Stop($text, $node->position));
+        $this->end(new Stop($this->joined($texts), $node->position));
+        $this->start($right);
+    }
+
+    /** `assert find(9) fails NotFound`: what happened instead is in the message. */
+    private function assertFails(AssertFails $node): void
+    {
+        $worked = $this->newBlock();
+        $failed = $this->newBlock();
+        $right = $this->newBlock();
+        [$given, $error] = $this->callThatFails($node->call, null, $worked, $failed);
+        $type = $this->type($node->call);
+        $texts = [$this->staticText('This did not fail')];
+        if ($type->hasValue() && ($type->inner ?? $type)->function === null) {
+            $value = $this->allocate($type);
+            $this->add(new Copy($value, $given));
+            $quote = $type === Type::string() ? '"' : '';
+            $texts = [$this->staticText("This did not fail, and gave {$quote}"), self::isWhole($type) ? $this->whole($value, $type) : $this->shown($value, $type), $this->staticText($quote)];
+        }
+        $this->end(new Stop($this->joined($texts), $node->position));
+        $this->start($failed);
+        $wanted = $node->error?->name;
+        $errors = $wanted === null ? [] : array_diff_key($this->failsOf($node->call), [$wanted => true]);
+        foreach ($errors as $other) {
+            $isIt = $this->newBlock();
+            $next = $this->newBlock();
+            $this->end(new BranchCompare(Comparison::Equal, $error, $this->constant($other->error), $isIt, $next));
+            $this->start($isIt);
+            $data = $this->allocate($other->fields === [] ? Type::int() : $other);
+            $this->add($other->fields === [] ? new Constant($data, 0) : new Copy($data, $given));
+            $texts = [$this->staticText('This failed with '), ...$this->failureTexts($other, $data, $node->position), $this->staticText(' and not with ' . $this->nameOf($wanted ?? '', $node->position))];
+            $this->end(new Stop($this->joined($texts), $node->position));
+            $this->start($next);
+        }
+        $this->end(new Jump($right));
         $this->start($right);
     }
 
@@ -1833,6 +1877,9 @@ final class Lowering
         $arguments = $this->operands($node->arguments);
         $this->sayCaller($node);
         $this->add(new Ir\Call($result, $function, $arguments));
+        if ($function === 'program.exit') {
+            $this->end(new Over());
+        }
     }
 
     /** A mistake in a function of the library is mostly in what it was given, so it names the line of the program that called it. */
@@ -2107,7 +2154,17 @@ final class Lowering
             $this->leave($data, $error->error);
             return;
         }
-        $texts = [$this->staticText($this->program->program?->inWordsOf($position, $error->name) ?? $error->name)];
+        $this->end(new Stop($this->joined($this->failureTexts($error, $data, $position)), $position));
+    }
+
+    /**
+     * A failure as text: `TooFew { left: 3 }`.
+     *
+     * @return list<int>
+     */
+    private function failureTexts(Type $error, int $data, Position $position): array
+    {
+        $texts = [$this->staticText($this->nameOf($error->name, $position))];
         foreach (array_values($error->fields) as $index => $field) {
             $texts[] = $this->staticText(($index === 0 ? ' { ' : ', ') . array_keys($error->fields)[$index] . ': ');
             if ($field['type']->isInMemory() && $field['type'] !== Type::string() && !$field['type']->isPlainEnum()) {
@@ -2121,9 +2178,23 @@ final class Lowering
         if ($error->fields !== []) {
             $texts[] = $this->staticText(' }');
         }
+
+        return $texts;
+    }
+
+    /** An error as it is called in the file of this place. */
+    private function nameOf(string $error, Position $position): string
+    {
+        return $this->program->program?->inWordsOf($position, $error) ?? $error;
+    }
+
+    /** @param list<int> $texts */
+    private function joined(array $texts): int
+    {
         $text = $this->allocate(Type::string());
         $this->joinTexts($text, $texts);
-        $this->end(new Stop($text, $position));
+
+        return $text;
     }
 
     private function staticText(string $text): int

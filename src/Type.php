@@ -18,6 +18,9 @@ final class Type
      */
     public static bool $canRemember = false;
 
+    /** @var array<string, string> The names that the program has for types of functions, by what those are. Only for messages. */
+    public static array $given = [];
+
     private ?self $list = null;
     private ?self $maybe = null;
 
@@ -197,6 +200,16 @@ final class Type
         }
         if ($type->isStruct || $type->isEnum) {
             return "`{$this->name}`";
+        }
+        if (isset(self::$given[$this->name])) {
+            return '`' . self::$given[$this->name] . "` (`{$this->name}`)";
+        }
+        if (self::$given !== []) {
+            // `list<Handler>`, where that is all of a type and not only its start.
+            $names = implode('|', array_map(static fn(string $name): string => preg_quote($name, '/'), array_keys(self::$given)));
+            $name = (string) preg_replace_callback("/\\(({$names})\\)\\?|(?:{$names})(?=[,>)]|$)/", static fn(array $found): string => isset($found[1]) ? self::$given[$found[1]] . '?' : self::$given[$found[0]], $this->name);
+
+            return (preg_match('/^[aeiou]/i', $name) === 1 ? 'an' : 'a') . " `{$name}`";
         }
 
         return (preg_match('/^[aeiou]/i', $this->name) === 1 ? 'an' : 'a') . " `{$this->name}`";

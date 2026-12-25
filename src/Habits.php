@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Pep;
 
 use Pep\Ast\Binary;
+use Pep\Ast\Call;
 use Pep\Ast\Decimal;
 use Pep\Ast\Expression;
 use Pep\Ast\Field;
@@ -15,7 +16,10 @@ use Pep\Ast\MethodCall;
 use Pep\Ast\Name;
 use Pep\Ast\Negate;
 use Pep\Ast\Parameter;
+use Pep\Ast\Propagate;
+use Pep\Ast\StructOf;
 use Pep\Ast\Text;
+use Pep\Ast\VariantOf;
 
 /** What to write in Pep for functions and methods that other languages have for numbers, text, lists and maps. */
 final class Habits
@@ -268,17 +272,45 @@ final class Habits
     }
 
     /** An expression as it was written, if it is a short one. */
-    public static function text(Expression $node): string
+    public static function text(?Expression $node): string
     {
         return match (true) {
             $node instanceof Name => $node->name,
             $node instanceof Integer => (string) $node->value,
-            $node instanceof Field => self::text($node->object) . ".{$node->name}",
-            $node instanceof Item => self::text($node->list) . '[' . self::text($node->index) . ']',
+            $node instanceof Field => self::owner($node->object) . ".{$node->name}",
+            $node instanceof Item => self::owner($node->list) . '[' . self::text($node->index) . ']',
+            $node instanceof Call => ($node->name ?? $node->function) . ($node->arguments === [] ? '()' : '(...)'),
+            $node instanceof MethodCall => self::owner($node->object) . ".{$node->method}" . ($node->arguments === [] ? '()' : '(...)'),
+            $node instanceof StructOf => $node->struct . ($node->fields === [] ? ' { }' : ' { ... }'),
+            $node instanceof VariantOf => "{$node->enum}.{$node->variant}" . ($node->fields === [] ? '' : ' { ... }'),
+            $node instanceof Propagate => self::text($node->call) . '?',
             $node instanceof FunctionOf => 'fn(' . implode(', ', array_map(static fn(Parameter $parameter): string => $parameter->name, $node->parameters)) . ') { ... }',
             $node instanceof Text && count($node->parts) < 2 && is_string($node->parts[0] ?? '') && strlen($node->parts[0] ?? '') < 30
                 => '"' . strtr($node->parts[0] ?? '', ['\\' => '\\\\', '"' => '\"', '{' => '\{', "\n" => '\n', "\t" => '\t', "\r" => '\r']) . '"',
             default => '...',
+        };
+    }
+
+    /** The same before a point or a bracket, where three more points would be hard to read. */
+    public static function owner(Expression $node): string
+    {
+        $text = self::text($node);
+
+        return str_starts_with($text, '...') ? '(...)' . substr($text, 3) : $text;
+    }
+
+    /** A value as a text, in a text or by itself. */
+    public static function asText(Expression $node): string
+    {
+        $text = self::calculated($node);
+        $text = $node instanceof Binary ? substr($text, 1, -1) : $text;
+
+        return match (true) {
+            $node instanceof Integer, $node instanceof Decimal => "\"{$text}\"",
+            // Nothing in a text starts with one.
+            str_contains($text, '"') => self::calculated($node) . '.toString()',
+            str_contains($text, '...') => '"{...}"',
+            default => "\"{{$text}}\"",
         };
     }
 

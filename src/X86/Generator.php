@@ -24,6 +24,7 @@ use Pep\Ir\Jump;
 use Pep\Ir\Load;
 use Pep\Ir\LoadItem;
 use Pep\Ir\Mark;
+use Pep\Ir\Over;
 use Pep\Ir\PlaceText;
 use Pep\Ir\PrintValue;
 use Pep\Ir\Release;
@@ -344,6 +345,9 @@ final class Generator
             $a->emit('41 BE');                              // mov r14d, its length
             $a->int32(strlen($this->placeOf($ending->position)));
             $a->jump('E9', 'stop.with');                    // jmp stop.with
+            return;
+        }
+        if ($ending instanceof Over) {
             return;
         }
         if ($ending instanceof BranchCompare && $this->isFloat($ending->left)) {

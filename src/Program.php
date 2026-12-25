@@ -10,6 +10,7 @@ use Pep\Ast\FunctionDeclaration;
 use Pep\Ast\Node;
 use Pep\Ast\StructDeclaration;
 use Pep\Ast\Test;
+use Pep\Ast\TypeDeclaration;
 use Pep\Ast\TypeName;
 
 /**
@@ -85,7 +86,7 @@ final class Program
             }
             $statements[] = $script->statements;
         }
-        $this->problems = $this->inOrder($this->problems);
+        $this->problems = $this->inOrder(Problem::told($this->problems));
         // The script comes last, after all that it uses.
         $statements[] = array_shift($statements);
 
@@ -105,6 +106,7 @@ final class Program
             $problem->position,
             $this->inWordsOf($problem->position, $problem->getMessage()),
             $problem->write === null ? null : $this->inWordsOf($problem->position, $problem->write),
+            $problem->isFollowUp,
         ), $problems);
         usort($problems, fn(Problem $a, Problem $b): int =>
             [$this->at($a->position)?->number, $a->position->line, $a->position->column] <=> [$this->at($b->position)?->number, $b->position->line, $b->position->column]);
@@ -147,6 +149,18 @@ final class Program
         }
 
         return null;
+    }
+
+    /** @return list<string> What a function with this name would be called in all of the program: one of this file, and those of files that it uses. */
+    public function functionsCalled(string $name, Position $position): array
+    {
+        $file = $this->at($position);
+        if ($file === null || count($this->files) === 1) {
+            return [$name];
+        }
+        $numbers = [$file->number, ...array_values(array_filter($file->uses, fn(int $number): bool => $this->files[$number]->declared[$name][1] ?? false))];
+
+        return array_map(static fn(int $number): string => self::MARK . "{$number}.{$name}", $numbers);
     }
 
     /** What to write at the top, when there is such a file. */
@@ -253,7 +267,7 @@ final class Program
     {
         $user = array_find($this->files, static fn(SourceFile $other): bool => in_array($file->number, $other->uses, true));
         $code = array_find($script->statements, static fn(Node $node): bool =>
-            !$node instanceof FunctionDeclaration && !$node instanceof StructDeclaration && !$node instanceof EnumDeclaration && !$node instanceof Test);
+            !$node instanceof FunctionDeclaration && !$node instanceof StructDeclaration && !$node instanceof EnumDeclaration && !$node instanceof TypeDeclaration && !$node instanceof Test);
         if ($user !== null && $code !== null) {
             $this->problems[] = new Problem($code->position, "{$user->path} uses this file, so it cannot run code of its own. Put this in a function.", 'pub fn start() {');
         }
@@ -278,6 +292,7 @@ final class Program
             $types = match (true) {
                 $node instanceof FunctionDeclaration => [...array_column($node->parameters, 'type'), ...array_filter([$node->result])],
                 $node instanceof StructDeclaration => array_column($node->fields, 2),
+                $node instanceof TypeDeclaration => [$node->type],
                 $node instanceof EnumDeclaration => array_column(array_merge(...array_column($node->variants, 2)), 2),
                 default => [],
             };

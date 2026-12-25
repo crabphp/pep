@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Pep;
 
 use Pep\Ast\Assert;
+use Pep\Ast\AssertFails;
 use Pep\Ast\Assignment;
 use Pep\Ast\Binary;
 use Pep\Ast\Block;
 use Pep\Ast\Boolean;
 use Pep\Ast\Call;
 use Pep\Ast\CallValue;
+use Pep\Ast\CatchArm;
 use Pep\Ast\CatchFailures;
 use Pep\Ast\Compare;
 use Pep\Ast\Decimal;
@@ -32,6 +34,7 @@ use Pep\Ast\Leave;
 use Pep\Ast\ListOf;
 use Pep\Ast\MapOf;
 use Pep\Ast\Logic;
+use Pep\Ast\MatchArm;
 use Pep\Ast\MatchOn;
 use Pep\Ast\MethodCall;
 use Pep\Ast\Name;
@@ -47,6 +50,7 @@ use Pep\Ast\StructDeclaration;
 use Pep\Ast\StructOf;
 use Pep\Ast\Test;
 use Pep\Ast\Text;
+use Pep\Ast\TypeDeclaration;
 use Pep\Ast\TypeName;
 use Pep\Ast\VariantOf;
 use Pep\Ast\WhileLoop;
@@ -113,6 +117,15 @@ final class Checker
     /** @var array<string, Type> The structs, enums and errors. */
     private array $structs = [];
 
+    /** @var array<string, TypeDeclaration> What `type` gives a name to. */
+    private array $given = [];
+
+    /** @var array<string, ?Type> What those stand for: null after a mistake, or while it is being looked at. */
+    private array $meant = [];
+
+    /** @var array<string, true> The functions and types with a mistake in their first lines. What uses them is not wrong because of that. */
+    private array $broken = [];
+
     /**
      * What can be seen now, by name. The type is null after a mistake in the
      * variable's own line, so that its uses are not reported as well.
@@ -121,7 +134,7 @@ final class Checker
      */
     private array $variables = [];
 
-    /** @var array<string, true> Names in the script, for a better message inside functions. */
+    /** @var array<string, Declaration> Names in the script, for a better message inside functions. */
     private array $scriptNames = [];
 
     /** Null in the script itself. */
@@ -131,6 +144,9 @@ final class Checker
     private int $depth = 0;
 
     private bool $isTest = false;
+
+    /** Whether this is a value in a text, where a `{` may have been meant as it is. */
+    private bool $isInText = false;
 
     /** Whether this is what an assignment changes. */
     private bool $isTarget = false;
@@ -147,6 +163,7 @@ final class Checker
         $this->wrapped = new \SplObjectStorage();
         $this->names = new \SplObjectStorage();
         $this->callees = new \SplObjectStorage();
+        Type::$given = [];
     }
 
     public function check(Block $script): Checked
@@ -164,7 +181,7 @@ final class Checker
             $this->functions['mysql.run'] = new Signature([Type::string()], $this->structs['mysql.Done'], ['mysql.Duplicate' => $this->structs['mysql.Duplicate']]);
         }
         foreach ($this->declarations as $declaration) {
-            $this->attempt(fn() => $this->signature($declaration));
+            $this->attempt(fn() => $this->signature($declaration), $declaration->name);
         }
         // Only now, as a function can be one.
         $this->isDefault = true;
@@ -173,7 +190,7 @@ final class Checker
         $this->block($script, false);
         foreach ($script->statements as $statement) {
             if ($statement instanceof Declaration) {
-                $this->scriptNames[$statement->name] = true;
+                $this->scriptNames[$statement->name] = $statement;
             }
         }
         foreach ($this->declarations as $declaration) {
@@ -186,6 +203,7 @@ final class Checker
         }
         usort($this->problems, static fn(Problem $a, Problem $b): int =>
             [$a->position->line, $a->position->column] <=> [$b->position->line, $b->position->column]);
+        $this->problems = Problem::told($this->problems);
 
         return new Checked($script, $this->types, $this->functions, array_filter($this->structs, static fn(Type $type): bool => $type->error > 0), $this->wrapped, $this->program, $this->names, $this->callees, array_values($this->unnamed), $this->loose, $this->ofLibrary, $this->remembering);
     }
@@ -216,6 +234,17 @@ final class Checker
                 $this->structs[$struct->name]->error = count($this->structs);
             }
         }
+        $named = array_filter($script->statements, static fn(Node $node): bool => $node instanceof TypeDeclaration);
+        foreach ($named as $type) {
+            if (isset($this->structs[$type->name]) || isset($this->given[$type->name])) {
+                $this->problems[] = new Problem($type->position, "There is already a type `{$type->name}`.");
+                continue;
+            }
+            $this->given[$type->name] = $type;
+        }
+        foreach ($this->given as $type) {
+            $this->attempt(fn() => $this->given($type->name, $type->position));
+        }
         // Only now, since a field may have the type of a struct further down.
         foreach ($structs as $struct) {
             $type = $this->structs[$struct->name];
@@ -226,11 +255,11 @@ final class Checker
                     }
                     // Known from here on, so that a mistake in its default is reported once.
                     $type->fields[$name] = ['type' => $this->type($typeName), 'default' => $default];
-                });
+                }, $type->name);
             }
         }
         foreach ($enums as $enum) {
-            $this->attempt(fn() => $this->variants($enum, $this->structs[$enum->name]));
+            $this->attempt(fn() => $this->variants($enum, $this->structs[$enum->name]), $enum->name);
         }
         foreach ($structs as $struct) {
             $this->attempt(fn() => $this->refuseEndless($struct));
@@ -304,12 +333,14 @@ final class Checker
         }
     }
 
-    private function attempt(\Closure $check): void
+    /** @param ?string $of The function or type that is broken when it goes wrong. */
+    private function attempt(\Closure $check, ?string $of = null): void
     {
         try {
             $check();
         } catch (Problem $problem) {
             $this->problems[] = $problem;
+            $this->broken += $of === null ? [] : [$of => true];
         }
     }
 
@@ -358,10 +389,37 @@ final class Checker
         return $type;
     }
 
+    /** What a name from `type` stands for. */
+    private function given(string $name, Position $position): Type
+    {
+        $given = $this->given[$name];
+        if (array_key_exists($name, $this->meant)) {
+            return $this->meant[$name] ?? throw new Problem($position, "`{$name}` has a mistake in its own line.", isFollowUp: true);
+        }
+        if (isset($this->broken[$name])) {
+            throw new Problem($given->position, "`{$name}` would have itself in it, without end. Only a `struct` or an `enum` can have that.");
+        }
+        $this->broken[$name] = true;
+        try {
+            $type = $this->type($given->type);
+        } catch (Problem $problem) {
+            $this->meant[$name] = null;
+            throw $problem;
+        }
+        unset($this->broken[$name]);
+        if ($type->function !== null) {
+            Type::$given += [$type->name => $name];
+        }
+
+        return $this->meant[$name] = $type;
+    }
+
     private function type(TypeName $name): Type
     {
         if ($name->isMaybe) {
-            return Type::maybe($this->type(new TypeName($name->position, $name->name, $name->of, false, $name->result, $name->fails)));
+            $type = $this->type(new TypeName($name->position, $name->name, $name->of, false, $name->result, $name->fails));
+
+            return $type->inner === null ? Type::maybe($type) : throw new Problem($name->position, "`{$name->name}` is {$type->described()}, which may be missing already. Remove the `?`.", $name->name);
         }
         if ($name->name === 'fn') {
             return Type::function(new Signature(array_map($this->type(...), $name->of), $name->result === null ? Type::nothing() : $this->type($name->result), $this->errors($name->fails)));
@@ -388,7 +446,7 @@ final class Checker
             'float' => Type::float(),
             'bool' => Type::bool(),
             'string' => Type::string(),
-            default => $this->structs[$name->name] ?? null,
+            default => $this->structs[$name->name] ?? (isset($this->given[$name->name]) ? $this->given($name->name, $name->position) : null),
         };
         if ($type !== null) {
             if ($type->error > 0) {
@@ -539,17 +597,20 @@ final class Checker
         $outside = $this->variables;
         $this->depth++;
         $type = Type::nothing();
+        // After a `program.exit` may stand something, such as a value for who does not know that nothing gets there.
+        $isOver = false;
         $last = count($block->statements) - 1;
         foreach ($block->statements as $index => $statement) {
             // A declaration does not run, so it may come after a loop that never ends. Those of the library always do.
-            $runs = !$statement instanceof FunctionDeclaration && !$statement instanceof StructDeclaration && !$statement instanceof EnumDeclaration && !$statement instanceof Test;
-            if ($runs && $type === Type::never()) {
+            $runs = !$statement instanceof FunctionDeclaration && !$statement instanceof StructDeclaration && !$statement instanceof EnumDeclaration && !$statement instanceof TypeDeclaration && !$statement instanceof Test;
+            if ($runs && $type === Type::never() && !$isOver) {
                 $this->problems[] = new Problem($statement->position, 'This is never reached.');
                 break;
             }
             try {
                 $given = $this->statement($statement, $wants && $index === $last, $expected);
-                $type = $runs || $type !== Type::never() ? $given : $type;
+                $type = $type !== Type::never() || ($runs && !$isOver) ? $given : $type;
+                $isOver = $isOver || ($given === Type::never() && self::endsProgram($statement));
             } catch (Problem $problem) {
                 $this->problems[] = $problem;
                 $type = null;
@@ -559,6 +620,19 @@ final class Checker
         $this->depth--;
 
         return $type;
+    }
+
+    /** Whether one of the ways through this ends with `program.exit`. */
+    private static function endsProgram(?Node $node): bool
+    {
+        $last = static fn(?Block $block): bool => $block !== null && $block->statements !== [] && self::endsProgram($block->statements[count($block->statements) - 1]);
+
+        return match (true) {
+            $node instanceof Call => $node->function === 'program.exit',
+            $node instanceof IfElse, $node instanceof IfLet => $last($node->then) || $last($node->else),
+            $node instanceof MatchOn, $node instanceof CatchFailures => array_any($node->arms, static fn(MatchArm|CatchArm $arm): bool => $last($arm->body)),
+            default => false,
+        };
     }
 
     private function statement(Node $node, bool $wants, ?Type $expected): Type
@@ -634,6 +708,12 @@ final class Checker
             }
         } elseif ($node instanceof Assert) {
             $this->expect($node->value, Type::bool(), 'An `assert`');
+        } elseif ($node instanceof AssertFails) {
+            $this->assertFails($node);
+        } elseif ($node instanceof TypeDeclaration) {
+            if ($this->depth > 1) {
+                throw new Problem($node->position, 'A `type` cannot be inside another block. Move it to the top level.');
+            }
         } elseif ($node instanceof Test) {
             if ($this->depth > 1 || $this->isTest) {
                 throw new Problem($node->position, 'A test cannot be inside another block. Move it to the top level.');
@@ -658,6 +738,9 @@ final class Checker
             $node instanceof Propagate => $this->propagate($node, $wants ? $expected : null),
             default => $this->value($node, $wants ? $expected : null),
         };
+        if ($type === Type::never() && $isCall) {
+            return $this->types[$node] = $type;
+        }
         if ($wants) {
             return $isCall ? $this->fit($node, $type, $expected) : $type;
         }
@@ -669,9 +752,15 @@ final class Checker
             throw new Problem($node->position, 'This function has no name, so nothing can call it.', rtrim(Habits::example($type, 'name')));
         }
         if (!$isCall) {
-            throw $this->function !== null && $this->function->result === Type::nothing()
-                ? new Problem($node->position, 'This value is not used. To give it back, the function needs a result type.', "): {$type->name} {")
-                : new Problem($node->position, 'This value is not used.', 'print(...)');
+            throw match (true) {
+                $node instanceof Compare && $node->comparison === Comparison::Equal && $this->canChange($node->left)
+                    => new Problem($node->position, 'This only compares, and nothing uses the answer. To give a variable a value write `=`.', Habits::text($node->left) . ' = ...'),
+                $this->function !== null && $this->function->result === Type::nothing()
+                    => new Problem($node->position, 'This value is not used. To give it back, the function needs a result type.', "): {$type->name} {"),
+                $this->function !== null && $this->function->result === $type
+                    => new Problem($node->position, 'This value is not used. To give it back from here, write `return`.', 'return ' . Habits::text($node)),
+                default => new Problem($node->position, 'This value is not used. Put it in a variable, show it with `print`, or remove it.'),
+            };
         }
         if ($node instanceof MethodCall && !isset($this->callees[$node]) && !in_array($node->method, self::CHANGING, true)) {
             $call = Habits::calculated($node);
@@ -731,10 +820,10 @@ final class Checker
         } finally {
             $this->isTarget = false;
         }
-        $name = self::text($node->target);
+        $name = Habits::text($node->target);
         if ($node->operator === null) {
             if ($node->target instanceof OrElse) {
-                throw new Problem($node->target->position, 'A new value goes in without `??`.', self::text($node->target->value) . ' = ...');
+                throw new Problem($node->target->position, 'A new value goes in without `??`.', Habits::text($node->target->value) . ' = ...');
             }
             // A new key is as good as one that is there.
             $wanted = $node->target instanceof Item ? $this->types[$node->target->list]->value ?? $wanted : $wanted;
@@ -749,6 +838,27 @@ final class Checker
         // As in `x + 1` an int next to a float becomes one.
         if ($type !== $wanted && !($node->operator !== null && $wanted === Type::float() && $type === Type::int())) {
             throw new Problem($node->value->position, "`{$name}` is {$wanted->described()}, but this is {$type->described()}.", $node->operator !== null && $wanted->item === $type ? "{$name}.push(" . Habits::text($node->value) . ')' : self::insert($wanted, $type, $node->value));
+        }
+    }
+
+    /** `assert find(9) fails NotFound`. */
+    private function assertFails(AssertFails $node): void
+    {
+        $name = self::nameOf($node->call);
+        if ($node->call instanceof Call && !isset($this->callees[$node->call]) && ($this->functions[$node->call->function] ?? null)?->result === Type::anything()) {
+            throw new Problem($node->call->position, "{$name} has to know what to give, and an `assert` does not say it. Call it in a function that does.", "fn read(text: string): User fails json.Invalid { json.read(text)? }");
+        }
+        $this->anyCall($node->call, true, null);
+        $fails = $this->failsOf($node->call);
+        if ($fails === []) {
+            throw new Problem($node->call->position, "{$name} cannot fail, so this would never be so.");
+        }
+        if ($node->error === null) {
+            return;
+        }
+        $error = $this->error($node->error->name, $node->error->position);
+        if (!isset($fails[$error->name])) {
+            throw new Problem($node->error->position, "{$name} does not fail with `{$error->name}`, but with " . self::names($fails) . '.');
         }
     }
 
@@ -815,21 +925,10 @@ final class Checker
         return $type;
     }
 
-    /** `user.names[...]`, for messages. */
-    private static function text(Expression $node): string
-    {
-        return match (true) {
-            $node instanceof Name => $node->name,
-            $node instanceof Field => self::text($node->object) . ".{$node->name}",
-            $node instanceof Item => self::text($node->list) . '[...]',
-            default => '...',
-        };
-    }
-
     /** How to turn a number into text, for who tries to add the two. */
     private static function insert(Type $wanted, Type $actual, Expression $node): ?string
     {
-        return $wanted === Type::string() && $actual->isNumber() ? '"{' . self::text($node) . '}"' : self::convert($wanted, $actual, $node);
+        return $wanted === Type::string() && $actual->isNumber() ? Habits::asText($node) : self::convert($wanted, $actual, $node);
     }
 
     /** How to make a float of an int, or the other way around. */
@@ -851,7 +950,7 @@ final class Checker
             // Not all of `1 / 3`, which is 0 by then.
             return self::convert($wanted, $actual, $node->left) . " {$node->operator->value} ...";
         }
-        $text = self::text($node);
+        $text = Habits::text($node);
 
         return (str_starts_with($text, '...') ? '(...)' . substr($text, 3) : $text) . ($wanted === Type::float() ? '.toFloat()' : '.toInt()');
     }
@@ -867,7 +966,12 @@ final class Checker
     private function return(ReturnResult $node): void
     {
         if ($this->function === null) {
-            throw new Problem($node->position, '`return` works only in a function.');
+            if ($this->isTest && $node->value === null) {
+                return;
+            }
+            throw $this->isTest
+                ? new Problem($node->position, 'A test gives nothing back. `return` alone ends it.', 'return')
+                : new Problem($node->position, '`return` works only in a function. The script ends with `program.exit`.', 'program.exit(' . ($node->value instanceof Integer ? $node->value->value : 0) . ')');
         }
         $result = $this->function->result;
         if ($result === Type::anything()) {
@@ -929,13 +1033,44 @@ final class Checker
         $type = $this->anyCall($node->call, true, $this->wantedOf($node->call, $expected));
         $fails = $this->failsOf($node->call);
         if ($fails === []) {
-            throw $type->inner === null || $node->call instanceof Call
+            throw $type->inner === null
                 ? new Problem($node->position, self::nameOf($node->call) . ' cannot fail. Remove the `?`.')
-                : new Problem($node->position, self::nameOf($node->call) . " gives {$type->described()}, which may be missing. That is no failure: say with `??` what counts then.", '?? ...');
+                : new Problem($node->position, self::nameOf($node->call) . " gives {$type->described()}, which may be missing. That is no failure: say with `??` what counts then, or leave there.", Habits::text($node->call) . ' ?? ' . $this->wayOut());
         }
         $this->needListed($fails, $node->position);
 
         return $type;
+    }
+
+    /** What to write after a `??` to go no further, where this is known. */
+    private function wayOut(): string
+    {
+        $result = $this->function?->result;
+
+        return match (true) {
+            $result?->inner !== null => 'return none',
+            ($this->function->fails ?? []) !== [] => 'fail ' . array_key_first($this->function->fails) . ($this->function->fails[array_key_first($this->function->fails)]->fields === [] ? '' : ' { ... }'),
+            default => '...',
+        };
+    }
+
+    /**
+     * A call that can fail, without a word about that.
+     *
+     * @param array<string, Type> $fails
+     */
+    private function unhandled(Call|CallValue|MethodCall $node, array $fails): Problem
+    {
+        $call = Habits::text($node);
+        $who = self::nameOf($node) . ' can fail with ' . self::names($fails) . '.';
+        if ($this->function === null || array_diff_key($fails, $this->function->fails) === []) {
+            return new Problem($node->position, "{$who} Pass that on with `?`, or handle it with `catch`.", "{$call}?");
+        }
+        $write = "{$call} catch { " . implode(', ', array_map(static fn(string $name): string => "{$name} -> ...", array_keys($fails))) . ' }';
+
+        return new Problem($node->position, $who . ($this->isGivenAway
+            ? ' Handle it with `catch`, as nothing does where this function goes.'
+            : ' Handle it with `catch`. To pass it on with `?`, this function has to say `fails ' . implode(', ', array_keys($this->function->fails + $fails)) . '`.'), $write);
     }
 
     /** What a call has to give where a `string?` is wanted: most give a `string`. */
@@ -976,7 +1111,7 @@ final class Checker
         $name = match (true) {
             $call instanceof Call => $call->function,
             $call instanceof MethodCall => $call->method,
-            default => self::text($call->function),
+            default => Habits::text($call->function),
         };
 
         return str_contains($name, '...') ? 'This function' : "`{$name}`";
@@ -992,7 +1127,7 @@ final class Checker
         $type = $this->value($function);
         $who = self::nameOf($node);
         if ($type->inner?->function !== null) {
-            throw new Problem($function->position, "This may be missing: it is {$type->described()}. Say with `??` what is called then.", '(' . self::text($function) . ' ?? ...)(...)');
+            throw new Problem($function->position, "This may be missing: it is {$type->described()}. Say with `??` what is called then.", '(' . Habits::text($function) . ' ?? ...)(...)');
         }
         $signature = $type->function ?? throw new Problem($node->position, ($who === 'This function' ? 'This' : $who) . " is {$type->described()}, and only a function can be called.");
         if (count($arguments) !== count($signature->parameters)) {
@@ -1004,7 +1139,7 @@ final class Checker
         $this->callees[$node] = $function;
         $this->types[$node] = $signature->result;
         if ($signature->fails !== [] && !$isHandled) {
-            throw new Problem($node->position, "{$who} can fail with " . self::names($signature->fails) . '. Pass that on with `?`, or handle it with `catch`.', trim($who === 'This function' ? '' : $who, '`') . '(...)?');
+            throw $this->unhandled($node, $signature->fails);
         }
 
         return $signature->result;
@@ -1020,7 +1155,9 @@ final class Checker
         if ($fails === []) {
             throw new Problem($node->position, "{$name} cannot fail. Remove the `catch`.");
         }
-        $wants = $wants && $type->hasValue();
+        if ($wants && !$type->hasValue()) {
+            throw new Problem($node->call->position, "{$name} gives nothing back, so there is no value here when it works. Handle the failure on a line of its own.", Habits::text($node->call) . ' catch { ... }');
+        }
         $before = count($this->problems);
         foreach ($node->arms as $arm) {
             if ($left === []) {
@@ -1041,17 +1178,18 @@ final class Checker
             foreach ($arm->fields as [$position, $field, $given]) {
                 $fieldType = $error === null
                     ? throw new Problem($position, '`_` is for any failure, so it has no fields.')
-                    : $error->fields[$field]['type'] ?? throw self::noField($error->name, $error->fields, $field, $position);
+                    : $error->fields[$field]['type'] ?? throw $this->noField($error->name, $error->fields, $field, $position);
                 if (isset($this->variables[$given])) {
                     throw new Problem($position, "There is already a variable `{$given}` here. Give the field another name.", "{$field}: other");
                 }
                 $this->declare($given, $position, $fieldType, false);
             }
+            $wants || $this->refuseIdle($arm->body, $arm->error ?? '_');
             $given = $this->block($arm->body, $wants, $type);
             $this->variables = $outside;
             if ($wants && $given !== null && $given !== Type::never() && $given !== $type && $before === count($this->problems)) {
                 throw new Problem($arm->body->statements[count($arm->body->statements) - 1]->position ?? $arm->position, $given === Type::nothing()
-                    ? "This must give {$type->described()} in place of the result, or leave."
+                    ? "This must give {$type->described()} in place of the result, or leave with {$this->waysOut()}."
                     : "{$name} gives {$type->described()}, and this is {$given->described()}.");
             }
         }
@@ -1070,6 +1208,29 @@ final class Checker
         $this->types[$node] = $wants ? $type : Type::nothing();
 
         return $this->types[$node];
+    }
+
+    /** An arm with only a value, where nothing takes it: who wants to do nothing writes `none` in other languages. */
+    private function refuseIdle(Block $body, string $before): void
+    {
+        $only = count($body->statements) === 1 ? $body->statements[0] : null;
+        if ($only instanceof Nothing || $only instanceof Name || $only instanceof Integer || $only instanceof Decimal || $only instanceof Boolean || $only instanceof Text || $only instanceof ListOf) {
+            throw new Problem($only->position, 'Nothing takes the value of this arm. One that does nothing is `{}`.', "{$before} -> {}");
+        }
+    }
+
+    /** What can stand here to go no further. */
+    private function waysOut(): string
+    {
+        $ways = [
+            ...($this->function !== null || $this->isTest ? ['`return`'] : []),
+            ...($this->loops !== [] ? ['`continue`', '`break`'] : []),
+            ...($this->function === null || $this->function->fails !== [] ? ['`fail`'] : []),
+            ...($this->function === null && !$this->isTest ? ['`program.exit(1)`'] : []),
+        ];
+        $last = array_pop($ways);
+
+        return $ways === [] ? $last : implode(', ', $ways) . " or {$last}";
     }
 
     /** The type of a value, or what it becomes where a `string?` is wanted. */
@@ -1142,7 +1303,7 @@ final class Checker
             throw new Problem($node->subject->position, "This is {$subject->described()}. For what may be missing use `if let` or `??`.", 'if let value = ... {');
         }
         if ($subject === Type::float()) {
-            throw new Problem($node->subject->position, '`match` does not look at a `float`, as two that look the same can differ a little. Compare it with an `if`.', 'if ' . self::text($node->subject) . ' < 1.5 {');
+            throw new Problem($node->subject->position, '`match` does not look at a `float`, as two that look the same can differ a little. Compare it with an `if`.', 'if ' . Habits::text($node->subject) . ' < 1.5 {');
         }
         if ($subject->isStruct || $subject->function !== null) {
             throw new Problem($node->subject->position, "`match` looks at a value of an enum, a list, an `int`, a `string` or a `bool`, and this is {$subject->described()}.");
@@ -1170,6 +1331,7 @@ final class Checker
             }
             $all = $subject->isEnum ? array_keys($subject->variants) : ($subject === Type::bool() ? ['true', 'false'] : null);
             $isWhole = $isWhole || ($all !== null && array_diff($all, array_map(strval(...), array_keys($seen))) === []);
+            $wants || $this->refuseIdle($arm->body, Parser::written($arm->patterns));
             $given = $this->block($arm->body, $wants, $expected);
             $this->variables = $outside;
             $type = $type === null ? $given : $this->sides($node, $before, $type, $given, $arm->position);
@@ -1320,7 +1482,9 @@ final class Checker
             $node instanceof IfLet => $this->ifLet($node, true, $expected),
             $node instanceof MatchOn => $this->match($node, true, $expected),
             $node instanceof OrElse => $this->orElse($node, $expected),
-            $node instanceof Nothing => $expected?->inner !== null ? $expected : throw new Problem($node->position, '`none` alone does not tell what is missing. Write the type.', 'let note: string? = none'),
+            $node instanceof Nothing => $expected?->inner !== null ? $expected : throw ($expected === null || !$expected->hasValue() || $expected === Type::anything()
+                ? new Problem($node->position, '`none` alone does not tell what is missing. Write the type.', 'let note: string? = none')
+                : new Problem($node->position, "Here has to be {$expected->described()}, and `none` is only for a type with a `?`.")),
             $node instanceof VariantOf => $this->variantOf($node),
             $node instanceof Propagate => $this->propagate($node, $expected),
             $node instanceof CatchFailures => $this->catch($node, true, $expected),
@@ -1339,6 +1503,7 @@ final class Checker
         }
         if (!$type->hasValue()) {
             throw new Problem($node->position, match (true) {
+                $type === Type::never() && $node instanceof Call => 'The program ends here, so this never gets a value.',
                 $node instanceof Call, $node instanceof CallValue, $node instanceof MethodCall => self::nameOf($node) . ' gives no value back.',
                 $node instanceof Propagate, $node instanceof CatchFailures => self::nameOf($node->call) . ' gives no value back.',
                 $node instanceof Fail => 'A `fail` leaves here, so this never gets a value.',
@@ -1365,7 +1530,7 @@ final class Checker
                 $node->position,
                 "{$who} needs {$type->described()}, and this is {$actual->described()}.",
                 match (true) {
-                    $actual->inner === $type => self::text($node) . ' ?? ...',
+                    $actual->inner === $type => Habits::text($node) . ' ?? ...',
                     $type->function !== null => Habits::example($type, $node instanceof Name && $actual->function !== null ? $node->name : null),
                     $type === Type::bool() && $actual === Type::int() && $node instanceof Name => "{$node->name} != 0",
                     $type === Type::bool() && $node instanceof Binary && $node->operator->isOfBits() => Habits::calculated($node) . ' != 0',
@@ -1479,8 +1644,15 @@ final class Checker
     private function textOf(Text $node): Type
     {
         foreach ($node->parts as $part) {
-            if (!is_string($part)) {
+            if (is_string($part)) {
+                continue;
+            }
+            $outside = $this->isInText;
+            $this->isInText = true;
+            try {
                 $this->shown($part, 'A text');
+            } finally {
+                $this->isInText = $outside;
             }
         }
 
@@ -1491,7 +1663,7 @@ final class Checker
     {
         $type = $this->value($node);
         if ($type->inner !== null) {
-            throw new Problem($node->position, "This may be missing: it is {$type->described()}. Say what to show then.", self::text($node) . ' ?? ...');
+            throw new Problem($node->position, "This may be missing: it is {$type->described()}. Say what to show then.", Habits::text($node) . ' ?? ...');
         }
         if ($type->function !== null) {
             throw new Problem($node->position, "This is a function, and " . lcfirst($who) . " shows what it gives. Call it.", Habits::text($node) . ($type->function->parameters === [] ? '()' : '(...)'));
@@ -1570,7 +1742,14 @@ final class Checker
 
     private function structOf(StructOf $node): Type
     {
-        $type = $this->structs[$node->struct] ?? throw new Problem($node->position, "There is no struct `{$node->struct}`.", $this->program?->elsewhere($node->struct, $node->position));
+        $type = $this->structs[$node->struct] ?? null;
+        if ($type === null && isset($this->given[$node->struct])) {
+            $type = $this->given($node->struct, $node->position);
+            if (!$type->isStruct) {
+                throw new Problem($node->position, "`{$node->struct}` is {$type->described()}, and no struct.");
+            }
+        }
+        $type ?? throw new Problem($node->position, "There is no struct `{$node->struct}`.", $this->program?->elsewhere($node->struct, $node->position));
         if ($type->error > 0) {
             throw new Problem($node->position, "`{$node->struct}` is an error.", "fail {$node->struct}");
         }
@@ -1581,7 +1760,7 @@ final class Checker
 
     private function variantOf(VariantOf $node): Type
     {
-        $type = $this->structs[$node->enum] ?? null;
+        $type = $this->structs[$node->enum] ?? (isset($this->given[$node->enum]) ? $this->given($node->enum, $node->position) : null);
         if ($type === null || !$type->isEnum) {
             throw new Problem($node->position, "There is no enum `{$node->enum}`.", $node->enum === 'Math' && in_array($node->variant, ['PI', 'E'], true) ? 'math.' . strtolower($node->variant) : $this->program?->elsewhere($node->enum, $node->position));
         }
@@ -1603,22 +1782,26 @@ final class Checker
                 throw new Problem($position, "`{$name}` is given twice.");
             }
             $given[$name] = true;
-            $field = $fields[$name] ?? throw self::noField($owner, $fields, $name, $position);
+            $field = $fields[$name] ?? throw $this->noField($owner, $fields, $name, $position);
+            if ($value instanceof Name && $value->position === $position && $value->name === $name && $this->seen($name) === null && !isset($this->functions[$value->function ?? $name])) {
+                // `Count { word }`
+                throw new Problem($position, "There is no variable `{$name}` here to give the field its value.", "{$name}: ...");
+            }
             $this->expect($value, $field['type'], "`{$name}`");
         }
         foreach ($fields as $name => $field) {
             if (!isset($given[$name]) && $field['default'] === null) {
-                throw new Problem($place, "`{$owner}` needs its field `{$name}`.", "{$name}: ...");
+                throw new Problem($place, "`{$owner}` needs its field `{$name}`." . ($field['type']->inner === null ? '' : " It may be left out when the struct says `{$name}: {$field['type']->name} = none`."), $field['type']->inner === null ? "{$name}: ..." : "{$name}: none");
             }
         }
     }
 
     /** @param array<string, mixed> $fields */
-    private static function noField(string $owner, array $fields, string $name, Position $position): Problem
+    private function noField(string $owner, array $fields, string $name, Position $position): Problem
     {
         $names = implode(', ', array_map(static fn(string $field): string => "`{$field}`", array_keys($fields)));
 
-        return new Problem($position, "`{$owner}` has no field `{$name}`" . ($names === '' ? '.' : ". It has {$names}."));
+        return new Problem($position, "`{$owner}` has no field `{$name}`" . ($names === '' ? '.' : ". It has {$names}."), isFollowUp: isset($this->broken[$owner]));
     }
 
     private function field(Field $node, ?Type $expected): Type
@@ -1631,7 +1814,7 @@ final class Checker
         if ($type->isStruct) {
             isset($type->fields[$node->name]) || Library::refuseHidden($node->object, $node->name);
 
-            return $type->fields[$node->name]['type'] ?? throw self::noField($type->name, $type->fields, $node->name, $node->position);
+            return $type->fields[$node->name]['type'] ?? throw $this->noField($type->name, $type->fields, $node->name, $node->position);
         }
         if (($type->item !== null || $type->key !== null || $type === Type::string()) && $node->name === 'len') {
             return Type::int();
@@ -1657,10 +1840,10 @@ final class Checker
     private function maybeMissing(Expression $node, Type $type): Problem
     {
         if ($this->isTarget) {
-            return new Problem($node->position, "This may be missing: it is {$type->described()}. Say what comes there then, or leave.", '(' . self::text($node) . ' ?? ...)');
+            return new Problem($node->position, "This may be missing: it is {$type->described()}. Say what comes there then, or leave.", '(' . Habits::text($node) . ' ?? ...)');
         }
 
-        return new Problem($node->position, "This may be missing: it is {$type->described()}. Use `if let`, or give another value with `??`.", 'if let value = ' . self::text($node) . ' {');
+        return new Problem($node->position, "This may be missing: it is {$type->described()}. Use `if let`, or give another value with `??`.", 'if let value = ' . Habits::text($node) . ' {');
     }
 
     private function item(Item $node): Type
@@ -1696,7 +1879,7 @@ final class Checker
         }
         $changes = in_array($node->method, self::CHANGING, true);
         if ($object->inner !== null && $changes) {
-            $text = self::text($node->object);
+            $text = Habits::text($node->object);
             throw new Problem($node->object->position, "This may be missing: it is {$object->described()}. Say what comes there then.", "({$text} ?? " . ($object->inner->isInMemory() ? '[]' : '...') . ").{$node->method}(...)");
         }
         if ($object->inner !== null) {
@@ -1717,7 +1900,7 @@ final class Checker
             throw new Problem($node->position, '`charLen` is not called.', 'charLen');
         }
         if ($node->method === 'sort') {
-            throw new Problem($node->position, 'A list is not sorted where it is. `sorted` gives a new one.', $node->arguments === [] && ($object->item?->isNumber() || $object->item === $string) ? self::text($node->object) . '.sorted()' : Habits::method($object, $node->object, 'sort', []));
+            throw new Problem($node->position, 'A list is not sorted where it is. `sorted` gives a new one.', $node->arguments === [] && ($object->item?->isNumber() || $object->item === $string) ? Habits::text($node->object) . '.sorted()' : Habits::method($object, $node->object, 'sort', []));
         }
         // `slice(from)` goes up to the end.
         $from = count($node->arguments) === 1 ? [Type::int()] : [Type::int(), Type::int()];
@@ -1793,9 +1976,12 @@ final class Checker
         };
         if ($wanted === null) {
             Library::refuseHidden($node->object, $node->method);
+            if ($object->isStruct || $object->isEnum || $object->function !== null) {
+                throw $this->noMethod($node, $object);
+            }
             throw new Problem($node->position, ucfirst($object->described()) . " has no `{$node->method}(...)`.", match (true) {
-                $object->key !== null && in_array($node->method, ['set', 'put', 'push', 'add', 'insert'], true) => self::text($node->object) . '[...] = ...',
-                $object->key !== null && $node->method === 'get' => self::text($node->object) . '[...]',
+                $object->key !== null && in_array($node->method, ['set', 'put', 'push', 'add', 'insert'], true) => Habits::text($node->object) . '[' . Habits::text($node->arguments[0] ?? null) . '] = ' . Habits::text($node->arguments[1] ?? null),
+                $object->key !== null && $node->method === 'get' => Habits::text($node->object) . '[' . Habits::text($node->arguments[0] ?? null) . ']',
                 $object->key !== null && in_array($node->method, ['contains', 'exists', 'containsKey'], true) => 'has',
                 $object->key !== null && $node->method === 'delete' => 'remove',
                 $object === Type::int() && in_array($node->method, ['round', 'floor', 'ceil', 'sqrt', 'exp', 'log', 'log10', 'log2', 'sin', 'cos', 'tan', 'atan', 'atan2', 'format'], true) => self::convert(Type::float(), $object, $node->object) . ".{$node->method}(" . implode(', ', array_map(Habits::calculated(...), $node->arguments)) . ')',
@@ -1803,7 +1989,11 @@ final class Checker
             });
         }
         if (count($node->arguments) !== count($wanted)) {
-            throw new Problem($node->position, "`{$node->method}` takes " . ($node->method === 'slice' ? '1 or ' : '') . count($wanted) . (count($wanted) === 1 ? ' value' : ' values') . ', and got ' . count($node->arguments) . '.', $node->method === 'round' ? '(x * 100).round() / 100' : null);
+            throw new Problem($node->position, "`{$node->method}` takes " . ($node->method === 'slice' ? '1 or ' : '') . count($wanted) . (count($wanted) === 1 ? ' value' : ' values') . ', and got ' . count($node->arguments) . '.', match (true) {
+                $node->method === 'round' => '(x * 100).round() / 100',
+                in_array($node->method, ['padLeft', 'padRight'], true) && count($node->arguments) === 1 => Habits::owner($node->object) . ".{$node->method}(" . Habits::text($node->arguments[0]) . ', " ")',
+                default => null,
+            });
         }
         foreach ($node->arguments as $index => $argument) {
             $type = $this->value($argument, $wanted[$index]);
@@ -1819,6 +2009,18 @@ final class Checker
         }
 
         return $result;
+    }
+
+    /** `user.greet()`: only the types of Pep have methods. */
+    private function noMethod(MethodCall $node, Type $object): Problem
+    {
+        foreach ($this->program?->functionsCalled($node->method, $node->position) ?? [$node->method] as $function) {
+            if (($this->functions[$function]->parameters[0] ?? null) === $object) {
+                return new Problem($node->position, "`{$node->method}` is a function and no method of the value, which goes in first.", "{$function}(" . implode(', ', array_map(Habits::calculated(...), [$node->object, ...$node->arguments])) . ')');
+            }
+        }
+
+        return new Problem($node->position, ucfirst($object->described()) . " has no `{$node->method}(...)`." . ($object->function !== null ? '' : " What does something with it is a function that takes it, as in `{$node->method}(" . Habits::text($node->object) . ')`.'));
     }
 
     /** What a list does with a function: `map`, `filter`, `find`, `any`, `all` and `sorted`. */
@@ -1849,16 +2051,16 @@ final class Checker
         $type = $this->value($argument, $wanted);
         $function = $type->function;
         if ($function === null) {
-            throw new Problem($argument->position, "`{$node->method}` needs a function, and this is {$type->described()}.", $node->method === 'find' && $type === $item ? self::text($node->object) . '.indexOf(' . Habits::text($argument) . ')' : $write);
+            throw new Problem($argument->position, "`{$node->method}` needs a function, and this is {$type->described()}.", $node->method === 'find' && $type === $item ? Habits::text($node->object) . '.indexOf(' . Habits::text($argument) . ')' : $write);
         }
         if ($function->parameters !== $takes) {
             throw new Problem($argument->position, "`{$node->method}` gives its function " . ($isSorted ? 'two values, each ' : '') . "{$item->described()}, and this is {$type->described()}.", $write);
         }
         if ($function->fails !== []) {
-            throw new Problem($argument->position, "The function for `{$node->method}` cannot fail, and this one can with " . self::names($function->fails) . '. Handle it in the function with `catch`, or write a `for`.', 'for item in ' . self::text($node->object) . ' {');
+            throw new Problem($argument->position, "The function for `{$node->method}` cannot fail, and this one can with " . self::names($function->fails) . '. Handle it in the function with `catch`, or write a `for`.', 'for item in ' . Habits::text($node->object) . ' {');
         }
         if ($node->method === 'map') {
-            return $function->result->hasValue() ? Type::list($function->result) : throw new Problem($argument->position, 'The function for `map` has to give a value. To only do something with each item, write a `for`.', 'for item in ' . self::text($node->object) . ' {');
+            return $function->result->hasValue() ? Type::list($function->result) : throw new Problem($argument->position, 'The function for `map` has to give a value. To only do something with each item, write a `for`.', 'for item in ' . Habits::text($node->object) . ' {');
         }
         if ($function->result !== Type::bool()) {
             throw new Problem($argument->position, "The function for `{$node->method}` gives a `bool`, and this is {$type->described()}.", $write);
@@ -1915,7 +2117,7 @@ final class Checker
         $seen = $this->seen($node->name);
         if ($seen !== null) {
             // Its own line has a mistake. Any type will do, as nothing gets compiled.
-            $type = $seen['type'] ?? throw new Problem($node->position, "`{$node->name}` has a mistake in its own line.");
+            $type = $seen['type'] ?? throw new Problem($node->position, "`{$node->name}` has a mistake in its own line.", isFollowUp: true);
             if (!isset($this->variables[$node->name])) {
                 $this->remembered[$node->name] = $type;
             }
@@ -1960,7 +2162,7 @@ final class Checker
             in_array($node->name, Lexer::MODULES, true) => "There is no such thing in `{$node->name}`. It has " . self::names(array_fill_keys(Library::names($node->name), true)) . '.',
             in_array(strtolower($node->name), ['null', 'nil', 'undefined'], true) => 'Pep has no null. What may be missing has a type like `string?`, and is `none` then.',
             default => "There is nothing called `{$node->name}`.",
-        }, $write);
+        } . ($this->isInText ? ' If this `{` is meant as it is, write `\{`.' : ''), $write, isset($this->broken[$function]));
     }
 
     /**
@@ -1981,9 +2183,14 @@ final class Checker
 
     private function outside(string $name, Position $position): Problem
     {
-        return new Problem($position, $this->isTest
-            ? "A test does not see `{$name}`: it runs without the script. Make what it needs in the test."
-            : "A function does not see `{$name}`, which is outside it. Pass it as a parameter.");
+        $value = $this->scriptNames[$name]->value;
+        $type = $this->types[$value] ?? null;
+        $isFixed = $value instanceof Integer || $value instanceof Decimal || $value instanceof Boolean || ($value instanceof Text && !str_contains(Habits::text($value), '...'));
+        $function = $isFixed && $type !== null && !$this->scriptNames[$name]->changes ? "fn {$name}(): {$type->name} { " . Habits::calculated($value) . ' }' : null;
+
+        return new Problem($position, ($this->isTest
+            ? "A test does not see `{$name}`: it runs without the script. Make what it needs in the test"
+            : "A function does not see `{$name}`, which is outside it. Pass it as a parameter") . ($function === null ? '.' : ', or let a function give it.'), $function);
     }
 
     /** `mysql.query("... where id = ?", id)`: the statement, and then a value for each `?` in it. */
@@ -2085,7 +2292,7 @@ final class Checker
         $signature = $this->functions[$node->function] ?? null;
         if ($signature === null) {
             $elsewhere = $this->program?->elsewhere($node->function, $node->position);
-            throw ($elsewhere === null ? Habits::call($node->function, $node->arguments, $node->position) : null) ?? new Problem($node->position, "There is no function `{$node->function}`.", $elsewhere);
+            throw ($elsewhere === null ? Habits::call($node->function, $node->arguments, $node->position) : null) ?? new Problem($node->position, "There is no function `{$node->function}`.", $elsewhere, isset($this->broken[$node->function]));
         }
         $isStatement = in_array($node->function, ['mysql.query', 'mysql.one', 'mysql.run'], true);
         if ($isStatement) {
@@ -2118,14 +2325,13 @@ final class Checker
                 $this->needRow($node, $result);
             }
         }
+        if ($node->function === 'program.exit') {
+            $result = Type::never();
+        }
         $this->types[$node] = $result;
 
         if ($signature->fails !== [] && !$isHandled) {
-            throw new Problem(
-                $node->position,
-                "`{$node->function}` can fail with " . self::names($signature->fails) . '. Pass that on with `?`, or handle it with `catch`.',
-                "{$node->function}(...)?",
-            );
+            throw $this->unhandled($node, $signature->fails);
         }
 
         return $result;

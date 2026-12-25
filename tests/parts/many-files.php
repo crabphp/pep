@@ -217,8 +217,8 @@ foreach ([
     'a file is no value' => [['main.pep' => "use \"users\"\nprint(users)"], ['main.pep:2:7 `users` is the file `users.pep`. Say what in it, such as `users.find(...)`.']],
     'pub before something else' => [['main.pep' => "pub let a = 1\npub test \"a\" { }\npub a = 1"], [
         'main.pep:1:1 A variable cannot be `pub`. Let a function give it. Write: pub fn limit(): int { 100 }',
-        'main.pep:2:1 `pub` goes before `fn`, `struct`, `enum` or `error`. Write: pub fn add(a: int, b: int): int {',
-        'main.pep:3:1 `pub` goes before `fn`, `struct`, `enum` or `error`. Write: pub fn add(a: int, b: int): int {',
+        'main.pep:2:1 `pub` goes before `fn`, `struct`, `enum`, `error` or `type`. Write: pub fn add(a: int, b: int): int {',
+        'main.pep:3:1 `pub` goes before `fn`, `struct`, `enum`, `error` or `type`. Write: pub fn add(a: int, b: int): int {',
     ]],
     'habits' => [['main.pep' => "import \"users\"\nrequire \"users\"\nexport fn a() { }\nprivate fn b() { }\nnamespace shop"], [
         'main.pep:1:1 Another file is named at the top with `use`. Write: use "users"',

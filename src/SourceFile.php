@@ -10,7 +10,7 @@ final class SourceFile
     /** @var array<string, int> The files that it uses, by the name that each has here. */
     public array $uses = [];
 
-    /** @var array<string, array{string, bool, Position}> What stands in it: `fn`, `struct`, `enum` or `error`, whether it is `pub`, and where. */
+    /** @var array<string, array{string, bool, Position}> What stands in it: `fn`, `struct`, `enum`, `error` or `type`, whether it is `pub`, and where. */
     public array $declared = [];
 
     /**
@@ -31,7 +31,7 @@ final class SourceFile
             $isPublic = $before?->kind === TokenKind::Name && $before->text === 'pub';
             $starts = $token->kind === TokenKind::Keyword
                 ? in_array($token->text, ['fn', 'struct', 'enum'], true)
-                : $token->kind === TokenKind::Name && $token->text === 'error' && ($isPublic || $before === null || $before->kind === TokenKind::Newline);
+                : $token->kind === TokenKind::Name && in_array($token->text, ['error', 'type'], true) && ($isPublic || $before === null || $before->kind === TokenKind::Newline);
             $name = $this->tokens[$index + 1] ?? null;
             if ($starts && $name?->kind === TokenKind::Name) {
                 $this->declared[$name->text] ??= [$token->text, $isPublic, $name->position];

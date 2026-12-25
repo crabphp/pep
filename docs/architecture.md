@@ -22,7 +22,7 @@ The memory pass is a stage of its own so that it can be read, tested and switche
 
 ## The IR
 
-It is made of blocks. Each ends by going to another block, returning, failing or stopping. A step names its type and its place in the source. Copies, frees and scratch boundaries are steps of their own, and so are the checks for overflow and division by zero: x86-64 stops by itself on a bad division, ARM does not. Sizes and offsets stay out of it.
+It is made of blocks. Each ends by going to another block, returning, failing or stopping, or with a call of `program.exit`, after which there is nothing. A step names its type and its place in the source. Copies, frees and scratch boundaries are steps of their own, and so are the checks for overflow and division by zero: x86-64 stops by itself on a bad division, ARM does not. Sizes and offsets stay out of it.
 
 ## The standard library
 

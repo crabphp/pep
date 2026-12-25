@@ -1,0 +1,790 @@
+# Braces in a text.
+print("{")
+----
+1:8 A value in a text does not start with `"`. For a plain brace write `\{`.
+Write: \{
+====
+let part = "\{40 + 2}"
+print(part.startsWith("{") && part.endsWith("}"))
+----
+2:24 A value in a text does not start with `"`. For a plain brace write `\{`.
+Write: \{
+====
+print("{") && part.endsWith("}")
+----
+1:8 A value in a text does not start with `"`. For a plain brace write `\{`.
+Write: \{
+====
+print("{}")
+----
+1:8 There is nothing between these braces. For a plain brace write `\{`.
+Write: \{}
+====
+print("a{ }")
+----
+1:9 There is nothing between these braces. For a plain brace write `\{`.
+Write: \{}
+====
+print("[0-9]{3}-[0-9]{ 4 }")
+----
+1:13 These braces only put a `3` there, and are not in the text themselves. For a plain brace write `\{`.
+Write: \{3}
+====
+print("{true}")
+----
+1:8 These braces only put a `true` there, and are not in the text themselves. For a plain brace write `\{`.
+Write: \{true}
+====
+print("{"id": 5}")
+----
+1:8 A value in a text does not start with `"`. For a plain brace write `\{`.
+Write: \{
+====
+print("{'id': 5}")
+----
+1:8 A value in a text does not start with `'`. For a plain brace write `\{`.
+Write: \{
+====
+print("{\"id\": 5}")
+----
+1:8 A value in a text does not start with `\`. For a plain brace write `\{`.
+Write: \{
+====
+print("{{name}}")
+----
+1:8 A value in a text does not start with `{`. For a plain brace write `\{`.
+Write: \{
+====
+print("a {color: red}")
+----
+1:10 A value in a text has no `:` after it. For a plain brace write `\{`. How many digits a float shows is said by `format`, as in `{price.format(2)}`.
+Write: \{
+====
+print("{price:.2f}")
+----
+1:8 A value in a text has no `:` after it. For a plain brace write `\{`. How many digits a float shows is said by `format`, as in `{price.format(2)}`.
+Write: \{
+====
+print("{%s}")
+----
+1:8 A value in a text does not start with `%`. For a plain brace write `\{`.
+Write: \{
+====
+print("if (x) { return 1 }")
+----
+1:15 A value in a text does not start with `return`. For a plain brace write `\{`.
+Write: \{
+====
+print("function() {
+    1
+}")
+print($x)
+----
+1:19 A `{` in a text puts a value there, and the line ends before one. For a plain brace write `\{`.
+Write: \{
+4:7 Pep has no `$` on variables.
+Write: x
+====
+print("{print(
+    1)}")
+print($x)
+----
+1:15 The `{` in this text has no `}` on its line. For a plain brace write `\{`, and put a long value in a variable first.
+Write: \{
+3:7 Pep has no `$` on variables.
+Write: x
+====
+let routes = ["/users/{id}", "/posts/{post.id}"]
+----
+1:24 There is nothing called `id`. If this `{` is meant as it is, write `\{`.
+====
+let time = 5
+print("/{file}")
+----
+2:10 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size` and `list`. If this `{` is meant as it is, write `\{`.
+====
+print("{name(1)}")
+----
+1:9 There is no function `name`.
+====
+print("{1 2}")
+----
+1:11 Expected `}`, found `2`. For a plain brace write `\{`.
+====
+let a = 5
+print("a" + "{a, 5}")
+----
+2:16 Expected `}`, found `,`. For a plain brace write `\{`.
+====
+# Texts over several lines, and bytes.
+mysql.run("create table todos (
+    id int
+)")
+print($x)
+----
+1:32 A text ends on the line where it starts. Write `\n` for a new line, and a `+` at the end of a line to go on with another text.
+Write: "one\n" +
+4:7 Pep has no `$` on variables.
+Write: x
+====
+let a = """
+  one
+  two
+  """
+print($x)
+----
+1:9 Pep has no `"""`. A text ends on the line where it starts. Write `\n` for a new line, and a `+` at the end of a line to go on with another text.
+Write: "one\n" +
+5:7 Pep has no `$` on variables.
+Write: x
+====
+let a = `one
+two`
+print($x)
+----
+1:9 A text stands in `"`. A text ends on the line where it starts. Write `\n` for a new line, and a `+` at the end of a line to go on with another text.
+Write: "one\n" +
+3:7 Pep has no `$` on variables.
+Write: x
+====
+print(`hi`)
+----
+1:7 A text stands in `"`, and values in it in `{ }`.
+Write: "Hello {name}"
+====
+let a = <<<TEXT
+one
+TEXT
+print($x)
+----
+1:9 Pep has no `<<<`. A text ends on the line where it starts. Write `\n` for a new line, and a `+` at the end of a line to go on with another text.
+Write: "one\n" +
+4:7 Pep has no `$` on variables.
+Write: x
+====
+print("hi)
+print("ho")
+----
+1:11 This text is never closed.
+Write: "
+====
+print("hi
+----
+1:10 This text is never closed.
+Write: "
+====
+let a = f"Hello {name}"
+----
+1:9 Nothing stands before the `"` of a text. Any text can have values in `{ }`.
+Write: "Hello {name}"
+====
+let a = r"\d{3}"
+----
+1:9 Nothing stands before the `"` of a text. Write `\\` for a `\`, and `\{` for a brace.
+Write: "\\d\{3}"
+====
+fn isPng(body: string): bool { body.startsWith("\x89PNG\r\n\x1a\n") }
+----
+1:49 After a `\` in a text comes n, t, r, `\`, `"`, `{` or `}`. A byte is made of its number, and joined with `+`.
+Write: [0x89].fromBytes()
+====
+fn isJpeg(body: string): bool { body.startsWith("\xff\xd8\xff") }
+----
+1:50 After a `\` in a text comes n, t, r, `\`, `"`, `{` or `}`. A byte is made of its number, and joined with `+`.
+Write: [0xff, 0xd8, 0xff].fromBytes()
+====
+print("\u00e9")
+----
+1:8 After a `\` in a text comes n, t, r, `\`, `"`, `{` or `}`. Any other character is written as it is.
+Write: é
+====
+print("\u{1F980}")
+----
+1:8 After a `\` in a text comes n, t, r, `\`, `"`, `{` or `}`. Any other character is written as it is.
+Write: 🦀
+====
+print("\0")
+----
+1:8 After a `\` in a text comes n, t, r, `\`, `"`, `{` or `}`. A byte is made of its number, and joined with `+`.
+Write: [0].fromBytes()
+====
+print("\d+")
+----
+1:8 After a `\` in a text comes n, t, r, `\`, `"`, `{` or `}`. For the `\` itself write two.
+Write: \\d
+====
+print("\$5")
+----
+1:8 After a `\` in a text comes n, t, r, `\`, `"`, `{` or `}`. A `$` needs none.
+Write: $
+====
+print("\'")
+----
+1:8 After a `\` in a text comes n, t, r, `\`, `"`, `{` or `}`. A `'` needs none.
+Write: '
+====
+# What can fail, and what may be missing.
+fn handle(request: http.Request): http.Response {
+    let done = mysql.run("delete from todos where id = ?", 5)
+    http.text("{done.changed}")
+}
+----
+2:16 `mysql.run` can fail with `mysql.Duplicate`. Handle it with `catch`. To pass it on with `?`, this function has to say `fails mysql.Duplicate`.
+Write: mysql.run(...) catch { mysql.Duplicate -> ... }
+====
+fn add(name: string): int fails mysql.Duplicate { mysql.run("insert into t values (?)", name).id }
+----
+1:51 `mysql.run` can fail with `mysql.Duplicate`. Pass that on with `?`, or handle it with `catch`.
+Write: mysql.run(...)?
+====
+error A
+error B { n: int }
+fn f(): int fails A, B { fail A }
+fn g(): int fails A { f() }
+let all = [1].map(fn(x) { f() })
+----
+4:23 `f` can fail with `A` and `B`. Handle it with `catch`. To pass it on with `?`, this function has to say `fails A, B`.
+Write: f() catch { A -> ..., B -> ... }
+5:27 `f` can fail with `A` and `B`. Handle it with `catch`, as nothing does where this function goes.
+Write: f() catch { A -> ..., B -> ... }
+====
+fn number(text: string): int? { text.toInt() }
+fn cents(text: string): int? {
+    let whole = number(text)?
+    let sum = whole * 100
+    sum
+}
+error Broken { line: int }
+fn total(text: string): int fails Broken { number(text)? }
+fn plain(text: string): int { number(text)? }
+----
+3:29 `number` gives an `int?`, which may be missing. That is no failure: say with `??` what counts then, or leave there.
+Write: number(...) ?? return none
+8:56 `number` gives an `int?`, which may be missing. That is no failure: say with `??` what counts then, or leave there.
+Write: number(...) ?? fail Broken { ... }
+9:43 `number` gives an `int?`, which may be missing. That is no failure: say with `??` what counts then, or leave there.
+Write: number(...) ?? ...
+====
+let name = "a".toInt()
+print(name?)
+----
+2:11 `?` goes right after a call, and passes its failure on. For what may be missing there are `??` and `if let`.
+Write: name ?? ...
+====
+error BadOrder { id: int, problem: string }
+fn check(id: int) fails BadOrder { if id < 1 { fail BadOrder { id, problem: "no" } } }
+let problem = check(1) catch { BadOrder { id, problem: why } -> why }
+print(problem)
+----
+3:15 `check` gives nothing back, so there is no value here when it works. Handle the failure on a line of its own.
+Write: check(...) catch { ... }
+====
+fn ignore() {
+    mysql.run("delete from t") catch { mysql.Duplicate -> none }
+    mysql.run("delete from t") catch { _ -> 0 }
+}
+----
+2:59 Nothing takes the value of this arm. One that does nothing is `{}`.
+Write: mysql.Duplicate -> {}
+3:45 Nothing takes the value of this arm. One that does nothing is `{}`.
+Write: _ -> {}
+====
+match 1 { 1 -> print("one"), _ -> none }
+----
+1:35 Nothing takes the value of this arm. One that does nothing is `{}`.
+Write: _ -> {}
+====
+let text = file.read("a") catch {
+    file.Problem { problem } -> {
+        print(problem)
+    }
+}
+print(text)
+----
+3:9 This must give a `string` in place of the result, or leave with `fail` or `program.exit(1)`.
+====
+fn read(): string {
+    file.read("a") catch { _ -> print("no") }
+}
+fn each(all: list<string>) {
+    for one in all { let text = file.read(one) catch { _ -> print("no") } }
+}
+test "t" { let text = file.read("a") catch { _ -> print("no") } }
+----
+2:33 This must give a `string` in place of the result, or leave with `return`.
+5:61 This must give a `string` in place of the result, or leave with `return`, `continue` or `break`.
+7:51 This must give a `string` in place of the result, or leave with `return` or `fail`.
+====
+fn f(n: int) { }
+f(none)
+let n: int = none
+let x = none
+----
+2:3 Here has to be an `int`, and `none` is only for a type with a `?`.
+3:14 Here has to be an `int`, and `none` is only for a type with a `?`.
+4:9 `none` alone does not tell what is missing. Write the type.
+Write: let note: string? = none
+====
+# Arms.
+enum Discount { Fixed { from: int, amount: int }, None }
+fn off(d: Discount, sum: int): int {
+    match d {
+        Fixed { amount, from } if sum >= from -> amount
+        _ -> 0
+    }
+}
+----
+4:32 An arm has no condition of its own. Put the `if` behind the `->`, with an `else` for what the other arms would do.
+Write: Fixed { amount, from } -> if ... { ... } else { ... }
+====
+print(match 5 { n if n > 3 -> 1, _ -> 0 })
+----
+1:17 `n` is nothing to compare with. Use a value, a variant, or `_` for all others.
+Write: _
+====
+print(match 5 { 1, 2 -> "few", _ -> "many" })
+----
+1:18 Between two patterns for the same arm stands a `|`. In a `catch` each failure has an arm, and `_` is for all others.
+Write: 1 | 2 -> ...
+====
+print(match 5 { case 1 -> "one", _ -> "many" })
+----
+1:17 An arm starts with what it is for. Remove the `case`.
+Write: 1 -> ...
+====
+print(match 5 { 1 -> "one", default -> "many" })
+----
+1:29 The arm for all others is `_`.
+Write: _ -> ...
+====
+print(match 5 { 1 -> "one", else -> "many" })
+----
+1:29 The arm for all others is `_`.
+Write: _ -> ...
+====
+enum Discount { Fixed { from: int, amount: int }, None }
+print(match Discount.None { Fixed { .. } -> 1, None -> 0 })
+----
+2:35 Only the fields that are used have to be named. Without any there are no braces.
+Write: Fixed -> ...
+====
+print(match 5 { 1 = "one", _ -> "many" })
+----
+1:19 Expected `->`, found `=`.
+Write: 1 -> ...
+====
+# A number next to a text.
+let t = "a" + 1
+let n = "n: " + "b".len
+let m = "n: " + (t.len + 2)
+let o = "n: " + [1, 2][0]
+print(t)
+----
+1:15 `+` joins two texts, and this is an `int`.
+Write: "1"
+2:21 `+` joins two texts, and this is an `int`.
+Write: "b".len.toString()
+4:23 `+` joins two texts, and this is an `int`.
+Write: "{...}"
+====
+# Structs, and what other languages put in them.
+struct Point {
+    x: int
+    fn double(): int { x * 2 }
+}
+print(Point { x: 2 }.double())
+----
+3:5 A struct has only fields. A function that does something with it takes it as a value, and stands at the top level.
+Write: fn double(point: Point) {
+====
+struct Point { x: int }
+fn double(point: Point, by: int): int { point.x * by }
+let point = Point { x: 2 }
+print(point.double(3))
+print(point.half())
+----
+4:13 `double` is a function and no method of the value, which goes in first.
+Write: double(point, 3)
+5:13 `Point` has no `half(...)`. What does something with it is a function that takes it, as in `half(point)`.
+====
+enum Level {
+    Low
+    fn show(): string { "low" }
+}
+----
+3:5 An enum has only variants. A function that does something with it takes it as a value, and stands at the top level.
+Write: fn show(level: Level): string {
+====
+impl Point { }
+----
+1:1 A struct has no methods. A function takes it as a value, and stands at the top level.
+Write: fn double(point: Point): int {
+====
+interface Shape { }
+----
+1:1 Pep has no interfaces. What can be one of several is an `enum`, and what something does is a field with a function.
+Write: struct Route { path: string, handle: fn(Request): Response }
+====
+struct User { pub name: string, age: int }
+----
+1:15 A field is only its name and its type. Remove the `pub`.
+Write: name: ...
+====
+struct User { let name: string }
+----
+1:15 A field is only its name and its type. Remove the `let`.
+Write: name: ...
+====
+struct Order { id: int, note: string? }
+let order = Order { id: 1 }
+----
+2:13 `Order` needs its field `note`. It may be left out when the struct says `note: string? = none`.
+Write: note: none
+====
+struct Order { id: int, note: string? }
+let order = Order { ..other, id: 1 }
+----
+2:21 A struct with other values is a copy of it in a `var`, changed.
+Write: var other = user
+====
+let all = [...some, 1]
+----
+1:12 Pep has no `...`. Two lists are joined with `+`, and a struct with other values is a copy of it in a `var`, changed.
+Write: a + b
+====
+# A line that starts with an operator.
+let routes = [1]
+    + [
+        2,
+        3,
+    ]
+    + [4]
+let a = 1
+    == 2
+print(1 2)
+----
+2:5 A line goes on when it ends with `+`, and not when the next one starts with it.
+Write: ... +
+8:5 A line goes on when it ends with `==`, and not when the next one starts with it.
+Write: ... ==
+9:9 Expected `)`, found `2`.
+====
+let a = if true { 1 } else {
+    2
+}
+    * 3
+----
+4:5 A line goes on when it ends with `*`, and not when the next one starts with it.
+Write: ... *
+====
+# Names that are words of the language: once.
+pub fn match(pattern: string, path: string): bool { pattern == path }
+print(match("a", "b"))
+print(match("a", "c") == match("b", "c"))
+----
+1:8 `match` is a word of the language. Choose another name.
+====
+let while = 1
+let for = 2
+----
+1:5 `while` is a word of the language. Choose another name.
+2:5 `for` is a word of the language. Choose another name.
+====
+# What only comes from another mistake is not told.
+let sum = nothing
+let more = sum + 1
+print("{sum} {more}")
+----
+1:11 There is nothing called `nothing`.
+====
+fn f(user: Usr): int { 1 }
+struct Order { user: Usr, id: int }
+print(f(1) + f(2))
+let order = Order { user: 1, id: 2 }
+print(order.user)
+----
+1:12 There is no type `Usr`.
+2:22 There is no type `Usr`.
+====
+# Values that nothing uses.
+var total = 5
+total == 6
+total + 1
+fn small(n: int): int {
+    if n < 2 { n }
+    n + 1
+}
+----
+2:7 This only compares, and nothing uses the answer. To give a variable a value write `=`.
+Write: total = ...
+3:7 This value is not used. Put it in a variable, show it with `print`, or remove it.
+5:16 This value is not used. To give it back from here, write `return`.
+Write: return n
+====
+# Smaller habits.
+let name: string
+var names: list<string>
+var count
+----
+1:17 A variable needs a value from the start.
+Write: let name: string = ""
+2:24 A variable needs a value from the start.
+Write: var names: list<string> = []
+3:10 A variable needs a value from the start.
+Write: var count = ...
+====
+let mut count = 5
+----
+1:5 A variable that can change is a `var`.
+Write: var count = ...
+====
+fn f(n: int = 5) { }
+----
+1:13 A parameter has no default: a call gives all of them. What may be left out can be a field of a struct.
+Write: struct Options { limit: int = 10 }
+====
+fn f(n: int) { }
+f(n: 5)
+----
+2:3 A call has only values, in the order of the parameters. Remove the names.
+====
+for i in 0..=3 { print(i) }
+----
+1:11 A range ends before its second number.
+Write: 0..4
+====
+for i in 0...3 { print(i) }
+----
+1:11 A range has two points, and ends before its second number.
+Write: 0..10
+====
+while let x = next() { }
+----
+1:7 Pep has no `while let`. Leave the loop when there is nothing.
+Write: let item = items.pop() ?? break
+====
+const DAY = 86400
+----
+1:1 A value that never changes is a `let`. Functions do not see that: for those let a function give it, as in `fn limit(): int { 100 }`.
+Write: let x = 1
+====
+let day = 86400
+let name = "Dau"
+var count = 5
+let all = [1]
+fn f(): int { day }
+fn g(): string { name }
+fn h(): int { count }
+fn i(): int { all.len }
+test "t" { assert day == 5 }
+----
+5:15 A function does not see `day`, which is outside it. Pass it as a parameter, or let a function give it.
+Write: fn day(): int { 86400 }
+6:18 A function does not see `name`, which is outside it. Pass it as a parameter, or let a function give it.
+Write: fn name(): string { "Dau" }
+7:15 A function does not see `count`, which is outside it. Pass it as a parameter.
+8:15 A function does not see `all`, which is outside it. Pass it as a parameter.
+9:19 A test does not see `day`: it runs without the script. Make what it needs in the test, or let a function give it.
+Write: fn day(): int { 86400 }
+====
+eprintln("no")
+----
+1:1 There is no function `eprintln`.
+Write: program.warn("no")
+====
+print(is_dir("a"))
+----
+1:7 There is no function `is_dir`.
+Write: file.isFolder("a")
+====
+filesize("a")
+----
+1:1 There is no function `filesize`.
+Write: file.size("a")?
+====
+print("7".padLeft(3))
+----
+1:11 `padLeft` takes 2 values, and got 1.
+Write: "7".padLeft(3, " ")
+====
+# Leaving.
+return 1
+----
+1:1 `return` works only in a function. The script ends with `program.exit`.
+Write: program.exit(1)
+====
+return
+----
+1:1 `return` works only in a function. The script ends with `program.exit`.
+Write: program.exit(0)
+====
+test "t" { return 5 }
+----
+1:12 A test gives nothing back. `return` alone ends it.
+Write: return
+====
+let x = program.exit(1)
+----
+1:9 The program ends here, so this never gets a value.
+====
+fn f(): int {
+    program.exit(1)
+    nothing
+}
+----
+3:5 There is nothing called `nothing`.
+====
+return 5
+----
+1:1 `return` works only in a function. The script ends with `program.exit`.
+Write: program.exit(5)
+====
+# Names for types.
+type A = B
+type B = list<A>
+type C = C
+let a: A = []
+----
+1:6 `A` would have itself in it, without end. Only a `struct` or an `enum` can have that.
+3:6 `C` would have itself in it, without end. Only a `struct` or an `enum` can have that.
+====
+type C = Usr
+let c: C = 1
+let d: list<C> = [1]
+----
+1:10 There is no type `Usr`.
+====
+type D = int
+type D = string
+struct S { n: int }
+type S = int
+----
+2:6 There is already a type `D`.
+4:6 There is already a type `S`.
+====
+type N = string?
+let n: N? = none
+----
+2:8 `N` is a `string?`, which may be missing already. Remove the `?`.
+Write: N
+====
+error E
+type F = E
+----
+2:10 `E` is an error, and those are only for `fail`, `fails` and `catch`.
+====
+if true { type G = int }
+----
+1:16 A `type` cannot be inside another block. Move it to the top level.
+====
+type handler = fn(int): int
+----
+1:6 The name of a type starts with a capital.
+Write: type Handler = ...
+====
+type Handler { path: string }
+----
+1:6 What has fields is a `struct`. A `type` gives another name to a type.
+Write: struct Handler {
+====
+type Handler = { path: string }
+----
+1:6 What has fields is a `struct`. A `type` gives another name to a type.
+Write: struct Handler {
+====
+type Id = int | string
+----
+1:15 What can be one of several is an `enum`.
+Write: enum Id { ... }
+====
+type Handler fn(int): int
+----
+1:14 Expected `=`, found `fn`.
+Write: type Handler = ...
+====
+type Id = int
+let id = Id { n: 1 }
+----
+2:10 `Id` is an `int`, and no struct.
+====
+# They are in messages by their names, where the type is that of a function.
+type Handler = fn(int): string
+struct Route { path: string, handle: Handler }
+fn double(n: int): int { n * 2 }
+let route = Route { path: "/", handle: double }
+let all: list<Handler> = 5
+let by: map<string, Handler> = [route]
+fn give(): Handler { 5 }
+let none1: Handler? = "a"
+let other: fn(int): string = 5
+----
+4:40 `handle` needs `Handler` (`fn(int): string`), and this is a `fn(int): int`.
+Write: fn double(a: int): string {
+5:26 `all` is a `list<Handler>`, but this is an `int`.
+7:22 `give` gives back `Handler` (`fn(int): string`), not an `int`.
+8:23 `none1` is a `Handler?`, but this is a `string`.
+9:30 `other` is `Handler` (`fn(int): string`), but this is an `int`.
+====
+type Id = int
+type Tags = list<string>
+let id: Id = "a"
+let tags: Tags = [1]
+----
+3:14 `id` is an `int`, but this is a `string`.
+4:19 This list has a `string` in it, and this is an `int`.
+====
+# Fields that are only named.
+struct Count { word: string, count: int }
+let count = "3"
+let c = Count { word, count: 1 }
+let d = Count { word: "a", count }
+let e = Count { word: "a", count = 1 }
+----
+5:34 The field `count` needs a value.
+Write: count: ...
+====
+enum Shape { Square { side: int }, Empty }
+let side = 3
+let shape = Shape.Square { side }
+if shape == Shape.Square { side } { print("same") }
+----
+4:35 After a condition a `{` starts the block. A value with fields stands in parentheses there.
+Write: if shape == (Shape.Square { side }) {
+====
+# A failure in an `assert`.
+error NotFound
+error Other
+fn find(id: int): int fails NotFound { if id == 1 { fail NotFound }
+ 5 }
+fn safe() { }
+let id = 1
+assert safe() fails
+assert find(1) fails Other
+assert find(1) fails Missing
+assert json.read("5") fails json.Invalid
+----
+7:8 `safe` cannot fail, so this would never be so.
+8:22 `find` does not fail with `Other`, but with `NotFound`.
+9:22 There is no error `Missing`.
+Write: error Missing
+10:8 `json.read` has to know what to give, and an `assert` does not say it. Call it in a function that does.
+Write: fn read(text: string): User fails json.Invalid { json.read(text)? }
+====
+error NotFound
+fn find(id: int): int fails NotFound { fail NotFound }
+assert find(1)? fails NotFound
+----
+3:17 `fails` goes right after a call, without a `?` before it.
+Write: assert find(9) fails NotFound
+====
+assert 1 == 2 fails
+----
+1:15 `fails` goes right after a call.
+Write: assert find(9) fails NotFound
+====
+error TooFew { left: int }
+fn take(id: int): int fails TooFew { fail TooFew { left: 3 } }
+assert take(1) fails TooFew { left: 3 }
+----
+3:29 `fails` takes the name of one error. To look at what is in it, use `catch`.
+Write: let left = take(9) catch { TooFew { left } -> left }

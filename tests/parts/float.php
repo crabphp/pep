@@ -101,7 +101,7 @@ foreach ([
     'let x = if true { 1 } else { 1.5 }' => [1, 9, 'One side of this `if` is `int` and the other `float`.', '1.0'],
     "let i = 1\nlet x = match i { 0 -> 1.5, _ -> i }" => [2, 29, 'This arm gives an `int`, and those before it a `float`.', 'let x: float = match ... {'],
     "var x = true\nx -= 2" => [2, 1, '`-=` works on `int` and `float`, and `x` is a `bool`.', null],
-    'print(1.5 + "a")' => [1, 7, '`+` joins two texts, and this is a `float`.', '"{...}"'],
+    'print(1.5 + "a")' => [1, 7, '`+` joins two texts, and this is a `float`.', '"1.5"'],
     "let x = 1.5\nprint(\"a\" + x)" => [2, 13, '`+` joins two texts, and this is a `float`.', '"{x}"'],
     'print(1.5 + true)' => [1, 13, '`+` needs an `int`, and this is a `bool`.', null],
     'print(1.5 == "a")' => [1, 11, '`==` compares two of the same type, not `float` and `string`.', null],
