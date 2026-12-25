@@ -39,8 +39,8 @@ final class RandomMemory
             . "fn again(s: S): S { json.read(json.write(s)) catch { _ -> S { t: \"wrong\" } } }\nfn againF(l: list<float>): list<float> { json.read(json.write(l)) catch { _ -> [] } }\nfn againH(m: map<string, float>): map<string, float> { json.read(json.write(m)) catch { _ -> [] } }\n";
         $pep .= "fn flat(e: E): list<E> { match e { More { of } -> of, _ -> [e, E.Empty] } }\n"
             . "fn showE(e: E): string { match e { Empty -> \"empty\", Two { t, l } -> t + \"|\" + l.join(\",\"), One { s } -> \"one {s.t}{s.l.len}{s.o ?? \"-\"}\", More { of, o } -> { var out = \"(\"\nfor x in of { out += showE(x) }\nout + (o ?? \"none\") + \")\" } } }\n";
-        $pep .= "struct F { f: fn(string): string, t: string, g: (fn(S): S fails Plain, Bad)? = none }\nfn keepS(c: S): S { c }\nfn pick(f: fn(string): string, g: fn(string): string, t: string): fn(string): string { if t.len % 2 == 0 { f } else { g } }\n";
-        $php = "function keepS(\$c) { return \$c; }\nfunction pick(\$f, \$g, \$t) { return strlen(\$t) % 2 === 0 ? \$f : \$g; }\n";
+        $pep .= "struct F { f: fn(string): string, t: string, g: (fn(S): S fails Plain, Bad)? = none }\nfn keepS(c: S): S { c }\nfn tail(t: string, l: list<string>): fn(string): string { fn(x) { x + t + \"{l.len}\" } }\nfn pick(f: fn(string): string, g: fn(string): string, t: string): fn(string): string { if t.len % 2 == 0 { f } else { g } }\n";
+        $php = "function keepS(\$c) { return \$c; }\nfunction tail(\$t, \$l) { return new Remembering('tailed', [\$t, \$l]); }\nfunction tailed(\$t, \$l, \$x) { return \$x . \$t . count(\$l); }\nfunction pick(\$f, \$g, \$t) { return strlen(\$t) % 2 === 0 ? \$f : \$g; }\n";
         for ($i = 0; $i < 3; $i++) {
             [$x, $y] = $i === 0 ? ['', ''] : $this->block([['a', 'T', false]], 0, 0);
             [$p, $q] = $this->value('T', [['a', 'T', false]], $i, 0);
@@ -343,6 +343,13 @@ final class RandomMemory
 
             return mt_rand(0, 1) ? ["{$v}.any({$x})", "found(\${$v}, {$y}) !== null"] : ["{$v}.all({$x})", "all(\${$v}, {$y})"];
         }
+        if ($type === 'T' && mt_rand(0, 2) === 0) {
+            // Often with the same values, and then not.
+            [$x, $y] = mt_rand(0, 1) ? [$v, "\${$v}"] : $this->value('T', $scope, 0, $functions);
+            [$l, $m] = $this->value('L', $scope, 0, $functions);
+
+            return ["tail({$v} + \"\", {$l}) == tail({$x}, {$l})", "same(tail(\${$v}, {$m}), tail({$y}, {$m}))"];
+        }
         $item = ['L' => 'T', 'M' => 'S', 'F' => 'R', 'Q' => 'P', 'V' => 'U'][$type] ?? null;
         if ($item !== null && mt_rand(0, 1)) {
             [$x, $y] = $this->value($item, $scope, 1, $functions);
@@ -450,6 +457,13 @@ final class RandomMemory
             $change = ["{$v} = {$x}\n", "\${$v} = {$y};\n"];
             array_push($ofLists, ...array_fill(0, 4, ["let {$popped} = {$some}\n{$v}.remove(0)\n{$v}.push({$more[0]})\n{$change[0]}{$show}", "\${$popped} = {$of};\narray_shift(\${$v}); \${$v}[] = {$more[1]};\n{$change[1]}{$same}"]));
         }
+        if ($type === 'T' || $type === 'S') {
+            // A function gives back what it remembers, which has a part of the variable in it.
+            [$list, $f] = [$type === 'T' ? 'L' : 'M', 'v' . $this->names++];
+            [$show, $same] = $this->show([$popped, $list]);
+            [$c, $p] = mt_rand(0, 1) ? ["{$f}()", "{$f}()"] : ["[1].map(fn(x{$popped}) { {$f}() })[0]", "{$f}()"];
+            $ofLists = [["let l{$popped} = [{$v}]\nlet {$f} = fn(): {$this->type($list)} { l{$popped} }\nlet {$popped} = {$c}\n{$v} = {$x}\n{$show}", "\$l{$popped} = [\${$v}];\n\${$f} = function () use (\$l{$popped}) { return \$l{$popped}; };\n\${$popped} = \${$p};\n\${$v} = {$y};\n{$same}"]];
+        }
         if ($type === 'D' || $type === 'G') {
             $ofLists = [["{$v} = {$v}.merged({$x})\n", "\${$v} = array_replace(\${$v}, {$y});\n"], ["let {$popped} = {$x}.merged({$v})\n{$v}.clear()\n{$v} = {$popped}\n", "\${$v} = array_replace({$y}, \${$v});\n"]];
             // Only of a value that says what it is.
@@ -555,7 +569,7 @@ final class RandomMemory
             $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}).push({$uc})\n", "\$k = strlen({$u}) % 7; \$u = {$up}; {$if} \${$v}[\$k][] = \$u;\n"];
             $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}).insert(0, {$uc})\n", "\$k = strlen({$u}) % 7; \$u = {$up}; {$if} array_unshift(\${$v}[\$k], \$u);\n"];
         }
-        $choices = $ofLists !== [] && mt_rand(0, 1) ? $ofLists : $choices;
+        $choices = $ofLists !== [] && mt_rand(0, $type === 'T' || $type === 'S' ? 3 : 1) === 0 ? $ofLists : $choices;
         [$c, $p] = $choices[array_rand($choices)];
         // Lists stay short, for the same reason.
         return in_array($type, ['L', 'M', 'D', 'G', 'Q', 'F', 'H', 'V', 'Z', 'A'], true)
@@ -766,11 +780,23 @@ final class RandomMemory
             // Also one that cannot fail.
             return $named(mt_rand(0, 2) === 0 || !$this->hasOdd ? 'keepS' : 'odd');
         }
+        if ($type === 'U' && $this->ups > 0 && mt_rand(0, 4) === 0) {
+            return $this->tail($scope);
+        }
         if ($type === 'U' && $this->ups > 0 && mt_rand(0, 2) === 0) {
             return $named('up' . mt_rand(0, $this->ups - 1));
         }
 
         return $this->unnamed($type === 'U' ? ['T'] : ['S'], $type === 'U' ? 'T' : 'S', $type === 'B', false, $scope);
+    }
+
+    /** One of many with the same code, which are the same when they remember the same. */
+    private function tail(array $scope): array
+    {
+        [$a, $b] = $this->value('T', $scope, 0, 0);
+        [$c, $d] = $this->value('L', $scope, 0, 0);
+
+        return ["tail({$a}, {$c})", "tail({$b}, {$d})"];
     }
 
     /**
