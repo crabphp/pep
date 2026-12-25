@@ -322,11 +322,28 @@ final class RandomMemory
             // A type with the same name and other fields in each file, which is private.
             $fields = implode(', ', array_map(static fn(int $i): string => "f{$i}: string", range(0, $file)));
             $values = implode(', ', array_map(static fn(int $i): string => "f{$i}: t + \"{$i}\"", range(0, $file)));
-            $bodies[$file] = ($bodies[$file] ?? '') . "struct Own { {$fields}, l: list<string> = [] }\n"
+            $bodies[$file] = ($bodies[$file] ?? '') . "struct Own { {$fields}, l: list<string> = [] }\npub struct Seen{$file} { t: string }\n"
                 . "pub fn own{$file}(t: string): string {\nvar o = Own { {$values} }\nlet old = o\no.f{$file} += \"+\"\no.l.push(old.f0)\nold.f{$file} + o.f{$file} + o.l.join(\"\")\n}\n";
-            $places["own{$file}"] = $file;
+            $places["own{$file}"] = $places["Seen{$file}"] = $file;
             $script .= "print(own{$file}(\"x\" + \"y\"))\n";
             $output .= "xy{$file}xy{$file}+xy0\n";
+        }
+        // A variable with the name of a used file, which has a function in a field with the name of one in that file.
+        $hidden = [];
+        for ($file = 0; $file <= $count; $file++) {
+            $others = array_values(array_diff(range(1, $count), [$file]));
+            if ($others === []) {
+                continue;
+            }
+            $of = $hidden[$file] = $others[array_rand($others)];
+            $bodies[$file] = ($bodies[$file] ?? '') . "struct Hiding { FIELD: fn(string): string, t: string }\npub fn hiding{$file}(t: string): string {\n"
+                . "var out = own{$of}(t)\nif t.len > 0 {\nlet FILE = Hiding { FIELD: fn(x) { x + \"h\" }, t: t + \"v\" }\nout += FILE.FIELD(t) + FILE.t + FILE.t.upper()\n"
+                // Types are still those of the file.
+                . "let seen = Seen{$of} { t: FILE.t }\nout += seen.t\n}\nfor FILE in [t, \"z\"] { out += FILE + \"{FILE.len}\" }\nout + own{$of}(t)\n}\n";
+            $places["hiding{$file}"] = $file;
+            $script .= "print(hiding{$file}(\"x\" + \"y\"))\n";
+            $own = "xy{$of}xy{$of}+xy0";
+            $output .= "{$own}xyhxyvXYVxyvxy2z1{$own}\n";
         }
         $files = [];
         for ($file = 0; $file <= $count; $file++) {
@@ -352,7 +369,8 @@ final class RandomMemory
 
                 return "{$names[$of]}.{$found[0]}";
             }, $body);
-            $files["{$paths[$file]}.pep"] = implode($uses) . $body;
+            $of = $hidden[$file] ?? 0;
+            $files["{$paths[$file]}.pep"] = implode($uses) . strtr($body, ['FILE' => $names[$of] ?? '', 'FIELD' => "own{$of}"]);
         }
 
         return [$files, $output];
