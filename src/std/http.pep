@@ -30,7 +30,34 @@ fn http.text(body: string): http.Response { http.Response { body: body } }
 
 fn http.json(body: string): http.Response { http.Response { type: "application/json", body: body } }
 
-// What the client said in a header, or "" when it is not there.
+// Sends the client to another address, where it asks with GET.
+fn http.redirect(to: string): http.Response { http.redirectWith(to, 303) }
+
+fn http.redirectWith(to: string, status: int): http.Response {
+    match status {
+        301 | 302 | 303 | 307 | 308 -> http.Response { status: status, headers: [http.Header { name: "Location", value: to }] }
+        _ -> {
+            @stop(@place(@word("")), @word("{status} is no status of a redirect. Use 301, 302, 303, 307 or 308."))
+            http.Response { }
+        }
+    }
+}
+
+// The `head` of a request with these headers, for a test.
+fn http.makeHead(headers: map<string, string>): string {
+    let names = @scratch(256)
+    @fill(names, 0, 256)
+    @http_name_bytes(names)
+    var head = ""
+    for name, value in headers {
+        if name == "" || !@http_is_name(names, @word(name) + 16, name.len) { @stop(@place(@word("")), @word("`{name}` cannot be the name of a header.")) }
+        if @http_has_control(@word(value)) { @stop(@place(@word("")), @word("The header `{name}` has a new line or another control character in its value.")) }
+        head += "{name}: {value}\r\n"
+    }
+    head
+}
+
+// What the client said in a header, or `none` when it is not there.
 fn http.header(request: http.Request, name: string): string? { @value(@http_header(@word(request.head), @word(name))) }
 
 // A cookie that the client sent back, as http.setCookie got it. What others have set with a `%` that says
@@ -1500,7 +1527,9 @@ fn @http_header(head: int, name: int): int {
     let wanted = @load(name + 8)
     var at = 0
     while at < total {
-        let length = @find_byte(data + at, 13, total - at)
+        // What clients send has only `\r\n`. A test may have written `\n`.
+        let ended = @find_byte(data + at, 13, total - at)
+        let length = @find_byte(data + at, 10, ended)
         if length > wanted && @load_byte(data + at + wanted) == 58 && @http_same_name(data + at, name + 16, wanted) {
             var from = at + wanted + 1
             var end = at + length
@@ -1508,7 +1537,7 @@ fn @http_header(head: int, name: int): int {
             while end > from && @http_is_space(@load_byte(data + end - 1)) { end -= 1 }
             return @copied_text(data + from, end - from)
         }
-        at += length + 2
+        at += length + if length < ended { 1 } else { 2 }
     }
     0
 }
@@ -1651,6 +1680,8 @@ fn @http_reason(status: int): string {
     if status == 302 { return "Found" }
     if status == 303 { return "See Other" }
     if status == 304 { return "Not Modified" }
+    if status == 307 { return "Temporary Redirect" }
+    if status == 308 { return "Permanent Redirect" }
     if status == 400 { return "Bad Request" }
     if status == 401 { return "Unauthorized" }
     if status == 403 { return "Forbidden" }

@@ -37,6 +37,7 @@ final class Damage
         'use', 'use "shop/users"', 'pub', 'as', 'users.', '&', '|', '^', '~', '<<', '>>', '<<=', '&=', '0xff', '0b1', '0x', '1_000', '1.5', '1e308', '1e999', '0.0', '1.', 'int.max', 'int.min', 'math.pi', 'inf', 'nan',
         '.toFloat()', '.toString(16)', '.format(2)', '.pow(63)', '.abs()', '.sqrt()', '.round()', '.slice(-1)', '.slice(1, 0)', '.indexOf("")', '.chars()', '.bytes()', '.fromBytes()', '.fromHex()', '.repeat(3)', '.padLeft(5, "")',
         '.byteAt(0)', '.insert(0, 1)', '.remove(0)', '.clear()', '.reversed()', '.unique()', '.merged([])', '.sum()', '.min()', '.first()', '.last()', '.contains(1)', 'http.serveWith', 'http.Settings { }', 'http.uploads', 'http.static',
+        'type', 'type T =', 'type T = fn(T): int', 'fails NotFound', 'assert f() fails', 'program.exit(1)', '?? program.exit(0)', '{ name }', 'program.warn("")', 'file.isFolder("")', 'http.redirect("")', '"{"a"}"', '{3}', '"""', '\\x41',
     ];
 
     /** @var array<string, string> */

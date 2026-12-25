@@ -85,6 +85,27 @@ fn file.rename(from: string, to: string) fails file.Problem {
 
 fn file.exists(path: string): bool { @file_call(21, path, 0, 0) == 0 }
 
+// Whether there is a folder, or a link to one.
+fn file.isFolder(path: string): bool { @file_kind(4, path) == 4 }
+
+// Whether it is a link, whatever that leads to.
+fn file.isLink(path: string): bool { @file_kind(6, path) == 10 }
+
+// How many bytes a file has.
+fn file.size(path: string): int fails file.Problem {
+    let about = @scratch(144)
+    var problem = @file_call(4, path, about, 0)
+    if problem == 0 && @load_byte(about + 25) / 16 == 4 { problem = -21 }
+    if problem < 0 { fail file.Problem { path: path, problem: @file_problem(problem) } }
+    @load(about + 48)
+}
+
+// What Linux says it is, with stat (4) or, for a link itself, lstat (6): 4 is a folder, 8 a file and 10 a link. 0 when nothing is there.
+fn @file_kind(call: int, path: string): int {
+    let about = @scratch(144)
+    if @file_call(call, path, about, 0) == 0 { @load_byte(about + 25) / 16 } else { 0 }
+}
+
 // The names in a directory, in order.
 fn file.list(path: string): list<string> fails file.Problem {
     let directory = @file_call(2, path, 589824, 0)
@@ -157,6 +178,7 @@ fn @file_problem(number: int): string {
         -28 -> "the disk is full"
         -30 -> "the disk can only be read"
         -39 -> "the folder is not empty"
+        -40 -> "a link in the path leads back to itself, or there are too many"
         -36 -> "the name is too long"
         _ -> "Linux error {-number}"
     }

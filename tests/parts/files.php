@@ -95,6 +95,63 @@ same('long input', ["1 x\n1=énonenone\n400003 é\n", '', 0], $run('run', $sourc
 putenv("PEP_ONE=\xFF");
 same('any bytes come in as they are', ["2 x|\xFE\n\xFFnonenone\n5 \0\xFD\n", '', 0], $run('run', $source, "x '\xFE'", "a\xC3\n\0\xFD"));
 
+// What is there: folders, links, and links that lead to themselves.
+mkdir("{$directory}/tree/sub", 0o700, true);
+file_put_contents("{$directory}/tree/five", 'fifth');
+file_put_contents("{$directory}/tree/none", '');
+symlink('..', "{$directory}/tree/sub/up");
+symlink('five', "{$directory}/tree/to");
+symlink('nowhere', "{$directory}/tree/lost");
+symlink('round', "{$directory}/tree/round");
+$source = <<<'PEP'
+    fn size(path: string): string {
+        let bytes = file.size(path) catch { file.Problem { problem } -> return problem }
+        "{bytes}"
+    }
+    for name in [".", "sub", "sub/up", "five", "to", "none", "lost", "round", "nothing", "five/x", ""] {
+        let path = if name == "" { "" } else { "tree/" + name }
+        print("{name}: {file.isFolder(path)} {file.isLink(path)} {file.exists(path)} {size(path)}")
+    }
+    // Every folder once, as links are left out.
+    fn below(folder: string): list<string> {
+        var found: list<string> = []
+        for name in file.list(folder) catch { _ -> return [] } {
+            let path = folder + "/" + name
+            if file.isLink(path) { continue }
+            if file.isFolder(path) { found += below(path) } else { found.push(path) }
+        }
+        found
+    }
+    print(below("tree").join(" "))
+    var kept = ""
+    for i in 0..1000 { if file.isFolder("tree") { kept = "{i} {file.size("tree/five")?}" } }
+    print(kept)
+    PEP;
+same('what is there', [<<<'TEXT'
+    .: true false true it is a directory
+    sub: true false true it is a directory
+    sub/up: true true true it is a directory
+    five: false false true 5
+    to: false true true 5
+    none: false false true 0
+    lost: false true false there is no such file
+    round: false true false a link in the path leads back to itself, or there are too many
+    nothing: false false false there is no such file
+    five/x: false false false something in the path is not a directory
+    : false false false there is no such file
+    tree/five tree/none
+    999 5
+
+    TEXT, '', 0], $run('run', $source));
+
+// Standard error: any bytes, after what was printed before it, and nothing happens when nobody reads it.
+$source = "print(1)\nprogram.warn(\"\")\nprogram.warn(\"a\" + [255].fromBytes() + \" b\")\nprogram.warn(\"long\".repeat(10000))\nprint(2)";
+same('lines to standard error', ["1\n2\n", "\na\xFF b\n" . str_repeat('long', 10_000) . "\n", 0], $run('run', $source));
+$source = "print(1)\nprogram.warn(\"out\")\nprint(2)";
+$run('check', $source);
+same('in order', "1\nout\n2\n", execute("cd {$directory} && {$pep} run program.pep 2>&1")[0]);
+same('that nobody reads', ["1\n2\n", 0], array_values(array_diff_key(execute("cd {$directory} && {$pep} run program.pep 2>&-"), [1 => 0])));
+
 // Tests.
 $source = <<<'PEP'
     error Few { left: int }

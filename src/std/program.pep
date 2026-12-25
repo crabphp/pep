@@ -47,6 +47,19 @@ fn program.input(): string {
     @value(text)
 }
 
+// Writes a line to standard error, for what is not part of the result. In one piece, as other processes write there too.
+fn program.warn(text: string) {
+    // What was printed before comes out before it.
+    @flush()
+    let line = text + "\n"
+    let from = @word(line) + 16
+    var at = 0
+    while at < line.len {
+        let count = @syscall(1, 2, from + at, line.len - at, 0, 0, 0)
+        if count > 0 { at += count } else if count != -4 { return }
+    }
+}
+
 // Ends the program. 0 says that all went well.
 fn program.exit(status: int) {
     @flush()

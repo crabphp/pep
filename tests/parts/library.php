@@ -141,7 +141,7 @@ foreach ([
     "fn h(r: http.Request): string { \"\" }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[2, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is a `fn(http.Request): string`.', 'fn h(request: http.Request): http.Response {']],
     "error A\nfn h(r: http.Request): http.Response fails A { fail A }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[3, 27, 'This function can fail with `A`, and here it may not fail. Handle it in the function with `catch`.', 'A -> ...']],
     'http.serve("127.0.0.1:1", 5)?' => [[1, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is an `int`.', 'fn(request) { ... }']],
-    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `CannotListen`, `text`, `json`, `header`, `cookie`, `setCookie`, `values`, `fields`, `uploads`, `static`, `serve` and `serveWith`.', null]],
+    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `CannotListen`, `text`, `json`, `redirect`, `redirectWith`, `makeHead`, `header`, `cookie`, `setCookie`, `values`, `fields`, `uploads`, `static`, `serve` and `serveWith`.', null]],
     'let x = @word("a")' => [[1, 9, 'Pep does not know `@`.', null]],
 ] as $source => $expected) {
     same("refuse {$source}", $expected, array_map(
@@ -232,6 +232,45 @@ modes('forms and files', str_replace('DIR', $directory, <<<'PEP'
 array_map(unlink(...), glob("{$directory}/public/*") ?: []);
 rmdir("{$directory}/public");
 
+// Requests for a test, and answers that send the client elsewhere.
+$source = <<<'PEP'
+    fn show(request: http.Request): string { "{http.cookie(request, "session") ?? "-"} {http.cookie(request, "b") ?? "-"} {http.header(request, "x-a") ?? "-"}" }
+    let made = http.makeHead(["Cookie": "session=abc; b=1", "X-A": " a:b "])
+    print(json.write(made))
+    print(show(http.Request { head: made }))
+    // Written by hand, with the ends of lines of a text.
+    for head in ["Cookie: session=abc; b=1\nX-A: a", "Cookie: session=abc; b=1\nX-A: a\n", "X-B: 1\r\nCookie: session=abc\nX-A: a\r\nX-C: 1", "\n\nX-A: a\n", "Cookie: session=abc\rX-A: a", "\n", "X-A\nX-A:\n"] {
+        print(show(http.Request { head: head }))
+    }
+    let form = http.Request { method: "POST", head: http.makeHead(["Content-Type": "application/x-www-form-urlencoded"]), body: "a=1&b=c+d" }
+    print(json.write(http.fields(form)))
+    print(json.write(http.Request { }))
+    var response = http.redirect("/login")
+    response.headers.push(http.setCookie("a", "b", 5))
+    print(json.write(response))
+    for status in [301, 302, 303, 307, 308] { print(http.redirectWith("https://a.b/", status).status) }
+    PEP;
+same('requests and redirects', [<<<'TEXT'
+    "Cookie: session=abc; b=1\r\nX-A:  a:b \r\n"
+    abc 1 a:b
+    abc 1 a
+    abc 1 a
+    abc - a
+    - - a
+    abc - -
+    - - -
+    - - 
+    {"a":"1","b":"c d"}
+    {"method":"GET","path":"/","query":"","head":"","body":""}
+    {"status":303,"type":"text/plain; charset=utf-8","body":"","headers":[{"name":"Location","value":"/login"},{"name":"Set-Cookie","value":"a=b; Max-Age=5; Path=/; HttpOnly; Secure; SameSite=Lax"}]}
+    301
+    302
+    303
+    307
+    308
+
+    TEXT, '', 0], program($source));
+
 // The first example of the README.
 preg_match('/```\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../README.md'), $example);
 same('README', ["Hello Dau\nHello Bang\n", '', 0], program($example[1]));
@@ -243,6 +282,9 @@ foreach ([
     // The inner call is done by then, and what is worked out for the outer one comes before it.
     "print(time.text(\n    time.from(time.Date { year: 9223372036854775807 })))" => 'test.pep:2:5  This result does not fit in an int.',
     "print(time.from(\n    time.Date { year: time.from(time.Date { year: 0 }) * 0 + 9223372036854775807 }))" => 'test.pep:1:7  This result does not fit in an int.',
+    'print(http.makeHead(["A b": "c"]))' => 'test.pep:1:7  `A b` cannot be the name of a header.',
+    'print(http.makeHead(["A": "b\nX: c"]))' => 'test.pep:1:7  The header `A` has a new line or another control character in its value.',
+    'print(http.redirectWith("/", 200).status)' => 'test.pep:1:7  200 is no status of a redirect. Use 301, 302, 303, 307 or 308.',
     'print(crypto.random(6, 1))' => 'test.pep:1:7  crypto.random needs the smaller number first.',
     "let n = 1\nprint(crypto.random(-9223372036854775807, 9223372036854775807))" => 'test.pep:2:7  This result does not fit in an int.',
     "var a = [1]\nlet n = time.now()\na.insert(5, n)" => 'test.pep:3:3  There is no place 5 in this list, whose `len` is 1.',

@@ -143,7 +143,7 @@ same('names of modules', ["3 a 5 {\"file\":\"x\"}\n", '', 0], program(<<<'PEP'
     print("{length(" a ", 2)} {crypto[0]} {time} {json}")
     PEP));
 foreach ([
-    'file.raed("x")' => '1:1 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `makeFolder`, `rename`, `exists` and `list`.',
+    'file.raed("x")' => '1:1 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size` and `list`.',
     'enum E { A = "x", B = "x" }' => '1:19 Two variants would be the same text: `x`.',
     'enum E { A = "B", B }' => '1:19 Two variants would be the same text: `B`.',
     'enum E { A = "x", B { n: int } }' => '1:10 Only an enum without data is a text.',
