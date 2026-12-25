@@ -242,6 +242,8 @@ same('shared: many processes lose nothing', ["statuses 0, all 48000, own 8000 80
     print("statuses {statuses}, own {own}, all {all >= 90000 + dead && all <= 90400 + dead}, dead {dead > 400}")
     // Alone, so that a lock that was held stays as Linux left it.
     var held = 0
+    // The last of those above may have left some that nobody has taken since.
+    for i in 0..350 { work("dead", i) }
     let a = "a".repeat(200000)
     let b = "b".repeat(200000)
     let start = time.milliseconds()
