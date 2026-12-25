@@ -865,7 +865,7 @@ fn handle(request: http.Request): http.Response {
 http.serve("127.0.0.1:8080", handle)?
 ```
 
-`http.serve` calls the function for each request, until Ctrl+C. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
+`http.serve` calls the function for each request, until Ctrl+C or a TERM signal. It fails with `http.CannotListen`, which has the `address` and the `problem`, when it cannot start, such as when something else uses the port. A function around it lists that: `fn start() fails http.CannotListen`. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
 
 - `http.Request` has `method`, `path`, `query` (what comes after the `?`), `head` (all headers, as they were sent) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, and `http.cookie(request, "session")` a cookie.
 - `http.client()` says who sent the request that is being answered: an `http.Client` with `address`, such as `192.0.2.5`, and `port`. Behind a proxy that is the proxy. What a proxy says about the client is in a header such as `X-Forwarded-For`, which anybody can send, so read it only when the address is that of your own proxy. In a test and in the script it is `127.0.0.1` with the port 0.
@@ -1007,7 +1007,7 @@ let gone = http.get("https://api.example.com/users/7") catch {
 print("{gone.status} {gone.body}")                         // -> 404 no such user
 ```
 
-- `http.get(url)`, `http.post(url, body)`, which says that the body is JSON, and `http.postForm(url, ["name": "Dau"])` give an `http.Response`, the same struct as a server gives, also for a status like 404 or 500. `http.isOk(answer)` is true for 200 to 299. `type` is the Content-Type, and `http.headerOf(answer, name)` gives any other header. A handler can return the answer as it is.
+- `http.get(url)`, `http.post(url, body)`, which says that the body is JSON, and `http.postForm(url, ["name": "Dau"])` give an `http.Response`, the same struct as a server gives, also for a status like 404 or 500. `http.isOk(answer)` is true for 200 to 299. `type` is the Content-Type, and `http.headerOf(answer, name)` gives any other header, the first one with that name. All are in `answer.headers`. A handler can return the answer as it is.
 - They fail with `http.Failed` when there is no complete answer. `problem` says why, for people, and `reason` for programs: `Call` when it cannot be sent, `Host` when there is no such host, `Connection`, `Time`, `Certificate`, `Answer` when that is broken, and `Size`.
 - In a server the request waits, as for a database, and others go on. Each call has a connection of its own.
 - Hosts are found with `/etc/hosts` and the DNS servers of `/etc/resolv.conf`. A `search` in there is ignored, so write whole names.
@@ -1093,7 +1093,7 @@ While a request waits for the database, others go on. Each worker opens up to 10
 
 ## Processes
 
-One process runs for each processor, and requests share nothing. The server has no HTTPS: put a proxy such as Caddy in front.
+One process runs for each processor that the program may use, and requests share nothing. There is no setting for how many: `taskset -c 0,1 ./shop` starts it with two processors and so with two of them. The server has no HTTPS: put a proxy such as Caddy in front.
 
 ## Mistakes while running
 
@@ -1114,7 +1114,7 @@ What people reach for who know other languages, and what to write instead:
 - **Two values from one function.** Give a struct, or a list.
 - **`null`, exceptions, `try` and `throw`.** See [missing values](#missing-values) and [failures](#failures).
 - **`? :`, `++`, `;`, `/* */`, `while let` and `0..=3`.** Write an `if` with a value, `i += 1`, nothing, `//`, `?? break` and `0..4`.
-- **A copy with other fields**, such as `{ ...user, name }`. Write `var other = user` and change it.
+- **A copy with other fields**, such as `{ ...user, name }`. Write `var other = user` and change it. That copies all of it. When it holds something large, such as the body of a request, build a new one from its fields, which copies nothing: `Request { body: old.body, user }`.
 - **Generics, `async` and threads.** Each request of a server is on its own, and others go on while it waits.
 - **Regular expressions.** Use `split`, `indexOf`, `slice` and `match` on a list.
 - **Transactions as a block, an ORM and migrations.** Write the SQL.
