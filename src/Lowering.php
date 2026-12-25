@@ -487,11 +487,12 @@ final class Lowering
     {
         $function = '@add_items';
         if ($type->item?->isInMemory()) {
-            $kept = $this->allocate(Type::int());
-            $this->add(new Ir\Call($kept, Runtime::keep($type), [$more]));
-            [$more, $function] = [$kept, '@take_items'];
+            [$more, $function] = [$this->keep($more, $type), '@take_items'];
+            $address = $this->addressFor($more, $variable, $path);
+        } else {
+            $address = $this->address($variable, $path);
         }
-        $this->add(new Ir\Call(null, $function, [$this->address($variable, $path), $more], $variable));
+        $this->add(new Ir\Call(null, $function, [$address, $more], $variable));
     }
 
     /** An empty list or map. */
@@ -595,11 +596,12 @@ final class Lowering
         [$variable, $path] = $this->path($node->object, $node->arguments);
         [$at, $value] = $this->operands($node->arguments);
         if ($type->isInMemory()) {
-            $kept = $this->allocate(Type::int());
-            $this->add(new Ir\Call($kept, Runtime::keep($type), [$value]));
-            $value = $kept;
+            $value = $this->keep($value, $type);
+            $address = $this->addressFor($value, $variable, $path);
+        } else {
+            $address = $this->address($variable, $path);
         }
-        $this->add(new Ir\Call(null, '@insert', [$this->address($variable, $path), $at, $value, $this->placeText($node->position)], $variable));
+        $this->add(new Ir\Call(null, '@insert', [$address, $at, $value, $this->placeText($node->position)], $variable));
     }
 
     /**

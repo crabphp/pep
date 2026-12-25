@@ -206,3 +206,21 @@ modes('a failure in the middle', <<<'PEP'
     }
     for k in 0..28 { print("{k} " + try(k, "a{k}") catch { Bad { t, l } -> t + l[0] }) }
     PEP, implode('', array_map(static fn(int $i): string => "{$i} bad0x0\n", range(0, 26))) . "27 a27a27a27s\n");
+
+// The same for every way to put something in a list after a `??`.
+modes('a failure while something waits to go in a list', <<<'PEP'
+    error Bad
+    fn f(n: int): list<string> fails Bad { if n == 0 { fail Bad }
+        ["f"] }
+    fn g(k: int, n: int, a: string): int fails Bad {
+        var m: map<int, list<string>> = []
+        var more = [a + "1", a + "2"]
+        if k == 0 { (m[1] ?? f(n)?).insert(0, a + "!") }
+        if k == 1 { (m[1] ?? f(n)?) += [a + "!", a] }
+        if k == 2 { (m[1] ?? f(n)?) += more }
+        if k == 3 { (m[1] ?? f(n)?).push(a + "!") }
+        if k == 4 { (m[1] ?? f(n)?).clear() }
+        (m[1] ?? []).len
+    }
+    for k in 0..5 { print("{g(k, 0, "a{k}") catch { _ -> -1 }} {g(k, 1, "a{k}") catch { _ -> -1 }}") }
+    PEP, "-1 2\n-1 3\n-1 3\n-1 2\n-1 0\n");

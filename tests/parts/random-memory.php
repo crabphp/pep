@@ -449,6 +449,8 @@ final class RandomMemory
             $or = "if ({$t4}).len > 2 { fail Plain } else { {$l} }";
             $if = "if (!isset(\${$v}[\$k])) { if (strlen({$u4}) > 2) throw new Plain(); \$m = {$m}; \${$v}[\$k] = \$m; }";
             $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}).push({$t3})\n", "\$k = strlen({$u}) % 7; \$u = {$u3}; {$if} \${$v}[\$k][] = \$u;\n"];
+            $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}) += [{$t3}, {$t}]\n", "\$k = strlen({$u}) % 7; \$u = [{$u3}, {$u}]; {$if} \${$v}[\$k] = [...\${$v}[\$k], ...\$u];\n"];
+            $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}).insert(0, {$t3})\n", "\$k = strlen({$u}) % 7; \$u = {$u3}; {$if} array_unshift(\${$v}[\$k], \$u);\n"];
         }
         $choices = $ofLists !== [] && mt_rand(0, 1) ? $ofLists : $choices;
         [$c, $p] = $choices[array_rand($choices)];
