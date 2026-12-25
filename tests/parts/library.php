@@ -141,7 +141,7 @@ foreach ([
     "fn h(r: http.Request): string { \"\" }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[2, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is a `fn(http.Request): string`.', 'fn h(request: http.Request): http.Response {']],
     "error A\nfn h(r: http.Request): http.Response fails A { fail A }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[3, 27, 'This function can fail with `A`, and here it may not fail. Handle it in the function with `catch`.', 'A -> ...']],
     'http.serve("127.0.0.1:1", 5)?' => [[1, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is an `int`.', 'fn(request) { ... }']],
-    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `CannotListen`, `text`, `json`, `redirect`, `redirectWith`, `makeHead`, `header`, `cookie`, `setCookie`, `values`, `fields`, `uploads`, `static`, `serve`, `serveWith`, `Call`, `Reason`, `Failed`, `get`, `post`, `postForm`, `isOk`, `headerOf` and `send`.', null]],
+    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `Client`, `CannotListen`, `text`, `json`, `redirect`, `redirectWith`, `makeHead`, `client`, `header`, `cookie`, `setCookie`, `values`, `fields`, `uploads`, `static`, `serve`, `serveWith`, `Call`, `Reason`, `Failed`, `get`, `post`, `postForm`, `isOk`, `headerOf` and `send`.', null]],
     'let x = @word("a")' => [[1, 9, 'Pep does not know `@`.', null]],
 ] as $source => $expected) {
     same("refuse {$source}", $expected, array_map(
@@ -177,7 +177,7 @@ foreach ($examples[2] as $index => $example) {
 }
 
 preg_match_all('/```pep server\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);
-same('the servers in the guide', [array_fill(0, 6, []), []], [array_map(static fn(string $example): array => (new Compiler($example, 'guide.pep'))->check(), $examples[1]), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
+same('the servers in the guide', [array_fill(0, 7, []), []], [array_map(static fn(string $example): array => (new Compiler($example, 'guide.pep'))->check(), $examples[1]), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
 
 // Values in a query, against PHP. They can be any bytes, so they are shown in hexadecimal.
 $source = "fn show(values: map<string, string>) {\nvar all = \"\"\nfor name, value in values { all += \"{name.hex()}={value.hex()} \" }\nprint(all) }\n";

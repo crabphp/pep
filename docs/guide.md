@@ -911,6 +911,23 @@ http.serveWith("127.0.0.1:8080", handle, http.Settings { bodyLimit: 20 * 1048576
 
 - `bodyLimit` is how many bytes a body may have, up to 100 MB. A larger one is refused with the status 413. All of a body is in memory while its request is answered.
 - `log: true` prints a line for each answer: the time in UTC, the method, the path, the status, the bytes sent and the milliseconds it took, as in `2026-12-25T05:06:07Z GET /todos 200 312 0.42`. The query is left out, as it may have secrets. A request that could not be read has `-` for what is not known.
+- `problem` is a function that gives the answer where the server has to make one itself:
+
+```pep server
+struct Wrong { status: int, message: string }
+
+fn wrong(status: int, reason: string): http.Response {
+    var response = http.json(json.write(Wrong { status, message: reason }))
+    response.headers.push(http.Header { name: "Access-Control-Allow-Origin", value: "https://shop.example" })
+    response
+}
+
+fn handle(request: http.Request): http.Response { http.text("Hello") }
+
+http.serveWith("127.0.0.1:8080", handle, http.Settings { problem: wrong })?
+```
+
+It gets the status and its name, such as 413 and `Content Too Large`. That is the case after a mistake in the handler (500), for a request that cannot be read or is too large (400, 413, 414, 417, 431, 501, 505), and when a worker has no room for one more (503). The status stays what it was, whatever the response says. It does not get the request, which may be broken, but `http.client()` works. It may ask a database. After a mistake in it the client gets the plain text that it would have got without it.
 
 ### Forms and uploads
 

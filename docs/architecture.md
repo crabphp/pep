@@ -42,6 +42,8 @@ What tasks share must not be touched while one waits. The answer goes into a pla
 
 **MySQL.** The compiler turns a query into a call with the types of the values and the fields of the row as text, so one function reads rows for every struct. Each worker has up to 10 connections. A task keeps the one of its first query until it is over; when all are busy, others wait in a row. Statements are prepared once for each connection. Passwords are hashed with SHA-1 or SHA-256, and for a server that has not seen one yet it is locked with RSA: these are written in Pep and used for nothing else.
 
+An answer that the server makes itself, for a request that it refuses or after a mistake in the handler, can come from a function of the program. That may wait and may make a mistake, so it runs in a task like a handler. One task is kept back for it, for when the answer is that there are no others.
+
 What two programs could read differently in a request is refused: two lengths, a length with chunks, wrong ends of lines, spaces before a colon. `tests/http.php` has the list.
 
 A body is collected in memory that belongs to its connection, and is copied into that of the task once it is complete. Chunks are put together where they are, as they come in. Linux gives memory only for what has arrived, and gets back all of a large body at the end of its request. Uploads are found in the body when the handler asks for them, and long work there lets others go on after every few megabytes.

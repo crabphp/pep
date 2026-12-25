@@ -18,7 +18,9 @@ struct http.Header { name: string, value: string }
 struct http.Response { status: int = 200, type: string = "text/plain; charset=utf-8", body: string = "", headers: list<http.Header> = [] }
 
 // `bodyLimit` is the most bytes that a body may have, up to 100 MB. With `log` there is a line for every answer.
-struct http.Settings { bodyLimit: int = 1048576, log: bool = false }
+// `problem` gives the answer where the server has to make one itself: it gets the status, which stays as it is, and its
+// name, such as 413 and `Content Too Large`.
+struct http.Settings { bodyLimit: int = 1048576, log: bool = false, problem: (fn(int, string): http.Response)? = none }
 
 // A file that a form sent: `name` is that of the field and `file` that of the file, without folders. `type` is
 // what the client says that it is.
@@ -704,6 +706,9 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
 // status of the last answer, and 376 when that was there, in microseconds, or 0
 // when other things came after it.
 //
+// 400 is where the settings are when the program gives the answers for problems, or 0, and 408 a task that is kept for those
+// when there are no others left.
+//
 // 384 is how far the date is ahead of the clock of the time limits, in nanoseconds, and 392 when it has its next second.
 //
 // From 512 on is the date as text, from 560 the same for the log, from 1024 room for what Linux reads and
@@ -711,7 +716,8 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
 //
 // What the task of a request knows: 136 the file of its connection, 144 whether
 // that stays, 152 the minor version, 200 how long its body is, 208 whether it has
-// waited, 216 the address of the client once that has left, or 0. What is in between is for mysql.pep.
+// waited, 216 the address of the client once that has left, or 0, 224 the status with which
+// a request is refused that cannot be read. What is in between is for mysql.pep.
 //
 // A connection has 128 bytes, at the number of its file: 0 whether it is open, 8
 // what was read of an incomplete request and 16 how much, 24 what is left to
@@ -753,6 +759,10 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
     @set(40, epoll)
     @set(41, @load(s + 56))
     @set(42, @map_memory(32768))
+    if settings.problem != none {
+        @store(s + 400, @word(settings))
+        @store(s + 408, @task_take())
+    }
     @http_accepting(s, 1)
     @http_events(s, 1, signals, 1)
     @http_tick(s)
@@ -1089,14 +1099,14 @@ fn @http_process(s: int, c: int, socket: int, data: int, length: int) {
         }
         @store(c + 80, 0)
         if size < 0 {
-            @http_refuse(s, -size)
+            @http_refuse(s, c, socket, -size)
             @store(c + 56, 2)
             at = total
             break
         }
         let task = @task_take()
         if task == 0 {
-            @http_refuse(s, 503)
+            @http_refuse(s, c, socket, 503)
             @store(c + 56, 2)
             at = total
             break
@@ -1115,7 +1125,7 @@ fn @http_process(s: int, c: int, socket: int, data: int, length: int) {
             @store(s + 376, 0)
             break
         }
-        @http_give(task)
+        @http_give(s, task)
         if @load(s + 240) == 0 || @load(s + 96) == 1 {
             @store(c + 56, 1)
             at = total
@@ -1179,7 +1189,7 @@ fn @http_resume(s: int, task: int, reason: int) {
     if @task_go(task) == 2 { return }
     let socket = @load(task + 136)
     let stays = @load(task + 144)
-    @http_give(task)
+    @http_give(s, task)
     let c = @http_connection(s, socket)
     if @load(c + 64) != task {
         // The client left before the answer was there.
@@ -1188,7 +1198,8 @@ fn @http_resume(s: int, task: int, reason: int) {
         return
     }
     @store(c + 64, 0)
-    if stays == 0 || @load(s + 96) == 1 { @store(c + 56, 1) }
+    // After a refusal it is known already what comes next.
+    if @load(c + 56) == 0 && (stays == 0 || @load(s + 96) == 1) { @store(c + 56, 1) }
     let sent = @http_send(s, c, socket)
     if sent < 0 {
         @http_close(s, socket)
@@ -1198,12 +1209,13 @@ fn @http_resume(s: int, task: int, reason: int) {
 }
 
 // The task is over. It would keep up to 4 MB for the next one, and with large bodies every task would soon do so.
-fn @http_give(task: int) {
+fn @http_give(s: int, task: int) {
     if @load(task + 200) > 1048576 {
         @forget(@load(task + 48), 16777216)
         @forget(@load(task + 536), @load(task + 512) - @load(task + 536))
     }
     @task_give(task)
+    if @load(s + 400) != 0 && @load(s + 408) == 0 { @store(s + 408, @task_take()) }
 }
 
 // The answer is gone: the end, or the next request.
@@ -1625,11 +1637,15 @@ fn @http_answer(s: int) {
     // It has the body now. While it works, nobody needs a large one twice.
     if @load(s + 232) > 4194304 { @forget(data + @load(s + 224), @load(s + 232)) }
     let isHead = request.method == "HEAD"
-    let address = @guarded_value(@load(s + 16), @word(request))
+    var address = @guarded_value(@load(s + 16), @word(request))
     // What goes wrong from here on is no mistake of the last line that called the library.
     @set(60, 0)
-    // The last thing that may wait. From here on the answer is in a place that all requests share.
     @task_settle()
+    if address == 0 || !@http_can_send(s, @value(address)) {
+        address = @http_ask_program(s, 500)
+        @task_settle()
+    }
+    // Nothing waits any more. From here on the answer is in a place that all requests share.
     @store(s + 240, @load(task + 144))
     @store(s + 256, @load(task + 152))
     let before = @load(s + 48)
@@ -1645,24 +1661,79 @@ fn @http_answer(s: int) {
     }
 }
 
-fn @http_refuse(s: int, status: int) {
-    @store(s + 240, 0)
-    @store(s + 256, 1)
-    let scratch = @get(0)
-    let before = @load(s + 48)
-    @http_respond(s, http.Response { status: status, body: "{@http_reason(status)}\n" }, false)
-    if @load(s + 120) != 0 {
-        // What it wanted, when its first line was right.
-        let target = @load(s + 208)
-        let size = @load(s + 216)
-        let method = @load(s + 200)
-        if size == 0 {
-            @http_log(s, @word("-") + 16, 1, @word("-") + 16, 1, @load(s + 48) - before, 0)
-        } else {
-            @http_log(s, target - method - 1, method, target, @find_byte(target, 63, size), @load(s + 48) - before, 0)
+// A request that cannot be read, or for which there is no task. The program may have something to say about it, and that may
+// wait, so it gets a task.
+fn @http_refuse(s: int, c: int, socket: int, status: int) {
+    var task = 0
+    if @load(s + 400) != 0 {
+        task = @task_take()
+        if task == 0 {
+            task = @load(s + 408)
+            @store(s + 408, 0)
         }
     }
+    if task == 0 {
+        @http_answer_refused(s, status, false)
+        return
+    }
+    @store(task + 136, socket)
+    @store(task + 144, 0)
+    @store(task + 200, 0)
+    @store(task + 208, 0)
+    @store(task + 216, 0)
+    @store(task + 224, status)
+    if @task_begin(task, @code(@http_refused), s) == 2 {
+        @store(c + 64, task)
+        @store(task + 208, 1)
+        @store(s + 376, 0)
+        return
+    }
+    @http_give(s, task)
+}
+
+fn @http_refused(s: int) { @http_answer_refused(s, @load(@get(46) + 224), true) }
+
+fn @http_answer_refused(s: int, status: int, isTask: bool) {
+    let scratch = @get(0)
+    let task = @get(46)
+    // What it wanted, when its first line was right. When this has waited, that is gone.
+    let size = @load(s + 216)
+    let target = @load(s + 208)
+    let method = if size == 0 { @word("-") } else { @copied_text(target - @load(s + 200) - 1, @load(s + 200)) }
+    let path = if size == 0 { @word("-") } else { @copied_text(target, @find_byte(target, 63, size)) }
+    let address = if isTask { @http_ask_program(s, status) } else { 0 }
+    if isTask { @task_settle() }
+    @store(s + 240, 0)
+    @store(s + 256, 1)
+    let before = @load(s + 48)
+    if address == 0 || !@http_respond(s, @value(address), false) {
+        @http_respond(s, http.Response { status: status, body: "{@http_reason(status)}\n" }, false)
+    }
+    if @load(s + 120) != 0 {
+        let isGone = isTask && @load(task + 208) == 1 && @load(@http_connection(s, @load(task + 136)) + 64) != task
+        @http_log(s, method + 16, @load(method + 8), path + 16, @load(path + 8), if isGone { 0 } else { @load(s + 48) - before }, 0)
+    }
     @release(scratch)
+}
+
+// The answer of the program for a status that the server gives by itself, or 0: when it has none, or makes a mistake.
+fn @http_ask_program(s: int, status: int): int {
+    if @load(s + 400) == 0 { return 0 }
+    let asked = @scratch(16)
+    @store(asked, @load(s + 400))
+    @store(asked + 8, status)
+    let address = @guarded(@code(@http_answer_of_program), asked)
+    @set(60, 0)
+    if address == 0 || !@http_can_send(s, @value(address)) { 0 } else { address }
+}
+
+fn @http_answer_of_program(asked: int): http.Response {
+    let settings: http.Settings = @value(@load(asked))
+    let status = @load(asked + 8)
+    let problem = settings.problem ?? return http.Response { status: status }
+    let given = problem(status, @http_reason(status))
+    // An `http.json` alone would say that all is well.
+    http.Response { status: status, type: given.type, body: given.body, headers: given.headers }
 }
 
 // A line of the log: `2026-12-25T05:06:07Z GET /todos 200 312 0.42`. The query is left out, as it may have secrets.
@@ -1751,7 +1822,7 @@ fn @http_reason(status: int): string {
 }
 
 // False, with a message for whoever runs the server, when the response cannot be sent as it is.
-fn @http_respond(s: int, response: http.Response, isHead: bool): bool {
+fn @http_can_send(s: int, response: http.Response): bool {
     let status = response.status
     if status < 200 || status > 599 { return @http_wrong("The status {status} is not one of 200 to 599.") }
     if @http_has_control(@word(response.type)) { return @http_wrong("The type of a response has a new line or another control character in it.") }
@@ -1761,6 +1832,12 @@ fn @http_respond(s: int, response: http.Response, isHead: bool): bool {
         if @http_has_control(@word(header.value)) { return @http_wrong("The header `{header.name}` has a new line or another control character in it.") }
         if @http_is_own(name) { return @http_wrong("The server writes the header `{header.name}` itself.") }
     }
+    true
+}
+
+// Adds a response to what is to be sent. False when there is no room for it.
+fn @http_respond(s: int, response: http.Response, isHead: bool): bool {
+    let status = response.status
     let body = @word(response.body)
     let size = @load(body + 8)
     if @load(s + 48) + size > 4000000000 { return @http_wrong("This response is too large.") }

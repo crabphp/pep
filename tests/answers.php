@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-// A part of http.php: who the client is, for a handler that asks. The server has one processor and so one worker, in
-// which connections take the places of those that were closed.
+// A part of http.php: who the client is, for a handler that asks, and what the program says where the server answers by
+// itself. The servers have one processor and so one worker, in which connections take the places of those that were closed.
 
 $source = <<<'PEP'
     fn who(): string {
@@ -36,19 +36,33 @@ $from = static function (string $address, int $port): array {
 
     return [$socket, (string) stream_socket_get_name($socket, false)];
 };
-foreach (['as it is' => 0, 'with junk in freed memory' => 2] as $kind => $checking) {
+/** @param list<string> $before What stands before the program when it is started. @return array{resource, int} The server and its port. */
+$start = static function (string $source, int $checking, array $before = []) use ($directory): array {
     $port = free_port();
     $program = (new Pep\Compiler(str_replace('ADDRESS', "127.0.0.1:{$port}", $source), 'answers.pep', $checking))->compile();
     if (is_array($program)) {
-        same("answers: compiles, {$kind}", '', "{$program[0]->position->line}: {$program[0]->getMessage()}");
-        break;
+        throw new RuntimeException("answers.pep:{$program[0]->position->line}: {$program[0]->getMessage()}");
     }
     file_put_contents("{$directory}/answers", $program);
     chmod("{$directory}/answers", 0o700);
-    $answers = proc_open(['taskset', '-c', '1', "{$directory}/answers"], [1 => ['file', "{$directory}/answers.log", 'w'], 2 => ['file', "{$directory}/answers.log", 'a']], $pipes);
+    $answers = proc_open(['taskset', '-c', '1', ...$before, "{$directory}/answers"], [1 => ['file', "{$directory}/answers.log", 'w'], 2 => ['file', "{$directory}/answers.log", 'a']], $pipes);
     for ($try = 0; $try < 100 && !@fsockopen('127.0.0.1', $port); $try++) {
         usleep(20_000);
     }
+
+    return [$answers, $port];
+};
+$stop = static function ($answers) use ($directory): string {
+    proc_terminate($answers);
+    for ($try = 0; $try < 250 && proc_get_status($answers)['running']; $try++) {
+        usleep(20_000);
+    }
+    unlink("{$directory}/answers");
+
+    return (string) file_get_contents("{$directory}/answers.log");
+};
+foreach (['as it is' => 0, 'with junk in freed memory' => 2] as $kind => $checking) {
+    [$answers, $port] = $start($source, $checking);
     $right = 0;
     $all = [];
     for ($i = 0; $i < 200; $i++) {
@@ -76,9 +90,105 @@ foreach (['as it is' => 0, 'with junk in freed memory' => 2] as $kind => $checki
     $log = (string) file_get_contents("{$directory}/answers.log");
     same("who left is still who it was, {$kind}", ["gone {$first} {$first} 60", "next {$second} {$second} 60"], [strtok((string) strstr($log, 'gone '), "\n"), strtok((string) strstr($log, 'next '), "\n")]);
     same("outside of a server, {$kind}", 1, preg_match('/^before 127\.0\.0\.1:0$/m', $log));
-    proc_terminate($answers);
-    proc_close($answers);
+    $stop($answers);
 }
 file_put_contents("{$directory}/answers.pep", $source);
 exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/../bin/pep') . ' test ' . escapeshellarg("{$directory}/answers.pep") . ' 2>&1', $lines, $status);
 same('in a test', 0, $status);
+
+// The program gives the answers where the server has to make one itself.
+$source = <<<'PEP'
+    struct Wrong { status: int, reason: string, client: string }
+
+    // Lets others go first, without working for long.
+    fn turned(): string { if crypto.checkPassword("", "$2y$06$abcdefghijklmnopqrstuu5s2v8.iXieOjg/.AySBTTZIIVFJeBui") { "" } else { "turned" } }
+
+    fn wrong(status: int, reason: string): http.Response {
+        var response = http.json(json.write(Wrong { status, reason, client: http.client().address }))
+        response.headers.push(http.Header { name: "Access-Control-Allow-Origin", value: "https://shop.example" })
+        if status == 413 || status == 500 { response.body += turned() }
+        if status == 414 { response.headers = [response.headers[status]] }
+        if status == 417 { response.body = turned() + response.body.slice(0, crypto.random(2, 1)) }
+        if status == 431 { response.headers.push(http.Header { name: "a b", value: "c" }) }
+        if status == 501 { program.exit(1) }
+        response
+    }
+
+    fn handle(request: http.Request): http.Response {
+        let all = [turned()]
+        if request.path == "/mistake" { return http.text(all[request.query.len + 1]) }
+        if request.path == "/header" { return http.Response { headers: [http.Header { name: "a", value: "b\nc" }] } }
+        if request.path == "/slow" { return http.text(crypto.hashPassword("a")) }
+        http.text("right {request.query}")
+    }
+
+    http.serveWith("ADDRESS", handle, http.Settings { bodyLimit: 1000, log: true, problem: wrong })?
+    PEP;
+$given = static fn(int $status, string $reason, string $more = '', string $client = '127.0.0.1'): array => [$status, 'application/json', 'https://shop.example', json_encode(['status' => $status, 'reason' => $reason, 'client' => $client]) . $more];
+$plain = static fn(int $status, string $text): array => [$status, 'text/plain; charset=utf-8', null, "{$text}\n"];
+$seen = static fn(?array $response): ?array => $response === null ? null : [$response[0], $response[1]['content-type'] ?? null, $response[1]['access-control-allow-origin'] ?? null, $response[2]];
+$cases = [
+    '400' => ["GET / HTTP/1.1\r\n\r\n", $given(400, 'Bad Request')],
+    '400 without a first line' => ["nonsense\r\n\r\n", $given(400, 'Bad Request')],
+    '413, which waits' => [$post('/large', str_repeat('a', 1001)), $given(413, 'Content Too Large', 'turned')],
+    '505' => ["GET / HTTP/2.0\r\n\r\n", $given(505, 'HTTP Version Not Supported')],
+    'a mistake in it' => ['GET /' . str_repeat('a', 9000) . " HTTP/1.1\r\n\r\n", $plain(414, 'URI Too Long')],
+    'a mistake in it after waiting' => [$get('/', "Expect: gold\r\n"), $plain(417, 'Expectation Failed')],
+    'a header that cannot be' => [$get('/', str_repeat('A: ' . str_repeat('b', 100) . "\r\n", 700)), $plain(431, 'Request Header Fields Too Large')],
+    'program.exit in it' => [$get('/', "Transfer-Encoding: gzip\r\n"), $plain(501, 'Not Implemented')],
+    'a mistake of the handler' => [$get('/mistake'), $given(500, 'Internal Server Error', 'turned')],
+    'a header of the handler that cannot be' => [$get('/header'), $given(500, 'Internal Server Error', 'turned')],
+    'what is right' => [$get('/?a'), [200, 'text/plain; charset=utf-8', null, 'right a']],
+];
+foreach (['as it is' => 0, 'with junk in freed memory' => 2] as $kind => $checking) {
+    [$answers, $port] = $start($source, $checking);
+    foreach ($cases as $name => [$bytes, $expected]) {
+        same("the answer of the program: {$name}, {$kind}", $expected, $seen(ask($bytes, $port)));
+    }
+    $head = connect($port);
+    fwrite($head, "HEAD /mistake HTTP/1.1\r\nHost: x\r\n\r\n" . $get('/?next'));
+    same("for HEAD without its body, {$kind}", [500, 'https://shop.example', 'right next'], [($r = response($head, true))[0], $r[1]['access-control-allow-origin'] ?? null, response($head)[2] ?? null]);
+    // Many at once, each after a right one and a mistake, so that they wait for each other in one worker.
+    $wrong = [];
+    for ($round = 0; $round < 3; $round++) {
+        $all = [];
+        for ($i = 0; $i < 220; $i++) {
+            $all[] = [$socket, , $name] = [...$from('127.0.1.' . ($i + 1), $port), array_keys($cases)[$i % count($cases)]];
+            @fwrite($socket, $get("/?{$i}") . $get('/mistake') . $cases[$name][0]);
+        }
+        foreach ($all as $i => [$socket, , $name]) {
+            $client = '127.0.1.' . ($i + 1);
+            $expected = [[200, 'text/plain; charset=utf-8', null, "right {$i}"], $given(500, 'Internal Server Error', 'turned', $client), array_replace($cases[$name][1], [3 => str_replace('127.0.0.1', $client, $cases[$name][1][3])])];
+            $got = [$seen(response($socket)), $seen(response($socket)), $seen(response($socket))];
+            if ($got !== $expected) {
+                $wrong[] = [$name, $expected, $got];
+            }
+        }
+        // Some leave at once.
+        for ($i = 0; $i < 50; $i++) {
+            $socket = connect($port);
+            fwrite($socket, $get('/') . array_values($cases)[$i % count($cases)][0]);
+        }
+    }
+    same("many at once, {$kind}", [], array_slice($wrong, 0, 1));
+    $log = $stop($answers);
+    same("they are in the log, {$kind}", [true, true, true], [str_contains($log, 'Z POST /large 413 '), str_contains($log, 'Z GET /mistake 500 '), str_contains($log, 'Z - - 400 ')]);
+    same("the worker goes on, and nothing is left behind, {$kind}", [false, false], [str_contains($log, 'A worker ended'), str_contains($log, 'left owned memory')]);
+}
+// No room for more tasks than a few. One is kept for the answer that says so. While that waits as well, the plain one has to do.
+$limit = 2 * 2 ** 36 + 2 ** 32 + 2 ** 27 + 3 * 2 ** 29 + 2 ** 28;
+[$answers, $port] = $start(str_replace('if status == 413', 'if status == 503 || status == 413', $source), 0, ['prlimit', "--as={$limit}"]);
+for ($round = 0; $round < 3; $round++) {
+    $all = [];
+    for ($i = 0; $i < 6; $i++) {
+        $all[] = $socket = connect($port);
+        fwrite($socket, $get($i < 2 ? '/slow' : '/'));
+        usleep(10_000 * ($i < 2 ? 1 : 0));
+    }
+    $all = array_map(static fn(mixed $socket): ?array => $seen(response($socket)), $all);
+    $statuses = array_column($all, 0);
+    sort($statuses);
+    same("two find a task, round {$round}", [200, 200, 503, 503, 503, 503], $statuses);
+    same("the others hear it from the program, or at least in short, round {$round}", [true, true], [in_array($given(503, 'Service Unavailable', 'turned'), $all, true), in_array($plain(503, 'Service Unavailable'), $all, true)]);
+}
+$stop($answers);
