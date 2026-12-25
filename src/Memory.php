@@ -2,19 +2,19 @@
 
 declare(strict_types=1);
 
-namespace Ceb;
+namespace Pep;
 
-use Ceb\Ir\Block;
-use Ceb\Ir\Build;
-use Ceb\Ir\BuildOwned;
-use Ceb\Ir\Call;
-use Ceb\Ir\Constant;
-use Ceb\Ir\Copy;
-use Ceb\Ir\Duplicate;
-use Ceb\Ir\Mark;
-use Ceb\Ir\Release;
-use Ceb\Ir\Routine;
-use Ceb\Ir\Step;
+use Pep\Ir\Block;
+use Pep\Ir\Build;
+use Pep\Ir\BuildOwned;
+use Pep\Ir\Call;
+use Pep\Ir\Constant;
+use Pep\Ir\Copy;
+use Pep\Ir\Duplicate;
+use Pep\Ir\Mark;
+use Pep\Ir\Release;
+use Pep\Ir\Routine;
+use Pep\Ir\Step;
 
 /**
  * Decides where a value must be copied: docs/memory.md, "When a value is copied".

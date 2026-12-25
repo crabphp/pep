@@ -2,69 +2,69 @@
 
 declare(strict_types=1);
 
-namespace Ceb;
+namespace Pep;
 
-use Ceb\Ast\Assert;
-use Ceb\Ast\Assignment;
-use Ceb\Ast\Binary;
-use Ceb\Ast\Boolean;
-use Ceb\Ast\CatchFailures;
-use Ceb\Ast\Compare;
-use Ceb\Ast\Declaration;
-use Ceb\Ast\EnumDeclaration;
-use Ceb\Ast\Expression;
-use Ceb\Ast\Fail;
-use Ceb\Ast\Field;
-use Ceb\Ast\ForItem;
-use Ceb\Ast\ForRange;
-use Ceb\Ast\FunctionDeclaration;
-use Ceb\Ast\IfElse;
-use Ceb\Ast\IfLet;
-use Ceb\Ast\Integer;
-use Ceb\Ast\Item;
-use Ceb\Ast\Leave;
-use Ceb\Ast\ListOf;
-use Ceb\Ast\MapOf;
-use Ceb\Ast\Logic;
-use Ceb\Ast\MatchOn;
-use Ceb\Ast\MethodCall;
-use Ceb\Ast\Name;
-use Ceb\Ast\Negate;
-use Ceb\Ast\Node;
-use Ceb\Ast\Not;
-use Ceb\Ast\Nothing;
-use Ceb\Ast\OrElse;
-use Ceb\Ast\Pattern;
-use Ceb\Ast\Propagate;
-use Ceb\Ast\ReturnResult;
-use Ceb\Ast\StructDeclaration;
-use Ceb\Ast\StructOf;
-use Ceb\Ast\Test;
-use Ceb\Ast\Text;
-use Ceb\Ast\VariantOf;
-use Ceb\Ast\WhileLoop;
-use Ceb\Ir\AddressOf;
-use Ceb\Ir\Block;
-use Ceb\Ir\Branch;
-use Ceb\Ir\BranchCompare;
-use Ceb\Ir\Build;
-use Ceb\Ir\Calculate;
-use Ceb\Ir\Constant;
-use Ceb\Ir\Copy;
-use Ceb\Ir\Ending;
-use Ceb\Ir\Jump;
-use Ceb\Ir\Load;
-use Ceb\Ir\LoadItem;
-use Ceb\Ir\Mark;
-use Ceb\Ir\PrintValue;
-use Ceb\Ir\Release;
-use Ceb\Ir\ReturnValue;
-use Ceb\Ir\Routine;
-use Ceb\Ir\StaticText;
-use Ceb\Ir\StaticWord;
-use Ceb\Ir\Step;
-use Ceb\Ir\Stop;
-use Ceb\Ir\Store;
+use Pep\Ast\Assert;
+use Pep\Ast\Assignment;
+use Pep\Ast\Binary;
+use Pep\Ast\Boolean;
+use Pep\Ast\CatchFailures;
+use Pep\Ast\Compare;
+use Pep\Ast\Declaration;
+use Pep\Ast\EnumDeclaration;
+use Pep\Ast\Expression;
+use Pep\Ast\Fail;
+use Pep\Ast\Field;
+use Pep\Ast\ForItem;
+use Pep\Ast\ForRange;
+use Pep\Ast\FunctionDeclaration;
+use Pep\Ast\IfElse;
+use Pep\Ast\IfLet;
+use Pep\Ast\Integer;
+use Pep\Ast\Item;
+use Pep\Ast\Leave;
+use Pep\Ast\ListOf;
+use Pep\Ast\MapOf;
+use Pep\Ast\Logic;
+use Pep\Ast\MatchOn;
+use Pep\Ast\MethodCall;
+use Pep\Ast\Name;
+use Pep\Ast\Negate;
+use Pep\Ast\Node;
+use Pep\Ast\Not;
+use Pep\Ast\Nothing;
+use Pep\Ast\OrElse;
+use Pep\Ast\Pattern;
+use Pep\Ast\Propagate;
+use Pep\Ast\ReturnResult;
+use Pep\Ast\StructDeclaration;
+use Pep\Ast\StructOf;
+use Pep\Ast\Test;
+use Pep\Ast\Text;
+use Pep\Ast\VariantOf;
+use Pep\Ast\WhileLoop;
+use Pep\Ir\AddressOf;
+use Pep\Ir\Block;
+use Pep\Ir\Branch;
+use Pep\Ir\BranchCompare;
+use Pep\Ir\Build;
+use Pep\Ir\Calculate;
+use Pep\Ir\Constant;
+use Pep\Ir\Copy;
+use Pep\Ir\Ending;
+use Pep\Ir\Jump;
+use Pep\Ir\Load;
+use Pep\Ir\LoadItem;
+use Pep\Ir\Mark;
+use Pep\Ir\PrintValue;
+use Pep\Ir\Release;
+use Pep\Ir\ReturnValue;
+use Pep\Ir\Routine;
+use Pep\Ir\StaticText;
+use Pep\Ir\StaticWord;
+use Pep\Ir\Step;
+use Pep\Ir\Stop;
+use Pep\Ir\Store;
 
 /** A checked tree to IR. */
 final class Lowering
@@ -123,7 +123,7 @@ final class Lowering
     }
 
     /**
-     * The tests, and in place of the script what runs them: see std/test.ceb.
+     * The tests, and in place of the script what runs them: see std/test.pep.
      *
      * @return array<string, Routine>
      */
@@ -647,7 +647,7 @@ final class Lowering
         $this->count($counter, $length, $node->body, $node->position, fn() => $this->add(new LoadItem($item, $list, $counter, null)));
     }
 
-    /** Over the entries of a map, which are four words each: see runtime.ceb. */
+    /** Over the entries of a map, which are four words each: see runtime.pep. */
     private function forEntry(ForItem $node, Type $type): void
     {
         $map = $this->allocate($type);
@@ -1263,7 +1263,7 @@ final class Lowering
     }
 
     /**
-     * The function in mysql.ceb for a statement, and what it gets: the statement,
+     * The function in mysql.pep for a statement, and what it gets: the statement,
      * a letter for the type of each value, the values, the fields of a row, and
      * the number of the error that it can fail with.
      *

@@ -469,7 +469,7 @@ fn @mysql_login(c: int, d: int) {
             @mysql_send(c, @mysql_output(c) + 1)
             let key = @mysql_packet(c)
             let locked = @mysql_lock(@load(d + 16), salt, key + 1, @load(c + 80) - 1)
-            if locked == 0 { @mysql_lost(c, @word("The key of the database is not one of 2048 bits, which is all that Ceb knows.")) }
+            if locked == 0 { @mysql_lost(c, @word("The key of the database is not one of 2048 bits, which is all that Pep knows.")) }
             @copy(@mysql_output(c), locked, 256)
             @mysql_send(c, @mysql_output(c) + 256)
         }
@@ -496,7 +496,7 @@ fn @mysql_proof(plugin: int, password: int, salt: int): int {
         @copy(both + 32, salt, 20)
         return @mysql_mixed(first, @sha256(both, 52), 32)
     }
-    @mysql_stop(@join(@word("Ceb cannot log in to this database in the way it wants: "), plugin))
+    @mysql_stop(@join(@word("Pep cannot log in to this database in the way it wants: "), plugin))
     0
 }
 
@@ -984,7 +984,7 @@ fn @mysql_value(c: int, column: int, at: int): int {
     if size > 0 {
         @set(61, at + size)
         if kind == 0 { return 0 }
-        if type == 4 || type == 5 { @mysql_wrong_column(c, column, @word("` is a float or double, which Ceb does not have yet. Give it as text with `cast(... as char)`.")) }
+        if type == 4 || type == 5 { @mysql_wrong_column(c, column, @word("` is a float or double, which Pep does not have yet. Give it as text with `cast(... as char)`.")) }
         if kind == 116 { @mysql_wrong_column(c, column, @word("` is a number, and the field is a text.")) }
         let isUnsigned = @load(column + 24) == 1
         var number = 0

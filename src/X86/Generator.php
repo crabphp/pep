@@ -2,41 +2,41 @@
 
 declare(strict_types=1);
 
-namespace Ceb\X86;
+namespace Pep\X86;
 
-use Ceb\Comparison;
-use Ceb\Ir\AddressOf;
-use Ceb\Ir\Block;
-use Ceb\Ir\Branch;
-use Ceb\Ir\BranchCompare;
-use Ceb\Ir\Build;
-use Ceb\Ir\BuildOwned;
-use Ceb\Ir\Calculate;
-use Ceb\Ir\Call;
-use Ceb\Ir\Compare;
-use Ceb\Ir\Constant;
-use Ceb\Ir\Copy;
-use Ceb\Ir\Duplicate;
-use Ceb\Ir\Ending;
-use Ceb\Ir\FunctionAddress;
-use Ceb\Ir\Jump;
-use Ceb\Ir\Load;
-use Ceb\Ir\LoadItem;
-use Ceb\Ir\Mark;
-use Ceb\Ir\PlaceText;
-use Ceb\Ir\PrintValue;
-use Ceb\Ir\Release;
-use Ceb\Ir\ReturnValue;
-use Ceb\Ir\Routine;
-use Ceb\Ir\StaticText;
-use Ceb\Ir\StaticWord;
-use Ceb\Ir\Step;
-use Ceb\Ir\Stop;
-use Ceb\Ir\Store;
-use Ceb\Operator;
-use Ceb\Position;
-use Ceb\Runtime;
-use Ceb\Type;
+use Pep\Comparison;
+use Pep\Ir\AddressOf;
+use Pep\Ir\Block;
+use Pep\Ir\Branch;
+use Pep\Ir\BranchCompare;
+use Pep\Ir\Build;
+use Pep\Ir\BuildOwned;
+use Pep\Ir\Calculate;
+use Pep\Ir\Call;
+use Pep\Ir\Compare;
+use Pep\Ir\Constant;
+use Pep\Ir\Copy;
+use Pep\Ir\Duplicate;
+use Pep\Ir\Ending;
+use Pep\Ir\FunctionAddress;
+use Pep\Ir\Jump;
+use Pep\Ir\Load;
+use Pep\Ir\LoadItem;
+use Pep\Ir\Mark;
+use Pep\Ir\PlaceText;
+use Pep\Ir\PrintValue;
+use Pep\Ir\Release;
+use Pep\Ir\ReturnValue;
+use Pep\Ir\Routine;
+use Pep\Ir\StaticText;
+use Pep\Ir\StaticWord;
+use Pep\Ir\Step;
+use Pep\Ir\Stop;
+use Pep\Ir\Store;
+use Pep\Operator;
+use Pep\Position;
+use Pep\Runtime;
+use Pep\Type;
 
 /**
  * IR to x86-64 machine code.
@@ -110,7 +110,7 @@ final class Generator
     {
         $names = array_column($routines, 'name');
         $this->assembler = new Assembler();
-        // mov [word 9], rsp: where the arguments are, see program.ceb
+        // mov [word 9], rsp: where the arguments are, see program.pep
         $this->assembler->absolute('89', Registers::RSP, Layout::WORDS + 9 * 8);
         if ($this->place !== null) {
             $this->remove($this->place);
@@ -237,7 +237,7 @@ final class Generator
         if ($this->hasFrame) {
             $size = intdiv($this->placeCount + count($this->saved) + 1, 2) * 16;
             if ($size > Layout::STACK / 2) {
-                throw new \RuntimeException('This program is too large for this version of Ceb.');
+                throw new \RuntimeException('This program is too large for this version of Pep.');
             }
             $a->emit('55');                                 // push rbp
             $a->emit('48 89 E5');                           // mov rbp, rsp
@@ -1044,7 +1044,7 @@ final class Generator
             return "{$position->file}:{$position->line}  ";
         }
 
-        return $this->inRuntime() ? "runtime.ceb:{$position->line}  " : "{$this->file}:{$position->line}:{$position->column}  ";
+        return $this->inRuntime() ? "runtime.pep:{$position->line}  " : "{$this->file}:{$position->line}:{$position->column}  ";
     }
 
     /** The label of code that prints this and ends the program. */

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb;
+namespace Pep;
 
 /** Runs a program from memory, in the place of this process, and leaves nothing behind. */
 final class Launcher
@@ -15,7 +15,7 @@ final class Launcher
     {
         foreach (['/dev/shm', sys_get_temp_dir()] as $directory) {
             if (is_dir($directory) && is_writable($directory)) {
-                return $directory . '/ceb-' . bin2hex(random_bytes(8));
+                return $directory . '/pep-' . bin2hex(random_bytes(8));
             }
         }
 

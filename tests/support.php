@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 // What the parts of the tests share. See run.php.
 
-use Ceb\Compiler;
+use Pep\Compiler;
 
 // PHP's usual 128 MB is meant for web requests, and too little to compile a large file.
 ini_set('memory_limit', '1G');
@@ -17,7 +17,7 @@ $seed = (int) $seed;
 mt_srand($seed + 1_000_003 * (int) $share);
 $checks = 0;
 $failed = 0;
-$directory = '/dev/shm/cebtest-' . bin2hex(random_bytes(6));
+$directory = '/dev/shm/peptest-' . bin2hex(random_bytes(6));
 mkdir($directory, 0o700);
 register_shutdown_function(static function () use ($directory): void {
     global $checks, $failed;
@@ -61,7 +61,7 @@ function same(string $name, mixed $expected, mixed $actual): void
 function program(string $source): array
 {
     global $directory;
-    $program = (new Compiler($source, 'test.ceb'))->compile();
+    $program = (new Compiler($source, 'test.pep'))->compile();
     if (is_array($program)) {
         return ['', 'refused: ' . $program[0]->getMessage(), -1];
     }
@@ -76,7 +76,7 @@ function program(string $source): array
 function modes(string $name, string $source, string $expected, int $copiedAtMost = PHP_INT_MAX): bool
 {
     global $directory;
-    $compiler = new Compiler($source, 'test.ceb');
+    $compiler = new Compiler($source, 'test.pep');
     foreach (['normal' => [0, false], 'copy all' => [0, true], 'junk' => [1, false], 'junk and reuse' => [2, false], 'junk, copy all' => [2, true]] as $mode => [$checking, $copyAll]) {
         if ($copyAll && str_starts_with($name, 'large')) {
             // Copies all of a large list for every item that is read, which takes hours.

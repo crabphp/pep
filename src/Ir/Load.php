@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
 /** The word at an address and an offset in bytes. */
 final readonly class Load extends Step

@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-// Attacks a server written in Ceb over real sockets: php tests/http.php [slow]
+// Attacks a server written in Pep over real sockets: php tests/http.php [slow]
 // With `slow` it also waits for the time limits, which takes 65 seconds.
 
-use Ceb\Compiler;
+use Pep\Compiler;
 
 require __DIR__ . '/../src/autoload.php';
 ini_set('memory_limit', '1G');
@@ -63,11 +63,11 @@ function status(string $bytes): ?int
     return ask($bytes)[0] ?? null;
 }
 
-$directory = '/dev/shm/cebtest-http-' . bin2hex(random_bytes(6));
+$directory = '/dev/shm/peptest-http-' . bin2hex(random_bytes(6));
 mkdir($directory, 0o700);
-$program = (new Compiler((string) file_get_contents(__DIR__ . '/server.ceb'), 'server.ceb'))->compile();
+$program = (new Compiler((string) file_get_contents(__DIR__ . '/server.pep'), 'server.pep'))->compile();
 if (is_array($program)) {
-    exit("server.ceb:{$program[0]->position->line}: {$program[0]->getMessage()}\n");
+    exit("server.pep:{$program[0]->position->line}: {$program[0]->getMessage()}\n");
 }
 file_put_contents("{$directory}/server", $program);
 chmod("{$directory}/server", 0o700);
@@ -210,7 +210,7 @@ for ($i = 0; $i < 100; $i++) {
 }
 same('4,000 requests with 2,000 mistakes leave no memory behind', true, $memory() - $atFirst < 300);
 same('the workers are the same', $before, $workers());
-same('the mistake is in the log', true, str_contains((string) file_get_contents("{$directory}/log"), 'server.ceb:11:9  There is no such place in this list.'));
+same('the mistake is in the log', true, str_contains((string) file_get_contents("{$directory}/log"), 'server.pep:11:9  There is no such place in this list.'));
 
 // Clients that are slow, that leave, and many of them.
 $line = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-\n";
@@ -284,7 +284,7 @@ same('and serves', 200, status($get('/')));
 // one worker, so nobody else can answer in its place.
 $place = '127.0.0.1:' . (PORT + 1);
 $pinned = "{$directory}/pinned";
-file_put_contents($pinned, (new Ceb\Compiler(str_replace('127.0.0.1:' . PORT, $place, (string) file_get_contents(__DIR__ . '/server.ceb')), 'server.ceb'))->compile());
+file_put_contents($pinned, (new Pep\Compiler(str_replace('127.0.0.1:' . PORT, $place, (string) file_get_contents(__DIR__ . '/server.pep')), 'server.pep'))->compile());
 chmod($pinned, 0o700);
 $single = proc_open(['taskset', '-c', '0', $pinned], [1 => ['file', '/dev/null', 'w']], $pipes);
 for ($try = 0; $try < 100 && !($other = @stream_socket_client("tcp://{$place}")); $try++) {

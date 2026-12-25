@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
 /** Steps that always run together, in order. */
 final class Block

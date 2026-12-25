@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ast;
+namespace Pep\Ast;
 
-use Ceb\Position;
+use Pep\Position;
 
 /** `if let note = todo.note { ... }`: only when there is one, and then with a name. */
 final readonly class IfLet extends Expression

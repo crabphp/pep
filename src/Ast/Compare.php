@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ast;
+namespace Pep\Ast;
 
-use Ceb\Comparison;
-use Ceb\Position;
+use Pep\Comparison;
+use Pep\Position;
 
 /** Its position is that of the operator. */
 final readonly class Compare extends Expression

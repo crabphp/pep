@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb;
+namespace Pep;
 
 /** Text to tokens. Habits from other languages are answered here, where they are easiest to see. */
 final class Lexer
@@ -133,7 +133,7 @@ final class Lexer
             return $this->token(TokenKind::from($match[0]), $match[0], $position);
         }
         preg_match('/\G./us', $this->source, $match, 0, $this->offset);
-        throw new Problem($position, "Ceb does not know `{$match[0]}`.");
+        throw new Problem($position, "Pep does not know `{$match[0]}`.");
     }
 
     /** The next piece inside a text. */
@@ -177,7 +177,7 @@ final class Lexer
     private function number(string $text, Position $position): Token
     {
         if (str_contains($text, '.')) {
-            throw new Problem($position, 'Ceb has only whole numbers for now.');
+            throw new Problem($position, 'Pep has only whole numbers for now.');
         }
         if (strspn($text, '0123456789') !== strlen($text)) {
             throw new Problem($position, "`{$text}` is not a number. Use only the digits 0 to 9.");
@@ -194,16 +194,16 @@ final class Lexer
     {
         $rest = substr($this->source, $this->offset, 80);
         $problem = match (true) {
-            str_starts_with($rest, '<?') => ['A Ceb file has no opening tag. Remove it.', null],
-            preg_match('/^\$([A-Za-z_][A-Za-z0-9_]*)/', $rest, $match) === 1 => ['Ceb has no `$` on variables.', $match[1]],
-            $rest[0] === ';' => ['Ceb has no semicolons. A statement ends with its line.', null],
+            str_starts_with($rest, '<?') => ['A Pep file has no opening tag. Remove it.', null],
+            preg_match('/^\$([A-Za-z_][A-Za-z0-9_]*)/', $rest, $match) === 1 => ['Pep has no `$` on variables.', $match[1]],
+            $rest[0] === ';' => ['Pep has no semicolons. A statement ends with its line.', null],
             $rest[0] === '#', str_starts_with($rest, '/*') => ['A comment starts with `//`.', '// a comment'],
-            str_starts_with($rest, '**') => ['Ceb has no `**` operator.', null],
-            str_starts_with($rest, '===') => ['Ceb compares with `==`. It never converts types.', '=='],
-            str_starts_with($rest, '!==') => ['Ceb compares with `!=`. It never converts types.', '!='],
-            str_starts_with($rest, '++') => ['Ceb has no `++`.', 'i += 1'],
-            preg_match('/^--\s*(?:$|[\n})])/', $rest) === 1 => ['Ceb has no `--` after a variable.', 'i -= 1'],
-            str_starts_with($rest, '=>') => ['Ceb writes `->`.', '->'],
+            str_starts_with($rest, '**') => ['Pep has no `**` operator.', null],
+            str_starts_with($rest, '===') => ['Pep compares with `==`. It never converts types.', '=='],
+            str_starts_with($rest, '!==') => ['Pep compares with `!=`. It never converts types.', '!='],
+            str_starts_with($rest, '++') => ['Pep has no `++`.', 'i += 1'],
+            preg_match('/^--\s*(?:$|[\n})])/', $rest) === 1 => ['Pep has no `--` after a variable.', 'i -= 1'],
+            str_starts_with($rest, '=>') => ['Pep writes `->`.', '->'],
             $rest[0] === "'" => ['A text stands in `"`.', '"hello"'],
             default => null,
         };

@@ -1,4 +1,4 @@
-// Passing around long texts without changing them, where PHP only counts and Ceb copies.
+// Passing around long texts without changing them, where PHP only counts and Pep copies.
 struct Post { title: string, body: string }
 var body = ""
 for i in 0..500 { body += "some words of a post " }

@@ -17,8 +17,8 @@ final class RandomMemory
     /** @return array{string, string} */
     public function make(): array
     {
-        $ceb = "enum P { P0, P1 = \"one\", P2 }\nfn readP(n: int): P { json.read([\"\\\"P0\\\"\", \"\\\"one\\\"\", \"\\\"P2\\\"\"][n % 3]) catch { _ -> P.P0 } }\nstruct S { t: string, l: list<string> = [], n: int = 7, o: string? = none }\nenum E { Empty, Two { t: string, l: list<string> }, One { s: S }, More { of: list<E>, o: string? } }\nerror Plain\nerror Bad { t: string, l: list<string>, s: S }\n";
-        $ceb .= "fn flat(e: E): list<E> { match e { More { of } -> of, _ -> [e, E.Empty] } }\n"
+        $pep = "enum P { P0, P1 = \"one\", P2 }\nfn readP(n: int): P { json.read([\"\\\"P0\\\"\", \"\\\"one\\\"\", \"\\\"P2\\\"\"][n % 3]) catch { _ -> P.P0 } }\nstruct S { t: string, l: list<string> = [], n: int = 7, o: string? = none }\nenum E { Empty, Two { t: string, l: list<string> }, One { s: S }, More { of: list<E>, o: string? } }\nerror Plain\nerror Bad { t: string, l: list<string>, s: S }\n";
+        $pep .= "fn flat(e: E): list<E> { match e { More { of } -> of, _ -> [e, E.Empty] } }\n"
             . "fn showE(e: E): string { match e { Empty -> \"empty\", Two { t, l } -> t + \"|\" + l.join(\",\"), One { s } -> \"one {s.t}{s.l.len}{s.o ?? \"-\"}\", More { of, o } -> { var out = \"(\"\nfor x in of { out += showE(x) }\nout + (o ?? \"none\") + \")\" } } }\n";
         $php = '';
         foreach (['T', 'L', 'S', 'M'] as $f => $type) {
@@ -28,15 +28,15 @@ final class RandomMemory
             [$p, $q] = $this->value($type, $scope, 2, $f);
             $written = $this->type($type);
             // Out of the function in every way: a result or a failure, from inside a loop and at the end.
-            [$badCeb, $badPhp] = $this->bad($scope, $f);
-            [$out, $gone] = mt_rand(0, 2) > 0 ? ["return {$early}", "return {$late}"] : ["fail {$badCeb}", "throw {$badPhp}"];
+            [$badPep, $badPhp] = $this->bad($scope, $f);
+            [$out, $gone] = mt_rand(0, 2) > 0 ? ["return {$early}", "return {$late}"] : ["fail {$badPep}", "throw {$badPhp}"];
             [$end, $last] = match (mt_rand(0, 5)) {
-                0 => ["fail {$badCeb}", "throw {$badPhp}"],
+                0 => ["fail {$badPep}", "throw {$badPhp}"],
                 1 => ["if a.len % 3 == 0 { fail Plain }\nreturn {$p}", "if (strlen(\$a) % 3 == 0) throw new Plain();\nreturn {$q}"],
                 2, 3 => ["return {$p}", "return {$q}"],
                 default => [$p, "return {$q}"],
             };
-            $ceb .= "fn f{$type}(a: string, b: list<string>, c: S, d: list<S>): {$written} fails Plain, Bad {\n{$x}for z in b { var w = z + \"w\"\nif w.len > 9 { {$out} } }\n{$end}\n}\n";
+            $pep .= "fn f{$type}(a: string, b: list<string>, c: S, d: list<S>): {$written} fails Plain, Bad {\n{$x}for z in b { var w = z + \"w\"\nif w.len > 9 { {$out} } }\n{$end}\n}\n";
             $php .= "function f{$type}(\$a, \$b, \$c, \$d) {\n{$y}foreach (\$b as \$z) { \$w = \$z . 'w'; if (strlen(\$w) > 9) {$gone}; }\n{$last};\n}\n";
         }
         [$x, $y] = $this->block([], 3, 4);
@@ -50,17 +50,17 @@ final class RandomMemory
             $y .= "\${$id} = {$p};\n{$same}";
         }
 
-        return [$ceb . $x, $php . $y];
+        return [$pep . $x, $php . $y];
     }
 
     /** A call of the function for this type, with something for its failures. */
     private function callOf(string $type, array $scope, int $depth, int $functions): array
     {
-        $ceb = $php = [];
+        $pep = $php = [];
         foreach (['T', 'L', 'S', 'M'] as $parameter) {
-            [$ceb[], $php[]] = $this->value($parameter, $scope, $depth - 1, $functions);
+            [$pep[], $php[]] = $this->value($parameter, $scope, $depth - 1, $functions);
         }
-        $call = "f{$type}(" . implode(', ', $ceb) . ')';
+        $call = "f{$type}(" . implode(', ', $pep) . ')';
         $same = "f{$type}(" . implode(', ', $php) . ')';
         // The arguments come first and outside: a `?` in one of them is not for this `catch`.
         $called = "f{$type}(...), [" . implode(', ', $php) . ']';
@@ -101,7 +101,7 @@ final class RandomMemory
 
     private function block(array $scope, int $depth, int $functions): array
     {
-        $ceb = $php = '';
+        $pep = $php = '';
         for ($i = mt_rand(2, 6); $i > 0; $i--) {
             if (mt_rand(0, 3) === 0) {
                 // Numbers that change, for the `n` of a struct.
@@ -109,7 +109,7 @@ final class RandomMemory
                 $more = mt_rand(1, 9);
                 if ($numbers === [] || mt_rand(0, 2) === 0) {
                     $id = 'n' . $this->names++;
-                    $ceb .= "var {$id} = {$more}\n";
+                    $pep .= "var {$id} = {$more}\n";
                     $php .= "\${$id} = {$more};\n";
                     $scope[] = [$id, 'N', false];
                 } else {
@@ -118,14 +118,14 @@ final class RandomMemory
                     $made = mt_rand(0, 1) ? 'v' . $this->names++ : null;
                     if ($made !== null) {
                         [$c, $p] = $this->value('T', $scope, 1, $functions);
-                        $ceb .= "let {$made} = S { t: {$c}, n: {$id} }\n";
+                        $pep .= "let {$made} = S { t: {$c}, n: {$id} }\n";
                         $php .= "\${$made} = ['t' => {$p}, 'l' => [], 'n' => \${$id}, 'o' => null];\n";
                     }
-                    $ceb .= "{$id} += {$more}\n";
+                    $pep .= "{$id} += {$more}\n";
                     $php .= "\${$id} += {$more};\n";
                     if ($made !== null) {
                         $stored = 'v' . $this->names++;
-                        $ceb .= "var {$stored} = {$made}\n";
+                        $pep .= "var {$stored} = {$made}\n";
                         $php .= "\${$stored} = \${$made};\n";
                         $scope[] = [$stored, 'S', true];
                     }
@@ -138,22 +138,22 @@ final class RandomMemory
             $kind = mt_rand(0, $depth > 0 ? 14 : 8);
             if ($kind <= 2 || $variables === []) {
                 $changes = mt_rand(0, 2) > 0;
-                $ceb .= ($changes ? 'var' : 'let') . " {$id}: {$this->type($type)} = {$x}\n";
+                $pep .= ($changes ? 'var' : 'let') . " {$id}: {$this->type($type)} = {$x}\n";
                 $php .= "\${$id} = {$y};\n";
                 $scope[] = [$id, $type, $changes];
             } elseif ($kind <= 6) {
                 [$c, $p] = $this->change($variables[array_rand($variables)], $scope, $functions);
-                $ceb .= $c;
+                $pep .= $c;
                 $php .= $p;
             } elseif ($kind <= 8) {
                 [$c, $p] = $this->show($scope[array_rand($scope)]);
-                $ceb .= $c;
+                $pep .= $c;
                 $php .= $p;
             } elseif ($kind === 9) {
                 [$a, $b] = $this->block($scope, $depth - 1, $functions);
                 [$c, $d] = $this->block($scope, $depth - 1, $functions);
                 [$t, $u] = $this->value('T', $scope, 1, $functions);
-                $ceb .= "if ({$t}).len % 2 == 0 {\n{$a}} else {\n{$c}}\n";
+                $pep .= "if ({$t}).len % 2 == 0 {\n{$a}} else {\n{$c}}\n";
                 $php .= "if (strlen({$u}) % 2 == 0) {\n{$b}} else {\n{$d}}\n";
             } elseif ($kind === 12) {
                 $of = ['O', 'X', 'I'][mt_rand(0, 2)];
@@ -161,7 +161,7 @@ final class RandomMemory
                 [$a, $b] = $this->block([...$scope, [$id, ['O' => 'T', 'X' => 'S', 'I' => 'N'][$of], false]], $depth - 1, $functions);
                 [$c, $d] = $this->block($scope, $depth - 1, $functions);
                 // On its own `none` does not say what is missing.
-                $ceb .= "let m{$id}: {$this->type($of)} = {$o}\nif let {$id} = m{$id} {\n{$a}} else {\n{$c}}\n";
+                $pep .= "let m{$id}: {$this->type($of)} = {$o}\nif let {$id} = m{$id} {\n{$a}} else {\n{$c}}\n";
                 $php .= "if ((\${$id} = {$m}) !== null) {\n{$b}} else {\n{$d}}\n";
             } elseif ($kind === 13) {
                 [$e, $m] = $this->value('E', $scope, 2, $functions);
@@ -172,7 +172,7 @@ final class RandomMemory
                     $arms .= "{$pattern} -> {\n{$a}}\n";
                     $php .= ($number === 0 ? '' : 'else') . "if (\${$id}[0] === {$number}) {\n{$take}{$b}}\n";
                 }
-                $ceb .= "match {$e} {\n{$arms}}\n";
+                $pep .= "match {$e} {\n{$arms}}\n";
             } elseif ($kind === 14) {
                 // By what is in a text or a list.
                 [$t, $u] = $this->value('T', $scope, 1, $functions);
@@ -180,10 +180,10 @@ final class RandomMemory
                 [$a, $b] = $this->block($scope, $depth - 1, $functions);
                 [$c, $d] = $this->block([...$scope, ["x{$id}", 'T', false], ["y{$id}", 'T', false]], $depth - 1, $functions);
                 [$e, $f] = $this->value('T', [["x{$id}", 'T', false]], 1, 0);
-                $ceb .= "match {$t} {\n\"t1\" | \"cut\" -> {\n{$a}}\n_ -> print(match {$l} { [\"t2\", _] -> \"t2\", [x{$id}] -> {$e}, _ -> \"\" })\n}\nif let x{$id} = {$l}.get(0) { if let y{$id} = {$l}.get(1) {\n{$c}} }\n";
+                $pep .= "match {$t} {\n\"t1\" | \"cut\" -> {\n{$a}}\n_ -> print(match {$l} { [\"t2\", _] -> \"t2\", [x{$id}] -> {$e}, _ -> \"\" })\n}\nif let x{$id} = {$l}.get(0) { if let y{$id} = {$l}.get(1) {\n{$c}} }\n";
                 if (preg_match('/^\w+$/', $l) !== 1) {
                     // Only of a variable, or it would be made several times.
-                    $ceb = substr($ceb, 0, (int) strrpos($ceb, "if let x{$id}"));
+                    $pep = substr($pep, 0, (int) strrpos($pep, "if let x{$id}"));
                     $d = null;
                 }
                 $php .= "\$u = {$u};\nif (\$u === 't1' || \$u === 'cut') {\n{$b}} else { \$m{$id} = {$m}; p(count(\$m{$id}) === 2 && \$m{$id}[0] === 't2' ? 't2' : (count(\$m{$id}) === 1 && [\$x{$id} = \$m{$id}[0]] ? {$f} : '')); }\n"
@@ -196,19 +196,19 @@ final class RandomMemory
                 [$a, $b] = $this->block([...$scope, [$id, ($list[1] ?? 'M') === 'L' ? 'T' : 'S', false]], $depth - 1, $functions);
                 $leave = mt_rand(0, 1) ? 'break' : 'continue';
                 $count = 'k' . $this->names++;
-                $ceb .= "var {$count} = 0\nfor {$id} in {$l} {\n{$count} += 1\nif {$count} > 3 { {$leave} }\n{$a}}\n";
+                $pep .= "var {$count} = 0\nfor {$id} in {$l} {\n{$count} += 1\nif {$count} > 3 { {$leave} }\n{$a}}\n";
                 $php .= "\${$count} = 0;\nforeach ({$m} as \${$id}) {\n\${$count}++;\nif (\${$count} > 3) {$leave};\n{$b}}\n";
             }
         }
         foreach ($scope as $variable) {
             if (mt_rand(0, 2) === 0) {
                 [$c, $p] = $this->show($variable);
-                $ceb .= $c;
+                $pep .= $c;
                 $php .= $p;
             }
         }
 
-        return [$ceb, $php];
+        return [$pep, $php];
     }
 
     /** What to write for each variant of E, the names it takes, and how PHP takes them. */
@@ -357,14 +357,14 @@ final class RandomMemory
             return ["[{$a}, {$c}]", "[{$b}, {$d}]"];
         }
         if ($type === 'D' || $type === 'G') {
-            $ceb = $php = [];
+            $pep = $php = [];
             for ($i = mt_rand(0, 3); $i > 0; $i--) {
                 $key = mt_rand(0, 9);
                 [$a, $b] = $this->value($type === 'D' ? 'T' : 'L', $scope, max(0, $depth - 1), $functions);
-                $ceb[] = ($type === 'D' ? "\"t{$key}\"" : (string) $key) . ": {$a}";
+                $pep[] = ($type === 'D' ? "\"t{$key}\"" : (string) $key) . ": {$a}";
                 $php[] = ($type === 'D' ? "'t{$key}'" : (string) $key) . " => {$b}";
             }
-            return ['[' . implode(', ', $ceb) . ']', '[' . implode(', ', $php) . ']'];
+            return ['[' . implode(', ', $pep) . ']', '[' . implode(', ', $php) . ']'];
         }
         if ($type === 'E') {
             [$a, $b] = $this->value('T', $scope, max(0, $depth - 1), $functions);
@@ -405,12 +405,12 @@ final class RandomMemory
                 2 => ["S { o: {$e}, t: {$a}, n: {$number} }", "['o' => {$f}, 't' => {$b}, 'n' => {$same}, 'l' => []]"],
             };
         }
-        $ceb = $php = [];
+        $pep = $php = [];
         for ($i = mt_rand(1, 3); $i > 0; $i--) {
-            [$ceb[], $php[]] = $this->value($type === 'L' ? 'T' : 'S', $scope, max(0, $depth - 1), $functions);
+            [$pep[], $php[]] = $this->value($type === 'L' ? 'T' : 'S', $scope, max(0, $depth - 1), $functions);
         }
 
-        return ['[' . implode(', ', $ceb) . ']', '[' . implode(', ', $php) . ']'];
+        return ['[' . implode(', ', $pep) . ']', '[' . implode(', ', $php) . ']'];
     }
 
     /** One that may be missing: missing, there, or out of something else. */
@@ -478,7 +478,7 @@ final class RandomMemory
 }
 
 for ($i = 0; $i < 10; $i++) {
-    [$ceb, $php] = (new RandomMemory())->make();
+    [$pep, $php] = (new RandomMemory())->make();
     ob_start();
     $twin = "class Plain extends \\Exception {}\nclass Bad extends \\Exception { public function __construct(public \$t, public \$s, public \$l) {} }\n"
         . "function c(\$f, \$a, \$g) { try { return \$f(...\$a); } catch (Plain | Bad \$e) { return \$g(\$e); } }\n"
@@ -487,12 +487,12 @@ for ($i = 0; $i < 10; $i++) {
         . "function showE(\$e) { return match (\$e[0]) { 0 => 'empty', 1 => \$e[1] . '|' . implode(',', \$e[2]), 2 => 'one ' . \$e[1]['t'] . count(\$e[1]['l']) . (\$e[1]['o'] ?? '-'), 3 => '(' . implode('', array_map(showE(...), \$e[1])) . (\$e[2] ?? 'none') . ')' }; }\n"
         . "function p(\$v) { echo is_bool(\$v) ? (\$v ? 'true' : 'false') : \$v, \"\\n\"; }\n{$php}";
     eval("namespace Memory{$i};\n{$twin}");
-    if (!modes("random memory {$i}", $ceb, (string) ob_get_clean())) {
+    if (!modes("random memory {$i}", $pep, (string) ob_get_clean())) {
         // With the same program in PHP beside it, to look into.
-        $place = sys_get_temp_dir() . "/ceb-failed-{$seed}-{$share}";
-        file_put_contents("{$place}.ceb", $ceb);
+        $place = sys_get_temp_dir() . "/pep-failed-{$seed}-{$share}";
+        file_put_contents("{$place}.pep", $pep);
         file_put_contents("{$place}.php", "<?php\n{$twin}");
-        echo "  the program is {$place}.ceb, and {$place}.php does the same\n";
+        echo "  the program is {$place}.pep, and {$place}.php does the same\n";
         break;
     }
 }

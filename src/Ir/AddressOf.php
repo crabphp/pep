@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
-use Ceb\Position;
+use Pep\Position;
 
 /** The address of a variable, or of something in it. It is used at once, before anything can move. */
 final readonly class AddressOf extends Step

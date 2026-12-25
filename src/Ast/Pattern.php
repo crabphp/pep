@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ast;
+namespace Pep\Ast;
 
-use Ceb\Position;
+use Pep\Position;
 
 /** What a value can look like: one of these, and `_` when all are empty. */
 final readonly class Pattern extends Node

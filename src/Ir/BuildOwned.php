@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
 /** A new struct or list in owned memory. What it is made of is owned already. Only the memory pass adds it. */
 final readonly class BuildOwned extends Step

@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
-use Ceb\Position;
-use Ceb\Type;
+use Pep\Position;
+use Pep\Type;
 
 /** A function, or the script itself. Its parameters are values 0, 1, 2 and so on. */
 final class Routine

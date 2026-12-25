@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ast;
+namespace Pep\Ast;
 
-use Ceb\Position;
+use Pep\Position;
 
 /** `call() catch { ... }`, or with `?` after it, which passes on what no arm is for. */
 final readonly class CatchFailures extends Expression

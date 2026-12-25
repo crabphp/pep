@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
-use Ceb\Position;
+use Pep\Position;
 
 /** An item of a list. Without a position the index is known to be right. */
 final readonly class LoadItem extends Step

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 // The language without memory: numbers, control flow, functions, and every mistake the checker finds.
 
-use Ceb\Compiler;
+use Pep\Compiler;
 
 require __DIR__ . '/../support.php';
 
@@ -54,15 +54,15 @@ foreach ([
 
 // Mistakes only a running program can make. What came before is still printed.
 foreach ([
-    "print(1)\nprint(4 / 0)" => ["1\n", "test.ceb:2:9  Division by zero.\n", 1],
-    'print(4 % (1 - 1))' => ['', "test.ceb:1:9  Division by zero.\n", 1],
-    'print(9223372036854775807 + 1)' => ['', "test.ceb:1:27  This result does not fit in an int.\n", 1],
-    'print(-9223372036854775808 - 1)' => ['', "test.ceb:1:28  This result does not fit in an int.\n", 1],
-    'print(-9223372036854775808 / -1)' => ['', "test.ceb:1:28  This result does not fit in an int.\n", 1],
-    'print(-(-9223372036854775808))' => ['', "test.ceb:1:7  This result does not fit in an int.\n", 1],
-    "fn f(n: int): int { f(n + 1) + 1 }\nprint(1)\nprint(f(0))" => ["1\n", "test.ceb:1:4  Too many calls inside each other.\n", 1],
-    "var x = 9223372036854775807\nx += 1" => ['', "test.ceb:2:1  This result does not fit in an int.\n", 1],
-    'print(4294967296 * 4294967296)' => ['', "test.ceb:1:18  This result does not fit in an int.\n", 1],
+    "print(1)\nprint(4 / 0)" => ["1\n", "test.pep:2:9  Division by zero.\n", 1],
+    'print(4 % (1 - 1))' => ['', "test.pep:1:9  Division by zero.\n", 1],
+    'print(9223372036854775807 + 1)' => ['', "test.pep:1:27  This result does not fit in an int.\n", 1],
+    'print(-9223372036854775808 - 1)' => ['', "test.pep:1:28  This result does not fit in an int.\n", 1],
+    'print(-9223372036854775808 / -1)' => ['', "test.pep:1:28  This result does not fit in an int.\n", 1],
+    'print(-(-9223372036854775808))' => ['', "test.pep:1:7  This result does not fit in an int.\n", 1],
+    "fn f(n: int): int { f(n + 1) + 1 }\nprint(1)\nprint(f(0))" => ["1\n", "test.pep:1:4  Too many calls inside each other.\n", 1],
+    "var x = 9223372036854775807\nx += 1" => ['', "test.pep:2:1  This result does not fit in an int.\n", 1],
+    'print(4294967296 * 4294967296)' => ['', "test.pep:1:18  This result does not fit in an int.\n", 1],
 ] as $source => $expected) {
     same($source, $expected, program($source));
 }
@@ -89,19 +89,19 @@ foreach ([
     "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nstruct S { }\nfn g() fails S { }" => [[5, 14, '`S` is a struct, not an error.', 'error S']],
     "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = 1?" => [[4, 10, '`?` goes right after a call, and passes its failure on.', 'find(1)?']],
     "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f()? catch { A -> 1 }" => [[4, 14, '`catch` goes right after a call, without a `?` before it.', 'find(1) catch {']],
-    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nthrow 1" => [[4, 1, 'Ceb has no exceptions.', 'fail NotFound']],
+    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nthrow 1" => [[4, 1, 'Pep has no exceptions.', 'fail NotFound']],
     "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfail A\nprint(1)" => [[5, 1, 'This is never reached.', null]],
-    'let x = true ? 1 : 2' => [[1, 14, 'Ceb has no `? :`. An `if` has a value.', 'let x = if a { 1 } else { 2 }']],
-    'print($x)' => [[1, 7, 'Ceb has no `$` on variables.', 'x']],
-    'print(1);' => [[1, 9, 'Ceb has no semicolons. A statement ends with its line.', null]],
-    '<?php' => [[1, 1, 'A Ceb file has no opening tag. Remove it.', null]],
-    'echo 1' => [[1, 1, 'Ceb has no `echo`.', 'print(1 + 2)']],
+    'let x = true ? 1 : 2' => [[1, 14, 'Pep has no `? :`. An `if` has a value.', 'let x = if a { 1 } else { 2 }']],
+    'print($x)' => [[1, 7, 'Pep has no `$` on variables.', 'x']],
+    'print(1);' => [[1, 9, 'Pep has no semicolons. A statement ends with its line.', null]],
+    '<?php' => [[1, 1, 'A Pep file has no opening tag. Remove it.', null]],
+    'echo 1' => [[1, 1, 'Pep has no `echo`.', 'print(1 + 2)']],
     '# hi' => [[1, 1, 'A comment starts with `//`.', '// a comment']],
     "print('hi')" => [[1, 7, 'A text stands in `"`.', '"hello"']],
     'print("hi)' => [[1, 11, 'This text is never closed.', '"']],
     'print("a\q")' => [[1, 9, 'After a `\\` in a text comes n, t, r, `\\`, `"`, `{` or `}`.', '\\\\']],
     'print("a{}")' => [[1, 9, 'There is nothing between these braces. For a plain brace write `\{`.', '\{']],
-    'print("a" . "b")' => [[1, 11, 'Ceb joins text with `+`, or puts values in it.', '"Hello {name}"']],
+    'print("a" . "b")' => [[1, 11, 'Pep joins text with `+`, or puts values in it.', '"Hello {name}"']],
     "let n = 5\nprint(\"a\" + n)" => [[2, 13, '`+` joins two texts, and this is an `int`.', '"{n}"']],
     'let a = []' => [[1, 9, 'An empty list or map does not tell what goes in it. Write the type.', 'let names: list<string> = []']],
     'let a = [1, true]' => [[1, 13, 'This list has an `int` in it, and this is a `bool`.', null]],
@@ -128,11 +128,11 @@ struct B { a: A }' => [[1, 8, '`A` contains itself, without end. Put it in a lis
     "if 1 { print(1) }" => [[1, 4, 'The condition of an `if` needs a `bool`, and this is an `int`.', null]],
     "var x = 1\nif x = 1 { print(1) }" => [[2, 6, 'To compare, use `==`.', '==']],
     "if true { print(1) }\nelse { print(2) }" => [[2, 1, 'An `else` goes on the line of the `}` before it.', '} else {']],
-    "print(1 === 1)" => [[1, 9, 'Ceb compares with `==`. It never converts types.', '==']],
+    "print(1 === 1)" => [[1, 9, 'Pep compares with `==`. It never converts types.', '==']],
     "print(1 == true)" => [[1, 9, '`==` compares two of the same type, not `int` and `bool`.', null]],
     "print(1 < 2 < 3)" => [[1, 13, 'Comparisons cannot be chained.', 'a < b && b < c']],
-    "var i = 0\ni++" => [[2, 2, 'Ceb has no `++`.', 'i += 1']],
-    "var i = 0\nif true { i-- }" => [[2, 12, 'Ceb has no `--` after a variable.', 'i -= 1']],
+    "var i = 0\ni++" => [[2, 2, 'Pep has no `++`.', 'i += 1']],
+    "var i = 0\nif true { i-- }" => [[2, 12, 'Pep has no `--` after a variable.', 'i -= 1']],
     "let x = if true { 1 }" => [[1, 9, 'An `if` used as a value needs an `else`.', null]],
     "let x = if true { 1 } else { false }" => [[1, 9, 'One side of this `if` is `int` and the other `bool`.', null]],
     "break" => [[1, 1, '`break` works only in a loop.', null]],
@@ -151,13 +151,13 @@ struct B { a: A }' => [[1, 8, '`A` contains itself, without end. Put it in a lis
     "if true { fn f() { } }" => [[1, 14, 'A function cannot be inside another block. Move it to the top level.', null]],
     "fn f(a: int) -> int { a }" => [[1, 14, 'The result type of a function comes after `:`.', 'fn add(a: int, b: int): int {']],
     "function f() { }\nprint(1)" => [[1, 1, 'A function starts with `fn`.', 'fn add(a: int, b: int): int {']],
-    "if null == 1 { }" => [[1, 4, 'Ceb has no null. What may be missing has a type like `string?`, and is `none` then.', 'none']],
+    "if null == 1 { }" => [[1, 4, 'Pep has no null. What may be missing has a type like `string?`, and is `none` then.', 'none']],
     "print(1)\n}" => [[2, 1, 'This `}` closes nothing.', null]],
     "while true {\nprint(1)" => [[1, 12, 'This `{` is never closed.', null]],
     "if true {\n print(a)\n print(1 +)\n}\nprint(2 +)" => [[3, 11, 'Expected a value, found `)`.', null], [5, 10, 'Expected a value, found `)`.', null]],
     "if true { print(a) }\nprint(1)\nprint(b)" => [[1, 17, 'There is nothing called `a`.', null], [3, 7, 'There is nothing called `b`.', null]],
     "let while = 1" => [[1, 5, '`while` is a word of the language. Choose another name.', null]],
-    'print(1.5)' => [[1, 7, 'Ceb has only whole numbers for now.', null]],
+    'print(1.5)' => [[1, 7, 'Pep has only whole numbers for now.', null]],
     'print(007)' => [[1, 7, 'A number does not start with 0.', '7']],
     'print(0x1F)' => [[1, 7, '`0x1F` is not a number. Use only the digits 0 to 9.', null]],
     'print(9223372036854775808)' => [[1, 7, 'This number does not fit in an int. An int goes from -9223372036854775808 to 9223372036854775807.', null]],
@@ -171,14 +171,14 @@ struct B { a: A }' => [[1, 8, '`A` contains itself, without end. Put it in a lis
     'print(1 2)' => [[1, 9, 'Expected `)`, found `2`.', null]],
     'print(1) print(2)' => [[1, 10, 'Expected the end of the line, found `print`.', null]],
     'print(1 + )' => [[1, 11, 'Expected a value, found `)`.', null]],
-    'print(é)' => [[1, 7, 'Ceb does not know `é`.', null]],
+    'print(é)' => [[1, 7, 'Pep does not know `é`.', null]],
     "print(1 + *)\nprint(2)\nprint(3 3)" => [[1, 11, 'Expected a value, found `*`.', null], [3, 9, 'Expected `)`, found `3`.', null]],
     "print(\xFF)" => [[1, 1, 'This file is not valid UTF-8 text.', null]],
     'print(' . str_repeat('(', 300) . '1' . str_repeat(')', 300) . ')' => [[1, 206, 'This is nested too deeply. Split it up.', null]],
 ] as $source => $expected) {
     $problems = array_map(
-        static fn(Ceb\Problem $p): array => [$p->position->line, $p->position->column, $p->getMessage(), $p->write],
-        (new Compiler($source, 'test.ceb'))->check(),
+        static fn(Pep\Problem $p): array => [$p->position->line, $p->position->column, $p->getMessage(), $p->write],
+        (new Compiler($source, 'test.pep'))->check(),
     );
     same('refuse ' . substr($source, 0, 50), $expected, $problems);
 }

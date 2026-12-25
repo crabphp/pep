@@ -2,53 +2,53 @@
 
 declare(strict_types=1);
 
-namespace Ceb;
+namespace Pep;
 
-use Ceb\Ast\Assignment;
-use Ceb\Ast\Assert;
-use Ceb\Ast\Binary;
-use Ceb\Ast\Block;
-use Ceb\Ast\Boolean;
-use Ceb\Ast\Call;
-use Ceb\Ast\CatchArm;
-use Ceb\Ast\CatchFailures;
-use Ceb\Ast\Compare;
-use Ceb\Ast\Declaration;
-use Ceb\Ast\EnumDeclaration;
-use Ceb\Ast\Expression;
-use Ceb\Ast\Fail;
-use Ceb\Ast\Field;
-use Ceb\Ast\ForItem;
-use Ceb\Ast\ForRange;
-use Ceb\Ast\FunctionDeclaration;
-use Ceb\Ast\IfElse;
-use Ceb\Ast\IfLet;
-use Ceb\Ast\Integer;
-use Ceb\Ast\Item;
-use Ceb\Ast\Leave;
-use Ceb\Ast\ListOf;
-use Ceb\Ast\MapOf;
-use Ceb\Ast\Logic;
-use Ceb\Ast\MatchArm;
-use Ceb\Ast\MatchOn;
-use Ceb\Ast\MethodCall;
-use Ceb\Ast\Name;
-use Ceb\Ast\Negate;
-use Ceb\Ast\Node;
-use Ceb\Ast\Not;
-use Ceb\Ast\Nothing;
-use Ceb\Ast\OrElse;
-use Ceb\Ast\Parameter;
-use Ceb\Ast\Pattern;
-use Ceb\Ast\Propagate;
-use Ceb\Ast\ReturnResult;
-use Ceb\Ast\StructDeclaration;
-use Ceb\Ast\StructOf;
-use Ceb\Ast\Test;
-use Ceb\Ast\Text;
-use Ceb\Ast\TypeName;
-use Ceb\Ast\VariantOf;
-use Ceb\Ast\WhileLoop;
+use Pep\Ast\Assignment;
+use Pep\Ast\Assert;
+use Pep\Ast\Binary;
+use Pep\Ast\Block;
+use Pep\Ast\Boolean;
+use Pep\Ast\Call;
+use Pep\Ast\CatchArm;
+use Pep\Ast\CatchFailures;
+use Pep\Ast\Compare;
+use Pep\Ast\Declaration;
+use Pep\Ast\EnumDeclaration;
+use Pep\Ast\Expression;
+use Pep\Ast\Fail;
+use Pep\Ast\Field;
+use Pep\Ast\ForItem;
+use Pep\Ast\ForRange;
+use Pep\Ast\FunctionDeclaration;
+use Pep\Ast\IfElse;
+use Pep\Ast\IfLet;
+use Pep\Ast\Integer;
+use Pep\Ast\Item;
+use Pep\Ast\Leave;
+use Pep\Ast\ListOf;
+use Pep\Ast\MapOf;
+use Pep\Ast\Logic;
+use Pep\Ast\MatchArm;
+use Pep\Ast\MatchOn;
+use Pep\Ast\MethodCall;
+use Pep\Ast\Name;
+use Pep\Ast\Negate;
+use Pep\Ast\Node;
+use Pep\Ast\Not;
+use Pep\Ast\Nothing;
+use Pep\Ast\OrElse;
+use Pep\Ast\Parameter;
+use Pep\Ast\Pattern;
+use Pep\Ast\Propagate;
+use Pep\Ast\ReturnResult;
+use Pep\Ast\StructDeclaration;
+use Pep\Ast\StructOf;
+use Pep\Ast\Test;
+use Pep\Ast\Text;
+use Pep\Ast\TypeName;
+use Pep\Ast\VariantOf;
+use Pep\Ast\WhileLoop;
 
 /** Tokens to a tree. After a mistake it goes on with the next statement. */
 final class Parser
@@ -57,18 +57,18 @@ final class Parser
 
     /** First words of statements in other languages. */
     private const array HABITS = [
-        'echo' => ['Ceb has no `echo`.', 'print(1 + 2)'],
+        'echo' => ['Pep has no `echo`.', 'print(1 + 2)'],
         'function' => ['A function starts with `fn`.', 'fn add(a: int, b: int): int {'],
         'func' => ['A function starts with `fn`.', 'fn add(a: int, b: int): int {'],
         'def' => ['A function starts with `fn`.', 'fn add(a: int, b: int): int {'],
-        'foreach' => ['Ceb has no `foreach`.', 'for item in items {'],
-        'class' => ['Ceb has no classes.', 'struct User {'],
-        'throw' => ['Ceb has no exceptions.', 'fail NotFound'],
-        'try' => ['Ceb has no `try`. Handle a failure right after the call.', 'find(1) catch {'],
+        'foreach' => ['Pep has no `foreach`.', 'for item in items {'],
+        'class' => ['Pep has no classes.', 'struct User {'],
+        'throw' => ['Pep has no exceptions.', 'fail NotFound'],
+        'try' => ['Pep has no `try`. Handle a failure right after the call.', 'find(1) catch {'],
         'const' => ['A value that never changes is a `let`.', 'let x = 1'],
-        'switch' => ['Ceb has no `switch`.', 'match status {'],
-        'elseif' => ['Ceb has no `elseif`.', '} else if x > 1 {'],
-        'elif' => ['Ceb has no `elif`.', '} else if x > 1 {'],
+        'switch' => ['Pep has no `switch`.', 'match status {'],
+        'elseif' => ['Pep has no `elseif`.', '} else if x > 1 {'],
+        'elif' => ['Pep has no `elif`.', '} else if x > 1 {'],
     ];
 
     /** @var list<Problem> */
@@ -154,8 +154,8 @@ final class Parser
             return;
         }
         $habit = match (true) {
-            $token->text === 'and' => ['Ceb writes `&&` for and.', '&&'],
-            $token->text === 'or' => ['Ceb writes `||` for or.', '||'],
+            $token->text === 'and' => ['Pep writes `&&` for and.', '&&'],
+            $token->text === 'or' => ['Pep writes `||` for or.', '||'],
             $token->kind === TokenKind::Assign => ['Only a variable can get a value. To compare, use `==`.', '=='],
             isset(self::HABITS[$token->text]) => self::HABITS[$token->text],
             default => ["Expected the end of the line, found {$token->describe()}.", null],
@@ -689,7 +689,7 @@ final class Parser
             } elseif ($this->at(TokenKind::Dot)) {
                 $this->take();
                 if ($this->at(TokenKind::Quote) || $this->at(TokenKind::Integer)) {
-                    throw new Problem($this->tokens[$this->index - 1]->position, 'Ceb joins text with `+`, or puts values in it.', '"Hello {name}"');
+                    throw new Problem($this->tokens[$this->index - 1]->position, 'Pep joins text with `+`, or puts values in it.', '"Hello {name}"');
                 }
                 $name = $this->name('a name after the dot');
                 $value = $this->at(TokenKind::Open)
@@ -713,7 +713,7 @@ final class Parser
             || ($after->kind === TokenKind::Keyword && in_array($after->text, ['true', 'false', 'if'], true));
         // `a? - 1` goes on after the failure; `a ? -1 : 1` is a habit.
         if ($startsValue && $after->kind !== TokenKind::Minus) {
-            throw new Problem($question->position, 'Ceb has no `? :`. An `if` has a value.', 'let x = if a { 1 } else { 2 }');
+            throw new Problem($question->position, 'Pep has no `? :`. An `if` has a value.', 'let x = if a { 1 } else { 2 }');
         }
         if (!$value instanceof Call) {
             throw new Problem($question->position, '`?` goes right after a call, and passes its failure on.', 'find(1)?');

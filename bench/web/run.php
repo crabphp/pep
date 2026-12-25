@@ -10,10 +10,10 @@ declare(strict_types=1);
 $processors = implode(',', range(0, $count - 1));
 $load = $count === 1 ? '1,2' : '2';
 $here = __DIR__;
-$bun = ['docker', 'run', '--rm', '--network', 'host', '--name', 'ceb-bench-bun', '-v', "{$here}/server.ts:/server.ts:ro", '--entrypoint', 'sh', 'oven/bun:1-slim',
+$bun = ['docker', 'run', '--rm', '--network', 'host', '--name', 'pep-bench-bun', '-v', "{$here}/server.ts:/server.ts:ro", '--entrypoint', 'sh', 'oven/bun:1-slim',
     '-c', "taskset -pc {$processors} \$\$ > /dev/null; " . str_repeat('bun /server.ts & ', $count) . 'wait'];
 $servers = [
-    'ceb' => [18401, ["{$folder}/ceb-server"], null],
+    'pep' => [18401, ["{$folder}/pep-server"], null],
     'go' => [18402, ["{$folder}/go-server"], null],
     'bun' => [18403, $bun, null],
     'rust' => [18404, ["{$folder}/rust/release/products"], null],
@@ -75,7 +75,7 @@ for ($round = 0; $round < $rounds; $round++) {
             echo "{$name} answers differently:\n", print_r($answers, true), print_r($expected, true);
             exit(1);
         }
-        $parent = $name === 'bun' ? (int) exec('docker inspect -f "{{.State.Pid}}" ceb-bench-bun') : proc_get_status($process)['pid'];
+        $parent = $name === 'bun' ? (int) exec('docker inspect -f "{{.State.Pid}}" pep-bench-bun') : proc_get_status($process)['pid'];
         foreach ($cases as $case => [$method, $path]) {
             foreach ([1, $seconds] as $index => $duration) {
                 $before = usage(processes($parent));
@@ -90,7 +90,7 @@ for ($round = 0; $round < $rounds; $round++) {
                 }
             }
         }
-        $name === 'bun' ? exec('docker stop -t 1 ceb-bench-bun 2>&1') : proc_terminate($process);
+        $name === 'bun' ? exec('docker stop -t 1 pep-bench-bun 2>&1') : proc_terminate($process);
         proc_close($process);
     }
 }

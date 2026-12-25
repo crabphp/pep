@@ -2,16 +2,16 @@
 
 declare(strict_types=1);
 
-namespace Ceb;
+namespace Pep;
 
-use Ceb\Ir\Call;
-use Ceb\Ir\Duplicate;
-use Ceb\Ir\Release;
-use Ceb\Ir\Routine;
+use Pep\Ir\Call;
+use Pep\Ir\Duplicate;
+use Pep\Ir\Release;
+use Pep\Ir\Routine;
 
 /**
- * The runtime is written in Ceb, in runtime.ceb. The functions that copy and
- * free each type of a program are written here, also in Ceb.
+ * The runtime is written in Pep, in runtime.pep. The functions that copy and
+ * free each type of a program are written here, also in Pep.
  */
 final class Runtime
 {
@@ -75,7 +75,7 @@ final class Runtime
     public static function signatures(): array
     {
         $signatures = self::rawSignatures();
-        preg_match_all('/^fn (@\w+)\((.*?)\)(?:: (\w+))? \{/m', (string) file_get_contents(__DIR__ . '/runtime.ceb'), $found, PREG_SET_ORDER);
+        preg_match_all('/^fn (@\w+)\((.*?)\)(?:: (\w+))? \{/m', (string) file_get_contents(__DIR__ . '/runtime.pep'), $found, PREG_SET_ORDER);
         foreach ($found as $function) {
             $signatures[$function[1]] = new Signature(
                 $function[2] === '' ? [] : array_fill(0, substr_count($function[2], ':'), Type::int()),
@@ -274,7 +274,7 @@ final class Runtime
      */
     private function needed(array $names, int $checking): string
     {
-        $all = str_replace('CHECKING', (string) $checking, file_get_contents(__DIR__ . '/runtime.ceb') . $this->source);
+        $all = str_replace('CHECKING', (string) $checking, file_get_contents(__DIR__ . '/runtime.pep') . $this->source);
         // Every function starts at the beginning of a line, and comments before it are not needed.
         preg_match_all('/^fn (@\w+).*?(?=^(?:fn|\/\/)|\z)/ms', $all, $found);
         $functions = array_combine($found[1], $found[0]);

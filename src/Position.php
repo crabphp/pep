@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb;
+namespace Pep;
 
 /** A place in the source, counted from 1. */
 final readonly class Position

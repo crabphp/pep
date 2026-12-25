@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
-use Ceb\Type;
+use Pep\Type;
 
 /** Replaces a value by a copy of its own in scratch memory. Only the memory pass adds it. */
 final readonly class Duplicate extends Step

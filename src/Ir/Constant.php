@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
 /** A number. */
 final readonly class Constant extends Step

@@ -13,7 +13,7 @@ fn crypto.hashPassword(password: string): string {
 
 // Whether this is the password that the hash was made of. Hashes that PHP made with bcrypt are fine too.
 fn crypto.checkPassword(password: string, hash: string): bool {
-    if hash.startsWith("$argon2") { @stop(@word(""), @word("This hash was made with Argon2, and Ceb knows only bcrypt.")) }
+    if hash.startsWith("$argon2") { @stop(@word(""), @word("This hash was made with Argon2, and Pep knows only bcrypt.")) }
     if hash.len != 60 || !(hash.startsWith("$2y$") || hash.startsWith("$2b$") || hash.startsWith("$2a$")) { return false }
     let cost = @crypto_cost(hash)
     if cost < 4 || cost > 31 { return false }

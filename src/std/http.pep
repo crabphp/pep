@@ -1,7 +1,7 @@
 // An HTTP/1.1 server.
 //
 // Functions whose names start with @ use raw operations and check nothing by
-// themselves, as in runtime.ceb. Each has the reason why it is right.
+// themselves, as in runtime.pep. Each has the reason why it is right.
 //
 // One process watches over the workers, one for each processor. They share the
 // listening socket and nothing else. A worker reads from any connection that

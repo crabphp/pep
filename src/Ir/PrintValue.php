@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
-use Ceb\Type;
+use Pep\Type;
 
 /** Print and a new line. */
 final readonly class PrintValue extends Step

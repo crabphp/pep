@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 // The standard library, as far as it needs no other program: JSON, and what the checker says.
 
-use Ceb\Compiler;
+use Pep\Compiler;
 
 require __DIR__ . '/../support.php';
 
-// JSON. What Ceb reads and writes again has to be what PHP makes of the same text.
+// JSON. What Pep reads and writes again has to be what PHP makes of the same text.
 final class RandomJson
 {
-    /** What PHP reads as this type, or null when Ceb has to refuse it. */
+    /** What PHP reads as this type, or null when Pep has to refuse it. */
     public static function order(mixed $value): ?array
     {
         if (!$value instanceof stdClass || !is_int($value->id ?? null) || !is_array($value->items ?? null)) {
@@ -130,7 +130,7 @@ foreach ([
     '{"id":1,"items":[],"x":' . str_repeat('[', 200) . str_repeat(']', 200) . '}' => ['', 'is nested too deeply'],
 ] as $text => [$field, $problem]) {
     $program = "struct Item { name: string, on: bool = true, tags: list<string> = [] }\nstruct Order { id: int, items: list<Item> }\nlet order: Order = json.read(\"" . strtr((string) $text, ['"' => '\\"', '{' => '\\{']) . "\")?";
-    same("JSON {$text}", ['', 'test.ceb:3:' . (strlen(explode("\n", $program)[2])) . "  json.Invalid { field: {$field}, problem: {$problem} }\n", 1], program($program));
+    same("JSON {$text}", ['', 'test.pep:3:' . (strlen(explode("\n", $program)[2])) . "  json.Invalid { field: {$field}, problem: {$problem} }\n", 1], program($program));
 }
 modes('JSON and memory', "struct P { t: string, l: list<string> = [\"d\"] }\nvar all: list<P> = []\nfor i in 0..50 { let p: P = json.read(\"\\{\\\"t\\\":\\\"a{i}\\\\n\\\"\\}\") catch { _ -> P { t: \"\" } }\n all.push(p) }\nvar text = json.write(all)\nall = []\nlet again: list<P> = json.read(text)?\ntext = \"\"\nprint(json.write(again[49]) + again[7].t)", "{\"t\":\"a49\\n\",\"l\":[\"d\"]}a7\n\n");
 same('names', ["1 ab\n", '', 0], program("let error = 1\nlet ok = error == 2\n    || error == 1\n    && true\nprint(\"{error} \" + if ok { \"ab\" } else { \"\" })"));
@@ -142,25 +142,25 @@ foreach ([
     "error A\nfn h(r: http.Request): http.Response fails A { fail A }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[3, 27, '`h` can fail with `A`, and nobody is there to handle that. Make a response of it with `catch`.', null]],
     'http.serve("127.0.0.1:1", 5)?' => [[1, 27, '`http.serve` takes the name of a function here.', 'handle']],
     'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `CannotListen`, `text`, `json`, `header`, `cookie`, `setCookie`, `values` and `serve`.', null]],
-    'let x = @word("a")' => [[1, 9, 'Ceb does not know `@`.', null]],
+    'let x = @word("a")' => [[1, 9, 'Pep does not know `@`.', null]],
 ] as $source => $expected) {
     same("refuse {$source}", $expected, array_map(
-        static fn(Ceb\Problem $p): array => [$p->position->line, $p->position->column, $p->getMessage(), $p->write],
-        (new Compiler($source, 'test.ceb'))->check(),
+        static fn(Pep\Problem $p): array => [$p->position->line, $p->position->column, $p->getMessage(), $p->write],
+        (new Compiler($source, 'test.pep'))->check(),
     ));
 }
-same('an address that is none', ['', "test.ceb:2:26  http.CannotListen { address: 1.2.3:80, problem: write it like 127.0.0.1:8080 }\n", 1], program("fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serve(\"1.2.3:80\", h)?"));
+same('an address that is none', ['', "test.pep:2:26  http.CannotListen { address: 1.2.3:80, problem: write it like 127.0.0.1:8080 }\n", 1], program("fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serve(\"1.2.3:80\", h)?"));
 
 // The guide shows what its examples print.
-preg_match_all('/```ceb\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);
+preg_match_all('/```pep\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);
 foreach ($examples[1] as $example) {
     preg_match_all('~// -> (.*)~', $example, $shown);
     [$output, $errors, $status] = program($example);
     same('guide: ' . (string) strtok($example, "\n"), [implode(' ', $shown[1]), '', 0], [strtr(trim($output), "\n", ' '), $errors, $status]);
 }
 
-preg_match_all('/```ceb server\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);
-same('the servers in the guide', [[], [], []], [(new Compiler($examples[1][0], 'guide.ceb'))->check(), (new Compiler($examples[1][1], 'guide.ceb'))->check(), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.ceb'), 'server.ceb'))->check()]);
+preg_match_all('/```pep server\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);
+same('the servers in the guide', [[], [], []], [(new Compiler($examples[1][0], 'guide.pep'))->check(), (new Compiler($examples[1][1], 'guide.pep'))->check(), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
 
 // Values in a query, against PHP.
 $source = $expected = '';

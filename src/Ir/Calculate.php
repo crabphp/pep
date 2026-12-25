@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
-use Ceb\Operator;
-use Ceb\Position;
+use Pep\Operator;
+use Pep\Position;
 
 /** Stops the program when the result does not fit, or on a division by zero. */
 final readonly class Calculate extends Step

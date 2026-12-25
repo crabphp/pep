@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-// Each program in Ceb, compiled before, and in PHP without its JIT: php bench/run.php [runs]
+// Each program in Pep, compiled before, and in PHP without its JIT: php bench/run.php [runs]
 // CPU time, which other work on the machine disturbs less than the time on the clock.
 
 $runs = (int) ($argv[1] ?? 5);
-$build = '/dev/shm/cebbench-' . bin2hex(random_bytes(6));
+$build = '/dev/shm/pepbench-' . bin2hex(random_bytes(6));
 
 /** @param list<string> $command @return array{float, string} CPU milliseconds and output */
 function measure(array $command): array
@@ -25,16 +25,16 @@ function measure(array $command): array
 }
 
 foreach (['fib', 'loop', 'sieve', 'requests', 'page', 'split', 'share', 'words'] as $name) {
-    measure([PHP_BINARY, '-n', __DIR__ . '/../bin/ceb', 'build', __DIR__ . "/{$name}.ceb", '-o', $build]);
+    measure([PHP_BINARY, '-n', __DIR__ . '/../bin/pep', 'build', __DIR__ . "/{$name}.pep", '-o', $build]);
     $times = $outputs = [];
     for ($run = 0; $run < $runs; $run++) {
-        foreach (['php' => [PHP_BINARY, '-d', 'opcache.jit=0', '-d', 'memory_limit=1G', __DIR__ . "/{$name}.php"], 'ceb' => [$build]] as $language => $command) {
+        foreach (['php' => [PHP_BINARY, '-d', 'opcache.jit=0', '-d', 'memory_limit=1G', __DIR__ . "/{$name}.php"], 'pep' => [$build]] as $language => $command) {
             [$times[$language][], $outputs[]] = measure($command);
         }
     }
     unlink($build);
     sort($times['php']);
-    sort($times['ceb']);
-    [$php, $ceb] = [$times['php'][intdiv($runs, 2)], $times['ceb'][intdiv($runs, 2)]];
-    printf("%-10s php %6.0f ms   ceb %6.0f ms   %5.1f times as fast%s\n", $name, $php, $ceb, $php / $ceb, count(array_unique($outputs)) === 1 ? '' : '   DIFFERENT ANSWERS');
+    sort($times['pep']);
+    [$php, $pep] = [$times['php'][intdiv($runs, 2)], $times['pep'][intdiv($runs, 2)]];
+    printf("%-10s php %6.0f ms   pep %6.0f ms   %5.1f times as fast%s\n", $name, $php, $pep, $php / $pep, count(array_unique($outputs)) === 1 ? '' : '   DIFFERENT ANSWERS');
 }

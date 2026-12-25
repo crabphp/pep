@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ast;
+namespace Pep\Ast;
 
 /** `none` */
 final readonly class Nothing extends Expression {}

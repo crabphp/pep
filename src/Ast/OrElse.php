@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ast;
+namespace Pep\Ast;
 
-use Ceb\Position;
+use Pep\Position;
 
 /** `value ?? other`. The other side only runs when there is no value, and it may leave, as with `return`. */
 final readonly class OrElse extends Expression

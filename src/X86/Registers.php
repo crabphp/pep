@@ -2,13 +2,13 @@
 
 declare(strict_types=1);
 
-namespace Ceb\X86;
+namespace Pep\X86;
 
-use Ceb\Ir\AddressOf;
-use Ceb\Ir\BuildOwned;
-use Ceb\Ir\Copy;
-use Ceb\Ir\Routine;
-use Ceb\Ir\Step;
+use Pep\Ir\AddressOf;
+use Pep\Ir\BuildOwned;
+use Pep\Ir\Copy;
+use Pep\Ir\Routine;
+use Pep\Ir\Step;
 
 /**
  * Decides where every value lives: in a register, by linear scan, or else at a

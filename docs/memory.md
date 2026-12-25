@@ -1,6 +1,6 @@
 # Memory
 
-Ceb has no garbage collector, no reference counting and no `free`. The compiler decides when memory is released, by rules simple enough to see in the code. This was the riskiest part of the design. It works for text, lists and structs; see [the results](#results).
+Pep has no garbage collector, no reference counting and no `free`. The compiler decides when memory is released, by rules simple enough to see in the code. This was the riskiest part of the design. It works for text, lists and structs; see [the results](#results).
 
 ## What you see
 

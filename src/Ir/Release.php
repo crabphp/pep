@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
 /** Gives back the scratch memory used since a mark. */
 final readonly class Release extends Step

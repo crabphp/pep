@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ast;
+namespace Pep\Ast;
 
-use Ceb\Operator;
-use Ceb\Position;
+use Pep\Operator;
+use Pep\Position;
 
 /** `x += 1` has an operator, `x = 1` has none. */
 final readonly class Assignment extends Statement

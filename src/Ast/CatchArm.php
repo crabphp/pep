@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ast;
+namespace Pep\Ast;
 
-use Ceb\Position;
+use Pep\Position;
 
 /** `OutOfStock { left } -> ...`, or `_ -> ...` for all others. */
 final readonly class CatchArm extends Node

@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
-use Ceb\Position;
+use Pep\Position;
 
 /** Where in the source something is, as a text for messages. */
 final readonly class PlaceText extends Step

@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-namespace Ceb;
+namespace Pep;
 
-use Ceb\Ast\Node;
+use Pep\Ast\Node;
 
-/** The standard library: Ceb files in src/std that come with the compiler. A program gets those that it names. */
+/** The standard library: Pep files in src/std that come with the compiler. A program gets those that it names. */
 final class Library
 {
     /** What a part needs from others. `hash` is only for them. */
@@ -22,7 +22,7 @@ final class Library
     public static function names(string $module): array
     {
         if (!isset(self::$names[$module])) {
-            $source = (string) file_get_contents(__DIR__ . "/std/{$module}.ceb");
+            $source = (string) file_get_contents(__DIR__ . "/std/{$module}.pep");
             preg_match_all("/^(?:fn|struct|error|enum) {$module}\.(\w+)/m", $source, $found);
             self::$names[$module] = [...self::MADE[$module] ?? [], ...$found[1]];
         }
@@ -48,7 +48,7 @@ final class Library
         }
         $statements = [];
         foreach (array_keys($modules) as $module) {
-            $file = "{$module}.ceb";
+            $file = "{$module}.pep";
             $lexer = new Lexer((string) file_get_contents(__DIR__ . "/std/{$file}"), true, $file);
             $parser = new Parser($lexer->tokens());
             array_push($statements, ...$parser->script()->statements);

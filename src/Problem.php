@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb;
+namespace Pep;
 
-/** A mistake in a Ceb program, and what to write instead when that is known. */
+/** A mistake in a Pep program, and what to write instead when that is known. */
 final class Problem extends \Exception
 {
     public function __construct(

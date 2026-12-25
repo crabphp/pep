@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb\X86;
+namespace Pep\X86;
 
 /** The few routines that are written as machine code by hand: printing, stopping, and copying bytes. */
 final class Routines

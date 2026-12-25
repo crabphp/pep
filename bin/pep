@@ -3,11 +3,11 @@
 
 declare(strict_types=1);
 
-// `php -n` leaves out php.ini and all it loads. Ceb needs none of it, and starts several times faster.
+// `php -n` leaves out php.ini and all it loads. Pep needs none of it, and starts several times faster.
 
 // PHP's usual 128 MB is meant for web requests, and too little to compile a large file.
 ini_set('memory_limit', '1G');
 
 require __DIR__ . '/../src/autoload.php';
 
-exit((new Ceb\Cli())->run(array_slice($argv, 1)));
+exit((new Pep\Cli())->run(array_slice($argv, 1)));

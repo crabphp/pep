@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb;
+namespace Pep;
 
 final readonly class Signature
 {

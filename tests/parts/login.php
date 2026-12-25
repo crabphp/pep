@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 // Time and crypto, against PHP.
 
-use Ceb\Compiler;
+use Pep\Compiler;
 
 require __DIR__ . '/../support.php';
 
@@ -41,13 +41,13 @@ foreach ([
     $expected .= ($moment === null ? 7 : strtotime("{$moment} UTC")) . "\n";
 }
 same('reading dates', [$expected, '', 0], program($source));
-same('what is too much goes on', ["2026-02-28\n2027-01-31\n2025-12-01\n2026-03-01\n", '', 0], program(<<<'CEB'
+same('what is too much goes on', ["2026-02-28\n2027-01-31\n2025-12-01\n2026-03-01\n", '', 0], program(<<<'PEP'
     fn day(date: time.Date): string { time.text(time.from(date)).split(" ")[0] }
     print(day(time.Date { year: 2026, month: 3, day: 0 }))
     print(day(time.Date { year: 2026, month: 13, day: 31 }))
     print(day(time.Date { year: 2026, month: 0 }))
     print(day(time.Date { year: 2026, month: 2, day: 28, hour: 24 }))
-    CEB));
+    PEP));
 $before = time();
 [$output] = program("let a = time.milliseconds()\nprint(time.now())\nprint(time.milliseconds() - a < 1000 && time.milliseconds() >= a)");
 [$now, $isShort] = explode("\n", $output);
@@ -86,10 +86,10 @@ foreach ($bad as $text) {
     $source .= 'print(crypto.checkPassword("a", ' . $write($text) . "))\n";
 }
 same('hashes that are none', [str_repeat("false\n", count($bad)), '', 0], program($source));
-same('a hash of another kind', ['', "This hash was made with Argon2, and Ceb knows only bcrypt.\n", 1], program('crypto.checkPassword("a", "$argon2id$v=19$m=65536")'));
+same('a hash of another kind', ['', "This hash was made with Argon2, and Pep knows only bcrypt.\n", 1], program('crypto.checkPassword("a", "$argon2id$v=19$m=65536")'));
 
 // Chance.
-[$output] = program(<<<'CEB'
+[$output] = program(<<<'PEP'
     var seen: map<string, bool> = []
     for i in 0..2000 { seen[crypto.token()] = true }
     print("{seen.len} {crypto.token().len}")
@@ -101,9 +101,9 @@ same('a hash of another kind', ['', "This hash was made with Argon2, and Ceb kno
     print(crypto.random(5, 5))
     for i in 0..100 { if crypto.random(0, 9223372036854775806) < 0 { print("below") } }
     print("{crypto.same("ab", "ab")} {crypto.same("ab", "ac")} {crypto.same("ab", "abc")} {crypto.same("", "")}")
-    CEB);
+    PEP);
 same('chance', "2000 43\ntrue\n5\ntrue false false true\n", $output);
-modes('memory of all this', str_replace('HASH', $hash, <<<'CEB'
+modes('memory of all this', str_replace('HASH', $hash, <<<'PEP'
     var all: list<string> = []
     for i in 0..5 { all.push(crypto.sha256("a{i}") + crypto.sign("{i}", "k") + time.text(i * 86400)) }
     if crypto.checkPassword("a", "HASH") { all.push("right") }
@@ -111,18 +111,18 @@ modes('memory of all this', str_replace('HASH', $hash, <<<'CEB'
     let date = time.date(86400)
     all = []
     print(date.day)
-    CEB), "6\n2\n");
+    PEP), "6\n2\n");
 
 // Cookies.
-same('cookies', ["1 b=c - \nsession=a; Max-Age=60; Path=/; HttpOnly; Secure; SameSite=Lax\n", '', 0], program(<<<'CEB'
+same('cookies', ["1 b=c - \nsession=a; Max-Age=60; Path=/; HttpOnly; Secure; SameSite=Lax\n", '', 0], program(<<<'PEP'
     let request = http.Request { head: "Accept: x\r\ncookie: a=1; ab=b=c;  c=\r\n" }
     print("{http.cookie(request, "a") ?? "-"} {http.cookie(request, "ab") ?? "-"} {http.cookie(request, "b") ?? "-"} {http.cookie(request, "c") ?? "-"}")
     print(http.setCookie("session", "a", 60).value)
-    CEB));
+    PEP));
 
 // The texts of an enum, and names that are also modules.
 $status = "enum Status { Open = \"open\", Done = \"it is \\\"\\{done\\}\\\"\", Late }\n";
-same('texts of an enum', ["open it is \"{done}\" Late true\n[\"open\",\"it is \\\"{done}\\\"\"]\nLate\nis none of open, it is \"{done}\", Late\n", '', 0], program($status . <<<'CEB'
+same('texts of an enum', ["open it is \"{done}\" Late true\n[\"open\",\"it is \\\"{done}\\\"\"]\nLate\nis none of open, it is \"{done}\", Late\n", '', 0], program($status . <<<'PEP'
     print("{Status.Open} {Status.Done} {Status.Late} {Status.Open == Status.Open}")
     print(json.write([Status.Open, Status.Done]))
     let late: Status = json.read("\"Late\"")?
@@ -131,8 +131,8 @@ same('texts of an enum', ["open it is \"{done}\" Late true\n[\"open\",\"it is \\
         print(problem)
         Status.Open
     } }
-    CEB));
-same('names of modules', ["3 a 5 {\"file\":\"x\"}\n", '', 0], program(<<<'CEB'
+    PEP));
+same('names of modules', ["3 a 5 {\"file\":\"x\"}\n", '', 0], program(<<<'PEP'
     struct Upload { file: string }
     fn length(file: string, time: int): int { file.trim().len + time }
     let time = 5
@@ -141,7 +141,7 @@ same('names of modules', ["3 a 5 {\"file\":\"x\"}\n", '', 0], program(<<<'CEB'
     var crypto = ["a"]
     crypto.push("b")
     print("{length(" a ", 2)} {crypto[0]} {time} {json}")
-    CEB));
+    PEP));
 foreach ([
     'file.raed("x")' => '1:1 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `exists` and `list`.',
     'enum E { A = "x", B = "x" }' => '1:19 Two variants would be the same text: `x`.',
@@ -151,7 +151,7 @@ foreach ([
     'enum E { A = "{1}" }' => '1:14 What a variant is as text is a plain text. Write: A = "a"',
 ] as $source => $expected) {
     same("refuse {$source}", $expected, implode(' + ', array_map(
-        static fn(Ceb\Problem $p): string => "{$p->position->line}:{$p->position->column} {$p->getMessage()}" . ($p->write === null ? '' : " Write: {$p->write}"),
-        (new Compiler($source, 'test.ceb'))->check(),
+        static fn(Pep\Problem $p): string => "{$p->position->line}:{$p->position->column} {$p->getMessage()}" . ($p->write === null ? '' : " Write: {$p->write}"),
+        (new Compiler($source, 'test.pep'))->check(),
     )));
 }

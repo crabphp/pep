@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ast;
+namespace Pep\Ast;
 
-use Ceb\Operator;
-use Ceb\Position;
+use Pep\Operator;
+use Pep\Position;
 
 /** Its position is that of the operator. */
 final readonly class Binary extends Expression

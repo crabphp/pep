@@ -1,10 +1,10 @@
-# Ceb guide
+# Pep guide
 
-This is all of Ceb that works in this version. Every example runs as written, and `// ->` shows what it prints.
+This is all of Pep that works in this version. Every example runs as written, and `// ->` shows what it prints.
 
 A program runs from top to bottom. A statement ends with its line: no semicolons, no `$`. A line goes on after an operator, a comma, or inside `( )`, and when the next one starts with `.`, `&&` or `||`.
 
-```ceb
+```pep
 print(1 + 2 * 3)     // -> 7
 print(7 / 2)         // -> 3
 print(-7 % 3)        // -> -1
@@ -21,7 +21,7 @@ print(2 > 1)         // -> true
 
 `let` never changes, `var` can. A type may be written, and is not needed.
 
-```ceb
+```pep
 let width = 4
 var count: int = 1
 count += width
@@ -39,7 +39,7 @@ From the ones that bind tightest: `-x` `!x`, then `*` `/` `%`, then `+` `-`, the
 
 Text stands in `"`. A value in `{ }` is put in: `int`, `bool` and `string` can be. `+` joins two texts, and never a text and a number. Write `\{` for a brace, and `\n`, `\t`, `\"` and `\\`.
 
-```ceb
+```pep
 let name = "Dau"
 var line = "Hello {name}"
 line += ", {1 + 1} new"
@@ -54,7 +54,7 @@ for word in "a b c".split(" ") {
 
 `.len` counts bytes, so `"é".len` is 2.
 
-```ceb
+```pep
 let line = " Buy milk, Buy bread "
 print(line.trim())                   // -> Buy milk, Buy bread
 print(line.contains("milk"))         // -> true
@@ -71,14 +71,14 @@ print("4 2".toInt() ?? 0)            // -> 0
 
 ## Lists
 
-```ceb
+```pep
 var names = ["Dau", "Bang"]
 names.push("Crab")
-names[0] = "Ceb"
-print(names[0])                      // -> Ceb
+names[0] = "Pep"
+print(names[0])                      // -> Pep
 print(names.len)                     // -> 3
 for name in names {
-    print(name)                      // -> Ceb Bang Crab
+    print(name)                      // -> Pep Bang Crab
 }
 let empty: list<int> = []
 print(empty.len)                     // -> 0
@@ -90,7 +90,7 @@ The first item is `[0]`. A place that is not there stops the program. An empty l
 
 When it is not sure that there is one, `get` gives an item and `pop` takes the last one out. Both may give nothing, so they give a `string?` here:
 
-```ceb
+```pep
 var names = ["Dau", "Bang"]
 print(names.get(5) ?? "nobody")      // -> nobody
 print(names.pop() ?? "nobody")       // -> Bang
@@ -101,7 +101,7 @@ print(names.len)                     // -> 1
 
 A map has a value for each key, in the order in which they were added. A key is a `string` or an `int`.
 
-```ceb
+```pep
 var stock = ["crab": 3, "squid": 5]
 stock["crab"] = 4
 stock["shrimp"] = 1
@@ -121,7 +121,7 @@ Any key may not be there, so `stock["crab"]` is an `int?`: see [missing values](
 
 To change something in a map, say with `??` what it starts from. That is also how to count and to group:
 
-```ceb
+```pep
 var counts: map<string, int> = []
 var byLength: map<int, list<string>> = []
 for word in "the quick brown fox jumps over the lazy dog".split(" ") {
@@ -142,7 +142,7 @@ A list can give the place as well: `for i, name in names {`.
 
 Names of types start with a capital, all other names do not. A field with a default may be left out. Fields stand on their own lines or have commas between them.
 
-```ceb
+```pep
 struct User {
     name: string
     age: int = 18
@@ -165,7 +165,7 @@ Every value is a copy of its own: changing `user` does not change `before`. Only
 
 There is no null. A value that may be missing has a type with `?`, and is `none` when it is. It cannot be used before the program says what counts when it is missing:
 
-```ceb
+```pep
 struct Todo { title: string, note: string? = none }
 
 fn find(todos: list<Todo>, title: string): Todo? {
@@ -197,7 +197,7 @@ print(find(todos, "tea") == none)    // -> true
 
 An enum is one of several things, each with or without data.
 
-```ceb
+```pep
 enum Status { Open, Done }
 
 enum Shape {
@@ -223,7 +223,7 @@ print(status == Status.Done)                   // -> false
 
 An enum without any data can be printed and compared, and is its name in JSON and in a database. A variant can have a text of its own for all of that:
 
-```ceb
+```pep
 enum Status { Open = "open", InProgress = "in-progress" }
 print(Status.InProgress)             // -> in-progress
 let read: Status = json.read("\"open\"")?
@@ -234,7 +234,7 @@ print(read == Status.Open)           // -> true
 
 `match` takes the first arm that fits. It has to cover everything, and `_` is for all the rest. An arm is one expression or a block. A `match` can be a value, like an `if`.
 
-```ceb
+```pep
 fn size(n: int): string {
     match n {
         0 -> "none"
@@ -260,7 +260,7 @@ It looks at an enum, an `int`, a `string`, a `bool` or a list. In a list a name 
 
 No brackets around the condition. `else` goes on the line of the `}`. An `if` has a value when both sides end in one; there is no `? :`.
 
-```ceb
+```pep
 let age = 20
 if age < 13 {
     print(1)
@@ -277,7 +277,7 @@ print(price)         // -> 10
 
 `0..3` is 0, 1 and 2. `break` and `continue` work in both loops.
 
-```ceb
+```pep
 for i in 0..3 {
     print(i)         // -> 0 1 2
 }
@@ -293,7 +293,7 @@ print(n)             // -> 3
 
 Parameters and results always have a type. The last expression is the result; `return` leaves early. A function that gives nothing back has no result type.
 
-```ceb
+```pep
 fn fib(n: int): int {
     if n < 2 { return n }
     fib(n - 1) + fib(n - 2)
@@ -314,7 +314,7 @@ Functions stand at the top level, in any order. A function sees its parameters a
 
 Something that can go wrong in normal use is an `error`, with or without data. A function lists what it can fail with after `fails`, and `fail` leaves it.
 
-```ceb
+```pep
 error NotFound
 error TooFew { left: int }
 
@@ -359,9 +359,9 @@ An arm names the fields it uses, `TooFew { left }`, and can give one another nam
 
 ## Tests
 
-`ceb test <file>` runs the tests in a file and not the script, and `ceb run` leaves them out.
+`pep test <file>` runs the tests in a file and not the script, and `pep run` leaves them out.
 
-```ceb
+```pep
 fn add(a: int, b: int): int { a + b }
 
 test "adds" {
@@ -374,8 +374,8 @@ An `assert` that is not so ends its test and shows both sides, as in `This is no
 
 ## Files
 
-```ceb
-let path = "/tmp/ceb-guide.txt"
+```pep
+let path = "/tmp/pep-guide.txt"
 file.write(path, "milk\n")?
 file.append(path, "bread\n")?
 print(file.read(path)?.trim().split("\n").len)    // -> 2
@@ -393,7 +393,7 @@ All of these but `file.exists` can fail with `file.Problem`, which has the `path
 
 A moment is an `int`: the seconds since the start of 1970, in UTC. So a difference is a plain `-`, and tomorrow is `+ 86400`.
 
-```ceb
+```pep
 let start = time.read("2026-12-25T05:06:07+07:00") ?? 0
 print(start)                                      // -> 1798149967
 print(time.text(start))                           // -> 2026-12-24 22:06:07
@@ -416,11 +416,11 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 - `crypto.random(1, 6)` is any of these numbers.
 - `crypto.sign(text, key)` is an HMAC with SHA-256, for example of a webhook. Compare it with `crypto.same(a, b)`.
 
-[examples/login.ceb](../examples/login.ceb) puts these together.
+[examples/login.pep](../examples/login.pep) puts these together.
 
 ## The program itself
 
-- `program.args()` is a list of what stands after the file: `ceb run hello.ceb Dau`.
+- `program.args()` is a list of what stands after the file: `pep run hello.pep Dau`.
 - `program.env("DATABASE_URL")` is a variable of the environment, as a `string?`. Passwords belong there and not in the source.
 - `program.input()` is all that comes in on standard input.
 - `program.exit(1)` ends the program with this status. Without it the status is 0, and 1 after a mistake.
@@ -429,7 +429,7 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 
 `json.write` makes JSON of any value, and `json.read` makes a value of JSON. What it reads is the type it is for, so that has to be written. A field with a default may be missing, and so may one with a type like `string?`, which then is `none`. `none` is `null` in JSON, and a map is an object. Fields that the struct does not have are ignored.
 
-```ceb
+```pep
 struct Todo { title: string, done: bool = false, tags: list<string> = [] }
 
 let todo: Todo = json.read("\{\"title\":\"Learn\"\}")?
@@ -447,7 +447,7 @@ print(wrong.title)           // -> none
 
 ## A web server
 
-```ceb server
+```pep server
 struct Greeting { hello: string }
 
 fn handle(request: http.Request): http.Response {
@@ -470,7 +470,7 @@ http.serve("127.0.0.1:8080", handle)?
 
 `mysql.use` says which database, once. A statement has a `?` for each value, and the values come after it.
 
-```ceb server
+```pep server
 struct Product { id: int, name: string, price: int }
 
 fn show(id: int): http.Response {

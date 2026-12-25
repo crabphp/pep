@@ -1,6 +1,6 @@
 // A small but complete API over MySQL.
 //
-//     DATABASE_URL=mysql://user:password@127.0.0.1:3306/todos ceb run examples/todos.ceb
+//     DATABASE_URL=mysql://user:password@127.0.0.1:3306/todos pep run examples/todos.pep
 //
 // GET    /todos?status=open&search=milk&page=2
 // POST   /todos          {"title": "Buy milk", "note": "two", "tags": ["shop"]}

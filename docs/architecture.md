@@ -14,7 +14,7 @@ source -> tokens -> tree -> types -> IR -> memory -> machine code -> ELF
 | Code generator | IR | x86-64 machine code |
 | ELF writer | machine code | a program Linux can run |
 
-Each stage only knows the one before it. The memory pass works on the IR because every way out of a scope is visible there, including the hidden ones in `?`. The IR is the border: everything above it is the same for every CPU, and everything below knows nothing about Ceb's syntax. ARM is a second code generator, not a second compiler.
+Each stage only knows the one before it. The memory pass works on the IR because every way out of a scope is visible there, including the hidden ones in `?`. The IR is the border: everything above it is the same for every CPU, and everything below knows nothing about Pep's syntax. ARM is a second code generator, not a second compiler.
 
 The memory pass is a stage of its own so that it can be read, tested and switched to "copy everything" alone.
 
@@ -24,7 +24,7 @@ It is made of blocks. Each ends by going to another block, returning, failing or
 
 ## The standard library
 
-It is Ceb, in `src/std`, and a program gets the parts whose names it uses, such as `http`. Like the runtime it may use the raw operations; functions that do have names with `@`. Names like `http.serve` are one name to the compiler.
+It is Pep, in `src/std`, and a program gets the parts whose names it uses, such as `http`. Like the runtime it may use the raw operations; functions that do have names with `@`. Names like `http.serve` are one name to the compiler.
 
 **JSON** is written by the compiler for each type that a program uses, in `Runtime`: one function that writes a struct straight into a text, and one that reads it. Nothing looks at types while running.
 
@@ -34,7 +34,7 @@ It is Ceb, in `src/std`, and a program gets the parts whose names it uses, such 
 
 What tasks share must not be touched while one waits. The answer goes into a place that all share, so everything that may wait, such as giving up a transaction, happens before the first byte of it is written.
 
-**MySQL.** The compiler turns a query into a call with the types of the values and the fields of the row as text, so one function reads rows for every struct. Each worker has up to 10 connections. A task keeps the one of its first query until it is over; when all are busy, others wait in a row. Statements are prepared once for each connection. Passwords are hashed with SHA-1 or SHA-256, and for a server that has not seen one yet it is locked with RSA: these are written in Ceb and used for nothing else.
+**MySQL.** The compiler turns a query into a call with the types of the values and the fields of the row as text, so one function reads rows for every struct. Each worker has up to 10 connections. A task keeps the one of its first query until it is over; when all are busy, others wait in a row. Statements are prepared once for each connection. Passwords are hashed with SHA-1 or SHA-256, and for a server that has not seen one yet it is locked with RSA: these are written in Pep and used for nothing else.
 
 What two programs could read differently in a request is refused: two lengths, a length with chunks, wrong ends of lines, spaces before a colon. `tests/http.php` has the list.
 
@@ -48,21 +48,21 @@ There is nothing beyond that yet: no inlining of functions, no moving of work ou
 
 ## The compiler is written in PHP 8.4, at first
 
-A language needs another language to start with. Once Ceb can express its own compiler, it is rewritten in Ceb and PHP is gone. No PHP is needed to run a finished Ceb program at any point.
+A language needs another language to start with. Once Pep can express its own compiler, it is rewritten in Pep and PHP is gone. No PHP is needed to run a finished Pep program at any point.
 
 ## Running a program
 
-`ceb build` writes one static ELF file. No assembler, linker or libc is involved.
+`pep build` writes one static ELF file. No assembler, linker or libc is involved.
 
-`ceb run` does the same into `/dev/shm`, which Linux keeps in memory. PHP cannot jump into machine code by itself, so the program needs a file name. The program then takes the place of PHP, and the first thing it does is remove that file. Signals wait until it has, so stopping it early leaves nothing behind either. Nothing is written to the disk, unless Linux runs short of memory and swaps, and no PHP stays behind: signals and the exit status are the program's own.
+`pep run` does the same into `/dev/shm`, which Linux keeps in memory. PHP cannot jump into machine code by itself, so the program needs a file name. The program then takes the place of PHP, and the first thing it does is remove that file. Signals wait until it has, so stopping it early leaves nothing behind either. Nothing is written to the disk, unless Linux runs short of memory and swaps, and no PHP stays behind: signals and the exit status are the program's own.
 
-`bin/ceb` starts PHP with `-n`, without php.ini and the extensions that it loads. Ceb needs none of them. On the development machine that takes PHP from 39 ms to 9 ms, and keeps settings such as the JIT, which slows down a program that runs once, away from the compiler.
+`bin/pep` starts PHP with `-n`, without php.ini and the extensions that it loads. Pep needs none of them. On the development machine that takes PHP from 39 ms to 9 ms, and keeps settings such as the JIT, which slows down a program that runs once, away from the compiler.
 
 ## The runtime
 
 The runtime is the code every program carries: memory, strings, lists, maps, printing and files. It calls the Linux kernel directly.
 
-The part that manages memory, text and lists is written in Ceb, in `src/runtime.ceb`. It uses a few raw operations, such as system calls and reading memory, whose names start with `@`. Only that file can write such a name; anywhere else the compiler refuses it. The code that copies and frees each struct and list is written by the compiler, also in Ceb. Printing and stopping are still machine code by hand.
+The part that manages memory, text and lists is written in Pep, in `src/runtime.pep`. It uses a few raw operations, such as system calls and reading memory, whose names start with `@`. Only that file can write such a name; anywhere else the compiler refuses it. The code that copies and frees each struct and list is written by the compiler, also in Pep. Printing and stopping are still machine code by hand.
 
 This is the only unsafe code in the system, so it stays small. A bug in the compiler can still break a safe program; see how [memory](memory.md) is tested.
 
@@ -74,7 +74,7 @@ Linux on x86-64 first, then Linux on ARM. macOS comes later: Apple supports syst
 
 - **Speed.** All optimization has to be written here. See [machine code](#machine-code) for what there is.
 - **TLS.** OpenSSL is out, and writing our own cryptography is dangerous. Incoming HTTPS can go through a proxy. Calling HTTPS services is unsolved.
-- **SQLite** is a C library, so it is out. MySQL and PostgreSQL speak protocols that can be written in Ceb.
+- **SQLite** is a C library, so it is out. MySQL and PostgreSQL speak protocols that can be written in Pep.
 
 ## Goals to measure
 
@@ -84,17 +84,17 @@ Linux on x86-64 first, then Linux on ARM. macOS comes later: Apple supports syst
 
 Measured on 2026-12-25 on the development machine, which was busy with other work, so this is CPU time.
 
-**Goal 1 is met** for small programs. `ceb run`, compiling included:
+**Goal 1 is met** for small programs. `pep run`, compiling included:
 
 | | Time |
 | --- | --- |
 | an empty PHP script, started the usual way | 39 ms |
-| `ceb run` of `hello.ceb` | 16 ms |
-| `ceb run` of `users.ceb`, with text and structs | 20 ms |
+| `pep run` of `hello.pep` | 16 ms |
+| `pep run` of `users.pep`, with text and structs | 20 ms |
 
 **Goal 2 is met for numbers, and not yet for text.** `php bench/run.php`, against PHP 8.4 without its JIT, as the median of 5 runs. Every pair gives the same answer:
 
-| Program | PHP | Ceb | |
+| Program | PHP | Pep | |
 | --- | --- | --- | --- |
 | `fib`: calls | 546 ms | 54 ms | 10 times as fast |
 | `loop`: 50 million rounds with `%` | 1072 ms | 107 ms | 10 times as fast |

@@ -2,16 +2,16 @@
 
 declare(strict_types=1);
 
-namespace Ceb;
+namespace Pep;
 
 final class Cli
 {
     private const string USAGE = <<<'TEXT'
-        ceb run <file>               run a program
-        ceb test <file>              run its tests
-        ceb build <file> [-o <out>]  write a program Linux can run without Ceb
-        ceb check <file> [--json]    look for mistakes only
-        ceb guide                    the whole language, on one page
+        pep run <file>               run a program
+        pep test <file>              run its tests
+        pep build <file> [-o <out>]  write a program Linux can run without Pep
+        pep check <file> [--json]    look for mistakes only
+        pep guide                    the whole language, on one page
 
         TEXT;
 
@@ -43,7 +43,7 @@ final class Cli
             return $this->usage(STDERR, 2);
         }
         if (!function_exists('pcntl_exec') && !(function_exists('dl') && @dl('pcntl'))) {
-            throw new \RuntimeException('`ceb run` and `ceb test` need PHP with pcntl. `ceb build` works without it.');
+            throw new \RuntimeException('`pep run` and `pep test` need PHP with pcntl. `pep build` works without it.');
         }
         $place = Launcher::place();
         $program = $this->compiler($file, $tests)->compile($place);
@@ -62,7 +62,7 @@ final class Cli
         if ($file === null || (count($arguments) !== 1 && $given === null)) {
             return $this->usage(STDERR, 2);
         }
-        $output = $given ?? preg_replace('/\.ceb$/', '', $file);
+        $output = $given ?? preg_replace('/\.pep$/', '', $file);
         if ($output === $file || (file_exists($output) && realpath($output) === realpath($file))) {
             throw new \RuntimeException('The program would replace its own source. Name another file with -o.');
         }

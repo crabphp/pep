@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb;
+namespace Pep;
 
-use Ceb\Ast\OrElse;
+use Pep\Ast\OrElse;
 
 /**
  * A step on the way to something that changes, which may not be there yet: a

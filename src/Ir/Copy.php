@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
 /** Copies the number or address, not what is in memory there. */
 final readonly class Copy extends Step

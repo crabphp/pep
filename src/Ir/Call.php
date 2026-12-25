@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
 /** Of a function in the program or, with `@`, in the runtime. */
 final readonly class Call extends Step

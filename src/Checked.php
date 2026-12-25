@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace Ceb;
+namespace Pep;
 
-use Ceb\Ast\Block;
-use Ceb\Ast\Expression;
+use Pep\Ast\Block;
+use Pep\Ast\Expression;
 
 /** A program without mistakes, and what the checker learned about it. */
 final readonly class Checked

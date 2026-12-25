@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
 /** Writes a word to an address that is inside a variable. */
 final readonly class Store extends Step

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
 /** One simple step. Values are numbered, and only variables and the results of an `if` or a `catch` are written more than once. */
 abstract readonly class Step

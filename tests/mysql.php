@@ -2,23 +2,23 @@
 
 declare(strict_types=1);
 
-// The MySQL client against a real server, compared with PDO. It makes and drops tables that start with ceb_:
-// CEB_TEST_MYSQL='mysql://root:secret@127.0.0.1:13306/ceb' php tests/mysql.php [seed]
+// The MySQL client against a real server, compared with PDO. It makes and drops tables that start with pep_:
+// PEP_TEST_MYSQL='mysql://root:secret@127.0.0.1:13306/pep' php tests/mysql.php [seed]
 // As a user who may make others, it also tries the ways to log in.
 
-use Ceb\Compiler;
+use Pep\Compiler;
 
 require __DIR__ . '/../src/autoload.php';
 ini_set('memory_limit', '1G');
 
-$address = getenv('CEB_TEST_MYSQL') ?: exit("Say which database with CEB_TEST_MYSQL.\n");
+$address = getenv('PEP_TEST_MYSQL') ?: exit("Say which database with PEP_TEST_MYSQL.\n");
 $seed = (int) ($argv[1] ?? random_int(1, 1_000_000));
 mt_srand($seed);
 $url = parse_url($address);
 $database = trim($url['path'], '/');
 $pdo = new PDO("mysql:host={$url['host']};port={$url['port']};dbname={$database};charset=utf8mb4", $url['user'], urldecode($url['pass'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
 $checks = $failed = 0;
-$directory = '/dev/shm/cebtest-mysql-' . bin2hex(random_bytes(6));
+$directory = '/dev/shm/peptest-mysql-' . bin2hex(random_bytes(6));
 mkdir($directory, 0o700);
 $server = null;
 register_shutdown_function(static function () use (&$server, $directory, $pdo): void {
@@ -28,7 +28,7 @@ register_shutdown_function(static function () use (&$server, $directory, $pdo): 
     }
     array_map(unlink(...), glob("{$directory}/*") ?: []);
     rmdir($directory);
-    $pdo->exec('drop table if exists ceb_types, ceb_rows, ceb_random');
+    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random');
 });
 
 function same(string $name, mixed $expected, mixed $actual): void
@@ -45,7 +45,7 @@ function build(string $source, int $checking = 0): string
 {
     global $directory;
     static $count = 0;
-    $program = (new Compiler($source, 'test.ceb', $checking))->compile();
+    $program = (new Compiler($source, 'test.pep', $checking))->compile();
     if (is_array($program)) {
         throw new RuntimeException("{$program[0]->position->line}:{$program[0]->position->column} {$program[0]->getMessage()}");
     }
@@ -80,45 +80,45 @@ $types = [
     'bigint' => [PHP_INT_MIN, PHP_INT_MAX, -1], 'bigint unsigned' => [PHP_INT_MAX], 'year' => [1901, 2155],
 ];
 foreach ($types as $type => $values) {
-    $pdo->exec('drop table if exists ceb_types');
-    $pdo->exec("create table ceb_types (id int primary key auto_increment, value {$type})");
+    $pdo->exec('drop table if exists pep_types');
+    $pdo->exec("create table pep_types (id int primary key auto_increment, value {$type})");
     foreach ($values as $value) {
-        $pdo->prepare('insert into ceb_types (value) values (?)')->execute([$value]);
+        $pdo->prepare('insert into pep_types (value) values (?)')->execute([$value]);
     }
-    same($type, [implode("\n", $values) . "\n", '', 0], program("let all: list<int> = mysql.query(\"select value from ceb_types order by id\")\nfor value in all { print(value) }"));
+    same($type, [implode("\n", $values) . "\n", '', 0], program("let all: list<int> = mysql.query(\"select value from pep_types order by id\")\nfor value in all { print(value) }"));
 }
-$pdo->exec('drop table if exists ceb_types');
-$pdo->exec("create table ceb_types (a varchar(20), b text, c char(5), d enum('x','y'), e json, f date, g datetime, h datetime(6), i time, j timestamp null, k decimal(10,2), l decimal(10,0), m blob, n bit(1), o double, p bigint unsigned, q int, r time(3), s varbinary(5))");
-$pdo->exec("insert into ceb_types values ('é\u{1F980}', '', 'ab', 'y', '{\"a\": 1}', '2026-02-28', '2026-01-02 03:04:05', '1999-12-31 23:59:59.000120', '-26:01:02', '2026-01-02 00:00:00', -12.50, 77, x'00ff', 1, 1.5, 18446744073709551615, null, '10:00:00.5', 'abc')");
-$row = $pdo->query('select a, b, c, d, e, f, g, h, i, j, k, r, s from ceb_types')->fetch(PDO::FETCH_ASSOC);
-same('columns that are text', [json_encode($row, JSON_UNESCAPED_UNICODE) . "\n", '', 0], program('struct R { ' . implode(', ', array_map(static fn(string $name): string => "{$name}: string", array_keys($row))) . " }\nlet row: R = mysql.one(\"select * from ceb_types\")?\nprint(json.write(row))") );
-same('numbers of other kinds', ["77\n77\ntrue\n", '', 0], program("let a: int = mysql.one(\"select l from ceb_types\")?\nprint(a)\nlet b: int = mysql.one(\"select sum(l) from ceb_types\")?\nprint(b)\nlet c: bool = mysql.one(\"select l from ceb_types\")?\nprint(c)"));
+$pdo->exec('drop table if exists pep_types');
+$pdo->exec("create table pep_types (a varchar(20), b text, c char(5), d enum('x','y'), e json, f date, g datetime, h datetime(6), i time, j timestamp null, k decimal(10,2), l decimal(10,0), m blob, n bit(1), o double, p bigint unsigned, q int, r time(3), s varbinary(5))");
+$pdo->exec("insert into pep_types values ('é\u{1F980}', '', 'ab', 'y', '{\"a\": 1}', '2026-02-28', '2026-01-02 03:04:05', '1999-12-31 23:59:59.000120', '-26:01:02', '2026-01-02 00:00:00', -12.50, 77, x'00ff', 1, 1.5, 18446744073709551615, null, '10:00:00.5', 'abc')");
+$row = $pdo->query('select a, b, c, d, e, f, g, h, i, j, k, r, s from pep_types')->fetch(PDO::FETCH_ASSOC);
+same('columns that are text', [json_encode($row, JSON_UNESCAPED_UNICODE) . "\n", '', 0], program('struct R { ' . implode(', ', array_map(static fn(string $name): string => "{$name}: string", array_keys($row))) . " }\nlet row: R = mysql.one(\"select * from pep_types\")?\nprint(json.write(row))") );
+same('numbers of other kinds', ["77\n77\ntrue\n", '', 0], program("let a: int = mysql.one(\"select l from pep_types\")?\nprint(a)\nlet b: int = mysql.one(\"select sum(l) from pep_types\")?\nprint(b)\nlet c: bool = mysql.one(\"select l from pep_types\")?\nprint(c)"));
 foreach ([
     ['int', 'k', 'The column `k` is a decimal that is no whole number, or too large.'],
     ['int', 'a', 'The column `a` is not a number, and the field is.'],
     ['int', 'g', 'The column `g` is a time, and the field is not a string.'],
     ['int', 'p', 'The column `p` has a number that is too large for an int.'],
     ['int', 'q', 'The column `q` is null in a row. Let it be missing with a type like `string?`, or give it a value with `coalesce`.'],
-    ['string', 'l + 0e0 as o', 'The column `o` is a float or double, which Ceb does not have yet. Give it as text with `cast(... as char)`.'],
+    ['string', 'l + 0e0 as o', 'The column `o` is a float or double, which Pep does not have yet. Give it as text with `cast(... as char)`.'],
     ['string', 'm', 'The column `m` has bytes in it that are no text.'],
     ['string', 'cast(1 as signed) as n', 'The column `n` is a number, and the field is a text.'],
 ] as [$type, $column, $problem]) {
     $start = "let x: {$type} = ";
-    same("{$column} as {$type}", ['', 'test.ceb:2:' . (strlen($start) + 1) . "  {$problem}\n", 1], program("{$start}mysql.one(\"select {$column} from ceb_types\")?"));
+    same("{$column} as {$type}", ['', 'test.pep:2:' . (strlen($start) + 1) . "  {$problem}\n", 1], program("{$start}mysql.one(\"select {$column} from pep_types\")?"));
 }
 foreach ([
-    'mysql.query("select nope from ceb_types")' => "MySQL: Unknown column 'nope' in 'field list'",
+    'mysql.query("select nope from pep_types")' => "MySQL: Unknown column 'nope' in 'field list'",
     'mysql.query("selec 1")' => 'MySQL: You have an error in your SQL syntax',
-    'mysql.query("drop table if exists ceb_none")' => 'This statement gives no rows. Use mysql.run for it.',
+    'mysql.query("drop table if exists pep_none")' => 'This statement gives no rows. Use mysql.run for it.',
     'mysql.query("select 1; select 2")' => 'MySQL: You have an error in your SQL syntax',
 ] as $call => $problem) {
     [, $errors, $status] = program("let x: list<int> = {$call}");
-    same($call, [true, 1], [str_starts_with($errors, "test.ceb:2:20  {$problem}"), $status]);
+    same($call, [true, 1], [str_starts_with($errors, "test.pep:2:20  {$problem}"), $status]);
 }
-same('run with rows', "test.ceb:2:1  This statement gives rows. Read them with mysql.query or mysql.one.\n", program('mysql.run("select 1")?')[1]);
-same('a missing column', "test.ceb:3:12  This statement gives no column `b`, which the struct has.\n", program("struct R { a: int, b: int }\nlet r: R = mysql.one(\"select 1 a, 2 c\")?")[1]);
+same('run with rows', "test.pep:2:1  This statement gives rows. Read them with mysql.query or mysql.one.\n", program('mysql.run("select 1")?')[1]);
+same('a missing column', "test.pep:3:12  This statement gives no column `b`, which the struct has.\n", program("struct R { a: int, b: int }\nlet r: R = mysql.one(\"select 1 a, 2 c\")?")[1]);
 $sql = 'select ?, ?';
-same('a wrong number of values in a text that is not known before', "test.ceb:3:22  This statement takes 2 values, and got 1\n", program("let sql = \"select ? \" + \", ?\"\nlet all: list<int> = mysql.query(sql, 1)")[1]);
+same('a wrong number of values in a text that is not known before', "test.pep:3:22  This statement takes 2 values, and got 1\n", program("let sql = \"select ? \" + \", ?\"\nlet all: list<int> = mysql.query(sql, 1)")[1]);
 
 // What the compiler refuses.
 $refusals = [
@@ -134,18 +134,18 @@ let x: list<int> = mysql.query("select ?", E.A)' => [2, 44, '`E` is an enum with
     'let x: int = mysql.one("select 1")' => [1, 14, '`mysql.one` can fail with `mysql.NoRow`. Pass that on with `?`, or handle it with `catch`.', 'mysql.one(...)?'],
 ];
 foreach ($refusals as $source => $expected) {
-    $problem = (new Compiler($source, 'test.ceb'))->check()[0];
+    $problem = (new Compiler($source, 'test.pep'))->check()[0];
     same("refuse {$source}", $expected, [$problem->position->line, $problem->position->column, $problem->getMessage(), $problem->write]);
 }
 
-// Random rows, written by Ceb and read by PDO, and the other way around.
-$pdo->exec('drop table if exists ceb_random');
-$pdo->exec('create table ceb_random (id int primary key, a bigint not null, b longtext not null, c varchar(300) not null, d bool not null)');
+// Random rows, written by Pep and read by PDO, and the other way around.
+$pdo->exec('drop table if exists pep_random');
+$pdo->exec('create table pep_random (id int primary key, a bigint not null, b longtext not null, c varchar(300) not null, d bool not null)');
 $random = static function (int $longest): string {
     $text = '';
     $length = [0, 1, 7, 249, 250, 251, 252, $longest][mt_rand(0, 7)];
     while (strlen($text) < $length) {
-        $text .= ['a', "'", '"', '\\', '?', "\n", '%', 'z', 'é', "\u{1F980}", '{', '; drop table ceb_random; -- '][mt_rand(0, 11)];
+        $text .= ['a', "'", '"', '\\', '?', "\n", '%', 'z', 'é', "\u{1F980}", '{', '; drop table pep_random; -- '][mt_rand(0, 11)];
     }
 
     return mb_strcut($text, 0, $length);
@@ -155,21 +155,21 @@ $expected = [];
 foreach (range(1, 60) as $id) {
     $row = ['id' => $id, 'a' => [PHP_INT_MIN, PHP_INT_MAX, 0, -1, mt_rand()][mt_rand(0, 4)], 'b' => $random(70_000), 'c' => $random(290), 'd' => (bool) mt_rand(0, 1)];
     $expected[] = $row;
-    $source .= "mysql.run(\"insert into ceb_random values (?, ?, ?, ?, ?)\", {$id}, {$row['a']}, " . text($row['b']) . ', ' . text($row['c']) . ', ' . ($row['d'] ? 'true' : 'false') . ")?\n";
+    $source .= "mysql.run(\"insert into pep_random values (?, ?, ?, ?, ?)\", {$id}, {$row['a']}, " . text($row['b']) . ', ' . text($row['c']) . ', ' . ($row['d'] ? 'true' : 'false') . ")?\n";
 }
 same('60 random rows', ['', '', 0], program($source));
-$rows = array_map(static fn(array $row): array => ['id' => $row['id'], 'a' => $row['a'], 'b' => $row['b'], 'c' => $row['c'], 'd' => $row['d'] === 1], $pdo->query('select * from ceb_random order by id')->fetchAll(PDO::FETCH_ASSOC));
+$rows = array_map(static fn(array $row): array => ['id' => $row['id'], 'a' => $row['a'], 'b' => $row['b'], 'c' => $row['c'], 'd' => $row['d'] === 1], $pdo->query('select * from pep_random order by id')->fetchAll(PDO::FETCH_ASSOC));
 same('as PDO reads them', md5(serialize($expected)), md5(serialize($rows)));
 foreach ([0, 1, 2] as $checking) {
-    [$output, $errors] = program("struct R { id: int, a: int, b: string, c: string, d: bool }\nlet all: list<R> = mysql.query(\"select * from ceb_random order by id\")\nprint(json.write(all))\nvar kept: list<R> = []\nfor r in all { kept.push(r) }\nlet again: list<R> = mysql.query(\"select * from ceb_random where id = ? or id = ?\", 5, 6)\nprint(json.write(kept[59]) + json.write(again[1]))", $checking);
+    [$output, $errors] = program("struct R { id: int, a: int, b: string, c: string, d: bool }\nlet all: list<R> = mysql.query(\"select * from pep_random order by id\")\nprint(json.write(all))\nvar kept: list<R> = []\nfor r in all { kept.push(r) }\nlet again: list<R> = mysql.query(\"select * from pep_random where id = ? or id = ?\", 5, 6)\nprint(json.write(kept[59]) + json.write(again[1]))", $checking);
     $lines = explode("\n", $output);
-    same("as Ceb reads them (checking {$checking})", [md5(serialize($expected)), true, true], [md5(serialize(json_decode($lines[0], true))), json_decode('[' . str_replace('}{', '},{', $lines[1]) . ']', true) == [$expected[59], $expected[5]] || str_contains($lines[1], '}{'), $checking === 0 ? $errors === '' : str_starts_with($errors, '0 ')]);
+    same("as Pep reads them (checking {$checking})", [md5(serialize($expected)), true, true], [md5(serialize(json_decode($lines[0], true))), json_decode('[' . str_replace('}{', '},{', $lines[1]) . ']', true) == [$expected[59], $expected[5]] || str_contains($lines[1], '}{'), $checking === 0 ? $errors === '' : str_starts_with($errors, '0 ')]);
 }
 // Rows full of nulls, both ways. With 20 columns the bits for null take several bytes.
 $names = array_map(static fn(int $i): string => "n{$i}", range(0, 19));
 $typeOf = static fn(int $i): array => [['int?', 'bigint null'], ['string?', 'varchar(20) null'], ['bool?', 'bool null'], ['int', 'int not null']][$i % 4];
-$pdo->exec('drop table if exists ceb_nulls');
-$pdo->exec('create table ceb_nulls (' . implode(', ', array_map(static fn(int $i): string => "n{$i} {$typeOf($i)[1]}", range(0, 19))) . ')');
+$pdo->exec('drop table if exists pep_nulls');
+$pdo->exec('create table pep_nulls (' . implode(', ', array_map(static fn(int $i): string => "n{$i} {$typeOf($i)[1]}", range(0, 19))) . ')');
 $struct = 'struct R { ' . implode(', ', array_map(static fn(int $i): string => "n{$i}: {$typeOf($i)[0]}", range(0, 19))) . " }\n";
 $rows = [];
 for ($r = 0; $r < 40; $r++) {
@@ -179,22 +179,22 @@ for ($r = 0; $r < 40; $r++) {
 }
 $marks = implode(', ', array_fill(0, 20, '?'));
 $fields = implode(', ', array_map(static fn(string $name): string => "row.{$name}", $names));
-$write = "fn write(rows: list<R>) { for row in rows { mysql.run(\"insert into ceb_nulls values ({$marks})\", {$fields}) catch { _ -> {} } } }\n";
-$read = "let all: list<R> = mysql.query(\"select * from ceb_nulls\")\nprint(json.write(all))\n";
+$write = "fn write(rows: list<R>) { for row in rows { mysql.run(\"insert into pep_nulls values ({$marks})\", {$fields}) catch { _ -> {} } } }\n";
+$read = "let all: list<R> = mysql.query(\"select * from pep_nulls\")\nprint(json.write(all))\n";
 foreach ([0, 1, 2] as $checking) {
-    $pdo->exec('truncate ceb_nulls');
+    $pdo->exec('truncate pep_nulls');
     [$output, $errors, $status] = program($struct . $write . 'let rows: list<R> = json.read(' . text((string) json_encode($rows, JSON_UNESCAPED_UNICODE)) . ")?\nwrite(rows)\n{$read}", $checking);
-    same("rows with nulls, by Ceb (checking {$checking})", [$rows, true, 0], [json_decode($output, true), $checking === 0 ? $errors === '' : str_starts_with($errors, '0 '), $status]);
+    same("rows with nulls, by Pep (checking {$checking})", [$rows, true, 0], [json_decode($output, true), $checking === 0 ? $errors === '' : str_starts_with($errors, '0 '), $status]);
     same("rows with nulls, by PDO (checking {$checking})", $rows, array_map(static function (array $row): array {
         foreach ([2, 6, 10, 14, 18] as $i) {
             $row["n{$i}"] = $row["n{$i}"] === null ? null : $row["n{$i}"] === 1;
         }
         return $row;
-    }, $pdo->query('select * from ceb_nulls')->fetchAll(PDO::FETCH_ASSOC)));
+    }, $pdo->query('select * from pep_nulls')->fetchAll(PDO::FETCH_ASSOC)));
 }
-$pdo->exec('drop table ceb_nulls');
-same('one value that may be null', ["none\n0\nnone\nnull\n[null,1]\nno row\n", '', 0], program(<<<'CEB'
-    let a: int? = mysql.one("select max(id) from ceb_random where id < 0")?
+$pdo->exec('drop table pep_nulls');
+same('one value that may be null', ["none\n0\nnone\nnull\n[null,1]\nno row\n", '', 0], program(<<<'PEP'
+    let a: int? = mysql.one("select max(id) from pep_random where id < 0")?
     if let n = a { print(n) } else { print("none") }
     let b: int? = mysql.one("select 0")?
     print(b ?? 5)
@@ -205,22 +205,22 @@ same('one value that may be null', ["none\n0\nnone\nnull\n[null,1]\nno row\n", '
     let e: list<int?> = mysql.query("select null union all select 1")
     print(json.write(e))
     struct Row { id: int }
-    let f: Row? = mysql.one("select id from ceb_random where id < 0") catch { mysql.NoRow -> none }
+    let f: Row? = mysql.one("select id from pep_random where id < 0") catch { mysql.NoRow -> none }
     print(if f == none { "no row" } else { "row" })
-    CEB));
-$pdo->exec('truncate ceb_random');
-$pdo->exec('insert into ceb_random with recursive n as (select 1 i union all select i + 1 from n where i < 1000) select a.i + b.i * 1000, a.i, repeat(\'r\', a.i % 50), a.i, a.i % 2 from n a join (select i from n where i < 30) b');
-same('30,000 rows', ["29000\n" . $pdo->query('select sum(a + length(b) + d) from ceb_random')->fetchColumn() . "\n", '', 0], program("struct R { a: int, b: string, d: bool }\nlet all: list<R> = mysql.query(\"select a, b, d from ceb_random\")\nprint(all.len)\nvar sum = 0\nfor r in all { sum += r.a + r.b.len + if r.d { 1 } else { 0 } }\nprint(sum)"));
+    PEP));
+$pdo->exec('truncate pep_random');
+$pdo->exec('insert into pep_random with recursive n as (select 1 i union all select i + 1 from n where i < 1000) select a.i + b.i * 1000, a.i, repeat(\'r\', a.i % 50), a.i, a.i % 2 from n a join (select i from n where i < 30) b');
+same('30,000 rows', ["29000\n" . $pdo->query('select sum(a + length(b) + d) from pep_random')->fetchColumn() . "\n", '', 0], program("struct R { a: int, b: string, d: bool }\nlet all: list<R> = mysql.query(\"select a, b, d from pep_random\")\nprint(all.len)\nvar sum = 0\nfor r in all { sum += r.a + r.b.len + if r.d { 1 } else { 0 } }\nprint(sum)"));
 same('300 different statements, twice', ["90300\n", '', 0], program("var sum = 0\nfor round in 0..2 { for i in 1..301 {\nlet sql = \"select \" + \"{i}\" + \" + ?\"\nlet x: int = mysql.one(sql, 0)?\nsum += x } }\nprint(sum)"));
 same('a text of 5 MB', ["5000000\n5000000\n", '', 0], program("var t = \"\"\nfor i in 0..500000 { t += \"0123456789\" }\nlet n: int = mysql.one(\"select length(?)\", t)?\nprint(n)\nlet back: string = mysql.one(\"select ?\", t)?\nprint(back.len)"));
-same('what run did', ["1 7\n2 0\nDuplicate entry '7' for key 'ceb_types.PRIMARY'\n", '', 0], (static function () use ($pdo): array {
-    $pdo->exec('drop table ceb_types');
-    $pdo->exec('create table ceb_types (id int primary key auto_increment, n int) auto_increment = 7');
-    return program("let a = mysql.run(\"insert into ceb_types (n) values (?)\", 1)?\nprint(\"{a.changed} {a.id}\")\nmysql.run(\"insert into ceb_types (n) values (2)\")?\nlet b = mysql.run(\"update ceb_types set n = n + 5\")?\nprint(\"{b.changed} {b.id}\")\nmysql.run(\"insert into ceb_types (id) values (7)\") catch { mysql.Duplicate { problem } -> print(problem) }");
+same('what run did', ["1 7\n2 0\nDuplicate entry '7' for key 'pep_types.PRIMARY'\n", '', 0], (static function () use ($pdo): array {
+    $pdo->exec('drop table pep_types');
+    $pdo->exec('create table pep_types (id int primary key auto_increment, n int) auto_increment = 7');
+    return program("let a = mysql.run(\"insert into pep_types (n) values (?)\", 1)?\nprint(\"{a.changed} {a.id}\")\nmysql.run(\"insert into pep_types (n) values (2)\")?\nlet b = mysql.run(\"update pep_types set n = n + 5\")?\nprint(\"{b.changed} {b.id}\")\nmysql.run(\"insert into pep_types (id) values (7)\") catch { mysql.Duplicate { problem } -> print(problem) }");
 })());
 
 // The ways to log in, and what goes wrong with it.
-$users = ['ceb_native' => ['mysql_native_password', "p@s:s/w%rd\u{e9}"], 'ceb_sha' => ['caching_sha2_password', 'geheim @:/ ' . str_repeat('x', 40)], 'ceb_empty' => ['caching_sha2_password', '']];
+$users = ['pep_native' => ['mysql_native_password', "p@s:s/w%rd\u{e9}"], 'pep_sha' => ['caching_sha2_password', 'geheim @:/ ' . str_repeat('x', 40)], 'pep_empty' => ['caching_sha2_password', '']];
 $log = static function (string $user, string $password, string $host = '', string $name = '') use ($url, $database): string {
     $host = $host === '' ? "{$url['host']}:{$url['port']}" : $host;
     $program = 'mysql.use("mysql://' . $user . ':' . rawurlencode($password) . "@{$host}/" . ($name ?: $database) . "\")\nlet who: string = mysql.one(\"select current_user()\")?\nprint(who)";
@@ -233,28 +233,28 @@ foreach ($users as $user => [$plugin, $password]) {
     $pdo->exec("grant all on `{$database}`.* to {$user}");
     // The first time the server wants all of the password, and then it remembers a hash.
     same("log in as {$user}", ["{$user}@%", "{$user}@%"], [$log($user, $password), $log($user, $password)]);
-    same("a wrong password for {$user}", true, str_starts_with($log($user, $password . 'x'), "test.ceb:2:19  MySQL: Access denied for user '{$user}'@"));
+    same("a wrong password for {$user}", true, str_starts_with($log($user, $password . 'x'), "test.pep:2:19  MySQL: Access denied for user '{$user}'@"));
 }
-same('a database that is not there', true, str_contains($log('ceb_native', $users['ceb_native'][1], '', 'nothing'), "'nothing'"));
-same('nobody at the address', 'test.ceb:2:19  The database cannot be reached. Does it run, and at this address?', $log('a', 'b', '127.0.0.1:1'));
-same('an address that is none', 'test.ceb:1:1  mysql.use needs an address like mysql://user:password@127.0.0.1:3306/shop', $log('a', 'b', 'nowhere'));
+same('a database that is not there', true, str_contains($log('pep_native', $users['pep_native'][1], '', 'nothing'), "'nothing'"));
+same('nobody at the address', 'test.pep:2:19  The database cannot be reached. Does it run, and at this address?', $log('a', 'b', '127.0.0.1:1'));
+same('an address that is none', 'test.pep:1:1  mysql.use needs an address like mysql://user:password@127.0.0.1:3306/shop', $log('a', 'b', 'nowhere'));
 $other = stream_socket_server('tcp://127.0.0.1:0');
 $port = parse_url('tcp://' . stream_socket_get_name($other, false))['port'];
 $process = proc_open([build("mysql.use(\"mysql://a:b@127.0.0.1:{$port}/c\")\nlet x: int = mysql.one(\"select 1\")?")], [2 => ['pipe', 'w']], $pipes);
 fwrite(stream_socket_accept($other), "HTTP/1.1 400 Bad Request\r\n\r\n" . str_repeat(' ', 5_000_000));
-same('something that is not MySQL', true, str_contains((string) stream_get_contents($pipes[2]), 'test.ceb:2:14  '));
+same('something that is not MySQL', true, str_contains((string) stream_get_contents($pipes[2]), 'test.pep:2:14  '));
 proc_close($process);
 foreach (array_keys($users) as $user) {
     $pdo->exec("drop user {$user}");
 }
 
 // An enum is its text in a column, and lists, maps and structs are JSON.
-$source = <<<'CEB'
+$source = <<<'PEP'
     enum Status { Open = "open", Done = "done" }
     struct Item { name: string, count: int = 1, status: Status = Status.Open }
     struct Row { id: int, status: Status, was: Status?, tags: list<string>, items: list<Item>?, counts: map<string, int>, item: Item? }
-    fn put(row: Row) { mysql.run("insert into ceb_kinds values (?, ?, ?, ?, ?, ?, ?)", row.id, row.status, row.was, row.tags, row.items, row.counts, row.item) catch { _ -> {} } }
-    fn get(id: int): Row { mysql.one("select * from ceb_kinds where id = ?", id) catch { _ -> Row { id: 0, status: Status.Open, was: none, tags: [], items: none, counts: [], item: none } } }
+    fn put(row: Row) { mysql.run("insert into pep_kinds values (?, ?, ?, ?, ?, ?, ?)", row.id, row.status, row.was, row.tags, row.items, row.counts, row.item) catch { _ -> {} } }
+    fn get(id: int): Row { mysql.one("select * from pep_kinds where id = ?", id) catch { _ -> Row { id: 0, status: Status.Open, was: none, tags: [], items: none, counts: [], item: none } } }
     var kept: list<Row> = []
     for i in 0..40 {
         var tags: list<string> = []
@@ -263,18 +263,18 @@ $source = <<<'CEB'
             tags: tags, items: if i % 4 == 0 { none } else { [Item { name: "n{i}" }] }, counts: ["a": i], item: if i % 5 == 0 { Item { name: "x", status: Status.Done } } else { none } })
         kept.push(get(i))
     }
-    let all: list<Row> = mysql.query("select * from ceb_kinds order by id")
+    let all: list<Row> = mysql.query("select * from pep_kinds order by id")
     print(json.write(all) == json.write(kept))
     print(json.write([all[0], all[7]]))
     print(get(99).id)
-    let some: list<Status> = mysql.query("select status from ceb_kinds where id < 2 order by id")
+    let some: list<Status> = mysql.query("select status from pep_kinds where id < 2 order by id")
     print(some[1])
-    let none1: Status? = mysql.one("select was from ceb_kinds where id = 0")?
+    let none1: Status? = mysql.one("select was from pep_kinds where id = 0")?
     print(none1 == none)
-    CEB;
+    PEP;
 foreach ([0, 1, 2] as $checking) {
-    $pdo->exec('drop table if exists ceb_kinds');
-    $pdo->exec("create table ceb_kinds (id int primary key, status enum('open', 'done', 'late'), was varchar(9), tags json, items json, counts text, item json)");
+    $pdo->exec('drop table if exists pep_kinds');
+    $pdo->exec("create table pep_kinds (id int primary key, status enum('open', 'done', 'late'), was varchar(9), tags json, items json, counts text, item json)");
     [$output, $errors, $status] = program($source, $checking);
     same("enums and JSON in columns (checking {$checking})", ['true
 [{"id":0,"status":"open","was":null,"tags":[],"items":null,"counts":{"a":0},"item":{"name":"x","count":1,"status":"done"}},{"id":7,"status":"done","was":"done","tags":["tag \"0\" é","tag \"1\" é"],"items":[{"name":"n7","count":1,"status":"open"}],"counts":{"a":7},"item":null}]
@@ -283,10 +283,10 @@ done
 true
 ', true, 0], [$output, $checking === 0 ? $errors === '' : str_starts_with($errors, '0 '), $status]);
 }
-same('as MySQL sees them', ['done', '["tag \"0\" é", "tag \"1\" é"]', '7'], $pdo->query('select status, tags, json_extract(counts, "$.a") from ceb_kinds where id = 7')->fetch(PDO::FETCH_NUM));
-$pdo->exec("update ceb_kinds set status = 'late' where id = 1");
-$pdo->exec('update ceb_kinds set tags = \'["a", 5]\' where id = 2');
-$pdo->exec('update ceb_kinds set counts = "" where id = 3');
+same('as MySQL sees them', ['done', '["tag \"0\" é", "tag \"1\" é"]', '7'], $pdo->query('select status, tags, json_extract(counts, "$.a") from pep_kinds where id = 7')->fetch(PDO::FETCH_NUM));
+$pdo->exec("update pep_kinds set status = 'late' where id = 1");
+$pdo->exec('update pep_kinds set tags = \'["a", 5]\' where id = 2');
+$pdo->exec('update pep_kinds set counts = "" where id = 3');
 $struct = "enum Status { Open = \"open\", Done = \"done\" }\n";
 foreach ([
     ['status: Status', 1, 'The column `status` has `late`, which is none of open, done.'],
@@ -294,13 +294,13 @@ foreach ([
     ['counts: map<string, int>', 3, 'The column `counts` has JSON that does not fit: it needs an object'],
     ['id: Status', 3, 'The column `id` is a number, and the field is a text.'],
 ] as [$field, $id, $problem]) {
-    same("a column that does not fit: {$field}", ['', "test.ceb:4:12  {$problem}\n", 1], program("{$struct}struct R { {$field} }\nlet r: R = mysql.one(\"select * from ceb_kinds where id = {$id}\")?"));
+    same("a column that does not fit: {$field}", ['', "test.pep:4:12  {$problem}\n", 1], program("{$struct}struct R { {$field} }\nlet r: R = mysql.one(\"select * from pep_kinds where id = {$id}\")?"));
 }
-$pdo->exec('drop table ceb_kinds');
+$pdo->exec('drop table pep_kinds');
 
 // The example applications, with the tests that are in their files.
 $example = static function (string $name) use ($address): string {
-    $process = proc_open([PHP_BINARY, '-n', __DIR__ . '/../bin/ceb', 'test', __DIR__ . "/../examples/{$name}.ceb"], [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, null, ['DATABASE_URL' => $address] + getenv());
+    $process = proc_open([PHP_BINARY, '-n', __DIR__ . '/../bin/pep', 'test', __DIR__ . "/../examples/{$name}.pep"], [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, null, ['DATABASE_URL' => $address] + getenv());
     return (string) stream_get_contents($pipes[1]);
 };
 same('the example with a login', "ok      register, log in, write notes and log out\nok      a wrong login\n2 of 2 tests passed\n", $example('login'));
@@ -309,11 +309,11 @@ same('the example with todos', "ok      make, change and delete a todo\nok      
 $pdo->exec('drop table todos');
 
 // The server: many requests that wait at the same time.
-$pdo->exec('drop table if exists ceb_rows');
-$pdo->exec('create table ceb_rows (id int primary key, text varchar(200) not null)');
-$pdo->exec("insert into ceb_rows with recursive n as (select 1 i union all select i + 1 from n where i < 1000) select i, concat('text ', i) from n");
+$pdo->exec('drop table if exists pep_rows');
+$pdo->exec('create table pep_rows (id int primary key, text varchar(200) not null)');
+$pdo->exec("insert into pep_rows with recursive n as (select 1 i union all select i + 1 from n where i < 1000) select i, concat('text ', i) from n");
 $serve = static function (int $checking) use ($address, &$server, $directory): int {
-    $file = build(str_replace('ADDRESS', $address, (string) file_get_contents(__DIR__ . '/database.ceb')), $checking);
+    $file = build(str_replace('ADDRESS', $address, (string) file_get_contents(__DIR__ . '/database.pep')), $checking);
     $server = proc_open([$file], [1 => ['file', "{$directory}/log", 'a'], 2 => ['file', "{$directory}/log", 'a']], $pipes);
     for ($try = 0; $try < 200 && !@fsockopen('127.0.0.1', 18397); $try++) {
         usleep(20_000);
@@ -361,7 +361,7 @@ function ask(string $target, string $body = ''): string
 same('a row', '200 7 text 7', ask('/row?7'));
 same('no row', '200 no row 5000', ask('/row?5000'));
 same('a statement that is wrong', "500 Something went wrong here.\n", ask('/wrong'));
-same('and why, in the log', true, str_contains((string) file_get_contents("{$directory}/log"), 'test.ceb:' . (1 + substr_count(strstr((string) file_get_contents(__DIR__ . '/database.ceb'), 'select nothing', true), "\n")) . ":30  MySQL: Unknown column 'nothing' in 'field list'"));
+same('and why, in the log', true, str_contains((string) file_get_contents("{$directory}/log"), 'test.pep:' . (1 + substr_count(strstr((string) file_get_contents(__DIR__ . '/database.pep'), 'select nothing', true), "\n")) . ":30  MySQL: Unknown column 'nothing' in 'field list'"));
 
 $count = 0;
 foreach (glob("/proc/{$parent}/task/{$parent}/children") ?: [] as $file) {

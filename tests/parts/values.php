@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 // Values that may be missing, enums, `match`, and what texts and lists can do.
 
-use Ceb\Compiler;
+use Pep\Compiler;
 
 require __DIR__ . '/../support.php';
 
@@ -106,7 +106,7 @@ foreach ([
     'free' => '',
 ] as $name => $rest) {
     [, $errors, $code] = program($node . "var root = Node { n: 0 }\nfor i in 0..3000000 { root = Node { n: i, next: root } }\n{$rest}");
-    same("too deep to {$name}", ["test.ceb  A value is nested too deeply.\n", 1], [$errors, $code]);
+    same("too deep to {$name}", ["test.pep  A value is nested too deeply.\n", 1], [$errors, $code]);
 }
 
 // Random texts, against PHP.
@@ -175,10 +175,10 @@ foreach ([
     "enum S { open, done }\nstruct P { x: int }\nlet p = P {\n x 1\n}\nfn f() {\n match 1 {\n  1 -> print(\n  _ -> print(2)\n }\n}\nprint(zz +)" => "1:10 The name of a variant starts with a capital. Write: Open + 4:4 The field `x` needs a value. Write: x: ... + 9:5 Expected `)`, found `->`. + 12:11 Expected a value, found `)`.",
     'struct P { x: int, y: int }
 let p = P { x: 1 y: 2 }' => '2:18 Expected `}`, found `y`.',
-    'switch 1 { }' => '1:1 Ceb has no `switch`. Write: match status {',
+    'switch 1 { }' => '1:1 Pep has no `switch`. Write: match status {',
     'enum E { A, A }' => '1:13 `E` already has a variant `A`.',
     'enum E { }' => '1:6 An enum needs at least one variant.',
-    'let x = null' => '1:9 Ceb has no null. What may be missing has a type like `string?`, and is `none` then. Write: none',
+    'let x = null' => '1:9 Pep has no null. What may be missing has a type like `string?`, and is `none` then. Write: none',
     "var m = [\"a\": 1]\nprint(m[1] ?? 0)" => '2:9 The key of this map needs a `string`, and this is an `int`. Write: "{...}"',
     "var m = [\"a\": 1]\nprint(m[\"a\"])" => '2:8 This may be missing: it is an `int?`. Say what to show then. Write: m[...] ?? ...',
     "var m = [\"a\": 1]\nm[\"a\"] += 1" => '2:2 `m[...]` may be missing. Say what it starts from. Write: (m[...] ?? 0) += ...',
@@ -206,8 +206,8 @@ let p = P { x: 1 y: 2 }' => '2:18 Expected `}`, found `y`.',
     "var l = [1]\nl.pop() + 1" => '2:3 `+` needs an `int`, and this is an `int?`. Write: ... ?? ...',
 ] as $source => $expected) {
     $problems = array_map(
-        static fn(Ceb\Problem $p): string => "{$p->position->line}:{$p->position->column} {$p->getMessage()}" . ($p->write === null ? '' : " Write: {$p->write}"),
-        (new Compiler($source, 'test.ceb'))->check(),
+        static fn(Pep\Problem $p): string => "{$p->position->line}:{$p->position->column} {$p->getMessage()}" . ($p->write === null ? '' : " Write: {$p->write}"),
+        (new Compiler($source, 'test.pep'))->check(),
     );
     same("refuse {$source}", $expected, implode(' + ', $problems));
 }

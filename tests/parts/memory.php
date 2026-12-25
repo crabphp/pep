@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 // Text, lists, structs and errors, in every mode of memory.
 
-use Ceb\Compiler;
+use Pep\Compiler;
 
 require __DIR__ . '/../support.php';
 
@@ -69,23 +69,23 @@ modes('list grows in place', "var l: list<int> = []\nfor i in 0..100000 { l.push
 
 // Mistakes while running.
 foreach ([
-    $errors . "print(1)\nprint(f(1)?)" => ["1\n", "test.ceb:7:11  B { n: 7, t: x1, l: ... }\n", 1],
-    $errors . "f(0)?" => ['', "test.ceb:6:5  A\n", 1],
-    $errors . "let x = f(0) catch { B -> 1 }?" => ['', "test.ceb:6:30  A\n", 1],
-    "error A\nif true { fail A }" => ['', "test.ceb:2:11  A\n", 1],
+    $errors . "print(1)\nprint(f(1)?)" => ["1\n", "test.pep:7:11  B { n: 7, t: x1, l: ... }\n", 1],
+    $errors . "f(0)?" => ['', "test.pep:6:5  A\n", 1],
+    $errors . "let x = f(0) catch { B -> 1 }?" => ['', "test.pep:6:30  A\n", 1],
+    "error A\nif true { fail A }" => ['', "test.pep:2:11  A\n", 1],
 ] as $source => $expected) {
     same($source, $expected, program($source));
 }
 foreach ([
-    "let a = [1]\nprint(a[1])" => "test.ceb:2:8  There is no such place in this list.\n",
-    "let a = [1]\nprint(a[-1])" => "test.ceb:2:8  There is no such place in this list.\n",
-    "var a = [[1]]\na[0][3] = 2" => "test.ceb:2:5  There is no such place in this list.\n",
+    "let a = [1]\nprint(a[1])" => "test.pep:2:8  There is no such place in this list.\n",
+    "let a = [1]\nprint(a[-1])" => "test.pep:2:8  There is no such place in this list.\n",
+    "var a = [[1]]\na[0][3] = 2" => "test.pep:2:5  There is no such place in this list.\n",
 ] as $source => $expected) {
     same($source, ['', $expected, 1], program($source));
 }
 
 // A long-running program does not grow: the most memory it ever had, seen from outside.
-$program = (new Compiler(<<<'CEB'
+$program = (new Compiler(<<<'PEP'
     struct User { name: string, tags: list<string> = [] }
     fn greet(user: User): string { "hello {user.name} {user.tags.len}" }
     var total = 0
@@ -99,7 +99,7 @@ $program = (new Compiler(<<<'CEB'
         total += greet(user).len + old.name.len
     }
     print(total)
-    CEB, 'test.ceb'))->compile();
+    PEP, 'test.pep'))->compile();
 file_put_contents("{$directory}/steady", $program);
 chmod("{$directory}/steady", 0o700);
 $process = proc_open(["{$directory}/steady"], [1 => ['pipe', 'w']], $pipes);

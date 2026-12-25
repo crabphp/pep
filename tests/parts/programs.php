@@ -6,7 +6,7 @@ declare(strict_types=1);
 
 require __DIR__ . '/../support.php';
 
-// Random programs, written in Ceb and in PHP at once. Every number stays small enough not to overflow.
+// Random programs, written in Pep and in PHP at once. Every number stays small enough not to overflow.
 final class RandomProgram
 {
     private int $names = 0;
@@ -17,43 +17,43 @@ final class RandomProgram
         $functions = ['', ''];
         foreach ([0, 1, 2] as $f) {
             $scope = ['int' => ['a', 'b'], 'bool' => ['c'], 'var' => []];
-            [$ceb, $php] = $this->block($scope, 2, $f);
+            [$pep, $php] = $this->block($scope, 2, $f);
             [$x, $y] = $this->number($scope, 2, $f);
-            $functions[0] .= "fn f{$f}(a: int, b: int, c: bool): int {\n{$ceb}if a > b { return b }\n{$x}\n}\n";
+            $functions[0] .= "fn f{$f}(a: int, b: int, c: bool): int {\n{$pep}if a > b { return b }\n{$x}\n}\n";
             $functions[1] .= "function f{$f}(\$a, \$b, \$c) {\n{$php}if (\$a > \$b) return \$b;\nreturn {$y};\n}\n";
         }
-        [$ceb, $php] = $this->block(['int' => [], 'bool' => [], 'var' => []], 4, 3);
+        [$pep, $php] = $this->block(['int' => [], 'bool' => [], 'var' => []], 4, 3);
 
-        return [$ceb . $functions[0], $functions[1] . $php];
+        return [$pep . $functions[0], $functions[1] . $php];
     }
 
     private function block(array $scope, int $depth, int $functions): array
     {
-        $ceb = $php = '';
+        $pep = $php = '';
         for ($i = mt_rand(1, 5); $i > 0; $i--) {
             $kind = mt_rand(0, $depth > 0 ? 9 : 5);
             [$n, $m] = $this->number($scope, 2, $functions);
             [$t, $u] = $this->truth($scope, 2, $functions);
             $id = 'v' . $this->names++;
             if ($kind <= 1) {
-                $ceb .= "var {$id} = {$n}\n";
+                $pep .= "var {$id} = {$n}\n";
                 $php .= "\${$id} = {$m};\n";
                 $scope['int'][] = $scope['var'][] = $id;
             } elseif ($kind === 2) {
-                $ceb .= "let {$id} = {$t}\n";
+                $pep .= "let {$id} = {$t}\n";
                 $php .= "\${$id} = {$u};\n";
                 $scope['bool'][] = $id;
             } elseif ($kind === 3 || ($kind <= 5 && $scope['var'] === [])) {
-                $ceb .= "print({$n})\nprint({$t})\n";
+                $pep .= "print({$n})\nprint({$t})\n";
                 $php .= "p({$m});\np({$u});\n";
             } elseif ($kind <= 5) {
                 $v = $scope['var'][array_rand($scope['var'])];
-                $ceb .= $kind === 4 ? "{$v} = {$n}\n" : "{$v} += {$n}\n{$v} %= 1009\n";
+                $pep .= $kind === 4 ? "{$v} = {$n}\n" : "{$v} += {$n}\n{$v} %= 1009\n";
                 $php .= $kind === 4 ? "\${$v} = {$m};\n" : "\${$v} = (\${$v} + {$m}) % 1009;\n";
             } elseif ($kind <= 7) {
                 [$a, $b] = $this->block($scope, $depth - 1, $functions);
                 [$c, $d] = $this->block($scope, $depth - 1, $functions);
-                $ceb .= "if {$t} {\n{$a}} else {\n{$c}}\n";
+                $pep .= "if {$t} {\n{$a}} else {\n{$c}}\n";
                 $php .= "if ({$u}) {\n{$b}} else {\n{$d}}\n";
             } else {
                 $to = mt_rand(0, 4);
@@ -63,17 +63,17 @@ final class RandomProgram
                 $leave = mt_rand(0, 1) ? 'break' : 'continue';
                 [$c, $d] = $this->truth($inner, 1, $functions);
                 if ($kind === 8) {
-                    $ceb .= "for {$id} in 0..{$to} {\nif {$c} { {$leave} }\n{$a}}\n";
+                    $pep .= "for {$id} in 0..{$to} {\nif {$c} { {$leave} }\n{$a}}\n";
                     $php .= "for (\${$id} = 0; \${$id} < {$to}; \${$id}++) {\nif ({$d}) {$leave};\n{$b}}\n";
                 } else {
-                    $ceb .= "var {$id} = {$to}\nwhile {$id} > 0 {\n{$id} -= 1\nif {$c} { {$leave} }\n{$a}}\n";
+                    $pep .= "var {$id} = {$to}\nwhile {$id} > 0 {\n{$id} -= 1\nif {$c} { {$leave} }\n{$a}}\n";
                     $php .= "\${$id} = {$to};\nwhile (\${$id} > 0) {\n\${$id}--;\nif ({$d}) {$leave};\n{$b}}\n";
                     $scope['int'][] = $id;
                 }
             }
         }
 
-        return [$ceb, $php];
+        return [$pep, $php];
     }
 
     /** Between -1009 and 1009. */
@@ -138,15 +138,15 @@ function p(int|bool|string $value): void
 }
 
 for ($i = 0; $i < 300; $i++) {
-    [$ceb, $php] = (new RandomProgram())->make();
+    [$pep, $php] = (new RandomProgram())->make();
     // Functions of the same name in every program, so each gets a namespace of its own.
     ob_start();
     eval("namespace Random{$i};\nfunction p(\$v) { \\p(\$v); }\n{$php}");
     $expected = ob_get_clean();
-    $actual = program($ceb);
+    $actual = program($pep);
     same("random program {$i}", [$expected, '', 0], $actual);
     if ($actual !== [$expected, '', 0]) {
-        echo $ceb, "\n";
+        echo $pep, "\n";
         break;
     }
 }

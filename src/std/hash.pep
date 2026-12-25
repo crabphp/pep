@@ -1,4 +1,4 @@
-// SHA-1 and SHA-256, for mysql.ceb and crypto.ceb. Both give where the bytes are.
+// SHA-1 and SHA-256, for mysql.pep and crypto.pep. Both give where the bytes are.
 
 fn @rotate(value: int, by: int): int { @and(@or(@double(value, 32 - by), @shift_right(value, by)), 4294967295) }
 

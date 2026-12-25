@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb\X86;
+namespace Pep\X86;
 
 /**
  * A program file for Linux: code that cannot be written, data that can only be
@@ -25,7 +25,7 @@ final class Elf
         $dataAddress = self::BASE + $codeEnd + self::PAGE;
         ['code' => $code, 'data' => $data] = $assembler->link(self::BASE + self::HEADERS, $dataAddress);
         if ($dataAddress + strlen($data) > Layout::MEMORY) {
-            throw new \RuntimeException('This program is too large for this version of Ceb.');
+            throw new \RuntimeException('This program is too large for this version of Pep.');
         }
 
         $header = "\x7FELF" . pack('C5x7', 2, 1, 1, 0, 0)

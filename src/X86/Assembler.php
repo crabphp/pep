@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb\X86;
+namespace Pep\X86;
 
 /** Collects machine code, and fills in the distances to labels and data at the end. */
 final class Assembler

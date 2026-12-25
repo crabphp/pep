@@ -3,7 +3,7 @@
 // Word 9 of the runtime is where Linux put all that: how many arguments, the
 // place of each, a 0, and the place of each variable of the environment, and a 0.
 
-// What stands after the name of the file: `ceb run hello.ceb Dau`.
+// What stands after the name of the file: `pep run hello.pep Dau`.
 fn program.args(): list<string> {
     let start = @get(9)
     var all: list<string> = []

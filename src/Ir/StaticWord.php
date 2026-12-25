@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
 /** The address of a word that is part of the program: a variant without data needs nothing else. */
 final readonly class StaticWord extends Step

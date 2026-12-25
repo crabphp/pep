@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
-use Ceb\Comparison;
+use Pep\Comparison;
 
 /** Gives 1 or 0. */
 final readonly class Compare extends Step

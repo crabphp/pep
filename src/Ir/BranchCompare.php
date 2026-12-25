@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
-use Ceb\Comparison;
+use Pep\Comparison;
 
 /** A comparison that is only made to choose a block, so its result is kept nowhere. */
 final readonly class BranchCompare extends Ending

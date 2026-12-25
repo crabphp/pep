@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace Ceb;
+namespace Pep;
 
-use Ceb\X86\Elf;
-use Ceb\X86\Generator;
+use Pep\X86\Elf;
+use Pep\X86\Generator;
 
 /** Every stage in order. */
 final class Compiler
@@ -15,7 +15,7 @@ final class Compiler
 
     /**
      * @param string $file The name to use in messages.
-     * @param int $checking 1 or 2 to fill freed memory with junk and report what is left; see runtime.ceb.
+     * @param int $checking 1 or 2 to fill freed memory with junk and report what is left; see runtime.pep.
      * @param bool $copyAll Copy also where it is not needed, to compare with.
      * @param bool $tests Make a program that runs the tests, instead of the script.
      */

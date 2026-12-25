@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
-use Ceb\Type;
+use Pep\Type;
 
 /** A new struct or list in scratch memory, from its values. */
 final readonly class Build extends Step

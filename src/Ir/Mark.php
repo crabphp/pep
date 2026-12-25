@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
 /** Remembers how much scratch memory is in use. */
 final readonly class Mark extends Step

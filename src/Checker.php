@@ -2,50 +2,50 @@
 
 declare(strict_types=1);
 
-namespace Ceb;
+namespace Pep;
 
-use Ceb\Ast\Assert;
-use Ceb\Ast\Assignment;
-use Ceb\Ast\Binary;
-use Ceb\Ast\Block;
-use Ceb\Ast\Boolean;
-use Ceb\Ast\Call;
-use Ceb\Ast\CatchFailures;
-use Ceb\Ast\Compare;
-use Ceb\Ast\Declaration;
-use Ceb\Ast\EnumDeclaration;
-use Ceb\Ast\Expression;
-use Ceb\Ast\Fail;
-use Ceb\Ast\Field;
-use Ceb\Ast\ForItem;
-use Ceb\Ast\ForRange;
-use Ceb\Ast\FunctionDeclaration;
-use Ceb\Ast\IfElse;
-use Ceb\Ast\IfLet;
-use Ceb\Ast\Integer;
-use Ceb\Ast\Item;
-use Ceb\Ast\Leave;
-use Ceb\Ast\ListOf;
-use Ceb\Ast\MapOf;
-use Ceb\Ast\Logic;
-use Ceb\Ast\MatchOn;
-use Ceb\Ast\MethodCall;
-use Ceb\Ast\Name;
-use Ceb\Ast\Negate;
-use Ceb\Ast\Node;
-use Ceb\Ast\Not;
-use Ceb\Ast\Nothing;
-use Ceb\Ast\OrElse;
-use Ceb\Ast\Pattern;
-use Ceb\Ast\Propagate;
-use Ceb\Ast\ReturnResult;
-use Ceb\Ast\StructDeclaration;
-use Ceb\Ast\StructOf;
-use Ceb\Ast\Test;
-use Ceb\Ast\Text;
-use Ceb\Ast\TypeName;
-use Ceb\Ast\VariantOf;
-use Ceb\Ast\WhileLoop;
+use Pep\Ast\Assert;
+use Pep\Ast\Assignment;
+use Pep\Ast\Binary;
+use Pep\Ast\Block;
+use Pep\Ast\Boolean;
+use Pep\Ast\Call;
+use Pep\Ast\CatchFailures;
+use Pep\Ast\Compare;
+use Pep\Ast\Declaration;
+use Pep\Ast\EnumDeclaration;
+use Pep\Ast\Expression;
+use Pep\Ast\Fail;
+use Pep\Ast\Field;
+use Pep\Ast\ForItem;
+use Pep\Ast\ForRange;
+use Pep\Ast\FunctionDeclaration;
+use Pep\Ast\IfElse;
+use Pep\Ast\IfLet;
+use Pep\Ast\Integer;
+use Pep\Ast\Item;
+use Pep\Ast\Leave;
+use Pep\Ast\ListOf;
+use Pep\Ast\MapOf;
+use Pep\Ast\Logic;
+use Pep\Ast\MatchOn;
+use Pep\Ast\MethodCall;
+use Pep\Ast\Name;
+use Pep\Ast\Negate;
+use Pep\Ast\Node;
+use Pep\Ast\Not;
+use Pep\Ast\Nothing;
+use Pep\Ast\OrElse;
+use Pep\Ast\Pattern;
+use Pep\Ast\Propagate;
+use Pep\Ast\ReturnResult;
+use Pep\Ast\StructDeclaration;
+use Pep\Ast\StructOf;
+use Pep\Ast\Test;
+use Pep\Ast\Text;
+use Pep\Ast\TypeName;
+use Pep\Ast\VariantOf;
+use Pep\Ast\WhileLoop;
 
 /** Gives every expression a type, and refuses programs that mean nothing. */
 final class Checker
@@ -325,7 +325,7 @@ final class Checker
             default => null,
         };
         $message = match (strtolower($name->name)) {
-            'float' => "This version of Ceb does not have `{$name->name}` yet.",
+            'float' => "This version of Pep does not have `{$name->name}` yet.",
             'list' => 'A list needs the type of its items.',
             'void' => 'A function that gives nothing back has no result type.',
             default => "There is no type `{$name->name}`.",
@@ -1355,7 +1355,7 @@ final class Checker
         throw new Problem($node->position, match (true) {
             isset($this->functions[$node->name]) => "`{$node->name}` is a function. Call it with `{$node->name}(...)`.",
             in_array($node->name, Lexer::MODULES, true) => "There is no such thing in `{$node->name}`. It has " . self::names(array_fill_keys(Library::names($node->name), true)) . '.',
-            in_array(strtolower($node->name), ['null', 'nil', 'undefined'], true) => 'Ceb has no null. What may be missing has a type like `string?`, and is `none` then.',
+            in_array(strtolower($node->name), ['null', 'nil', 'undefined'], true) => 'Pep has no null. What may be missing has a type like `string?`, and is `none` then.',
             default => "There is nothing called `{$node->name}`.",
         }, $write);
     }

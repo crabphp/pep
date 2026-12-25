@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
 /** Where the code of a function is, to call it later. */
 final readonly class FunctionAddress extends Step

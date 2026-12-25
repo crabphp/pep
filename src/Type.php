@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb;
+namespace Pep;
 
-use Ceb\Ast\Expression;
+use Pep\Ast\Expression;
 
 /** There is one object for each type, so types are compared with `===`. */
 final class Type

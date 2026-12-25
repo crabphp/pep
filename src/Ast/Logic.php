@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ast;
+namespace Pep\Ast;
 
-use Ceb\Position;
+use Pep\Position;
 
 /** `&&` when $and, else `||`. The right side runs only if the left does not decide. */
 final readonly class Logic extends Expression

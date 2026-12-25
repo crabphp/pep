@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ceb\X86;
+namespace Pep\X86;
 
 /** Where a program keeps what is its own from the start. All of it is below 2^31, so an instruction can name it. */
 final class Layout
@@ -40,7 +40,7 @@ final class Layout
     public const int BUFFERED = self::WORDS + 63 * 8;
 
     /**
-     * Ceb brings its own stack, so that how deep calls can go does not depend
+     * Pep brings its own stack, so that how deep calls can go does not depend
      * on the shell. Only arguments and the runtime use its last 64 KiB.
      */
     public const int STACK_START = self::WORDS + 64 * 8;

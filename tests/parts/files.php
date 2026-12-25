@@ -4,17 +4,17 @@ declare(strict_types=1);
 
 // Tests, files, and what a program is started with.
 
-use Ceb\Compiler;
+use Pep\Compiler;
 
 require __DIR__ . '/../support.php';
 
-$ceb = (string) realpath(__DIR__ . '/../../bin/ceb');
+$pep = (string) realpath(__DIR__ . '/../../bin/pep');
 /** @return array{string, string, int} */
-$run = static function (string $command, string $source, string $arguments = '', string $input = '') use ($ceb, $directory): array {
-    file_put_contents("{$directory}/program.ceb", $source);
+$run = static function (string $command, string $source, string $arguments = '', string $input = '') use ($pep, $directory): array {
+    file_put_contents("{$directory}/program.pep", $source);
     file_put_contents("{$directory}/input", $input);
 
-    return execute("cd {$directory} && timeout 20 {$ceb} {$command} program.ceb {$arguments} < input");
+    return execute("cd {$directory} && timeout 20 {$pep} {$command} program.pep {$arguments} < input");
 };
 
 // Files, in every mode of memory.
@@ -27,7 +27,7 @@ file_put_contents("{$directory}/locked", 'no');
 chmod("{$directory}/locked", 0o000);
 $long = str_repeat("line \u{e9}\n", 50_000);
 file_put_contents("{$directory}/long", $long);
-$source = <<<'CEB'
+$source = <<<'PEP'
     fn say(path: string): string { file.read(path) catch { file.Problem { problem } -> problem } }
     var text = ""
     for i in 0..3 {
@@ -51,7 +51,7 @@ $source = <<<'CEB'
     all += all
     file.write("DIR/long2", all)?
     print("{all.len} {file.read("DIR/long2")?.split("\n").len}")
-    CEB;
+    PEP;
 $expected = <<<'TEXT'
     n2
     n1
@@ -79,16 +79,16 @@ array_map(unlink(...), glob("{$directory}/more/{,.}[!.]*", GLOB_BRACE) ?: []);
 rmdir("{$directory}/more");
 
 // What a program is started with, and how it ends.
-$source = <<<'CEB'
+$source = <<<'PEP'
     let args = program.args()
     print("{args.len} " + args.join("|"))
-    print((program.env("CEB_ONE") ?? "none") + (program.env("CEB_NONE") ?? "none") + (program.env("CEB_EMPTY") ?? "none") + (program.env("CEB_ON") ?? "none"))
+    print((program.env("PEP_ONE") ?? "none") + (program.env("PEP_NONE") ?? "none") + (program.env("PEP_EMPTY") ?? "none") + (program.env("PEP_ON") ?? "none"))
     let text = program.input()
     print("{text.len} " + (text.split("\n").get(1) ?? "-"))
     if args.len == 0 { program.exit(7) }
-    CEB;
-putenv('CEB_ONE=1=é');
-putenv('CEB_EMPTY=');
+    PEP;
+putenv('PEP_ONE=1=é');
+putenv('PEP_EMPTY=');
 same('arguments', ["3 a b||é\n1=énonenone\n7 two\n", '', 0], $run('run', $source, "'a b' '' é", "one\ntwo"));
 same('no arguments', ["0 \n1=énonenone\n0 -\n", '', 7], $run('run', $source));
 same('long input', ["1 x\n1=énonenone\n400003 é\n", '', 0], $run('run', $source, 'x', str_repeat('x', 400_000) . "\né"));
@@ -96,7 +96,7 @@ same('input that is no text', "What came in is not UTF-8 text.\n", $run('run', $
 same('an argument that is no text', "Argument 2 of the program is not UTF-8 text.\n", $run('run', $source, "x '\xFF'")[1]);
 
 // Tests.
-$source = <<<'CEB'
+$source = <<<'PEP'
     error Few { left: int }
     fn take(stock: int, count: int): int fails Few {
         if count > stock { fail Few { left: stock } }
@@ -127,7 +127,7 @@ $source = <<<'CEB'
         assert handle(http.Request { path: "/x" }).body == "/x"
     }
     fn handle(request: http.Request): http.Response { http.text(request.path) }
-    CEB;
+    PEP;
 $shown = <<<'TEXT'
     ok      takes
     FAILED  numbers
@@ -144,19 +144,19 @@ $shown = <<<'TEXT'
 
     TEXT;
 $said = <<<'TEXT'
-    program.ceb:15:18  This is not so: 3 > 3
-    program.ceb:19:5  This is not so: "ab" == "a"c"
-    program.ceb:21:16  This is not so
-    program.ceb:22:36  Few { left: 1 }
-    program.ceb:23:30  There is no such place in this list.
-    program.ceb:6:4  Too many calls inside each other.
+    program.pep:15:18  This is not so: 3 > 3
+    program.pep:19:5  This is not so: "ab" == "a"c"
+    program.pep:21:16  This is not so
+    program.pep:22:36  Few { left: 1 }
+    program.pep:23:30  There is no such place in this list.
+    program.pep:6:4  Too many calls inside each other.
 
     TEXT;
 same('tests', [$shown, $said, 1], $run('test', $source));
 same('run leaves tests out', ["the script\n", '', 0], $run('run', $source));
 same('all pass', ["ok      one\n1 of 1 tests passed\n", '', 0], $run('test', 'test "one" { assert 1 < 2 }'));
 same('no tests', ["There are no tests in this file. Write one: test \"adds\" { assert 1 + 1 == 2 }\n", '', 1], $run('test', 'print(1)'));
-same('assert in the script', ['', "program.ceb:2:1  This is not so: 1 == 2\n", 1], $run('run', "let a = 1\nassert a == 2"));
+same('assert in the script', ['', "program.pep:2:1  This is not so: 1 == 2\n", 1], $run('run', "let a = 1\nassert a == 2"));
 
 // Order. PHP compares texts by their bytes as well.
 $texts = [];
@@ -195,7 +195,7 @@ foreach ([
     'print([true].sorted())' => '1:14 A `list<bool>` has no `sorted(...)`.',
 ] as $source => $expected) {
     same("refuse {$source}", $expected, implode(' + ', array_map(
-        static fn(Ceb\Problem $p): string => "{$p->position->line}:{$p->position->column} {$p->getMessage()}" . ($p->write === null ? '' : " Write: {$p->write}"),
-        (new Compiler($source, 'test.ceb'))->check(),
+        static fn(Pep\Problem $p): string => "{$p->position->line}:{$p->position->column} {$p->getMessage()}" . ($p->write === null ? '' : " Write: {$p->write}"),
+        (new Compiler($source, 'test.pep'))->check(),
     )));
 }

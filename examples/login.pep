@@ -1,6 +1,6 @@
 // Accounts, logging in with a cookie, and notes that only their owner sees.
 //
-//     DATABASE_URL=mysql://user:password@127.0.0.1:3306/notes ceb run examples/login.ceb
+//     DATABASE_URL=mysql://user:password@127.0.0.1:3306/notes pep run examples/login.pep
 //
 // POST /register   {"email": "dau@example.com", "password": "a long one"}
 // POST /login      the same; answers with a cookie

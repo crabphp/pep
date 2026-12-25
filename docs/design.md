@@ -57,7 +57,7 @@ enum Shape {
     Square { side: int }
 }
 
-let todo = Todo { title: "Learn Ceb" }
+let todo = Todo { title: "Learn Pep" }
 let shape = Shape.Square { side: 3 }
 ```
 
@@ -136,7 +136,7 @@ let b = take(stock, "crab", 2) catch { // handle each one
 
 Every function lists what it `fails` with. A failure that reaches the top of the script is printed, and the program ends with status 1.
 
-A mistake in the program is not a failure and is never listed: a list index out of range, a number that overflows, a division by zero. It stops the program with a message and the line. When Ceb gets servers, it will end only the request it happened in.
+A mistake in the program is not a failure and is never listed: a list index out of range, a number that overflows, a division by zero. It stops the program with a message and the line. When Pep gets servers, it will end only the request it happened in.
 
 ## Tests
 
@@ -148,15 +148,15 @@ test "adds" {
 
 ## Made for agents
 
-No model has seen Ceb, so the tools have to teach it:
+No model has seen Pep, so the tools have to teach it:
 
-- **Errors that teach.** The compiler recognizes habits from PHP, JavaScript and Rust, and answers with the Ceb way.
-- `ceb guide` prints the language guide for the installed version.
-- `ceb check --json` prints errors in a form tools can read.
-- `ceb fmt` has one style and no settings.
+- **Errors that teach.** The compiler recognizes habits from PHP, JavaScript and Rust, and answers with the Pep way.
+- `pep guide` prints the language guide for the installed version.
+- `pep check --json` prints errors in a form tools can read.
+- `pep fmt` has one style and no settings.
 
 ```
-hello.ceb:3:1  Ceb has no `$` on variables.
+hello.pep:3:1  Pep has no `$` on variables.
 Write: let name = "Dau"
 ```
 

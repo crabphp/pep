@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ast;
+namespace Pep\Ast;
 
-use Ceb\Position;
+use Pep\Position;
 
 /** `call()?`: a failure leaves this function as well. Its position is that of the `?`. */
 final readonly class Propagate extends Expression

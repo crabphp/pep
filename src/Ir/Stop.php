@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ir;
+namespace Pep\Ir;
 
-use Ceb\Position;
+use Pep\Position;
 
 /** Ends the program with a text and status 1. */
 final readonly class Stop extends Ending

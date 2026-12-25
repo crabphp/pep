@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ast;
+namespace Pep\Ast;
 
-use Ceb\Position;
+use Pep\Position;
 
 /** `fail OutOfStock { left: 1 }`. It leaves the function, so it never has a value itself. */
 final readonly class Fail extends Expression

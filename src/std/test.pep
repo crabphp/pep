@@ -1,4 +1,4 @@
-// What `ceb test` runs around the tests of a program.
+// What `pep test` runs around the tests of a program.
 //
 // Each test is a process of its own, one after the other. A mistake in one, even
 // one that breaks its memory, is not there for the next.

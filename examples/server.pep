@@ -18,11 +18,11 @@ fn create(request: http.Request): http.Response {
 }
 
 fn handle(request: http.Request): http.Response {
-    if request.path == "/" { return http.text("Hello from Ceb\n") }
+    if request.path == "/" { return http.text("Hello from Pep\n") }
     if request.path == "/todos" {
         if request.method == "POST" { return create(request) }
         return http.json(json.write([
-            Todo { id: 1, title: "Learn Ceb", done: true },
+            Todo { id: 1, title: "Learn Pep", done: true },
             Todo { id: 2, title: "Build something", done: false },
         ]))
     }

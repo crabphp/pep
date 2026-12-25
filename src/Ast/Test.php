@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-namespace Ceb\Ast;
+namespace Pep\Ast;
 
-use Ceb\Position;
+use Pep\Position;
 
-/** `test "adds" { ... }`, which only `ceb test` runs. */
+/** `test "adds" { ... }`, which only `pep test` runs. */
 final readonly class Test extends Statement
 {
     public function __construct(
