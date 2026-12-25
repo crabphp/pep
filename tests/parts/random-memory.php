@@ -46,7 +46,7 @@ final class RandomMemory
             . "fn makeS(t: TT, l: TL, n: int): S { TS { t, n, l } }\nfn makeE(t: string, l: list<string>): TE { if t.len % 2 == 0 { E.Two { t, l } } else { TE.Two { l\n t } } }\n"
             . "fn sure(o: TO, t: string): string { o ?? if t.len < 0 { program.exit(9) } else { t } }\nfn longer(l: TL): TL {\nvar m = l\nm.push(\"z\")\nif m.len > 0 { return m }\nprogram.exit(9)\n}\n"
             . "fn never(t: string, l: list<string>, s: S): S fails Plain, Bad {\nvar kept = l\nkept.push(t)\nif t.len % 2 == 0 { fail Plain }\nfail Bad { t, l: kept, s }\n}\nfn onlyBad(t: TT, l: TL, s: TS): string fails Bad { fail Bad { t, s, l } }\n";
-        $php .= "function makeS(\$t, \$l, \$n) { return ['t' => \$t, 'l' => \$l, 'n' => \$n, 'o' => null, 'f' => 1.0]; }\nfunction makeE(\$t, \$l) { return [1, \$t, \$l]; }\nfunction longer(\$l) { \$l[] = 'z'; return \$l; }\nfunction nothing(...\$given) {}\n";
+        $php .= "function makeS(\$t, \$l, \$n) { return ['t' => \$t, 'l' => \$l, 'n' => \$n, 'o' => null, 'f' => 1.0]; }\nfunction makeE(\$t, \$l) { return [1, \$t, \$l]; }\nfunction sure(\$o, \$t) { return \$o ?? \$t; }\nfunction longer(\$l) { \$l[] = 'z'; return \$l; }\nfunction nothing(...\$given) {}\n";
         for ($i = 0; $i < 3; $i++) {
             [$x, $y] = $i === 0 ? ['', ''] : $this->block([['a', 'T', false]], 0, 0);
             [$p, $q] = $this->value('T', [['a', 'T', false]], $i, 0);
@@ -756,7 +756,7 @@ final class RandomMemory
             [$c, $d] = $this->value('T', $scope, $depth - 1, $functions);
             if (mt_rand(0, 7) === 0) {
                 [$o, $p] = $this->value('O', $scope, $depth - 1, $functions);
-                return ["sure({$o}, {$a})", "({$p} ?? {$b})"];
+                return ["sure({$o}, {$a})", "sure({$p}, {$b})"];
             }
             if (mt_rand(0, 5) === 0) {
                 [$r, $s] = $this->value('R', $scope, $depth - 1, $functions);
