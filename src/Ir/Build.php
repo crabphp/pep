@@ -16,6 +16,8 @@ final readonly class Build extends Step
         public array $values,
         /** @var ?list<Type> What the values are, when the type of the result does not say it. */
         public ?array $types = null,
+        /** The struct that the other fields were loaded from, as in `User { ...user, name }`. */
+        public ?int $from = null,
     ) {}
 
     public function reads(): array

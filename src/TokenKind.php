@@ -31,6 +31,7 @@ enum TokenKind: string
     case DivideAssign = '/=';
     case RemainderAssign = '%=';
     case Range = '..';
+    case Spread = '...';
     case Colon = ':';
     case Open = '(';
     case Close = ')';

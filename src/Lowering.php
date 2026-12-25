@@ -1784,7 +1784,20 @@ final class Lowering
 
     private function structOf(int $result, StructOf $node): void
     {
-        $this->add(new Build($result, false, $this->fieldValues($node->fields, $this->program->types[$node]->fields)));
+        $fields = $this->program->types[$node]->fields;
+        if ($node->from === null) {
+            $this->add(new Build($result, false, $this->fieldValues($node->fields, $fields)));
+            return;
+        }
+        // Only the fields that stay are read, and before the others are worked out, which may change where they come from.
+        $from = $this->value($node->from);
+        $values = [];
+        foreach (array_diff_key(array_flip(array_keys($fields)), array_flip(array_column($node->fields, 1))) as $name => $number) {
+            $values[$name] = $this->allocate($fields[$name]['type']);
+            $this->add(new Load($values[$name], $from, 8 * $number));
+        }
+        $values += array_combine(array_column($node->fields, 1), $this->operands(array_column($node->fields, 2)));
+        $this->add(new Build($result, false, array_values(array_replace($fields, $values)), from: $from));
     }
 
     /**
@@ -2290,7 +2303,8 @@ final class Lowering
             $node instanceof Item => self::hasBlock($node->list) || self::hasBlock($node->index),
             $node instanceof ListOf => array_any($node->items, self::hasBlock(...)),
             $node instanceof MapOf => array_any(array_merge(...$node->entries), self::hasBlock(...)),
-            $node instanceof StructOf, $node instanceof VariantOf => array_any(array_column($node->fields, 2), self::hasBlock(...)),
+            $node instanceof StructOf => ($node->from !== null && self::hasBlock($node->from)) || array_any(array_column($node->fields, 2), self::hasBlock(...)),
+            $node instanceof VariantOf => array_any(array_column($node->fields, 2), self::hasBlock(...)),
             $node instanceof Text => array_any($node->parts, static fn(string|Expression $part): bool => !is_string($part) && self::hasBlock($part)),
             default => false,
         };

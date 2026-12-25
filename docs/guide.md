@@ -347,6 +347,20 @@ print(before.tags[0])                // -> admin
 
 Where a variable has the name of the field, the name alone is enough: `User { name, age: 20 }`.
 
+`...` makes a struct from another one of the same type, with some fields changed. It stands first, and once:
+
+```pep
+struct Request { path: string, body: string = "", user: string? = none }
+
+let request = Request { path: "/orders", body: "tea" }
+let user = "Dau"
+let next = Request { ...request, user }
+print("{next.path} {next.body} {next.user ?? "nobody"}") // -> /orders tea Dau
+print(request.user ?? "nobody")                         // -> nobody
+```
+
+This copies no more than writing all fields would: nothing in a `let` or for a call, and nothing when a `var` is made from another `var` that is not used again, as in `request = Request { ...request, user }`. If both go on, the `var` gets copies of the fields it takes over.
+
 Every value is a copy of its own: changing `user` does not change `before`. Only a `var`, or something in one, can change. Lists, maps and structs cannot be printed as a whole; `json.write` makes a text of them.
 
 `==` compares values, and all that is in them. It works on two of any type:
@@ -1174,7 +1188,7 @@ What people reach for who know other languages, and what to write instead:
 - **Two values from one function.** Give a struct, or a list.
 - **`null`, exceptions, `try` and `throw`.** See [missing values](#missing-values) and [failures](#failures).
 - **`? :`, `++`, `;`, `/* */`, `while let` and `0..=3`.** Write an `if` with a value, `i += 1`, nothing, `//`, `?? break` and `0..4`.
-- **A copy with other fields**, such as `{ ...user, name }`. Write `var other = user` and change it. That copies all of it. When it holds something large, such as the body of a request, build a new one from its fields, which copies nothing: `Request { body: old.body, user }`.
+- **`...` anywhere but in a struct.** Lists are joined with `+` and maps with `merged`. An enum or an error is not made from another one.
 - **Generics, `async` and threads.** Each request of a server is on its own, and others go on while it waits.
 - **Regular expressions.** Use `split`, `indexOf`, `slice` and `match` on a list.
 - **Transactions as a block, an ORM and migrations.** Write the SQL.

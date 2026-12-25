@@ -1060,17 +1060,6 @@ let order = Order { id: 1 }
 2:13 `Order` needs its field `note`. It may be left out when the struct says `note: string? = none`.
 Write: note: none
 ====
-struct Order { id: int, note: string? }
-let order = Order { ..other, id: 1 }
-----
-2:21 A struct with other values is a copy of it in a `var`, changed.
-Write: var other = user
-====
-let all = [...some, 1]
-----
-1:12 Pep has no `...`. Two lists are joined with `+`, and a struct with other values is a copy of it in a `var`, changed.
-Write: a + b
-====
 # A line that starts with an operator.
 let routes = [1]
     + [
@@ -1407,3 +1396,89 @@ assert take(1) fails TooFew { left: 3 }
 ----
 3:29 `fails` takes the name of one error. To look at what is in it, use `catch`.
 Write: let left = take(9) catch { TooFew { left } -> left }
+====
+# A struct made from another one.
+struct User { name: string, age: int = 1 }
+struct Todo { title: string }
+let user = User { name: "Dau" }
+let b = User { ..user, age: 2 }
+let c = User { age: 2, ...user }
+let d = User { ...user, ...user }
+let g = { ...user, age: 2 }
+let h = User { ...user age: 2 }
+let i = User { ... }
+----
+4:16 The other fields of a struct come from another one with `...`.
+Write: User { ...other }
+5:24 The `...` stands once in a struct, before all of its fields.
+Write: User { ...other, age: ... }
+6:25 The `...` stands once in a struct, before all of its fields.
+Write: User { ...other, name: ... }
+7:9 Before the `{` stands which struct it is.
+Write: User { ...user, name: "Dau" }
+8:24 Expected `,`, found `age`.
+Write: User { ...user, ... }
+9:20 Expected a value, found `}`.
+====
+struct User { name: string, age: int = 1 }
+let users = [User { name: "Dau" }]
+let a = User { ...users.first(), age: 2 }
+let b = User { ...none, age: 2 }
+let c = User { ...users[0].name, age: 2 }
+----
+3:25 This may be missing: it is `User?`. Use `if let`, or give another value with `??`.
+Write: if let value = users.first() {
+4:19 Here has to be `User`, and `none` is only for a type with a `?`.
+5:28 The other fields of a `User` come from another `User`, and this is a `string`.
+====
+enum Shape { Square { side: int }, Empty }
+error Gone { id: int, tag: string }
+let shape = Shape.Square { side: 1 }
+let a = Shape.Square { ...shape, side: 2 }
+if shape == Shape.Square { ...shape } { print(1) }
+fn f(id: int) fails Gone { fail Gone { ...id, tag: "a" } }
+let side = match shape { Square { side, ... } -> side, Empty -> 0 }
+----
+4:27 Only a struct is made from another one, as an enum may be another variant. Take the fields out with `match`.
+Write: Square { ... } -> Shape.Square { ... }
+5:31 Only a struct is made from another one, as an enum may be another variant. Take the fields out with `match`.
+Write: Square { ... } -> Shape.Square { ... }
+6:43 An error is no value, so none can be made from another. Name its fields.
+Write: fail Gone { ... }
+7:33 Only the fields that are used have to be named. Without any there are no braces.
+Write: Square -> ...
+====
+let some = [1]
+let all = [...some, 1]
+print(...some)
+fn sum(...all: int): int { 1 }
+let l = match some { [first, ...rest] -> first, _ -> 0 }
+let x = some ...some
+----
+2:12 `...` stands only at the start of a struct, and gives it the fields of another one. Two lists are joined with `+`.
+Write: User { ...user, name: "Dau" }
+3:7 `...` stands only at the start of a struct, and gives it the fields of another one. Two lists are joined with `+`.
+Write: User { ...user, name: "Dau" }
+4:8 `...` stands only at the start of a struct, and gives it the fields of another one. Two lists are joined with `+`.
+Write: User { ...user, name: "Dau" }
+5:30 `...` stands only at the start of a struct, and gives it the fields of another one. Two lists are joined with `+`.
+Write: User { ...user, name: "Dau" }
+6:14 `...` stands only at the start of a struct, and gives it the fields of another one. Two lists are joined with `+`.
+Write: User { ...user, name: "Dau" }
+====
+struct User { name: string, age: int = 1 }
+struct Todo { title: string }
+let user = User { name: "Dau" }
+let a = User { ...Todo { title: "a" }, age: 2 }
+let b = User { ...user, agee: 2 }
+let c = User { ...user, city }
+let d = User { ...user, age: "2" }
+let e = User { ...user, age: 2, age: 3 }
+let f = User { ...other, age: 2 }
+----
+4:19 The other fields of a `User` come from another `User`, and this is `Todo`.
+5:25 `User` has no field `agee`. It has `name`, `age`.
+6:25 `User` has no field `city`. It has `name`, `age`.
+7:30 `age` needs an `int`, and this is a `string`.
+8:33 `age` is given twice.
+9:19 There is nothing called `other`.

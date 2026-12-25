@@ -1772,7 +1772,16 @@ final class Checker
         if ($type->error > 0) {
             throw new Problem($node->position, "`{$node->struct}` is an error.", "fail {$node->struct}");
         }
-        $this->fields($node->fields, $type->fields, $type->name, $node->position);
+        if ($node->from !== null) {
+            $from = $this->value($node->from, $type);
+            if ($from->inner === $type) {
+                throw $this->maybeMissing($node->from, $from);
+            }
+            if ($from !== $type) {
+                throw new Problem($node->from->position, "The other fields of a `{$type->name}` come from another `{$type->name}`, and this is {$from->described()}.");
+            }
+        }
+        $this->fields($node->fields, $type->fields, $type->name, $node->position, $node->from !== null);
 
         return $type;
     }
@@ -1792,8 +1801,9 @@ final class Checker
     /**
      * @param list<array{Position, string, Expression}> $written
      * @param array<string, array{type: Type, default: ?Expression}> $fields
+     * @param bool $hasOthers Whether those that are not written come from another struct.
      */
-    private function fields(array $written, array $fields, string $owner, Position $place): void
+    private function fields(array $written, array $fields, string $owner, Position $place, bool $hasOthers = false): void
     {
         $given = [];
         foreach ($written as [$position, $name, $value]) {
@@ -1808,7 +1818,7 @@ final class Checker
             }
             $this->expect($value, $field['type'], "`{$name}`");
         }
-        foreach ($fields as $name => $field) {
+        foreach ($hasOthers ? [] : $fields as $name => $field) {
             if (!isset($given[$name]) && $field['default'] === null) {
                 throw new Problem($place, "`{$owner}` needs its field `{$name}`." . ($field['type']->inner === null ? '' : " It may be left out when the struct says `{$name}: {$field['type']->name} = none`."), $field['type']->inner === null ? "{$name}: ..." : "{$name}: none");
             }

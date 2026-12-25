@@ -6,7 +6,7 @@ namespace Pep\Ast;
 
 use Pep\Position;
 
-/** `User { name: "Dau" }` */
+/** `User { name: "Dau" }`, or `User { ...user, name: "Dau" }` */
 final readonly class StructOf extends Expression
 {
     public function __construct(
@@ -14,6 +14,8 @@ final readonly class StructOf extends Expression
         public string $struct,
         /** @var list<array{Position, string, Expression}> */
         public array $fields,
+        /** What the other fields come from, behind a `...`. */
+        public ?Expression $from = null,
     ) {
         parent::__construct($position);
     }

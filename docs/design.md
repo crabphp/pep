@@ -76,6 +76,9 @@ let shape = Shape.Square { side: 3 }
 ```
 
 A field may be left out only if it has a default. `Todo { title }` takes the variable of that name, as a pattern does. After a condition, where a `{` starts a block, a variant with fields stands in parentheses.
+
+`Todo { ...todo, done: true }` is `todo` with another `done`. The `...` stands first and once, takes the same type, and must be a struct: an enum may be another variant, and an error is no value. The name of the struct is always there, as everywhere else. It means the same as writing all other fields, and costs the same, but a field that is added later is not forgotten.
+
 There are no classes and no inheritance.
 
 ## Functions

@@ -176,7 +176,7 @@ final class Lexer
         if (
             ($character === 'i' || $character === 'm')
             && preg_match('/\G(?:int\.(?:max|min)|math\.(?:pi|e))\b(?!\()/', $this->source, $match, 0, $this->offset) === 1
-            && !in_array($this->source[$this->offset - 1] ?? '', ['.', '@'], true)
+            && !$this->isPart()
         ) {
             $this->offset += strlen($match[0]);
             return new Token($character === 'i' ? TokenKind::Integer : TokenKind::Decimal, self::VALUES[$match[0]], $position, $match[0]);
@@ -184,7 +184,7 @@ final class Lexer
         // Only the names that are there, so that `file.name` can be the field of a variable.
         if (
             preg_match('/\G(' . implode('|', self::MODULES) . ')\.([A-Za-z_][A-Za-z0-9_]*)/', $this->source, $match, 0, $this->offset) === 1
-            && !in_array($this->source[$this->offset - 1] ?? '', ['.', '@'], true)
+            && !$this->isPart()
             && ($this->runtime || in_array($match[2], Library::names($match[1]), true))
         ) {
             return $this->token(TokenKind::Name, $match[0], $position);
@@ -216,7 +216,7 @@ final class Lexer
             }
             $around->braces += $character === '{' ? 1 : -1;
         }
-        if (preg_match('/\G(?:\.\.|->|\?\?|&&|\|\||(?:<<|>>)=?|[=!<>+\-*\/%&|^]=|[-+*\/%=<>!:(){}\[\],.?|&^~])/', $this->source, $match, 0, $this->offset) === 1) {
+        if (preg_match('/\G(?:\.\.\.?|->|\?\?|&&|\|\||(?:<<|>>)=?|[=!<>+\-*\/%&|^]=|[-+*\/%=<>!:(){}\[\],.?|&^~])/', $this->source, $match, 0, $this->offset) === 1) {
             return $this->token(TokenKind::from($match[0]), $match[0], $position);
         }
         preg_match('/\G./us', $this->source, $match, 0, $this->offset);
@@ -636,7 +636,6 @@ final class Lexer
         $problem = match (true) {
             str_starts_with($rest, '..=') => ['A range ends before its second number.', '0..4'],
             str_starts_with($rest, '...') && preg_match('/[0-9)]$/', substr($this->source, 0, $this->offset)) === 1 => ['A range has two points, and ends before its second number.', '0..10'],
-            str_starts_with($rest, '...') => ['Pep has no `...`. Two lists are joined with `+`, and a struct with other values is a copy of it in a `var`, changed.', 'a + b'],
             str_starts_with($rest, '<?') => ['A Pep file has no opening tag. Remove it.', null],
             preg_match('/^\$([A-Za-z_][A-Za-z0-9_]*)/', $rest, $match) === 1 => ['Pep has no `$` on variables.', $match[1]],
             $rest[0] === ';' => ['Pep has no semicolons. A statement ends with its line.', null],
@@ -666,6 +665,14 @@ final class Lexer
             $this->leapTo($found[0][0], $this->offset);
             throw new Problem($position, 'Pep has no `<<<`. A text' . ($isRaw ? self::OVER_RAW_LINES : self::OVER_LINES . ' Values in it stand in `{ }`.'), $isRaw ? "'''" : '"""');
         }
+    }
+
+    /** Whether the name that starts here belongs to what is before it: `a.file`, but not `...file.read(path)?`. */
+    private function isPart(): bool
+    {
+        $before = substr($this->source, max(0, $this->offset - 3), min(3, $this->offset));
+
+        return $before !== '...' && in_array(substr($before, -1), ['.', '@'], true);
     }
 
     private function token(TokenKind $kind, string $text, Position $position): Token

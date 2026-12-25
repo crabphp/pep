@@ -181,7 +181,7 @@ final class RandomMemory
         for ($file = 0; $file <= $count; $file++) {
             $uses = $names = [];
             $body = ($bodies[$file] ?? '') . ($file === 0 ? $script : '');
-            $body = preg_replace_callback('/(?<![\w.])(?:' . implode('|', array_keys($places)) . ')\b/', static function (array $found) use ($places, $paths, $file, &$uses, &$names): string {
+            $body = preg_replace_callback('/(?:(?<![\w.])|(?<=\.{3}))(?:' . implode('|', array_keys($places)) . ')\b/', static function (array $found) use ($places, $paths, $file, &$uses, &$names): string {
                 $of = $places[$found[0]];
                 if ($of === $file) {
                     return $found[0];
@@ -609,6 +609,11 @@ final class RandomMemory
                 ["{$v}.o = {$x2}\n", "\$u = {$y2}; \${$v}['o'] = \$u;\n"],
                 ["{$v}.l = {$l}\n", "\$u = {$m}; \${$v}['l'] = \$u;\n"],
                 ["let f{$popped} = keepS\nlet {$popped} = f{$popped}({$v})\n{$v}.t += \"+\"\n{$v}.l = {$l}\nprint({$popped}.t + {$popped}.l.join(\"\"))\n", "\${$popped} = \${$v};\n\${$v}['t'] .= '+'; \$u = {$m}; \${$v}['l'] = \$u;\np(\${$popped}['t'] . implode('', \${$popped}['l']));\n"],
+                // Made from itself, and from one that gets another value then, or is not used again.
+                ["{$v} = S { ...{$v}, t: {$t}, l: {$l} }\n", "\${$v} = array_replace(\${$v}, ['t' => {$u}, 'l' => {$m}]);\n"],
+                ["{$v} = S { ...{$v}, t: {$v}.t + {$v}.l.join(\"\").slice(0, 9), o: {$x2} }\nif {$v}.t.len > 200 { {$v}.t = \"cut\" }\n", "\${$v} = array_replace(\${$v}, ['t' => \${$v}['t'] . substr(implode('', \${$v}['l']), 0, 9), 'o' => {$y2}]);\nif (strlen(\${$v}['t']) > 200) \${$v}['t'] = 'cut';\n"],
+                ["var {$popped} = [S { ...{$v}, n: 3 }, S { ...{$v}, o: {$x2} }]\n{$v} = {$x}\n{$popped}[1].l.push({$t3})\n{$popped}[0].t += \"+\"\nprint({$popped}[0].t + {$popped}[1].t + {$popped}[1].l.join(\"\"))\n", "\${$popped} = [array_replace(\${$v}, ['n' => 3]), array_replace(\${$v}, ['o' => {$y2}])];\n\${$v} = {$y};\n\$u = {$u3}; \${$popped}[1]['l'][] = \$u;\n\${$popped}[0]['t'] .= '+';\np(\${$popped}[0]['t'] . \${$popped}[1]['t'] . implode('', \${$popped}[1]['l']));\n"],
+                ["var {$popped} = S { ...{$v}, l: {$l} }\n{$v} = {$x}\n{$popped}.t += {$popped}.o ?? \"+\"\nprint({$popped}.t)\n", "\${$popped} = array_replace(\${$v}, ['l' => {$m}]);\n\${$v} = {$y};\n\${$popped}['t'] .= \${$popped}['o'] ?? '+';\np(\${$popped}['t']);\n"],
                 ["{$v}.l.push({$t})\n{$v}.n += 1\n", "\$u = {$u}; \${$v}['l'][] = \$u; \${$v}['n']++;\n"],
             ],
             'M' => [
@@ -848,7 +853,12 @@ final class RandomMemory
             [$c, $d] = $this->value('L', $scope, max(0, $depth - 1), $functions);
             [$e, $f] = $this->value('O', $scope, max(0, $depth - 1), $functions);
             [$r, $s] = $this->value('R', $scope, max(0, $depth - 1), $functions);
-            return match (mt_rand(0, 5)) {
+            [$g, $h] = $depth > 0 ? $this->value('S', $scope, $depth - 1, $functions) : ['keepS(S { t: "from", n: 4 })', "['t' => 'from', 'l' => [], 'n' => 4, 'o' => null, 'f' => 1.0]"];
+            return match (mt_rand(0, 8)) {
+                // From another one, of which a field may change while the others are worked out.
+                6 => ["S { ...{$g}, t: {$a} }", "array_replace({$h}, ['t' => {$b}])"],
+                7 => ["S { ...{$g}\nl: {$c}, n: {$number} }", "array_replace({$h}, ['l' => {$d}, 'n' => {$same}])"],
+                8 => ["S { ...{$g}, o: {$e}, t: {$a}, f: {$r} }", "array_replace({$h}, ['o' => {$f}, 't' => {$b}, 'f' => {$s}])"],
                 5 => ["makeS({$a}, {$c}, {$number})", "makeS({$b}, {$d}, {$same})"],
                 0 => ["S { t: {$a} }", "['t' => {$b}, 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0]"],
                 3 => ["S { t: {$a}, f: {$r} }", "['t' => {$b}, 'l' => [], 'n' => 7, 'o' => null, 'f' => {$s}]"],

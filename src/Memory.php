@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Pep;
 
+use Pep\Ir\AddressOf;
 use Pep\Ir\Block;
 use Pep\Ir\Build;
 use Pep\Ir\BuildOwned;
@@ -12,10 +13,12 @@ use Pep\Ir\CallValue;
 use Pep\Ir\Constant;
 use Pep\Ir\Copy;
 use Pep\Ir\Duplicate;
+use Pep\Ir\Load;
 use Pep\Ir\Mark;
 use Pep\Ir\Release;
 use Pep\Ir\Routine;
 use Pep\Ir\Step;
+use Pep\Ir\Store;
 
 /**
  * Decides where a value must be copied: docs/memory.md, "When a value is copied".
@@ -45,6 +48,9 @@ final class Memory
 
     /** @var array<int, true> The structs and lists made in owned memory instead. */
     private array $replaced = [];
+
+    /** @var array<int, array{int, int, int}> Fields that a new struct has taken out of a variable: its address, the number of the field and the variable. */
+    private array $taken = [];
 
     /** @param bool $copyAll Copy every value that is read from a variable, to compare with. */
     public static function manage(Routine $routine, bool $copyAll): void
@@ -196,11 +202,13 @@ final class Memory
     }
 
     /**
-     * Storing in a variable copies the value into owned memory. Two cases need no copy:
+     * Storing in a variable copies the value into owned memory. Three cases need no copy:
      *
      * - a variable that is not used again gives its memory away, and holds 0 from then on;
      * - a struct or list made only to be stored is made in owned memory to begin with. What
-     *   goes in it is stored in turn, so the same may apply to that.
+     *   goes in it is stored in turn, so the same may apply to that;
+     * - a struct made from another with `...` takes the fields out of a variable that is not used
+     *   again. They hold 0 from then on, so freeing the variable frees only what is left in it.
      */
     private function avoidCopies(): void
     {
@@ -220,6 +228,8 @@ final class Memory
             foreach ($block->steps as $index => $step) {
                 if ($step instanceof Call && Runtime::isKeep($step->function) && $step->result !== null) {
                     array_push($steps, ...$this->store($step->result, $step->arguments[0], $step->function, $made, $uses, $after[$index]));
+                    // Only now, as another part of the new value may have been copied from the same variable.
+                    array_push($steps, ...$this->leaveNothing());
                     continue;
                 }
                 $result = $step->writes();
@@ -262,12 +272,22 @@ final class Memory
             return [new Call($result, $keep, [$value])];
         }
 
+        $variable = $step->from === null ? null : $this->givenUp($step->from, $made, $needed);
+        $isTaken = false;
         $type = $this->routine->types[$value];
         $type = $type->inner ?? $type;
         $types = $step->types ?? ($type->item !== null ? array_fill(0, count($step->values), $type->item) : array_column($type->fields, 'type'));
         $steps = $values = [];
         foreach ($step->values as $index => $part) {
-            if ($types[$index]->isInMemory()) {
+            $load = $made[$part] ?? null;
+            if (
+                $variable !== null && ($isTaken || !isset($needed[$variable]))
+                && $types[$index]->isInMemory() && $load instanceof Load && $load->address === $step->from && ($uses[$part] ?? 0) === 1
+            ) {
+                // Not twice, and not if another part of the new value has the whole variable.
+                $needed[$variable] = $isTaken = true;
+                $this->taken[] = [$load->address, $index, $variable];
+            } elseif ($types[$index]->isInMemory()) {
                 $stored = $this->routine->add(Type::int());
                 array_push($steps, ...$this->store($stored, $part, Runtime::keep($types[$index]), $made, $uses, $needed));
                 $part = $stored;
@@ -276,6 +296,33 @@ final class Memory
         }
         $steps[] = new BuildOwned($result, $step->isList, $values);
         $this->replaced[$value] = true;
+
+        return $steps;
+    }
+
+    /**
+     * The variable that this is all of, if nothing needs it any more.
+     *
+     * @param array<int, ?Step> $made
+     * @param array<int, true> $needed
+     */
+    private function givenUp(int $value, array $made, array $needed): ?int
+    {
+        $step = $made[$value] ?? null;
+
+        return $step instanceof Copy && isset($this->routine->owners[$step->value]) && !isset($needed[$step->value]) ? $step->value : null;
+    }
+
+    /** @return list<Step> */
+    private function leaveNothing(): array
+    {
+        $steps = [];
+        foreach ($this->taken as [$struct, $field, $variable]) {
+            $steps[] = new Constant($nothing = $this->routine->add(Type::int()), 0);
+            $steps[] = new AddressOf($place = $this->routine->add(Type::int()), $struct, [$field]);
+            $steps[] = new Store($place, $nothing, $variable);
+        }
+        $this->taken = [];
 
         return $steps;
     }
