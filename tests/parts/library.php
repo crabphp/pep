@@ -269,7 +269,7 @@ foreach ([
     "fn h(r: http.Request): string { \"\" }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[2, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is a `fn(http.Request): string`.', 'fn h(request: http.Request): http.Response {']],
     "error A\nfn h(r: http.Request): http.Response fails A { fail A }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[3, 27, 'This function can fail with `A`, and here it may not fail. Handle it in the function with `catch`.', 'A -> ...']],
     'http.serve("127.0.0.1:1", 5)?' => [[1, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is an `int`.', 'fn(request) { ... }']],
-    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `Client`, `CannotListen`, `text`, `json`, `redirect`, `redirectWith`, `makeHead`, `client`, `header`, `cookie`, `setCookie`, `values`, `fields`, `uploads`, `static`, `serve`, `serveWith`, `Call`, `Reason`, `Failed`, `get`, `post`, `postForm`, `isOk`, `headerOf` and `send`.', null]],
+    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `Client`, `CannotListen`, `text`, `json`, `redirect`, `redirectWith`, `makeHead`, `client`, `header`, `cookie`, `setCookie`, `values`, `allValues`, `fields`, `uploads`, `static`, `serve`, `serveWith`, `Call`, `Reason`, `Failed`, `get`, `post`, `postForm`, `isOk`, `headerOf` and `send`.', null]],
     'let x = @word("a")' => [[1, 9, 'Pep does not know `@`.', null]],
 ] as $source => $expected) {
     same("refuse {$source}", $expected, array_map(
@@ -330,6 +330,22 @@ for ($i = 0; $i < 300; $i++) {
     $expected .= "\n";
 }
 same('values in a query', [$expected, '', 0], program($source));
+$source = "fn show(text: string, name: string) { print(http.allValues(text, name).map(fn(v) { v.hex() }).join(\",\") + \" {http.allValues(text, name).len}\") }\n";
+$expected = '';
+for ($i = 0; $i < 200; $i++) {
+    $text = implode('&', array_map(static fn(): string => ['', 'tag', 't%61g', 'tag%5B%5D', 'a', 'Tag', 'tag+'][mt_rand(0, 6)] . ['', '=', '=a', '=b+c', '=%26%3D', '=a=b', '=%FF'][mt_rand(0, 6)], array_fill(0, mt_rand(1, 7), 0)));
+    foreach (['tag', 'tag[]', ''] as $name) {
+        $values = [];
+        foreach (explode('&', $text) as $part) {
+            if ($part !== '' && urldecode(explode('=', $part, 2)[0]) === $name) {
+                $values[] = bin2hex(urldecode(explode('=', $part, 2)[1] ?? ''));
+            }
+        }
+        $source .= "show(\"{$text}\", \"{$name}\")\n";
+        $expected .= implode(',', $values) . ' ' . count($values) . "\n";
+    }
+}
+same('all values of one name', [$expected, '', 0], program($source));
 
 // Forms and files without a server, in every mode of memory. tests/uploads.php has the rest.
 mkdir("{$directory}/public");

@@ -134,12 +134,28 @@ fn http.values(text: string): map<string, string> {
         if part == "" { continue }
         let from = @word(part) + 16
         let length = @find_byte(from, 61, part.len)
-        let name = @http_decode(from, length)
-        let value = if length == part.len { @word("") } else { @http_decode(from + length + 1, part.len - length - 1) }
-        let key: string = @value(name)
-        values[key] = @value(value)
+        let key: string = @value(@http_decode(from, length))
+        values[key] = @value(@http_value(from, length, part.len))
     }
     values
+}
+
+// All values of one name, in their order: `["a", "b"]` for `tag` in `tag=a&page=2&tag=b`.
+fn http.allValues(text: string, name: string): list<string> {
+    var values: list<string> = []
+    for part in text.split("&") {
+        if part == "" { continue }
+        let from = @word(part) + 16
+        let length = @find_byte(from, 61, part.len)
+        let key: string = @value(@http_decode(from, length))
+        if key == name { values.push(@value(@http_value(from, length, part.len))) }
+    }
+    values
+}
+
+// What comes after the `=`, which may not be there.
+fn @http_value(from: int, name: int, length: int): int {
+    if name == length { @word("") } else { @http_decode(from + name + 1, length - name - 1) }
 }
 
 // A `+` is a space, and `%C3%A9` two bytes.
