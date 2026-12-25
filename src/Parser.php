@@ -408,12 +408,20 @@ final class Parser
         if ($this->at(TokenKind::OpenBlock)) {
             throw new Problem($name->position, 'What has fields is a `struct`. A `type` gives another name to a type.', "struct {$name->text} {");
         }
-        $type = $this->type();
-        if ($this->at(TokenKind::Pipe)) {
-            throw new Problem($this->current()->position, 'What can be one of several is an `enum`.', "enum {$name->text} { ... }");
+        $type = $first = $this->type();
+        $errors = [];
+        while ($this->at(TokenKind::Pipe)) {
+            $pipe = $this->takeOperator();
+            $next = $this->type();
+            foreach ($errors === [] ? [$first, $next] : [$next] as $one) {
+                if (!self::isCapital($one->name) || $one->of !== [] || $one->isMaybe) {
+                    throw new Problem($pipe->position, 'A `|` stands only between the names of errors. What can be one of several is an `enum`.', "enum {$name->text} { ... }");
+                }
+                $errors[] = [$one->position, $one->name];
+            }
         }
 
-        return new TypeDeclaration($name->position, $this->own($name->text), $type);
+        return new TypeDeclaration($name->position, $this->own($name->text), $type, $errors);
     }
 
     /** `const limit = 100`, or `const rate: float = 0.21`. */
@@ -668,6 +676,9 @@ final class Parser
                 $this->takeOperator();
             }
         } while ($more);
+        if ($this->at(TokenKind::Pipe)) {
+            throw new Problem($this->current()->position, 'After `fails` a comma stands between two errors. A `|` stands between them where a `type` gives them a name.', 'fails ' . implode(', ', [...array_column($fails, 1), $this->tokens[$this->index + 1]->text]));
+        }
 
         return $fails;
     }

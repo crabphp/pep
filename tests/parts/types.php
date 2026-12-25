@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 // Names for types, fields that are only named, the ways out of a program and a test, and failures in an `assert`.
 
+use Pep\Compiler;
+
 require __DIR__ . '/../support.php';
 
 $pep = realpath(__DIR__ . '/../../bin/pep');
@@ -208,6 +210,34 @@ $said = <<<'TEXT'
     TEXT;
 same('tests of failures', [$shown, $said, 1], execute("cd {$folder} && {$pep} test test.pep"));
 
+// A name for a set of errors is put in where it stands, alone, next to others and in another set.
+modes('sets of errors', <<<'PEP'
+    error Gone
+    error Late { by: int }
+    type Never = json.Invalid
+    type Ours = Gone | Late
+    type All = Ours |
+        Never
+    type Read = fn(string): int fails All
+    struct Reader { read: Read }
+    fn read(text: string): int fails Ours, Never {
+        if text == "" { fail Gone }
+        if text.len > 3 { fail Late { by: text.len - 3 } }
+        json.read(text)?
+    }
+    fn again(reader: Reader, text: string): int fails Late, All, Gone { (reader.read)(text)? + 1 }
+    fn only(text: string): int fails Ours { read(text) catch { json.Invalid -> -1 }? }
+    let reader = Reader { read }
+    for text in ["41", "", "12345", "x"] {
+        print(again(reader, text) catch { Gone -> 0, Late { by } -> by, json.Invalid -> -5 })
+        print(only(text) catch { _ -> -2 })
+    }
+    let same: fn(string): int fails Gone, Late, json.Invalid = read
+    print(same == reader.read)
+    PEP, "42\n41\n0\n-2\n2\n-2\n-5\n-1\ntrue\n");
+$long = "error A\nerror B\ntype AB = A | B\nfn f(n: int): int fails %s { if n == 0 { fail A }\n if n == 1 { fail B }\n n }\nprint(f(2)?)";
+same('a set leaves nothing in the program', (new Compiler(sprintf($long, 'A, B'), 'test.pep'))->compile(), (new Compiler(sprintf($long, 'AB'), 'test.pep'))->compile());
+
 // Names for types go from file to file like the types themselves.
 $folder = files([
     'main.pep' => <<<'PEP'
@@ -231,6 +261,19 @@ $folder = files([
     'other.pep' => "use \"web/types\"\nerror Mine\nfn f(): int fails types.Gone, Mine { fail types.Gone }\nassert f() fails Mine",
     'methods.pep' => "use \"web/router\"\nuse \"web/types\"\nlet handle: types.Handler = fn(context) { types.Answer { body: \"\" } }\nlet context = types.Context { path: \"/\" }\ncontext.read()\nhandle.loud()\n",
 ]);
+$sets = files([
+    'main.pep' => "use \"app\"\ntype Mine = app.Problems | Own\nerror Own\nfn f(n: int): int fails Mine { if n == 0 { fail Own }\n app.run(n)? }\nfor n in 0..3 { print(f(n) catch { Own -> 10, app.Stop { status } -> status, app.Gone -> 30 }) }\nlet run: app.Run = app.run\nprint(run(5)?)",
+    'app.pep' => "pub error Stop { status: int }\npub error Gone\npub type Problems = Stop | Gone\npub type Run = fn(int): int fails Problems\npub fn run(n: int): int fails Problems { if n == 1 { fail Stop { status: 20 } }\n if n == 2 { fail Gone }\n n }",
+    'private.pep' => "error A\npub error B\ntype C = B\npub type One = A\npub type Two = B | A\npub type Three = C\npub fn f(): int fails C { 1 }",
+    'wrong.pep' => "use \"app\"\nlet a: app.Problems = 1\nfn f(): int { app.run(1)? }\nfn g(): int fails Problems { 1 }\nfn h(): int fails app.Nothing { 1 }",
+]);
+$inSets = static fn(string $file): array => execute("cd {$sets} && {$pep} run {$file}.pep");
+same('sets of errors in files', ["10\n20\n30\n5\n", '', 0], $inSets('main'));
+same('what a pub set names', ['', implode('', array_map(static fn(array $one): string => "private.pep:{$one[0]}  `{$one[1]}` is private to this file, and `{$one[2]}` is `pub`. What a `pub` names has to be `pub` as well.\nWrite: pub {$one[3]} {$one[1]}\n", [['4:16', 'A', 'One', 'error'], ['5:20', 'A', 'Two', 'error'], ['6:18', 'C', 'Three', 'type'], ['7:23', 'C', 'f', 'type']])), 1], $inSets('private'));
+same('mistakes with a set of another file', ['', "wrong.pep:5:19  There is no `Nothing` in app.pep. It has `Stop`, `Gone`, `Problems`, `Run`, `run`.\n", 1], $inSets('wrong'));
+file_put_contents("{$sets}/wrong.pep", str_replace('app.Nothing', 'app.Gone', (string) file_get_contents("{$sets}/wrong.pep")));
+same('more of them', ['', "wrong.pep:2:8  `app.Problems` is a set of errors, and stands only after `fails`.\nWrite: fails app.Problems\nwrong.pep:3:25  This function has to say that it can fail with `app.Stop` and `app.Gone`.\nWrite: fails app.Stop, app.Gone\nwrong.pep:4:19  There is no error `Problems`.\nWrite: app.Problems\n", 1], $inSets('wrong'));
+
 file_put_contents("{$folder}/web/types.pep", file_get_contents("{$folder}/web/types.pep") . "type Hidden = int\n");
 $run = static fn(string $file, string $command = 'run'): array => execute("cd {$folder} && {$pep} {$command} {$file}.pep");
 same('names for types in files', ["home /!\n2\n", '', 0], $run('main'));

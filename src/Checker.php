@@ -123,6 +123,12 @@ final class Checker
     /** @var array<string, ?Type> What those stand for: null after a mistake, or while it is being looked at. */
     private array $meant = [];
 
+    /** @var array<string, array<string, Type>> The errors that the names of sets stand for. */
+    private array $sets = [];
+
+    /** @var array<string, true> Those that are being looked at. */
+    private array $unfinishedSets = [];
+
     /** @var array<string, true> The functions and types with a mistake in their first lines. What uses them is not wrong because of that. */
     private array $broken = [];
 
@@ -248,7 +254,7 @@ final class Checker
             $this->given[$type->name] = $type;
         }
         foreach ($this->given as $type) {
-            $this->attempt(fn() => $this->given($type->name, $type->position));
+            $this->attempt(fn() => $this->isSet($type->name) ? $this->errorsOf($type->name) : $this->given($type->name, $type->position));
         }
         // Only now, since a field may have the type of a struct further down.
         foreach ($structs as $struct) {
@@ -365,20 +371,70 @@ final class Checker
         $this->functions[$declaration->name] = new Signature($parameters, $result, $this->errors($declaration->fails));
     }
 
+    /** Whether a name from `type` stands for errors: some with a `|` between them, or the name of one, or of such a set. */
+    private function isSet(string $name, int $steps = 0): bool
+    {
+        $given = $this->given[$name] ?? null;
+        if ($given === null || $given->errors !== []) {
+            return $given !== null;
+        }
+        $isOnlyName = $given->type->of === [] && !$given->type->isMaybe && $given->type->name !== 'fn';
+
+        // In a circle it is nothing.
+        return $isOnlyName && (($this->structs[$given->type->name]->error ?? 0) > 0 || ($steps < count($this->given) && $this->isSet($given->type->name, $steps + 1)));
+    }
+
     /**
-     * What stands after `fails`.
+     * The errors in such a set.
+     *
+     * @return array<string, Type>
+     */
+    private function errorsOf(string $name): array
+    {
+        if (isset($this->sets[$name])) {
+            return $this->sets[$name];
+        }
+        $given = $this->given[$name];
+        if (isset($this->broken[$name])) {
+            throw new Problem($given->position, "`{$name}` has a mistake in its own line.", isFollowUp: true);
+        }
+        if (isset($this->unfinishedSets[$name])) {
+            throw new Problem($given->position, "`{$name}` would have itself in it, without end. Name the errors.");
+        }
+        $this->unfinishedSets[$name] = true;
+        try {
+            foreach ($given->errors as [$position, $one]) {
+                $type = $this->structs[$one] ?? null;
+                if ($type === null ? isset($this->given[$one]) && !$this->isSet($one) : $type->error === 0) {
+                    throw new Problem($position, "`{$one}` is no error, and a `|` stands only between the names of errors. What can be one of several is an `enum`.", "enum {$name} { ... }");
+                }
+            }
+
+            return $this->sets[$name] = $this->errors($given->errors === [] ? [[$given->type->position, $given->type->name]] : $given->errors);
+        } catch (Problem $problem) {
+            $this->broken[$name] = true;
+            throw $problem;
+        } finally {
+            unset($this->unfinishedSets[$name]);
+        }
+    }
+
+    /**
+     * What stands after `fails`, with the errors of a set in the place of its name.
      *
      * @param list<array{Position, string}> $names
      * @return array<string, Type>
      */
     private function errors(array $names): array
     {
-        $fails = [];
+        $fails = $listed = [];
         foreach ($names as [$position, $name]) {
-            if (isset($fails[$name])) {
+            if (isset($listed[$name])) {
                 throw new Problem($position, "`{$name}` is listed twice.");
             }
-            $fails[$name] = $this->error($name, $position);
+            $listed[$name] = true;
+            // Two sets may have an error in common.
+            $fails += $this->isSet($name) ? $this->errorsOf($name) : [$name => $this->error($name, $position)];
         }
 
         return $fails;
@@ -387,6 +443,11 @@ final class Checker
     private function error(string $name, Position $position): Type
     {
         $type = $this->structs[$name] ?? null;
+        if ($type === null && isset($this->given[$name])) {
+            throw $this->isSet($name)
+                ? new Problem($position, "`{$name}` is a set of errors, and here stands the name of one.", array_key_first($this->errorsOf($name)))
+                : new Problem($position, "`{$name}` is a type, not an error.", "type {$name} = NotFound | ...");
+        }
         if ($type === null || $type->error === 0) {
             throw new Problem($position, $type === null ? "There is no error `{$name}`." : "`{$name}` is a struct, not an error.", $this->program?->elsewhere($name, $position) ?? "error {$name}");
         }
@@ -445,6 +506,9 @@ final class Checker
                 throw new Problem($name->position, $name->name === 'list' ? 'A list has one type in `< >`.' : "`{$name->name}` takes no type in `< >`.");
             }
             return Type::list($this->type($name->of[0]));
+        }
+        if ($this->isSet($name->name)) {
+            throw new Problem($name->position, "`{$name->name}` is a set of errors, and stands only after `fails`.", "fails {$name->name}");
         }
         $type = match ($name->name) {
             'int' => Type::int(),
@@ -1181,6 +1245,8 @@ final class Checker
             $error = null;
             if ($arm->error === null) {
                 $left = [];
+            } elseif ($this->isSet($arm->error)) {
+                throw new Problem($arm->position, "`{$arm->error}` is a set of errors, and an arm is for one. All that are left have the arm `_`.", '_ -> ...');
             } elseif (!isset($fails[$arm->error])) {
                 throw new Problem($arm->position, "{$name} does not fail with `{$arm->error}`, but with " . self::names($fails) . '.');
             } elseif (!isset($left[$arm->error])) {
@@ -1762,6 +1828,9 @@ final class Checker
     private function structOf(StructOf $node): Type
     {
         $type = $this->structs[$node->struct] ?? null;
+        if ($this->isSet($node->struct)) {
+            throw new Problem($node->position, "`{$node->struct}` is a set of errors, and stands only after `fails`.", "fails {$node->struct}");
+        }
         if ($type === null && isset($this->given[$node->struct])) {
             $type = $this->given($node->struct, $node->position);
             if (!$type->isStruct) {
@@ -1788,6 +1857,9 @@ final class Checker
 
     private function variantOf(VariantOf $node): Type
     {
+        if ($this->isSet($node->enum)) {
+            throw new Problem($node->position, "`{$node->enum}` is a set of errors, and stands only after `fails`.", "fails {$node->enum}");
+        }
         $type = $this->structs[$node->enum] ?? (isset($this->given[$node->enum]) ? $this->given($node->enum, $node->position) : null);
         if ($type === null || !$type->isEnum) {
             throw new Problem($node->position, "There is no enum `{$node->enum}`.", $node->enum === 'Math' && in_array($node->variant, ['PI', 'E'], true) ? 'math.' . strtolower($node->variant) : $this->program?->elsewhere($node->enum, $node->position));

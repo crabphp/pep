@@ -46,10 +46,10 @@ final class RandomMemory
         $pep .= "struct F { f: fn(string): string, t: string, g: (fn(S): S fails Plain, Bad)? = none }\nfn keepS(c: S): S { c }\nfn tail(t: string, l: list<string>): fn(string): string { fn(x) { x + t + \"{l.len}\" } }\nfn pick(f: fn(string): string, g: fn(string): string, t: string): fn(string): string { if t.len % 2 == 0 { f } else { g } }\n";
         $php = "function keepS(\$c) { return \$c; }\nfunction tail(\$t, \$l) { return new Remembering('tailed', [\$t, \$l]); }\nfunction tailed(\$t, \$l, \$x) { return \$x . \$t . count(\$l); }\nfunction pick(\$f, \$g, \$t) { return strlen(\$t) % 2 === 0 ? \$f : \$g; }\n";
         // Names for types, fields that are only named, and ways that end the program, which nothing takes.
-        $pep .= "type TT = string\ntype TL = list<TT>\ntype TS = S\ntype TM = list<TS>\ntype TO = TT?\ntype TE = E\ntype TD = map<string, TT>\ntype TU = fn(TT): string\ntype TY = TU?\ntype TV = list<TU>\ntype TB = fn(TS): S fails Plain, Bad\n"
+        $pep .= "type TT = string\ntype TL = list<TT>\ntype TS = S\ntype TM = list<TS>\ntype TO = TT?\ntype TE = E\ntype TD = map<string, TT>\ntype TU = fn(TT): string\ntype TY = TU?\ntype TV = list<TU>\ntype TB = fn(TS): S fails XQ\ntype XP = Plain | Bad\ntype XQ = XP\n"
             . "fn makeS(t: TT, l: TL, n: int): S { TS { t, n, l } }\nfn makeE(t: string, l: list<string>): TE { if t.len % 2 == 0 { E.Two { t, l } } else { TE.Two { l\n t } } }\n"
             . "fn sure(o: TO, t: string): string { o ?? if t.len < 0 { program.exit(9) } else { t } }\nfn longer(l: TL): TL {\nvar m = l\nm.push(\"z\")\nif m.len > 0 { return m }\nprogram.exit(9)\n}\n"
-            . "fn never(t: string, l: list<string>, s: S): S fails Plain, Bad {\nvar kept = l\nkept.push(t)\nif t.len % 2 == 0 { fail Plain }\nfail Bad { t, l: kept, s }\n}\nfn onlyBad(t: TT, l: TL, s: TS): string fails Bad { fail Bad { t, s, l } }\n";
+            . "fn never(t: string, l: list<string>, s: S): S fails Plain, Bad {\nvar kept = l\nkept.push(t)\nif t.len % 2 == 0 { fail Plain }\nfail Bad { t, l: kept, s }\n}\ntype XB = Bad\nfn onlyBad(t: TT, l: TL, s: TS): string fails XB { fail Bad { t, s, l } }\n";
         $php .= "function makeS(\$t, \$l, \$n) { return ['t' => \$t, 'l' => \$l, 'n' => \$n, 'o' => null, 'f' => 1.0]; }\nfunction makeE(\$t, \$l) { return [1, \$t, \$l]; }\nfunction sure(\$o, \$t) { return \$o ?? \$t; }\nfunction longer(\$l) { \$l[] = 'z'; return \$l; }\nfunction nothing(...\$given) {}\n";
         for ($i = 0; $i < 3; $i++) {
             [$x, $y] = $i === 0 ? ['', ''] : $this->block([['a', 'T', false]], 0, 0);
@@ -62,7 +62,7 @@ final class RandomMemory
         [$x, $y] = $this->block([['c', 'S', false]], 0, 0);
         [$p, $q] = $this->value('S', [['c', 'S', false]], 1, 0);
         [$badPep, $badPhp] = $this->bad([['c', 'S', false]], 0);
-        $pep .= "fn isLong(s: S): bool { s.t.len + s.l.join(\"\").len + (s.o ?? \"\").len > 60 }\nfn odd(c: S): S fails Plain, Bad {\nif isLong(c) { return S { t: \"long\" } }\n{$x}if c.n % 3 == 0 { fail Plain }\nif c.t.len % 3 == 0 { fail {$badPep} }\n{$p}\n}\n";
+        $pep .= "fn isLong(s: S): bool { s.t.len + s.l.join(\"\").len + (s.o ?? \"\").len > 60 }\nfn odd(c: S): S fails XP, Plain {\nif isLong(c) { return S { t: \"long\" } }\n{$x}if c.n % 3 == 0 { fail Plain }\nif c.t.len % 3 == 0 { fail {$badPep} }\n{$p}\n}\n";
         $php .= "function isLong(\$s) { return strlen(\$s['t'] . implode('', \$s['l']) . \$s['o']) > 60; }\nfunction odd(\$c) {\nif (isLong(\$c)) return ['t' => 'long', 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0];\n{$y}if (\$c['n'] % 3 === 0) throw new Plain();\nif (strlen(\$c['t']) % 3 === 0) throw {$badPhp};\nreturn {$q};\n}\n";
         $this->hasOdd = true;
         foreach (str_split($this->given) as $f => $type) {
@@ -83,7 +83,7 @@ final class RandomMemory
                 4 => $this->arms($type, $scope, $f),
                 default => [$p, "return {$q}"],
             };
-            $pep .= "fn f{$type}(a: string, b: list<string>, c: S, d: list<S>): {$written} fails Plain, Bad {\n{$x}for z in b { var w = z + \"w\"\nif w.len > 9 { {$out} } }\n{$end}\n}\n";
+            $pep .= "fn f{$type}(a: string, b: list<string>, c: S, d: list<S>): {$written} fails {$this->fails()} {\n{$x}for z in b { var w = z + \"w\"\nif w.len > 9 { {$out} } }\n{$end}\n}\n";
             $php .= "function f{$type}(\$a, \$b, \$c, \$d) {\n{$y}foreach (\$b as \$z) { \$w = \$z . 'w'; if (strlen(\$w) > 9) {$gone}; }\n{$last};\n}\n";
         }
         $this->mayFail = false;
@@ -256,6 +256,12 @@ final class RandomMemory
         return ["{$call} catch { {$arms} }", "c({$called}, {$handler})"];
     }
 
+    /** Both errors, one by one or by the name of a set. */
+    private function fails(): string
+    {
+        return ['Plain, Bad', 'Bad, Plain', 'XP', 'XQ', 'XB, Plain', 'XB, XP'][mt_rand(0, 5)];
+    }
+
     /** @return array{string, string} */
     private function bad(array $scope, int $functions): array
     {
@@ -272,7 +278,7 @@ final class RandomMemory
             return "T{$type}";
         }
 
-        return ['T' => 'string', 'L' => 'list<string>', 'S' => 'S', 'M' => 'list<S>', 'O' => 'string?', 'X' => 'S?', 'I' => 'int?', 'E' => 'E', 'D' => 'map<string, string>', 'G' => 'map<int, list<string>>', 'P' => 'P', 'Q' => 'list<P>', 'R' => 'float', 'F' => 'list<float>', 'H' => 'map<string, float>', 'J' => 'float?', 'U' => 'fn(string): string', 'V' => 'list<fn(string): string>', 'W' => 'F', 'Y' => '(fn(string): string)?', 'Z' => 'map<string, fn(string): string>', 'B' => 'fn(S): S fails Plain, Bad', 'A' => 'map<int, list<fn(string): string>>'][$type];
+        return ['T' => 'string', 'L' => 'list<string>', 'S' => 'S', 'M' => 'list<S>', 'O' => 'string?', 'X' => 'S?', 'I' => 'int?', 'E' => 'E', 'D' => 'map<string, string>', 'G' => 'map<int, list<string>>', 'P' => 'P', 'Q' => 'list<P>', 'R' => 'float', 'F' => 'list<float>', 'H' => 'map<string, float>', 'J' => 'float?', 'U' => 'fn(string): string', 'V' => 'list<fn(string): string>', 'W' => 'F', 'Y' => '(fn(string): string)?', 'Z' => 'map<string, fn(string): string>', 'B' => "fn(S): S fails {$this->fails()}", 'A' => 'map<int, list<fn(string): string>>'][$type];
     }
 
     private function block(array $scope, int $depth, int $functions): array

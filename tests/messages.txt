@@ -1277,9 +1277,9 @@ let n: N? = none
 Write: N
 ====
 error E
-type F = E
+type F = list<E>
 ----
-2:10 `E` is an error, and those are only for `fail`, `fails` and `catch`.
+2:15 `E` is an error, and those are only for `fail`, `fails` and `catch`.
 ====
 if true { type G = int }
 ----
@@ -1302,7 +1302,7 @@ Write: struct Handler {
 ====
 type Id = int | string
 ----
-1:15 What can be one of several is an `enum`.
+1:15 A `|` stands only between the names of errors. What can be one of several is an `enum`.
 Write: enum Id { ... }
 ====
 type Handler fn(int): int
@@ -1482,3 +1482,129 @@ let f = User { ...other, age: 2 }
 7:30 `age` needs an `int`, and this is a `string`.
 8:33 `age` is given twice.
 9:19 There is nothing called `other`.
+====
+# A set of errors.
+error Stop { status: int = 400 }
+error Gone
+struct User { name: string }
+type Id = int | string
+type Some = Stop | User
+type Maybe = Stop | Gone?
+type Many = list<int> | Gone
+type Other = Stop | Nothing
+type Id2 = int
+type More = Gone | Id2
+fn a(): int fails Some { 1 }
+fn b(): int fails Id2 { 1 }
+----
+4:15 A `|` stands only between the names of errors. What can be one of several is an `enum`.
+Write: enum Id { ... }
+6:19 A `|` stands only between the names of errors. What can be one of several is an `enum`.
+Write: enum Maybe { ... }
+7:23 A `|` stands only between the names of errors. What can be one of several is an `enum`.
+Write: enum Many { ... }
+====
+error Stop { status: int = 400 }
+error Gone
+struct User { name: string }
+type Some = Stop | User
+type Other = Stop | Nothing
+type Id = int
+type More = Gone | Id
+type Twice = Gone | Gone
+fn a(): int fails Some { 1 }
+fn b(): int fails Id { 1 }
+fn c(): int fails User { 1 }
+----
+4:20 `User` is no error, and a `|` stands only between the names of errors. What can be one of several is an `enum`.
+Write: enum Some { ... }
+5:21 There is no error `Nothing`.
+Write: error Nothing
+7:20 `Id` is no error, and a `|` stands only between the names of errors. What can be one of several is an `enum`.
+Write: enum More { ... }
+8:21 `Gone` is listed twice.
+10:19 `Id` is a type, not an error.
+Write: type Id = NotFound | ...
+11:19 `User` is a struct, not an error.
+Write: error User
+====
+error Stop { status: int = 400 }
+error Gone
+type A = B | Stop
+type B = Gone | A
+type C = C | Gone
+type D = E
+type E = D
+----
+3:6 `A` would have itself in it, without end. Name the errors.
+5:6 `C` would have itself in it, without end. Name the errors.
+6:6 `D` would have itself in it, without end. Only a `struct` or an `enum` can have that.
+====
+error Stop { status: int = 400 }
+error Gone
+type Problems = Stop | Gone
+type One = Gone
+fn a(problem: Problems): int { 1 }
+fn b(): list<One> { [] }
+fn c(n: int): int fails Problems { if n == 1 { fail Problems }
+    if n == 2 { fail Problems { status: 1 } }
+    fail Gone }
+fn d(): int fails Problems, Problems { 1 }
+fn e(): int fails Stop { c(1)? }
+let x: Problems = 1
+let y = Problems { status: 1 }
+let z = c(1)
+let w = c(1) catch { Problems -> 1 }
+let v = c(1) catch { Gone -> 1 }
+let u = c(1) catch { Other -> 1 }
+assert c(1) fails Problems
+struct User { problem: Problems? }
+const limit: Problems = 1
+type Read = fn(): int fails Problems
+let read: Read = fn() { 1 }
+let never: fn(): int = c
+----
+5:15 `Problems` is a set of errors, and stands only after `fails`.
+Write: fails Problems
+6:14 `One` is a set of errors, and stands only after `fails`.
+Write: fails One
+7:53 `Problems` is a set of errors, and here stands the name of one.
+Write: Stop
+8:22 `Problems` is a set of errors, and here stands the name of one.
+Write: Stop
+10:29 `Problems` is listed twice.
+11:30 This function has to say that it can fail with `Gone`.
+Write: fails Stop, Gone
+12:8 `Problems` is a set of errors, and stands only after `fails`.
+Write: fails Problems
+13:9 `Problems` is a set of errors, and stands only after `fails`.
+Write: fails Problems
+14:9 `c` can fail with `Stop` and `Gone`. Pass that on with `?`, or handle it with `catch`.
+Write: c(...)?
+15:22 `Problems` is a set of errors, and an arm is for one. All that are left have the arm `_`.
+Write: _ -> ...
+16:14 `c` can also fail with `Stop`. Handle it, or pass it on with `?` after the `}`.
+Write: Stop -> ...
+17:22 `c` does not fail with `Other`, but with `Stop` and `Gone`.
+18:19 `Problems` is a set of errors, and here stands the name of one.
+Write: Stop
+19:24 `Problems` is a set of errors, and stands only after `fails`.
+Write: fails Problems
+20:14 A constant is an `int`, a `float`, a `bool` or a `string`. Let a function give any other value.
+23:24 `never` is a `fn(): int`, but this is a `fn(int): int fails Gone, Stop`.
+====
+error Gone
+type Problems = Gone
+const limit: Problems = 1
+let x = Problems.Gone
+----
+3:14 A constant is an `int`, a `float`, a `bool` or a `string`. Let a function give any other value.
+4:9 `Problems` is a set of errors, and stands only after `fails`.
+Write: fails Problems
+====
+error Gone
+error Closed
+fn a(): int fails Gone | Closed { 1 }
+----
+3:24 After `fails` a comma stands between two errors. A `|` stands between them where a `type` gives them a name.
+Write: fails Gone, Closed

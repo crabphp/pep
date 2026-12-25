@@ -632,7 +632,7 @@ print(wrapped(home, [])(Request { path: "/" }).status)        // -> 200
 print(wrapped(home, [closed])(Request { path: "/" }).status)  // -> 503
 ```
 
-It is only another name: a `Handler` and an `fn(Request): Response` are the same type. It can stand for any type, `type Tags = list<string>`, and be used wherever a type is. It cannot have itself in it, which only a struct or an enum can.
+It is only another name: a `Handler` and an `fn(Request): Response` are the same type. It can stand for any type, `type Tags = list<string>`, and be used wherever a type is. [Errors](#failures) can have a name together in the same way. It cannot have itself in it, which only a struct or an enum can.
 
 ### Functions that remember
 
@@ -741,6 +741,31 @@ let text = file.read("/there/is/no/{name}") catch {
 }
 print(text)
 ```
+
+A `type` gives a name to errors that come together again and again, with a `|` between them:
+
+```pep
+error NotFound
+error TooFew { left: int }
+error Closed
+
+type Problems = NotFound | TooFew
+
+fn take(stock: int, count: int): int fails Problems {
+    if stock == 0 { fail NotFound }
+    if count > stock { fail TooFew { left: stock } }
+    stock - count
+}
+
+fn order(isOpen: bool, count: int): int fails Problems, Closed {
+    if !isOpen { fail Closed }
+    take(3, count)?
+}
+
+print(order(true, 5) catch { TooFew { left } -> left, _ -> 0 })  // -> 3
+```
+
+It stands only after `fails`, also in the type of a function, in another such `type`, or next to other errors. It means the same as writing them all, so `fail`, `catch` and messages name the errors themselves.
 
 An arm names the fields it uses, `TooFew { left }`, and can give one another name, `TooFew { left: rest }`. There are no exceptions, no `try` and no `throw`.
 
