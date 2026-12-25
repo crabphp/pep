@@ -240,8 +240,8 @@ foreach ([
     'nothing is wrong with these words' => [['main.pep' => "let use = 1\nvar pub = use\npub = 2\nprint(use + pub)\nlet page = Page { users: [1] }\nprint(page.users.len)\nstruct Page { users: list<int> }"], []],
     'a field and a function with the name of a file' => [['main.pep' => "use \"users\"\nstruct Page { users: list<users.User> }\nlet page = Page { users: [users.find()] }\nprint(page.users.len)\nfn users(): int { 1 }\nprint(users())"], []],
     'a script that never ends' => [['main.pep' => "use \"users\"\nwhile true { users.find() }"], []],
-    'a script that never ends, with the library' => [['main.pep' => "use \"users\"\nwhile true { users.find()\n time.now() }\nfn own() { }\ntest \"own\" { own() }"], []],
-    'code after a script that never ends' => [['main.pep' => "use \"users\"\nwhile true { users.find()\n time.now() }\nfn own() { }\nown()"], ['main.pep:5:1 This is never reached.']],
+    'a script that never ends, with the library' => [['main.pep' => "use \"users\"\nwhile true { users.find()\n let now = time.now() }\nfn own() { }\ntest \"own\" { own() }"], []],
+    'code after a script that never ends' => [['main.pep' => "use \"users\"\nwhile true { users.find()\n let now = time.now() }\nfn own() { }\nown()"], ['main.pep:5:1 This is never reached.']],
 ] as $name => [$files, $expected]) {
     same("refuse {$name}", $expected, $problems($files + ['users.pep' => $one]));
 }

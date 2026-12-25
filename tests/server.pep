@@ -62,6 +62,7 @@ fn handle(request: http.Request): http.Response {
     }
     if request.path == "/type" { return http.Response { type: request.body, body: "body" } }
     if request.path == "/turns" { return http.text(turned()) }
+    if request.path == "/wait" { return http.text(crypto.hashPassword(time.text(0)).slice(0, crypto.random(number(request.query), 1))) }
     if request.path == "/name" { return http.Response { headers: [http.Header { name: request.body, value: "1" }] } }
     if request.path == "/status" { return http.Response { status: number(request.query), body: "body" } }
     http.json(json.write(Seen {

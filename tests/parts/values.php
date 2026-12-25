@@ -209,3 +209,26 @@ let p = P { x: 1 y: 2 }' => '2:18 Expected `}`, found `y`.',
     );
     same("refuse {$source}", $expected, implode(' + ', $problems));
 }
+
+// A line that does nothing at all, as only what it gives counts, was meant to be more.
+foreach ([
+    "var l = [2, 1]\nl.sorted()" => '2:3 `sorted` changes nothing, and what it gives is not used. Write: l = l.sorted()',
+    "let l = [2, 1]\nl.reversed()" => '2:3 `reversed` changes nothing, and what it gives is not used. Write: let other = l.reversed()',
+    "var s = \" a \"\ns.replace(\"a\", \"b\").trim()" => '2:21 `trim` changes nothing, and what it gives is not used. Write: let other = s.replace("a", "b").trim()',
+    "struct T { name: string }\nvar t = T { name: \"\" }\nif true { t.name.trim() }" => '3:18 `trim` changes nothing, and what it gives is not used. Write: t.name = t.name.trim()',
+    "var s = \"a,b\"\nfor i in 0..2 { s.split(\",\") }" => '2:19 `split` changes nothing, and what it gives is not used. Write: let other = s.split(",")',
+    "fn f(m: map<string, int>) { m.has(\"a\") }" => '1:31 `has` changes nothing, and what it gives is not used. Write: let other = m.has("a")',
+    "var a = 1\na.min(2)" => '2:3 `min` changes nothing, and what it gives is not used. Write: a = a.min(2)',
+    "match 1 { 1 -> \"a\".upper(), _ -> print(1) }" => '1:20 `upper` changes nothing, and what it gives is not used. Write: let other = "a".upper()',
+    "fn h(r: http.Request): http.Response {\nif r.path == \"/\" { http.text(\"no\") }\nhttp.text(\"yes\") }" => '2:20 `http.text` changes nothing, and what it gives is not used. Write: return http.text("no")',
+    'json.write(1)' => '1:1 `json.write` changes nothing, and what it gives is not used. Write: let other = json.write(1)',
+    "let a = 1\nlet b = 2\na + b" => '3:3 This value is not used. Write: print(...)',
+    // These do something, or may.
+    "var l = [2, 1]\nl.pop()\nl.remove(0)\nl.push(1)\nl.insert(0, 1)\nl.clear()\nvar m = [1: 2]\nm.remove(1)\nm.clear()" => ':',
+    "fn f(): int { print(1)\n 1 }\nf()\ncrypto.hashPassword(\"a\")\ncrypto.checkPassword(\"a\", \"b\")\nfile.read(\"/dev/null\")?\nprogram.input()" => ':',
+    // The last one is what the function gives.
+    "fn f(l: list<int>): list<int> { if l.len > 1 { l.sorted() } else { l.reversed() } }\nf([1])" => ':',
+] as $source => $expected) {
+    $problem = (new Compiler($source, 'test.pep'))->check()[0] ?? null;
+    same("a line that does nothing: {$source}", $expected, "{$problem?->position->line}:{$problem?->position->column}" . ($problem === null ? '' : " {$problem->getMessage()} Write: {$problem->write}"));
+}

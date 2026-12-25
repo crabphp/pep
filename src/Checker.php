@@ -54,6 +54,12 @@ final class Checker
 {
     private const int MAX_PARAMETERS = 100;
 
+    /** Of a struct, and the variants of an enum. With more, compiling takes minutes and all memory. */
+    private const int MAX_FIELDS = 5000;
+
+    /** The methods that change what they are of. All others only give something. */
+    private const array CHANGING = ['push', 'pop', 'remove', 'insert', 'clear'];
+
     /** @var list<Problem> */
     public array $problems = [];
 
@@ -158,6 +164,9 @@ final class Checker
                 $this->problems[] = new Problem($struct->position, "There is already {$kind} `{$struct->name}`.");
                 continue;
             }
+            if (count($struct->fields) > self::MAX_FIELDS) {
+                $this->problems[] = new Problem($struct->position, "`{$struct->name}` has more than " . self::MAX_FIELDS . ' fields. Put them into several structs, or use a map.');
+            }
             $this->structs[$struct->name] = Type::struct($struct->name);
             if ($struct->isError) {
                 $this->structs[$struct->name]->error = count($this->structs);
@@ -195,6 +204,9 @@ final class Checker
     {
         if ($enum->variants === []) {
             throw new Problem($enum->position, 'An enum needs at least one variant.');
+        }
+        if (count($enum->variants) > self::MAX_FIELDS) {
+            throw new Problem($enum->position, "`{$enum->name}` has more than " . self::MAX_FIELDS . ' variants. Use a `string` or an `int`.');
         }
         foreach ($enum->variants as [$position, $variant, $declared, $text]) {
             if ($text !== null) {
@@ -514,6 +526,16 @@ final class Checker
                 ? new Problem($node->position, 'This value is not used. To give it back, the function needs a result type.', "): {$type->name} {")
                 : new Problem($node->position, 'This value is not used.', 'print(...)');
         }
+        if ($node instanceof MethodCall && !in_array($node->method, self::CHANGING, true)) {
+            $call = Habits::calculated($node);
+            throw new Problem($node->position, "`{$node->method}` changes nothing, and what it gives is not used.", $type === $this->types[$node->object] && $this->canChange($node->object)
+                ? Habits::text($node->object) . " = {$call}"
+                : "let other = {$call}");
+        }
+        if ($node instanceof Call && in_array($node->function, Library::ONLY_GIVE, true)) {
+            $call = "{$node->function}(" . implode(', ', array_map(Habits::calculated(...), $node->arguments)) . ')';
+            throw new Problem($node->position, "`{$node->function}` changes nothing, and what it gives is not used.", ($this->function?->result === $type ? 'return ' : 'let other = ') . $call);
+        }
 
         return Type::nothing();
     }
@@ -572,6 +594,16 @@ final class Checker
         if ($type !== $wanted && !($node->operator !== null && $wanted === Type::float() && $type === Type::int())) {
             throw new Problem($node->value->position, "`{$name}` is {$wanted->described()}, but this is {$type->described()}.", $node->operator !== null && $wanted->item === $type ? "{$name}.push(" . Habits::text($node->value) . ')' : self::insert($wanted, $type, $node->value));
         }
+    }
+
+    /** Whether it is a `var`, or a field of one, that can get a new value. */
+    private function canChange(Expression $node): bool
+    {
+        while ($node instanceof Field) {
+            $node = $node->object;
+        }
+
+        return $node instanceof Name && ($this->variables[$node->name]['changes'] ?? false);
     }
 
     /** What is changed must be a `var`, or inside one. */
@@ -1346,9 +1378,12 @@ final class Checker
     {
         $type = $this->value($node->object);
         if ($type->inner !== null) {
+            Library::refuseHidden($node->object, $node->name);
             throw $this->maybeMissing($node->object, $type);
         }
         if ($type->isStruct) {
+            isset($type->fields[$node->name]) || Library::refuseHidden($node->object, $node->name);
+
             return $type->fields[$node->name]['type'] ?? throw self::noField($type->name, $type->fields, $node->name, $node->position);
         }
         if (($type->item !== null || $type->key !== null || $type === Type::string()) && $node->name === 'len') {
@@ -1357,6 +1392,7 @@ final class Checker
         if ($type === Type::string() && $node->name === 'charLen') {
             return Type::int();
         }
+        Library::refuseHidden($node->object, $node->name);
         throw new Problem(
             $node->position,
             ucfirst($type->described()) . " has no `{$node->name}`.",
@@ -1400,7 +1436,10 @@ final class Checker
             }
         }
         $object = $this->value($node->object);
-        $changes = in_array($node->method, ['push', 'pop', 'remove', 'insert', 'clear'], true);
+        if ($object->inner !== null || $object->isStruct || $object->isEnum) {
+            Library::refuseHidden($node->object, $node->method);
+        }
+        $changes = in_array($node->method, self::CHANGING, true);
         if ($object->inner !== null && $changes) {
             $text = self::text($node->object);
             throw new Problem($node->object->position, "This may be missing: it is {$object->described()}. Say what comes there then.", "({$text} ?? " . ($object->inner->isInMemory() ? '[]' : '...') . ").{$node->method}(...)");
@@ -1491,6 +1530,7 @@ final class Checker
             default => [null, null],
         };
         if ($wanted === null) {
+            Library::refuseHidden($node->object, $node->method);
             throw new Problem($node->position, ucfirst($object->described()) . " has no `{$node->method}(...)`.", match (true) {
                 $object->key !== null && in_array($node->method, ['set', 'put', 'push', 'add', 'insert'], true) => self::text($node->object) . '[...] = ...',
                 $object->key !== null && $node->method === 'get' => self::text($node->object) . '[...]',
@@ -1604,7 +1644,7 @@ final class Checker
         $count = count($node->arguments) - 1;
         if ($sql instanceof Text) {
             // Not those in quotes or comments.
-            $outside = (string) preg_replace('/\'(?:[^\'\\\\]|\\\\.|\'\')*\'|"(?:[^"\\\\]|\\\\.|"")*"|`[^`]*`|--\s.*|#.*|\/\*.*?\*\//s', '', implode('', $sql->parts));
+            $outside = (string) preg_replace('/\'(?:[^\'\\\\]++|\\\\.|\'\')*+\'|"(?:[^"\\\\]++|\\\\.|"")*+"|`[^`]*`|--\s.*|#.*|\/\*.*?\*\//s', '', implode('', $sql->parts));
             $marks = substr_count($outside, '?');
             if ($marks !== $count) {
                 throw new Problem($node->position, "This statement has {$marks} `?`, and gets {$count} " . ($count === 1 ? 'value.' : 'values.'));

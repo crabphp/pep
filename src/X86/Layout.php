@@ -33,6 +33,9 @@ final class Layout
     /** What a task has for itself, in the order in which it is put away. The first is where its stack is. */
     public const array OF_TASK = [1 => self::SCRATCH_END, 2 => self::GUARD, 3 => self::WORDS + 8, 4 => self::STACK_END, 5 => self::SCRATCH_LIMIT, 6 => self::WORDS + 49 * 8];
 
+    /** Where the program called the library, as a text for messages, or 0: see Lowering::sayCaller(). */
+    public const int CALLER = self::WORDS + 60 * 8;
+
     /** The stack of a call that a mistake ends, instead of the program; 0 outside of one. */
     public const int GUARD = self::WORDS + 62 * 8;
 
