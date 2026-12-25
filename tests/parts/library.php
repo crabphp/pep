@@ -354,7 +354,22 @@ foreach ($examples[2] as $index => $example) {
 }
 
 preg_match_all('/```pep server\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);
-same('the servers in the guide', [array_fill(0, 11, []), []], [array_map(static fn(string $example): array => (new Compiler($example, 'guide.pep'))->check(), $examples[1]), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
+same('the servers in the guide', [array_fill(0, 12, []), []], [array_map(static fn(string $example): array => (new Compiler($example, 'guide.pep'))->check(), $examples[1]), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
+
+// Its index has every section and all names of the library, and leads nowhere else.
+$guide = (string) preg_replace('/^```.*?^```$/ms', '', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'));
+preg_match_all('/^(#{2,3}) (.*)$/m', $guide, $headings);
+$place = static fn(string $heading): string => str_replace(' ', '-', (string) preg_replace('/[^a-z0-9 -]/', '', strtolower($heading)));
+$index = explode("\n## ", $guide, 3)[1];
+foreach ($headings[2] as $i => $heading) {
+    if ($headings[1][$i] === '##' && $heading !== 'Where to find what') {
+        same("the index of the guide has the section {$heading}", true, str_contains($index, "(#{$place($heading)})"));
+    }
+}
+preg_match_all('/\]\(#([^)]*)\)/', $guide, $links);
+same('links in the guide', [], array_values(array_diff($links[1], array_map($place, $headings[2]))));
+$names = array_merge(...array_map(static fn(string $module): array => array_map(static fn(string $name): string => "{$module}.{$name}", Pep\Library::names($module)), Pep\Lexer::MODULES));
+same('names that the index of the guide does not have', [], array_values(array_filter($names, static fn(string $name): bool => !str_contains($index, "`{$name}`"))));
 
 // Values in a query, against PHP. They can be any bytes, so they are shown in hexadecimal.
 $source = "fn show(values: map<string, string>) {\nvar all = \"\"\nfor name, value in values { all += \"{name.hex()}={value.hex()} \" }\nprint(all) }\n";
@@ -474,21 +489,6 @@ same('requests and redirects', [<<<'TEXT'
 
     TEXT, '', 0], program($source));
 
-// The first example of the README.
-preg_match('/```\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../README.md'), $example);
-same('README', ["Hello Dau\nHello Bang\n", '', 0], program($example[1]));
-
-// A mistake inside the library is about what it was given, so it names the line that called it.
-foreach ([
-    "\n\nprint(time.from(time.Date { year: 9223372036854775807 }))" => 'test.pep:3:7  This result does not fit in an int.',
-    "fn show(at: int): string {\n  time.iso(at) }\nprint(time.iso(0))\nprint(show(-9223372036854775807))" => 'test.pep:2:3  This result does not fit in an int.',
-    // The inner call is done by then, and what is worked out for the outer one comes before it.
-    "print(time.text(\n    time.from(time.Date { year: 9223372036854775807 })))" => 'test.pep:2:5  This result does not fit in an int.',
-    "print(time.from(\n    time.Date { year: time.from(time.Date { year: 0 }) * 0 + 9223372036854775807 }))" => 'test.pep:1:7  This result does not fit in an int.',
-    'print(http.makeHead(["A b": "c"]))' => 'test.pep:1:7  `A b` cannot be the name of a header.',
-    'print(http.makeHead(["A": "b\nX: c"]))' => 'test.pep:1:7  The header `A` has a new line or another control character in its value.',
-    'print(http.redirect("/", 200).status)' => 'test.pep:1:7  200 is no status of a redirect. Use 301, 302, 303, 307 or 308.',
-    'print(crypto.random(6, 1))' => 'test.pep:1:7  crypto.random needs the smaller number first.',
 // The request that a server gets for a call. tests/client-forms.php compares forms with files with those that are sent.
 $source = <<<'PEP'
     fn show(call: http.Call) {
@@ -523,6 +523,23 @@ modes('requests of calls and memory', <<<'PEP'
     print(kept[39].path + (http.fields(kept[39])["n"] ?? "") + http.uploads(kept[7])[0].body + http.uploads(kept[39])[0].file)
     PEP, "/3939body 739.txt\n");
 
+// The first example of the README.
+preg_match('/```\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../README.md'), $example);
+same('README', ["Hello Dau\nHello Bang\n", '', 0], program($example[1]));
+
+// A mistake inside the library is about what it was given, so it names the line that called it.
+foreach ([
+    "\n\nprint(time.from(time.Date { year: 9223372036854775807 }))" => 'test.pep:3:7  This result does not fit in an int.',
+    "fn show(at: int): string {\n  time.iso(at) }\nprint(time.iso(0))\nprint(show(-9223372036854775807))" => 'test.pep:2:3  This result does not fit in an int.',
+    // The inner call is done by then, and what is worked out for the outer one comes before it.
+    "print(time.text(\n    time.from(time.Date { year: 9223372036854775807 })))" => 'test.pep:2:5  This result does not fit in an int.',
+    "print(time.from(\n    time.Date { year: time.from(time.Date { year: 0 }) * 0 + 9223372036854775807 }))" => 'test.pep:1:7  This result does not fit in an int.',
+    'print(http.makeHead(["A b": "c"]))' => 'test.pep:1:7  `A b` cannot be the name of a header.',
+    'print(http.makeHead(["A": "b\nX: c"]))' => 'test.pep:1:7  The header `A` has a new line or another control character in its value.',
+    'print(http.makeRequest(http.Call { url: "nowhere" }).path)' => 'test.pep:1:7  An address starts with https:// or http://, and this one is `nowhere`.',
+    'print(http.makeRequest(http.Call { url: "/", uploads: [http.Upload { name: "a", file: "b", body: "" }] }).path)' => 'test.pep:1:7  A call with `uploads` needs a `method` that sends a body, such as "POST".',
+    'print(http.redirect("/", 200).status)' => 'test.pep:1:7  200 is no status of a redirect. Use 301, 302, 303, 307 or 308.',
+    'print(crypto.random(6, 1))' => 'test.pep:1:7  crypto.random needs the smaller number first.',
     "let n = 1\nprint(crypto.random(-9223372036854775807, 9223372036854775807))" => 'test.pep:2:7  This result does not fit in an int.',
     "var a = [1]\nlet n = time.now()\na.insert(5, n)" => 'test.pep:3:3  There is no place 5 in this list, whose `len` is 1.',
     "fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serve(\"127.0.0.1:1\", h, http.Settings { bodyLimit: -1 })?" => 'test.pep:2:1  The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is -1.',
@@ -534,5 +551,3 @@ same('a mistake with the library in another file', ['', "times.pep:2:31  This re
     'main.pep' => "use \"times\"\nprint(times.show(9223372036854775807))",
     'times.pep' => "\npub fn show(year: int): int { time.from(time.Date { year: year }) }",
 ]) . ' && ' . realpath(__DIR__ . '/../../bin/pep') . ' run main.pep'));
-    'print(http.makeRequest(http.Call { url: "nowhere" }).path)' => 'test.pep:1:7  An address starts with https:// or http://, and this one is `nowhere`.',
-    'print(http.makeRequest(http.Call { url: "/", uploads: [http.Upload { name: "a", file: "b", body: "" }] }).path)' => 'test.pep:1:7  A call with `uploads` needs a `method` that sends a body, such as "POST".',

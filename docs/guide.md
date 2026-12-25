@@ -11,6 +11,32 @@ print(-7 % 3)        // -> -1
 print(2 > 1)         // -> true
 ```
 
+## Where to find what
+
+- [Types](#types), [variables](#variables), [operators](#operators): `let`, `var`, `const`, `==`, `&&`, `??`
+- [Whole numbers](#whole-numbers) and [floats](#floats): `int`, `float`, `%`, `&`, `<<`, `round`, `format`, `toInt`, `toFloat`, `math.pi`, `math.e`
+- [Text](#text): `split`, `trim`, `slice`, `indexOf`, `replace`, `lines`, `padLeft`; as [bytes](#bytes-and-the-web): `base64`, `hex`, `urlEncode`, `escapeHtml`, `isUtf8`
+- [Lists](#lists) and [maps](#maps): `push`, `get`, `sorted`, `map`, `filter`, `find`, `has`, `merged`, `keys`
+- [Structs](#structs), [missing values](#missing-values), [enums](#enums): `...`, `?`, `none`, `if let`
+- [Match](#match), [if](#if), [loops](#loops): `match`, `for`, `while`, `break`, `continue`
+- [Functions](#functions): defaults, [as values](#functions-as-values), [`type`](#names-for-types), [`<T>`](#types-for-any-type), [that remember](#functions-that-remember)
+- [Failures](#failures): `error`, `fail`, `fails`, `catch`, `?`
+- [Tests](#tests): `test`, `assert`, `pep test`
+- [More than one file](#more-than-one-file): `use`, `pub`
+- [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`
+- [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
+- [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
+- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.input`, `program.warn`, `program.exit`
+- [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`
+- [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
+- [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
+- [Settings](#settings) of a server: `http.Settings`, `http.asked`
+- [Forms and uploads](#forms-and-uploads): `http.fields`, `http.uploads`, `http.Upload`; [files](#files) for browsers: `http.static`
+- [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
+- [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`
+- [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [transactions](#transactions), [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
+- [Processes](#processes), [mistakes while running](#mistakes-while-running), and what [Pep does not have](#pep-does-not-have)
+
 ## Types
 
 `int` is a whole number, 64-bit, and `float` one with a fraction: see [whole numbers](#whole-numbers) and [floats](#floats). `bool` is `true` or `false`. Nothing is converted but an `int` next to a `float`: `if 1 {` is refused, write `if x != 0 {`.
@@ -1009,6 +1035,23 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 - `crypto.random(1, 6)` is any of these numbers.
 - `crypto.sign(text, key)` is an HMAC with SHA-256, for example of a webhook. Compare it with `crypto.same(a, b)`.
 
+| | Gives |
+| --- | --- |
+| `crypto.sha256(text)` | 64 digits in hexadecimal, as `hash('sha256', $text)` in PHP |
+| `crypto.sign(text, key)` | the same, as `hash_hmac('sha256', $text, $key)` in PHP |
+| `crypto.token()` | 43 letters, digits, `-` and `_`: 32 random bytes in the base64 for addresses |
+| `crypto.hashPassword(password)` | 60 characters that start with `$2y$` |
+| `crypto.random(first, last)` | an `int` |
+| `crypto.checkPassword(password, hash)`, `crypto.same(a, b)` | a `bool` |
+
+None of them gives plain bytes. Where a service wants its signature in base64, make them first:
+
+```pep
+let signature = crypto.sign("body", "key")
+print(signature.slice(0, 8))                          // -> 515aae13
+print((signature.fromHex() ?? "").base64().slice(0, 8)) // -> UVquEztD
+```
+
 [examples/login.pep](../examples/login.pep) puts these together.
 
 ## The program itself
@@ -1168,6 +1211,22 @@ test "a form" {
 }
 ```
 
+`http.makeRequest` makes the whole request out of an [`http.Call`](#calling-other-services), as a server would get it: with a form, files, JSON, a token or a query. Its `url` can be only a path:
+
+```pep
+fn handle(request: http.Request): http.Response {
+    let picture = http.uploads(request).first() ?? return http.Response { status: 422 }
+    http.text("{http.fields(request)["title"] ?? ""}: {picture.file}")
+}
+
+test "an upload" {
+    let picture = http.Upload { name: "picture", file: "crab.png", type: "image/png", body: "not really" }
+    let call = http.Call { url: "/pictures", method: "POST", form: ["title": "Crab"], uploads: [picture] }
+    assert handle(http.makeRequest(call)).body == "Crab: crab.png"
+    assert handle(http.makeRequest(http.Call { ...call, uploads: [] })).status == 422
+}
+```
+
 `http.setClient` says who `http.client()` gives for the rest of the test, also in the servers below. It works only in a test:
 
 ```pep
@@ -1211,22 +1270,6 @@ http.serve("127.0.0.1:8080", handle, http.Settings { bodyLimit: 20 * 1048576, lo
 
 - `bodyLimit` is how many bytes a body may have, up to 100 MB. A larger one is refused with the status 413. All of a body is in memory while its request is answered.
 - `log: true` prints a line for each answer: the time in UTC, the method, the path, the status, the bytes sent and the milliseconds it took, as in `2026-12-25T05:06:07Z GET /todos 200 312 0.42`. The query is left out, as it may have secrets. A request that could not be read has `-` for what is not known.
-`http.makeRequest` makes the whole request out of an [`http.Call`](#calling-other-services), as a server would get it: with a form, files, JSON, a token or a query. Its `url` can be only a path:
-
-```pep
-fn handle(request: http.Request): http.Response {
-    let picture = http.uploads(request).first() ?? return http.Response { status: 422 }
-    http.text("{http.fields(request)["title"] ?? ""}: {picture.file}")
-}
-
-test "an upload" {
-    let picture = http.Upload { name: "picture", file: "crab.png", type: "image/png", body: "not really" }
-    let call = http.Call { url: "/pictures", method: "POST", form: ["title": "Crab"], uploads: [picture] }
-    assert handle(http.makeRequest(call)).body == "Crab: crab.png"
-    assert handle(http.makeRequest(http.Call { ...call, uploads: [] })).status == 422
-}
-```
-
 - `problem` is a function that gives the answer where the server has to make one itself:
 
 ```pep server
@@ -1383,6 +1426,7 @@ print(answer.body)                                         // -> [2]
 | `headers` | | `Host`, `Connection` and the length are written by Pep |
 | `body`, `type` | `""`, `application/json` | |
 | `form` | | in place of a `body`: as an HTML form sends it |
+| `uploads` | | files that go along with the `form`, or alone, as `multipart/form-data`: see below |
 | `token` | | for `Authorization: Bearer` |
 | `user`, `password` | | for `Authorization: Basic` |
 | `connectSeconds` | 10 | until the server is there, with its certificate |
@@ -1392,6 +1436,24 @@ print(answer.body)                                         // -> [2]
 | `limit` | 10 MB | how large the body of the answer may be, up to 100 MB |
 | `trust` | | a file with certificates to trust besides those of the machine, such as one of your own |
 | `verify` | `true` | `false` takes any certificate. Then anybody on the way can read and change everything, so it is only for tests |
+
+A file is an `http.Upload`, the same struct that [`http.uploads`](#forms-and-uploads) gives. Without a `type` it is `application/octet-stream`:
+
+```pep
+fn handle(request: http.Request): http.Response {
+    let picture = http.uploads(request).first() ?? return http.Response { status: 422 }
+    http.text("{http.fields(request)["title"] ?? ""}: {picture.file}, {picture.body.len} bytes")
+}
+
+let server = http.start(handle)
+let answer = http.send(http.Call {
+    url: server.address + "/pictures",
+    method: "POST",
+    form: ["title": "Crab"],
+    uploads: [http.Upload { name: "picture", file: "crab.png", type: "image/png", body: "not really" }],
+})?
+print(answer.body)                                         // -> Crab: crab.png, 10 bytes
+```
 
 An address from a stranger can lead to services inside of your own network. Check its host first.
 
@@ -1426,10 +1488,9 @@ mysql.use("mysql://user:password@127.0.0.1:3306/shop")
 print(json.write(cheap(100)))
 print(add("crab", 5) catch { mysql.Duplicate { problem } -> 0 })
 print(show(1).status)
-| `uploads` | | files that go along with the `form`, or alone, as `multipart/form-data`: see below |
 ```
 
-- `mysql.query` gives a list, `mysql.one` the first row or fails with `mysql.NoRow`, and `mysql.run` is for all that gives no rows: it gives `changed`, how many rows it changed, and `id`, the number of a new one. An `update` to what a row has already does not count, so `changed` is no way to ask whether there is such a row.
+- `mysql.query` gives a list, `mysql.one` the first row or fails with `mysql.NoRow`, and `mysql.run` is for all that gives no rows: it gives a `mysql.Done` with `changed`, how many rows it changed, and `id`, the number of a new one. An `update` to what a row has already does not count, so `changed` is no way to ask whether there is such a row.
 - `mysql.run` fails with `mysql.Duplicate` when something may be there only once, so an `insert` and an `update` need a `?` or a `catch`. So does a statement that is not written there as a text, such as one from a variable or with a `+`.
 - A `delete`, `create`, `start transaction` and all else that stores nothing twice needs neither: `mysql.run("delete from products where id = ?", id)`.
 - A row becomes the struct that is written, by the names of its columns. Every field needs a column; other columns are ignored. For one column it can also be an `int`, `float`, `string`, `bool` or an enum.
@@ -1437,27 +1498,44 @@ print(show(1).status)
 - In `in (?)` and `not in (?)` a list is its items: `mysql.query("select * from products where id in (?)", [1, 5])`. It can be a list of `int`, `float`, `string`, `bool` or an enum. With an empty list `in` finds nothing and `not in` everything. The `?` has to be alone in there: `in (?, ?)` with a list is a mistake, as is a list that is `none`. MySQL takes at most 65,535 values in one statement.
 - Whole numbers become `int`, or `float` when the field is one. `FLOAT` and `DOUBLE` become `float`, and a `DECIMAL` a `float` or, with every digit, a `string`. Dates are a `string`: see `time.read`. So is a `BLOB`, with its bytes as they are. A column that can be null needs a type like `string?`, and `none` as a value is written as null.
 - A value inside the text of a statement, `"... where id = {id}"`, is refused. That is how strangers get to write statements of their own.
-A file is an `http.Upload`, the same struct that [`http.uploads`](#forms-and-uploads) gives. Without a `type` it is `application/octet-stream`:
-
-```pep
-fn handle(request: http.Request): http.Response {
-    let picture = http.uploads(request).first() ?? return http.Response { status: 422 }
-    http.text("{http.fields(request)["title"] ?? ""}: {picture.file}, {picture.body.len} bytes")
-}
-
-let server = http.start(handle)
-let answer = http.send(http.Call {
-    url: server.address + "/pictures",
-    method: "POST",
-    form: ["title": "Crab"],
-    uploads: [http.Upload { name: "picture", file: "crab.png", type: "image/png", body: "not really" }],
-})?
-print(answer.body)                                         // -> Crab: crab.png, 10 bytes
-```
-
 - A statement is a [`mysql.Sql`](#statements-in-parts) and no `string`, also in a variable or as the parameter of a function. When it is put together while running, the number of `?` is only checked then.
 - A wrong statement or a database that is gone is not a failure to handle. It ends the request with the status 500 and says why, with the line.
-- For a transaction, `mysql.run("start transaction")` and then `mysql.run("commit")`. One that a request does not end is rolled back.
+- A `?` that goes into a function of MySQL that wants JSON, as in `json_valid(?)`, is made JSON before the function sees it. So a broken text is a mistake of the statement, with the status 500. Write `json_valid(cast(? as char))`, or ask [`json.valid`](#json) without the database.
+
+### Transactions
+
+`mysql.run("start transaction")` begins one and `mysql.run("commit")` keeps what it did. Each way out before that says `rollback`:
+
+```pep server
+fn order(product: int, count: int): http.Response {
+    mysql.run("start transaction")
+    let stock: int = mysql.one("select stock from products where id = ? for update", product) catch {
+        mysql.NoRow -> {
+            mysql.run("rollback")
+            return http.Response { status: 404, body: "There is no such product" }
+        }
+    }
+    if stock < count {
+        mysql.run("rollback")
+        return http.Response { status: 409, body: "Only {stock} left" }
+    }
+    mysql.run("update products set stock = ? where id = ?", stock - count, product) catch { mysql.Duplicate -> {} }
+    mysql.run("insert into orders (product, amount) values (?, ?)", product, count) catch {
+        mysql.Duplicate -> {
+            mysql.run("rollback")
+            return http.Response { status: 409, body: "This order is there already" }
+        }
+    }
+    mysql.run("commit")
+    http.Response { status: 201 }
+}
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+print(order(5, 2).status)
+```
+
+- What a request does not end is rolled back when it is over, also after a mistake. A script and a test have one connection for all they do, so there a forgotten `rollback` takes what comes next into the same transaction.
+- `for update` makes other requests wait for this row until the end, so that no two of them sell the last one.
 
 ### Statements in parts
 
@@ -1543,5 +1621,10 @@ What people reach for who know other languages, and what to write instead:
 - **`? :`, `++`, `;`, `/* */`, `while let` and `0..=3`.** Write an `if` with a value, `i += 1`, nothing, `//`, `?? break` and `0..4`.
 - **`...` anywhere but in a struct.** Lists are joined with `+` and maps with `merged`. An enum is not made from another one.
 - **`async` and threads.** Each request of a server is on its own, and others go on while it waits.
+- **Timers and work after the answer.** `time.sleep` waits in the middle of a request. What has to happen every minute or later is another program, started by cron or with a loop and `time.sleep` in it, that finds in the database what there is to do.
+- **Reading a file in pieces, locks on files and running another program.** `file.read` reads all of it.
+- **JSON without a type.** `json.valid` says whether a text is any. To look into it, write a struct with the fields that you need, or a `map`.
+- **Pictures**, such as their size. Pep has only their bytes: `byteAt` and `slice`.
 - **Regular expressions.** Use `split`, `indexOf`, `slice` and `match` on a list.
-- **Transactions as a block, an ORM and migrations.** Write the SQL.
+- **[Transactions](#transactions) as a block, an ORM and migrations.** Write the SQL.
+- **Catching a lost database or a deadlock.** Both end the request with the status 500, so whoever asks has to ask again.
