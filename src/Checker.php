@@ -1152,6 +1152,7 @@ class Checker
     {
         $type = $this->anyCall($node->call, true, $this->wantedOf($node->call, $expected));
         $fails = $this->failsOf($node->call);
+        $this->refuseHandled($node->call, $node->position, 'Remove the `?`.');
         if ($fails === []) {
             throw $type->inner === null
                 ? new Problem($node->position, self::nameOf($node->call) . ' cannot fail. Remove the `?`.')
@@ -1220,6 +1221,7 @@ class Checker
     {
         return match (true) {
             isset($this->callees[$call]) => $this->types[$this->callees[$call]]->function->fails ?? [],
+            $call instanceof Call && self::isSure($call) !== null => [],
             $call instanceof Call => $this->functions[$call->function]->fails ?? [],
             default => [],
         };
@@ -1272,6 +1274,7 @@ class Checker
         // So that an arm can say `none` where the call always gives something.
         $type = $wants ? $this->fit($node->call, $type, $expected) : $type;
         $left = $fails = $this->failsOf($node->call);
+        $this->refuseHandled($node->call, $node->position, 'Remove the `catch`.');
         if ($fails === []) {
             throw new Problem($node->position, "{$name} cannot fail. Remove the `catch`.");
         }
@@ -2462,7 +2465,28 @@ class Checker
             $parameters[] = $type;
         }
 
-        return new Signature($parameters, $signature->result, $signature->fails);
+        return new Signature($parameters, $signature->result, self::isSure($node) === null ? $signature->fails : []);
+    }
+
+    /** The first word of a statement that stores nothing which may be there only once. Null when it may, or when only the running program knows. */
+    private static function isSure(Call $call): ?string
+    {
+        $sql = $call->function === 'mysql.run' ? $call->arguments[0] ?? null : null;
+        if (!$sql instanceof Text || preg_match('/^(?:\s++|\/\*(?!!).*?\*\/|--(?=\s)[^\n]*+|#[^\n]*+)*+([a-z]++)/is', implode('', array_filter($sql->parts, is_string(...))), $found) !== 1) {
+            return null;
+        }
+        $word = strtolower($found[1]);
+
+        return in_array($word, ['alter', 'analyze', 'begin', 'commit', 'create', 'delete', 'drop', 'lock', 'optimize', 'release', 'rename', 'rollback', 'savepoint', 'select', 'set', 'show', 'start', 'truncate', 'unlock', 'use'], true) ? $word : null;
+    }
+
+    /** A `?` or a `catch` for such a statement, which was right before there was a difference. */
+    private function refuseHandled(Expression $call, Position $position, string $remove): void
+    {
+        $word = $call instanceof Call && !isset($this->callees[$call]) ? self::isSure($call) : null;
+        if ($word !== null) {
+            throw new Problem($position, "`mysql.run` fails only where a statement can store something twice, such as an `insert` or an `update`, and this is a `{$word}`. {$remove}", Habits::text($call));
+        }
     }
 
     /** What a row can be: a struct with a simple value for each column, or one such value. */

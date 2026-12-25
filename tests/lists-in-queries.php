@@ -103,8 +103,8 @@ $source = $start . <<<'PEP'
     print(most)
     let done = mysql.run("update pep_lists set j = ? where id in (?)", [7, 8], [1, 2, 9999])?
     print(done.changed)
-    print(mysql.run("delete from pep_lists where id in (?)", [3, 4])?.changed)
-    print(mysql.run("delete from pep_lists where id in (?)", ids.slice(0, 0))?.changed)
+    print(mysql.run("delete from pep_lists where id in (?)", [3, 4]).changed)
+    print(mysql.run("delete from pep_lists where id in (?)", ids.slice(0, 0)).changed)
     let sure: list<int>? = [1, 2]
     let found: list<string> = mysql.query("select j from pep_lists where id in (?) order by id", sure)
     print(found.join(" "))

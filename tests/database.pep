@@ -20,10 +20,10 @@ fn work(request: http.Request): string {
     }
     if request.path == "/open" {
         // A transaction that nobody ends, in a request that may end with a mistake.
-        mysql.run("start transaction") catch { _ -> return "" }
+        mysql.run("start transaction")
         mysql.run("insert into pep_rows (id, text) values (?, 'open')", n) catch { mysql.Duplicate { problem } -> return problem }
         if request.body == "mistake" { return [""][n] }
-        if request.body == "commit" { mysql.run("commit") catch { _ -> return "" } }
+        if request.body == "commit" { mysql.run("commit") }
         return "open {n}"
     }
     if request.path == "/wrong" {

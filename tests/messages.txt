@@ -844,7 +844,7 @@ Write: const hour: float = 3600
 ====
 # What can fail, and what may be missing.
 fn handle(request: http.Request): http.Response {
-    let done = mysql.run("delete from todos where id = ?", 5)
+    let done = mysql.run("update todos set id = 1 where id = ?", 5)
     http.text("{done.changed}")
 }
 ----
@@ -899,13 +899,13 @@ print(problem)
 Write: check(...) catch { ... }
 ====
 fn ignore() {
-    mysql.run("delete from t") catch { mysql.Duplicate -> none }
-    mysql.run("delete from t") catch { _ -> 0 }
+    mysql.run("update t set a=1") catch { mysql.Duplicate -> none }
+    mysql.run("update t set a=1") catch { _ -> 0 }
 }
 ----
-2:59 Nothing takes the value of this arm. One that does nothing is `{}`.
+2:62 Nothing takes the value of this arm. One that does nothing is `{}`.
 Write: mysql.Duplicate -> {}
-3:45 Nothing takes the value of this arm. One that does nothing is `{}`.
+3:48 Nothing takes the value of this arm. One that does nothing is `{}`.
 Write: _ -> {}
 ====
 match 1 { 1 -> print("one"), _ -> none }
@@ -2151,3 +2151,26 @@ let v: list<mysql.Value> = [1]
 mysql.run("update links set a = ? where id = 5", v, 1, 2)?
 ----
 2:1 This statement has 1 `?`, and gets 2 values and those of a list.
+====
+# A statement that cannot store anything twice.
+const gone = "delete from todos"
+fn tidy() {
+    mysql.run(gone)
+    mysql.run("create table a (b int)")
+    mysql.run("-- all of it\n truncate a")
+    let done = mysql.run("start transaction")
+    print(mysql.run("/* x */ DELETE from a").changed)
+    mysql.run("delete from a where b = ?", 5)?
+    mysql.run("drop table a") catch { mysql.Duplicate -> {} }
+    mysql.run("replace into a values (1)")
+    mysql.run("delete from " + "a")
+}
+----
+8:46 `mysql.run` fails only where a statement can store something twice, such as an `insert` or an `update`, and this is a `delete`. Remove the `?`.
+Write: mysql.run(...)
+9:31 `mysql.run` fails only where a statement can store something twice, such as an `insert` or an `update`, and this is a `drop`. Remove the `catch`.
+Write: mysql.run(...)
+10:5 `mysql.run` can fail with `mysql.Duplicate`. Handle it with `catch`. To pass it on with `?`, this function has to say `fails mysql.Duplicate`.
+Write: mysql.run(...) catch { mysql.Duplicate -> ... }
+11:5 `mysql.run` can fail with `mysql.Duplicate`. Handle it with `catch`. To pass it on with `?`, this function has to say `fails mysql.Duplicate`.
+Write: mysql.run(...) catch { mysql.Duplicate -> ... }

@@ -1907,6 +1907,13 @@ final class Lowering
             $this->writeJson($node, $result);
             return;
         }
+        if ($node->function === 'mysql.run') {
+            // The compiler has seen that it cannot fail, or this would be in callThatFails().
+            [, $arguments] = $this->statementCall($node);
+            $this->called['@mysql_sure'] = true;
+            $this->add(new Ir\Call($result ?? $this->allocate($this->type($node)), '@mysql_sure', $arguments));
+            return;
+        }
         if ($node->function === 'mysql.query') {
             [$function, $arguments] = $this->statementCall($node);
             $this->called[$function] = true;

@@ -1224,7 +1224,9 @@ print(add("crab", 5) catch { mysql.Duplicate { problem } -> 0 })
 print(show(1).status)
 ```
 
-- `mysql.query` gives a list, `mysql.one` the first row or fails with `mysql.NoRow`, and `mysql.run` is for all that gives no rows: it gives `changed`, how many rows it changed, and `id`, the number of a new one. An `update` to what a row has already does not count, so `changed` is no way to ask whether there is such a row. It fails with `mysql.Duplicate` when something may be there only once. For a statement that never can, write `catch { mysql.Duplicate -> {} }`.
+- `mysql.query` gives a list, `mysql.one` the first row or fails with `mysql.NoRow`, and `mysql.run` is for all that gives no rows: it gives `changed`, how many rows it changed, and `id`, the number of a new one. An `update` to what a row has already does not count, so `changed` is no way to ask whether there is such a row.
+- `mysql.run` fails with `mysql.Duplicate` when something may be there only once, so an `insert` and an `update` need a `?` or a `catch`. So does a statement that is not written there as a text, such as one from a variable.
+- A `delete`, `create`, `start transaction` and all else that stores nothing twice needs neither: `mysql.run("delete from products where id = ?", id)`.
 - A row becomes the struct that is written, by the names of its columns. Every field needs a column; other columns are ignored. For one column it can also be an `int`, `float`, `string`, `bool` or an enum.
 - A field that is an enum takes its text. A list, a map or a struct in a field is JSON in the column. Values after the statement go in the same way, so `mysql.run("update todos set tags = ?", ["home"])` is right.
 - In `in (?)` and `not in (?)` a list is its items: `mysql.query("select * from products where id in (?)", [1, 5])`. It can be a list of `int`, `float`, `string`, `bool` or an enum. With an empty list `in` finds nothing and `not in` everything. The `?` has to be alone in there: `in (?, ?)` with a list is a mistake, as is a list that is `none`. MySQL takes at most 65,535 values in one statement.
@@ -1232,7 +1234,7 @@ print(show(1).status)
 - The statement can also come from a variable, such as one that is put together while running or read from a file. Then the number of `?` is only checked when it runs.
 - A value inside the text of a statement, `"... where id = {id}"`, is refused. That is how strangers get to write statements of their own.
 - A wrong statement or a database that is gone is not a failure to handle. It ends the request with the status 500 and says why, with the line.
-- For a transaction, `mysql.run("start transaction")` and `mysql.run("commit")`. One that a request does not end is rolled back.
+- For a transaction, `mysql.run("start transaction")` and then `mysql.run("commit")`. One that a request does not end is rolled back.
 
 Conditions and values can be chosen while the program runs. A `mysql.Value` is made by itself of an `int`, a `float`, a `bool`, a `string`, an enum, one of these that may be missing, or a list of these. A `list<mysql.Value>` after a statement stands for all that is in it, also between other values:
 

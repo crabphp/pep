@@ -21,7 +21,7 @@ error NotFound
 error Refused { field: string, problem: string }
 
 fn setUp() {
-    mysql.run("create table if not exists todos (id int primary key auto_increment, title varchar(200) not null, note text, status varchar(10) not null default 'open', tags json not null)") catch { _ -> {} }
+    mysql.run("create table if not exists todos (id int primary key auto_increment, title varchar(200) not null, note text, status varchar(10) not null default 'open', tags json not null)")
 }
 
 fn find(id: int): Todo fails NotFound {
@@ -77,7 +77,7 @@ fn countTags(): map<string, int> {
 }
 
 fn delete(id: int) fails NotFound {
-    let done = mysql.run("delete from todos where id = ?", id) catch { _ -> fail NotFound }
+    let done = mysql.run("delete from todos where id = ?", id)
     if done.changed == 0 { fail NotFound }
 }
 
