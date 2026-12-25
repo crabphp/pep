@@ -97,7 +97,7 @@ same('what the server printed comes with the failure', 1, preg_match('~^http://\
 // get, and with a KILL for only the first process, which can do nothing about it.
 foreach (['hangs' => 'while true { }', 'hangs in a request' => 'http.get(server.address + "/hang")?'] as $name => $last) {
     $folder = files(['a.pep' => "{$handle}test \"t\" {\n{$start}{$last}\n}"]);
-    foreach (['a.pep' => 'a file'] as $path => $what) {
+    foreach (['a.pep' => 'a file', '' => 'a folder'] as $path => $what) {
         foreach (['TERM' => ['timeout', '60'], 'KILL' => []] as $signal => $before) {
             $word = bin2hex(random_bytes(8));
             $process = proc_open([...$before, $pep, 'test', "{$folder}/{$path}", $word], [1 => ['file', '/dev/null', 'w'], 2 => ['pipe', 'w']], $pipes);
@@ -129,3 +129,31 @@ foreach ([
 ] as $source => $message) {
     same($source, ['', "test.pep:10:1  {$message}\n", 1], program("{$handle}\n{$source}"));
 }
+
+// Many files. Each server has a port of its own, and what a file prints stays together.
+
+$files = [];
+foreach (range(0, 7) as $number) {
+    // The first ones take longest.
+    $wait = (8 - $number) * 40;
+    $files["{$number}.pep"] = "use \"lib/shared\"\ntest \"a {$number}\" {\n let server = http.start(shared.handle, http.Settings {})\n for i in 0..10 { assert http.post(server.address, \"{$number}\")?.body == \"{$number}\" }\n let end = time.milliseconds() + {$wait}\n while time.milliseconds() < end { }\n print(\"said {$number}\")\n program.warn(\"warned {$number}\")\n}\ntest \"b {$number}\" { assert {$number} != 5 }";
+}
+$folder = files($files + ['lib/shared.pep' => 'pub fn handle(request: http.Request): http.Response { http.text(request.body) }', 'lib/wrong.pep' => 'pub fn f(): int { "a" }', '8.pep' => "use \"lib/wrong\"\ntest \"a\" { }", '9.pep' => "use \"lib/wrong\"\ntest \"b\" { }"]);
+$expected = $together = '';
+foreach (range(0, 7) as $number) {
+    $second = $number === 5 ? 'FAILED ' : 'ok     ';
+    $expected .= "{$folder}/{$number}.pep\nsaid {$number}\nok      a {$number}\n{$second} b {$number}\n";
+    $together .= "{$folder}/{$number}.pep\nsaid {$number}\nwarned {$number}\nok      a {$number}\n" . ($number === 5 ? "{$folder}/5.pep:LINE  This is not so: 5 != 5\n" : '') . "{$second} b {$number}\n";
+}
+$wrong = "FAILED  has mistakes, or uses a file that has\n";
+$rest = "{$folder}/8.pep\n{$wrong}{$folder}/9.pep\n{$wrong}{$folder}/lib/wrong.pep\n{$wrong}15 of 16 tests passed in 11 files, and 3 could not be tested\n";
+[$output, $errors, $status] = execute([$pep, 'test', $folder]);
+same('a folder', [$expected . $rest, 1], [$output, $status]);
+same('a mistake in a file that others use is told once', 1, substr_count($errors, 'lib/wrong.pep:1:'));
+$word = bin2hex(random_bytes(8));
+foreach ([['--side-by-side', $folder], [$folder, '--side-by-side']] as $arguments) {
+    [$output, , $status] = execute([$pep, 'test', ...$arguments, $word]);
+    same('side by side', [$together . $rest, 1, []], [preg_replace('~(5\.pep:)\d+:\d+~', '$1LINE', $output), $status, $with($word)]);
+}
+$folder = files(['a.pep' => 'print(1)']);
+same('no tests', ["There are no tests below {$folder}. Write one: test \"adds\" { assert 1 + 1 == 2 }\n", '', 1], execute([$pep, 'test', $folder]));

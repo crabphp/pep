@@ -40,6 +40,9 @@ final class Program
     /** @var array<string, int> And by its path in messages. */
     private array $shown = [];
 
+    /** @var array<string, array{list<Token>, list<Problem>}> What every file that was read is made of, for the next program of this process. */
+    private static array $read = [];
+
     /** @param string $path Of the file that is started. It does not have to be there. */
     public function __construct(string $source, string $path)
     {
@@ -188,14 +191,22 @@ final class Program
 
     private function add(string $source, string $path, ?string $shown): int
     {
-        $lexer = new Lexer($source, file: $shown);
+        [$tokens, $problems] = self::$read["{$shown}\n{$source}"] ??= self::read($source, $shown);
         $number = count($this->files);
-        $this->files[] = new SourceFile($number, $path, $lexer->tokens());
+        $this->files[] = new SourceFile($number, $path, $tokens);
         $this->numbers[realpath($path) ?: $path] = $number;
         $this->shown[$path] = $number;
-        array_push($this->problems, ...$lexer->problems);
+        array_push($this->problems, ...$problems);
 
         return $number;
+    }
+
+    /** @return array{list<Token>, list<Problem>} */
+    private static function read(string $source, ?string $shown): array
+    {
+        $lexer = new Lexer($source, file: $shown);
+
+        return [$lexer->tokens(), $lexer->problems];
     }
 
     /** Reads the lines with `use`, takes them away, and adds the files they name. */

@@ -849,7 +849,7 @@ There is no `?` after such a call. Without a name any failure will do. When it d
 
 An `assert` that is not so ends its test and shows both sides, as in `This is not so: 4 == 3`, also of lists and structs. A failure that a `?` passes on ends it too. Each test is a process of its own, so nothing is left for the next one. A test sees functions, constants and types, but not the variables of the script.
 
-`pep test` alone runs the tests of every `.pep` file below this folder, and `pep test shop` of those below `shop`. It ends with one line for all of them, and with status 1 when anything failed.
+`pep test` alone runs the tests of every `.pep` file below this folder, and `pep test shop` of those below `shop`. It ends with one line for all of them, and with status 1 when anything failed. The files are compiled at the same time, on all processors, and run one after the other, as tests of two files may use the same table or folder. Where they do not, `pep test --side-by-side` runs them at the same time as well. The output stays in the order of the files, and there what is written to standard error comes with the rest on standard output.
 
 ## More than one file
 

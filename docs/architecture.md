@@ -88,6 +88,8 @@ A language needs another language to start with. Once Pep can express its own co
 
 `pep run` does the same into `/dev/shm`, which Linux keeps in memory. PHP cannot jump into machine code by itself, so the program needs a file name. The program then takes the place of PHP, and the first thing it does is remove that file. Signals wait until it has, so stopping it early leaves nothing behind either. Nothing is written to the disk, unless Linux runs short of memory and swaps, and no PHP stays behind: signals and the exit status are the program's own.
 
+`pep test` of a folder is one process that reads and starts copies of itself that compile, one for each processor. Every file and every part of the library is read once, in the first process, and the copies have it from there. Each program is still checked as a whole, with all that it uses, as the names in it depend on which files it is made of. The programs of a folder ask Linux to be killed with that first process, as it cannot give them its place.
+
 `bin/pep` starts PHP with `-n`, without php.ini and the extensions that it loads. Pep needs none of them. On the development machine that takes PHP from 39 ms to 9 ms, and keeps settings such as the JIT, which slows down a program that runs once, away from the compiler.
 
 ## The runtime

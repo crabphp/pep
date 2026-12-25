@@ -13,6 +13,7 @@ fn @test_run(code: int, name: string) {
     @store(place, 0)
     // prctl: what a test leaves behind becomes a child of this process, to wait for below.
     @syscall(157, 36, 1, 0, 0, 0, 0)
+    // BESIDE: @syscall(157, 1, 9, 0, 0, 0, 0)
     let page = @syscall(9, 0, 4096, 3, 33, -1, 0)
     if page < 0 { @no_memory() }
     @set(29, page)
