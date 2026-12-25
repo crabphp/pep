@@ -32,6 +32,8 @@ It is Pep, in `src/std`, and a program gets the parts whose names it uses, such 
 
 **HTTP.** One process watches over the workers, one for each processor, which share the listening socket and nothing else. A worker waits for all its connections with epoll, answers every complete request it has read, and goes on. A connection has memory of its own only while a request or an answer is incomplete.
 
+Answers leave whole and in the order of their requests, whatever the client sends at once and however slowly it reads. There is one way out for all of them: what does not fit into the socket is kept, and everything that comes later, from a task that has waited, a refusal or `100 Continue`, is put after it. The next request of a connection starts when the task of the last one is over. A connection that ends while its client has sent more is closed in two steps, as Linux would otherwise throw away what is still on its way.
+
 **Tasks.** Each request is a task with a stack, owned memory and scratch memory of its own, 512 MB of addresses of which it touches a few pages. When it has to wait, `@switch` puts six registers and six words away and goes on with the loop. All tasks of a worker run in one thread and only change where one waits, so nothing needs a lock. At the end all memory of the task is free at once. A mistake jumps back to before the call of the handler, and what it had goes the same way: thousands of mistakes leave nothing behind.
 
 What tasks share must not be touched while one waits. The answer goes into a place that all share, so everything that may wait, such as giving up a transaction, happens before the first byte of it is written.

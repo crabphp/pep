@@ -343,6 +343,7 @@ proc_terminate($single);
 proc_close($single);
 
 require __DIR__ . '/uploads.php';
+require __DIR__ . '/connections.php';
 
 if ($isSlow) {
     [$idle, $part] = [connect(), connect()];
