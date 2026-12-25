@@ -255,6 +255,11 @@ final class Lowering
         if ($name !== self::SCRIPT && $name[0] !== '@') {
             $this->routine->mark = $this->mark();
         }
+        if (($name === self::SCRIPT || str_starts_with($name, self::TEST)) && isset($this->program->functions['@shared_start'])) {
+            // Before there are workers, so that all see the same memory; and each test has its own.
+            $this->called['@shared_start'] = true;
+            $this->add(new Ir\Call(null, '@shared_start', []));
+        }
         $gives ??= $signature?->result;
         $result = $this->result = $gives !== null && $gives->hasValue() ? $this->allocate($gives) : null;
         if ($isOwned && $result !== null) {

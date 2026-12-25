@@ -33,6 +33,8 @@ final class Runtime
         '@and' => [2, true],
         '@or' => [2, true],
         '@shift_right' => [2, true],
+        // Puts the third into the word at the first if the second is there, in one step for all processes. Gives what was there.
+        '@swap_if' => [3, true],
         '@flush' => [0, false],
         '@guarded' => [2, true],
         // The same with a function that is a value.

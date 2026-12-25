@@ -17,7 +17,7 @@
 // 45 the one that is the loop, 46 the one that runs, 47 how far down its stack
 // may go, 48 and 49 the end and the start of its scratch memory, 50 to 55 for
 // JSON, 56 the time in seconds,
-// 12 what mysql.pep does once a second or 0, 14 the roots that the client trusts or 0,
+// 12 what mysql.pep does once a second or 0, 13 the page of shared.pep or 0, 14 the roots that the client trusts or 0,
 // 7 and 8 what the hashes of this process are mixed with, 57 the first task that can go on, 60 where the program called
 // the library (a text), 62 the guard.
 //
