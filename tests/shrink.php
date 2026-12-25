@@ -71,10 +71,10 @@ $run = static function (array $command, bool $isPep): ?string {
     $errors = (string) stream_get_contents($pipes[2]);
     $status = proc_close($process);
     if (!$isPep) {
-        return $status === 0 && $errors === '' && !preg_match('/^(?:PHP )?(?:Warning|Fatal|Deprecated)/m', $output) ? $output : null;
+        return in_array($status, [0, 255], true) && $errors === '' && !preg_match('/^(?:PHP )?(?:Warning|Fatal|Deprecated)/m', $output) ? $output : null;
     }
 
-    return $output . ($status === 0 ? '' : "\nstatus {$status}") . (preg_match('/^(?:0 \d+\s)?$/', $errors) === 1 ? '' : "\n{$errors}");
+    return $output . ($status === 0 ? '' : "\nstatus {$status}") . (preg_match('/^(?:0 \d+\s|\S+:\d+:\d+  .*\n)?$/', $errors) === 1 ? '' : "\n{$errors}");
 };
 $isWrong = static function (array $both) use ($run, $place, $checking, $copyAll): bool {
     $program = (new Compiler($both[0], 'test.pep', $checking, $copyAll))->compile();

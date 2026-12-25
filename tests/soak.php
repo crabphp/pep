@@ -41,10 +41,9 @@ final class Client
 
     private int $nextRow;
 
-    /** Until then there are very large answers, and many: a worker keeps the memory that its largest needed. */
-    private float $warmUntil = 0;
+    private int $nextBlob = 0;
 
-    public function __construct(private readonly int $number, private readonly string $address)
+    public function __construct(private readonly int $number, private readonly string $address, private readonly string $folder)
     {
         $this->nextRow = $number * 1_000_000_000;
         for ($i = 1; $i <= self::ACCOUNTS; $i++) {
@@ -55,7 +54,6 @@ final class Client
     public function run(float $seconds): void
     {
         $until = microtime(true) + $seconds;
-        $this->warmUntil = microtime(true) + $seconds * 0.15;
         while (microtime(true) < $until && count($this->wrong) < 10) {
             match (mt_rand(0, 19)) {
                 0 => $this->slowly(),
@@ -160,10 +158,12 @@ final class Client
     /** Several requests in one go, answered in the same order. */
     private function severalOnOne(): void
     {
-        // Large answers are not among them: see tests/found/01-pipelined-answers.php.
-        $requests = array_map(fn(): array => $this->request(true), range(1, mt_rand(2, 8)));
+        // Now and then with large answers and a client that takes its time, so that they do not fit into the connection.
+        $isLarge = mt_rand(0, 5) === 0;
+        $requests = array_map(fn(): array => $this->request(!$isLarge), range(1, mt_rand(2, $isLarge ? 20 : 8)));
         $i = mt_rand(0, 5);
         $this->send($i, implode('', array_column($requests, 1)));
+        usleep($isLarge ? mt_rand(0, 300_000) : 0);
         foreach ($requests as $request) {
             if (!$this->check($request, self::response($this->kept($i)), 'one of ' . count($requests) . ' on a connection')) {
                 $this->forget($i);
@@ -207,7 +207,7 @@ final class Client
         [$a, $b] = [mt_rand(1, 5), mt_rand(6, 10)];
         $bytes = match (mt_rand(0, 6)) {
             0 => substr($this->order()[1], 0, mt_rand(1, 150)),
-            1 => self::get('/big?' . (microtime(true) < $this->warmUntil ? 40_000 : 4_000)) . self::get('/'),
+            1 => self::get('/big?' . mt_rand(0, 40_000)) . self::get('/'),
             2 => self::get('/sleep?20'),
             3 => self::get("/rows?from={$this->nextRow}") . substr($this->order()[1], 0, 90),
             4 => self::post('/move', json_encode(['from' => $a, 'to' => $b, 'amount' => 1, 'how' => 'commit'])),
@@ -236,12 +236,15 @@ final class Client
             [400, "GET / HTTP/1.1\r\nHost: x\r\nContent-Length: x\r\n\r\n"],
             [400, "nonsense\r\n\r\n"],
             [400, "\x16\x03\x01\x02\x00\x01\x00\x01\xfc\x03\x03"],
-            [400, "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n\xff\xff"],
+            [400, "GET /\xff HTTP/1.1\r\nHost: x\r\n\r\n"],
             [413, "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 99999999\r\n\r\n"],
             [431, "GET / HTTP/1.1\r\nHost: x\r\nA: " . str_repeat('a', 70_000) . "\r\n\r\n"],
-            [501, "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"],
+            [501, "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n"],
+            [400, "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n0\r\n\r\n"],
+            [400, "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabcd\r\n0\r\n\r\n"],
+            [413, "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n300001\r\n"],
             [505, "GET / HTTP/3.0\r\nHost: x\r\n\r\n"],
-        ][mt_rand(0, 8)];
+        ][mt_rand(0, 11)];
         $connection = $this->connect();
         // After something right, now and then, which still gets its answer.
         $request = mt_rand(0, 1) ? $this->request(true) : null;
@@ -260,9 +263,19 @@ final class Client
         return "{$method} {$target} HTTP/1.1\r\nHost: x\r\n{$more}\r\n";
     }
 
-    private static function post(string $target, string $body): string
+    private static function post(string $target, string $body, string $more = ''): string
     {
-        return "POST {$target} HTTP/1.1\r\nHost: x\r\nContent-Length: " . strlen($body) . "\r\n\r\n{$body}";
+        if (mt_rand(0, 3) === 0) {
+            // The same in chunks of any size.
+            $text = "POST {$target} HTTP/1.1\r\nHost: x\r\n{$more}Transfer-Encoding: chunked\r\n\r\n";
+            for ($at = 0; $at < strlen($body); $at += strlen($part)) {
+                $part = substr($body, $at, mt_rand(1, [5, 300, 100_000][mt_rand(0, 2)] + intdiv(strlen($body), 50)));
+                $text .= dechex(strlen($part)) . (mt_rand(0, 9) === 0 ? ';a=b' : '') . "\r\n{$part}\r\n";
+            }
+            return $text . "0\r\n" . (mt_rand(0, 9) === 0 ? "X-After: 1\r\n" : '') . "\r\n";
+        }
+
+        return "POST {$target} HTTP/1.1\r\nHost: x\r\n{$more}Content-Length: " . strlen($body) . "\r\n\r\n{$body}";
     }
 
     private static function text(int $most = 6): string
@@ -295,7 +308,7 @@ final class Client
             return ['hash', self::get("/hash?{$password}"), static fn(array $r): bool => $r[0] === 200 && password_verify($password, $r[2])];
         }
         if (!$isSmall && $n < 3) {
-            $lines = microtime(true) < $this->warmUntil && mt_rand(1, 6) === 1 ? 60_000 : mt_rand(0, 3_000);
+            $lines = mt_rand(1, 25) === 1 ? 60_000 : mt_rand(0, 3_000);
             $right = '';
             for ($i = 0; $i < $lines; $i++) {
                 $right .= "line {$i} of a long answer\n";
@@ -305,7 +318,11 @@ final class Client
 
         return match (true) {
             $n < 8 => ['hello', self::get('/'), [200, 'Hello']],
-            $n < 26 => $this->order(),
+            $n < 20 => $this->order(),
+            $n < 23 => $this->form($isSmall),
+            $n < 25 => $this->static(),
+            $n < 27 => $this->numbers(),
+            $n < 28 => $this->blob($isSmall),
             $n < 32 => $this->echo($isSmall),
             $n < 36 => $this->values(),
             $n < 40 => $this->cookie(),
@@ -374,9 +391,87 @@ final class Client
 
     private function echo(bool $isSmall): array
     {
-        $body = str_repeat(self::text() . 'x', mt_rand(1, mt_rand(0, 40) === 0 && !$isSmall && microtime(true) < $this->warmUntil ? 5_000 : 60));
+        $body = mt_rand(0, 1) ? self::bytes(20_000) : str_repeat(self::text() . 'x', mt_rand(1, mt_rand(0, 40) === 0 && !$isSmall ? 5_000 : 60));
 
         return ['echo', self::post('/echo', $body), static fn(array $r): bool => $r[0] === 200 && $r[2] === $body && $r[1]['x-length'] === (string) strlen($body)];
+    }
+
+    /** Any bytes, which is what a picture is. */
+    private static function bytes(int $most): string
+    {
+        return random_bytes(mt_rand(1, $most)) . ["\r\n--B", "\0", '', "\r\n"][mt_rand(0, 3)];
+    }
+
+    /** A form as a browser sends it, with files. */
+    private function form(bool $isSmall): array
+    {
+        $body = '';
+        $fields = $files = [];
+        for ($i = mt_rand(0, 6); $i > 0; $i--) {
+            $name = 'f' . mt_rand(0, 9);
+            if (mt_rand(0, 1)) {
+                $value = self::text();
+                $fields[$name] = $value;
+                $body .= "--B\r\nContent-Disposition: form-data; name=\"{$name}\"\r\n\r\n{$value}\r\n";
+                continue;
+            }
+            $large = !$isSmall && mt_rand(0, 9) === 0;
+            // The end of a file could look like the start of the next part.
+            $bytes = str_replace("\r\n--B", "\r\n--C", self::bytes($large ? 1_000_000 : 3_000));
+            $files[] = ['name' => $name, 'file' => "{$name}.png", 'type' => 'image/png', 'length' => strlen($bytes), 'hash' => hash('sha256', $bytes)];
+            $body .= "--B\r\nContent-Disposition: form-data; name=\"{$name}\"; filename=\"C:\\old\\{$name}.png\"\r\nContent-Type: image/png\r\n\r\n{$bytes}\r\n";
+        }
+        $right = ['fields' => $fields, 'files' => $files, 'same' => true];
+
+        return ['form', self::post('/form', "{$body}--B--\r\n", "Content-Type: multipart/form-data; boundary=B\r\n"), static fn(array $r): bool => $r[0] === 200 && json_decode($r[2], true) == $right];
+    }
+
+    private function static(): array
+    {
+        [$name, $type] = [['a.css', 'text/css; charset=utf-8'], ['pictures/b.png', 'image/png'], ['', 'text/html; charset=utf-8'], ['pictures/%C3%A9%20x.bin', 'application/octet-stream']][mt_rand(0, 3)];
+        $right = (string) file_get_contents("{$this->folder}/public/static/" . ($name === '' ? 'index.html' : rawurldecode($name)));
+        $changed = gmdate('D, d M Y H:i:s', filemtime("{$this->folder}/public/static/a.css")) . ' GMT';
+
+        return match (mt_rand(0, 4)) {
+            0 => ['no file', self::get('/static/' . ['nothing', '.hidden', '../server', '%2e%2e/server', 'a.css/', 'pictures', 'out'][mt_rand(0, 6)]), [404, 'no file']],
+            1 => ['file as before', self::get('/static/a.css', "If-Modified-Since: {$changed}\r\n"), static fn(array $r): bool => $r[0] === 304 && $r[1]['last-modified'] === $changed && !isset($r[1]['content-length'])],
+            default => ['static file', self::get("/static/{$name}"), static fn(array $r): bool => $r[0] === 200 && $r[2] === $right && $r[1]['content-type'] === $type],
+        };
+    }
+
+    private function numbers(): array
+    {
+        $values = [];
+        for ($i = mt_rand(0, 20); $i > 0; $i--) {
+            $values[] = [mt_rand(-1_000_000, 1_000_000) / 100, (float) mt_rand(-9, 9), mt_rand() / 7e9, mt_rand(1, 9) * 1e20][mt_rand(0, 60) === 0 ? 3 : mt_rand(0, 2)];
+        }
+        [$by, $places] = [(float) mt_rand(1, 40) / 4, mt_rand(0, 6)];
+        // From the left, one after the other.
+        $sum = 0.0;
+        foreach ($values as $value) {
+            $sum += $value;
+        }
+        if (abs(round($sum)) >= 9e18) {
+            return $this->numbers();
+        }
+        $sorted = $values;
+        sort($sorted);
+        $right = [
+            'sum' => $sum, 'least' => $sorted[0] ?? null, 'most' => end($sorted) === false ? null : end($sorted), 'sorted' => $sorted,
+            // Without a zero that is below zero.
+            'shares' => array_map(static fn(float $value): string => preg_replace('/^-(0(?:\.0+)?)$/', '$1', number_format($value / $by, $places, '.', '')), $values), 'whole' => (int) round($sum),
+        ];
+
+        return ['numbers', self::post('/numbers', json_encode(['values' => $values, 'by' => $by, 'places' => $places])), static fn(array $r): bool => $r[0] === 200 && json_decode($r[2], true) == $right];
+    }
+
+    /** Any bytes, through the database. */
+    private function blob(bool $isSmall): array
+    {
+        $body = self::bytes(!$isSmall && mt_rand(0, 9) === 0 ? 2_000_000 : 5_000);
+        $id = $this->number * 1_000_000_000 + ++$this->nextBlob;
+
+        return ['blob', self::post("/blob?id={$id}", $body), [200, $body]];
     }
 
     private function values(): array
@@ -391,12 +486,14 @@ final class Client
 
     private function cookie(): array
     {
-        $value = bin2hex(random_bytes(mt_rand(1, 40)));
+        // Any text, as the server sends it: what a cookie cannot have is encoded.
+        $text = trim(self::text() . 'x' . (mt_rand(0, 1) ? '; Domain=evil' : ''));
+        $value = rawurlencode($text);
         if (mt_rand(0, 4) === 0) {
             return ['cookie', self::get('/cookie?name=other', "Cookie: session={$value}\r\n"), [401, '{"problem":"no other"}']];
         }
 
-        return ['cookie', self::get('/cookie', "Accept: */*\r\ncookie: a=b; session={$value}; c=d\r\n"), static fn(array $r): bool => $r[0] === 204 && str_starts_with($r[1]['set-cookie'] ?? '', "session={$value}!; Max-Age=60;")];
+        return ['cookie', self::get('/cookie', "Accept: */*\r\ncookie: a=b; session={$value}; c=d\r\n"), static fn(array $r): bool => $r[0] === 204 && preg_match('/^session=([^;, ]*); Max-Age=60; Path=/', $r[1]['set-cookie'] ?? '', $sent) === 1 && rawurldecode($sent[1]) === $text . '!'];
     }
 
     private static function shown(int $id, array $row): array
@@ -494,7 +591,7 @@ final class Client
     private function file(): array
     {
         $name = 'f' . bin2hex(random_bytes(6));
-        $text = str_repeat(self::text(), mt_rand(1, 50));
+        $text = mt_rand(0, 1) ? self::bytes(5_000) : str_repeat(self::text(), mt_rand(1, 50));
 
         return ['file', self::post("/file?{$name}", $text), [200, "true false {$text}\n" . strlen($text)]];
     }
@@ -528,7 +625,7 @@ final class Client
 if (($argv[1] ?? '') === 'client') {
     [, , $number, $seed, $address, $seconds, $result] = $argv;
     mt_srand((int) $seed * 100 + (int) $number);
-    $client = new Client((int) $number, $address);
+    $client = new Client((int) $number, $address, dirname($result));
     try {
         $client->run((float) $seconds);
     } catch (Throwable $error) {
@@ -547,24 +644,28 @@ echo "seed {$seed}, {$seconds} seconds, {$clients} clients", $isStrict ? ', stri
 $at = parse_url($url);
 $database = trim($at['path'], '/');
 $pdo = new PDO("mysql:host={$at['host']};port={$at['port']};dbname={$database};charset=utf8mb4", $at['user'], urldecode($at['pass'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
-$pdo->exec('drop table if exists pep_soak_rows, pep_soak_accounts');
+$pdo->exec('drop table if exists pep_soak_rows, pep_soak_accounts, pep_soak_blobs');
 $pdo->exec('create table pep_soak_rows (id bigint primary key, title text not null, note text, size varchar(10) not null, tags json not null, amount bigint not null) character set utf8mb4');
 $pdo->exec('create table pep_soak_accounts (id int primary key, amount bigint not null)');
+$pdo->exec('create table pep_soak_blobs (id bigint primary key, data longblob not null)');
 $accounts = array_merge(range(1, 10), ...array_map(static fn(int $number): array => range($number * 1_000 + 1, $number * 1_000 + 20), range(1, $clients)));
 $pdo->exec('insert into pep_soak_accounts values ' . implode(', ', array_map(static fn(int $id): string => "({$id}, 1000)", $accounts)));
 
 $directory = '/dev/shm/peptest-stability-soak-' . bin2hex(random_bytes(6));
 mkdir("{$directory}/files", 0o700, true);
+mkdir("{$directory}/public/static/pictures", 0o700, true);
+foreach (['a.css' => 'a { color: red }', 'pictures/b.png' => random_bytes(70_000), 'index.html' => '<h1>Hello</h1>', "pictures/\u{e9} x.bin" => random_bytes(3_000), '.hidden' => 'no', 'pictures/large.bin' => ''] as $name => $content) {
+    file_put_contents("{$directory}/public/static/{$name}", $content);
+}
+symlink('../../server', "{$directory}/public/static/out");
 $server = null;
 register_shutdown_function(static function () use ($directory, &$server, $pdo): void {
     if ($server !== null && proc_get_status($server)['running']) {
         proc_terminate($server);
         usleep(500_000);
     }
-    array_map(unlink(...), [...glob("{$directory}/files/*") ?: [], ...array_filter(glob("{$directory}/*") ?: [], is_file(...))]);
-    rmdir("{$directory}/files");
-    rmdir($directory);
-    $pdo->exec('drop table if exists pep_soak_rows, pep_soak_accounts');
+    exec('rm -rf ' . escapeshellarg($directory));
+    $pdo->exec('drop table if exists pep_soak_rows, pep_soak_accounts, pep_soak_blobs');
 });
 $program = (new Compiler((string) file_get_contents(__DIR__ . '/soak.pep'), 'soak.pep', $isStrict ? 2 : 0))->compile();
 if (is_array($program)) {
@@ -599,7 +700,10 @@ $look = static function (int $worker): ?array {
         return null;
     }
 
-    return ['KB' => (int) $found[2], 'MB of addresses' => (int) $found[1] >> 10, 'files' => count(scandir("/proc/{$worker}/fd") ?: []) - 2];
+    // With what Linux has written to the disk meanwhile, or a busy machine would hide a climb.
+    preg_match('/VmSwap:\s+(\d+)/', $status, $swapped);
+
+    return ['KB' => (int) $found[2] + (int) ($swapped[1] ?? 0), 'MB of addresses' => (int) $found[1] >> 10, 'files' => count(scandir("/proc/{$worker}/fd") ?: []) - 2];
 };
 $samples = [];
 $start = microtime(true);
@@ -627,6 +731,33 @@ while (true) {
     }
 }
 
+// When all is quiet, a worker gives back what it does not need: after the clients, and after a peak on top of that.
+$quiet = [];
+foreach (['the clients' => 0, 'a peak' => 60] as $what => $many) {
+    $sockets = [];
+    for ($i = 0; $i < $many; $i++) {
+        $sockets[] = $socket = stream_socket_client("tcp://{$address}");
+        fwrite($socket, "GET /hold?40000 HTTP/1.1\r\nHost: x\r\n\r\n");
+    }
+    usleep(150_000);
+    $peak = array_sum(array_map(static fn(int $worker): int => $look($worker)['KB'] ?? 0, $workers));
+    foreach ($sockets as $socket) {
+        stream_set_timeout($socket, 20);
+        if (!str_starts_with((string) fgets($socket), 'HTTP/1.1 200 ')) {
+            $wrong[] = 'a request of the peak has no answer';
+        }
+    }
+    $sockets = [];
+    sleep(8);
+    foreach ($workers as $worker) {
+        $quiet[$what][] = $now = $look($worker)['KB'] ?? -1;
+        if (!$isStrict && $now > 2_000) {
+            $wrong[] = "worker {$worker} keeps {$now} KB after {$what}, when all is quiet";
+        }
+    }
+    echo "after {$what} ({$peak} KB in all workers) and 8 quiet seconds: ", implode(' ', $quiet[$what]), " KB\n";
+}
+
 // Is everything still alive, and did nothing grow?
 if ($workers !== $workersNow()) {
     $wrong[] = 'workers were replaced: ' . implode(' ', $workers) . ' and now ' . implode(' ', $workersNow());
@@ -640,16 +771,14 @@ $middle = static function (int $worker, string $what, float $from, float $to) us
     return $all[intdiv(count($all), 2)] ?? -1;
 };
 foreach ($workers as $worker) {
-    foreach (['KB' => 1_500, 'MB of addresses' => 6_000, 'files' => 12] as $what => $allowed) {
+    foreach (['KB' => 20_000, 'MB of addresses' => 6_000, 'files' => 12] as $what => $allowed) {
         [$early, $half, $late] = [$middle($worker, $what, 0.2, 0.4), $middle($worker, $what, 0.5, 0.7), $middle($worker, $what, 0.8, 1)];
         if ($what === 'KB') {
             echo "worker {$worker}: {$middle($worker, $what, 0, 0.05)} KB at the start, {$early} after the warm-up, {$half} in the middle, {$late} at the end; ",
                 "most ", max(array_map(static fn(array $sample): int => $sample[$worker]['KB'] ?? 0, $samples)), " KB; files {$middle($worker, 'files', 0.2, 0.4)} and {$middle($worker, 'files', 0.8, 1)}; ",
                 "addresses {$middle($worker, 'MB of addresses', 0.2, 0.4)} and {$middle($worker, 'MB of addresses', 0.8, 1)} MB\n";
         }
-        // A worker keeps what its largest requests needed, for each that ran at the same time. The very large ones
-        // are over by now, so it grows less and less. What is lost with every request goes on at the same speed,
-        // which takes some minutes to see.
+        // Under load it goes up and down with the largest requests. Whether something is lost shows when all is quiet, below.
         if (!$isStrict && ($seconds >= 600 ? $late - $half > max($allowed, 0.6 * ($half - $early)) : $what === 'KB' && $late > 200_000)) {
             $wrong[] = "worker {$worker} grows: {$early}, {$half}, {$late} {$what}";
         }
@@ -692,6 +821,9 @@ foreach ($amounts as $id => $amount) {
 if (array_sum($inTable) !== 1_000 * count($accounts)) {
     $wrong[] = 'the sum of all accounts is ' . array_sum($inTable) . ', and was ' . 1_000 * count($accounts);
 }
+if ((int) $pdo->query('select count(*) from pep_soak_blobs')->fetchColumn() !== 0) {
+    $wrong[] = 'blobs were left behind';
+}
 if (glob("{$directory}/files/*") !== []) {
     $wrong[] = 'files were left behind';
 }
@@ -711,13 +843,25 @@ foreach ($workers as $worker) {
     }
 }
 $log = [];
-foreach (file("{$directory}/log", FILE_IGNORE_NEW_LINES) as $line) {
-    $log[$line] = ($log[$line] ?? 0) + 1;
+$answers = 0;
+$file = fopen("{$directory}/log", 'r');
+while (($line = fgets($file)) !== false) {
+    $line = rtrim($line, "\n");
+    if (preg_match('~^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ (?:[A-Z]+ /[^ ]*|- -) [1-5]\d\d \d+ \d+\.\d\d$~', $line) === 1) {
+        $answers++;
+    } else {
+        $log[$line] = ($log[$line] ?? 0) + 1;
+    }
 }
 foreach ($log as $line => $times) {
     if (!in_array($line, ["Listening on http://{$address}", 'stopped'], true) && preg_match('/^soak\.pep:\d+:\d+  There is no such place in this list\.$/', $line) !== 1 && !($isStrict && preg_match('/^0 \d+$/', $line) === 1)) {
         $wrong[] = "{$times} times in the log: " . substr($line, 0, 300);
     }
+}
+$asked = array_sum($counts) - ($counts['hung up'] ?? 0);
+echo "{$answers} answers in the log\n";
+if ($answers < $asked) {
+    $wrong[] = "{$asked} answers came, and the log has only {$answers}";
 }
 ksort($counts);
 echo array_sum($counts), ' requests (', implode(', ', array_map(static fn(string $what, int $count): string => "{$count} {$what}", array_keys($counts), $counts)), ")\n";
