@@ -261,6 +261,10 @@ foreach ([
     'a giant head without end' => [[], $multipart, "--B\r\nX: " . str_repeat("a\r\n", 700_000)],
     'a million quotes' => [[], $multipart, "--B\r\nContent-Disposition: form-data; a=\"" . str_repeat('\"', 1_000_000) . "\r\n\r\n2\r\n--B--"],
     'a million parameters' => [[], $multipart, "--B\r\nContent-Disposition: form-data" . str_repeat(';a=b', 1_000_000) . "\r\n\r\n2\r\n--B--"],
+    'spaces and tabs after the boundary' => [['x' => '1', 'y' => '2', 'z' => '3'], $multipart, "--B \t\r\n" . substr($part('x', '1'), 5) . "--B  \r\n" . substr($part('y', '2'), 5) . "--B\t\r\n" . substr($part('z', '3'), 5) . "--B-- \t\r\n"],
+    'spaces after the boundary, and then something' => [['y' => "1\r\n--B  x\r\n--B  --\r\n--B \r"], $multipart, $part('y', "1\r\n--B  x\r\n--B  --\r\n--B \r") . '--B--'],
+    'spaces after the boundary, and no more' => [[], $multipart, $part('x', '1') . '--B  '],
+    'a million spaces after the boundary' => [$x, $multipart, '--B' . str_repeat(' ', 1_000_000) . "\r\n" . substr($part('x', '1'), 5) . '--B--'],
     'a line that goes on after the boundary' => [['y' => "1\r\n--Bx\n--B\r\n--B-"], $multipart, $part('y', "1\r\n--Bx\n--B\r\n--B-") . '--B--'],
     'nearly the end, a million times' => [['y' => str_repeat("\r\n--A", 1_000_000)], $multipart, $part('y', str_repeat("\r\n--A", 1_000_000)) . '--B--'],
 ] as $name => [$fields, $type, $body]) {
@@ -268,6 +272,9 @@ foreach ([
     $given = $ours($type, $body);
     same("a form with {$name}", [['fields' => $fields, 'files' => []], true], [$given, microtime(true) - $from < 1.5]);
 }
+// PHP does not know them, although RFC 2046 lets who sends the form put them there: it leaves the part out.
+$body = $part('x', '1') . "--B  \r\n" . substr($part('y', '2'), 5) . '--B--';
+same('spaces after the boundary, in PHP and here', [['x' => '1'], ['x' => '1', 'y' => '2']], [$twinAnswer($multipart, $body)['fields'] ?? null, $ours($multipart, $body)['fields'] ?? null]);
 $body = '';
 for ($i = 0; $i < 200_000; $i++) {
     $body .= $part("n{$i}", (string) $i);

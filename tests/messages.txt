@@ -1674,8 +1674,8 @@ let a = User { ...users.first(), age: 2 }
 let b = User { ...none, age: 2 }
 let c = User { ...users[0].name, age: 2 }
 ----
-3:25 This may be missing: it is `User?`. Use `if let`, or give another value with `??`.
-Write: if let value = users.first() {
+3:25 This may be missing: it is `User?`. Say with `??` where the other fields come from then, or use `if let`.
+Write: ...users.first() ?? User { ... }
 4:19 Here has to be `User`, and `none` is only for a type with a `?`.
 5:28 The other fields of a `User` come from another `User`, and this is a `string`.
 ====
@@ -2345,7 +2345,8 @@ struct Page<T> { items: list<T>, total: int }
 let all = [Page { items: [1], total: 1 }]
 let p = Page { ...all.get(0), total: 1 }
 ----
-3:23 What stands behind `...` needs `Page<T>`, and this is `Page<int>?`.
+3:23 This may be missing: it is `Page<int>?`. Say with `??` where the other fields come from then, or use `if let`.
+Write: ...all.get(...) ?? Page { ... }
 ====
 error A
 error B
@@ -2470,3 +2471,107 @@ Write: json.valueOf(c.note)
 Write: note: string?
 6:1 `json.changed` changes nothing, and what it gives is not used.
 Write: let other = json.changed(c.note, "a")
+====
+# The default of a field cannot leave.
+error Bad
+struct S { n: int = if 1 == 2 { 1 } else { fail Bad } }
+struct R { n: int = if true { 1 } else { return 5 }, l: list<int> = [1].map(fn(x): int fails Bad { fail Bad })? }
+struct Box<T> { one: T? = none, n: int = if 1 == 2 { 1 } else { fail Bad } }
+struct Open<T> { one: T? = none, n: int = x, m: int = 1 }
+enum E { A { n: int = if 1 == 2 { 1 } else { fail Bad }, f: fn(): int fails Bad = fn() { fail Bad } }, B }
+error Worse { n: int = if 1 == 2 { 1 } else { fail Bad } }
+fn f(x: int): int { x }
+let box: Box<int> = Box { }
+let open: Open<int> = Open { }
+print(f(1))
+----
+2:44 A default cannot fail, and this one can with `Bad`. Handle it here with `catch`.
+Write: Bad -> ...
+3:42 A default gives a value, and has nothing to return from.
+3:77 This function can fail with `Bad`, and here it may not fail. Handle it in the function with `catch`.
+Write: Bad -> ...
+4:65 A default cannot fail, and this one can with `Bad`. Handle it here with `catch`.
+Write: Bad -> ...
+5:43 There is nothing called `x`.
+6:46 A default cannot fail, and this one can with `Bad`. Handle it here with `catch`.
+Write: Bad -> ...
+7:47 A default cannot fail, and this one can with `Bad`. Handle it here with `catch`.
+Write: Bad -> ...
+====
+# Lists of several types for MySQL.
+let ids = [1, 2]
+var values: list<mysql.Value> = []
+values.push(ids.map(fn(x): mysql.Value { x }))
+let more = ids.map(fn(x): mysql.Value { x + 1 })
+values.push(more)
+let gone: list<mysql.Value>? = none
+values.push(gone)
+values += more
+values.push(ids)
+let sql = "select ?, ?"
+let a: list<int> = mysql.query(sql, [1, "a"])
+let b: list<int> = mysql.query(sql, [ids[0], none])
+let c: list<int> = mysql.query("select 1 where 1 in (?)", ids, ["a", 5, "a text that is far too long to say all of it again here"])
+let d: list<int> = mysql.query(sql, [[1, "a"]])
+let e: list<int> = mysql.query(sql, 1, "a")
+----
+3:17 One `mysql.Value` can be a list of plain values, such as a `list<int>`, and this is a `list<mysql.Value>`. For `in (?)` give the plain list as it is. To add each of these for a `?` of its own, join the lists: `values += more`.
+Write: ids
+5:13 One `mysql.Value` can be a list of plain values, such as a `list<int>`, and this is a `list<mysql.Value>`. For `in (?)` give the plain list as it is. To add each of these for a `?` of its own, join the lists: `values += more`.
+7:13 One `mysql.Value` can be a list of plain values, such as a `list<int>`, and this is a `list<mysql.Value>?`. For `in (?)` give the plain list as it is. To add each of these for a `?` of its own, join the lists: `values += more`.
+11:37 This list has an `int` and a `string` in it. The values for several `?` need no list: write them one after the other. A list with several types is a `list<mysql.Value>`, which has to be written: `let values: list<mysql.Value> = [...]`.
+Write: 1, "a"
+12:37 This list has an `int` and `none` in it. The values for several `?` need no list: write them one after the other. A list with several types is a `list<mysql.Value>`, which has to be written: `let values: list<mysql.Value> = [...]`.
+Write: ids[0], none
+13:64 This list has a `string` and an `int` in it. The values for several `?` need no list: write them one after the other. A list with several types is a `list<mysql.Value>`, which has to be written: `let values: list<mysql.Value> = [...]`.
+14:42 This list has an `int` in it, and this is a `string`.
+====
+# Values in a text as PHP writes them.
+let name = "a"
+print("Hello ${name}!")
+print("Hello {$name}!")
+print("{$user->name} and ${name}")
+print("{$row['name']}")
+print("{ $names[0] }")
+print("""
+    Hello ${name}
+    """)
+print("""
+    Hello {$name}
+    """)
+let price = 5.0
+print("${price.format(2)} $5 $")
+print('${name} {$name}')
+----
+2:15 A value in a text is only in `{ }`, and the `$` before it would be shown. For a plain `$` before a value join two texts: `"$" + "{name}"`.
+Write: "{name}"
+3:14 A value in a text stands in `{ }` without a `$`.
+Write: "{name}"
+4:8 A value in a text stands in `{ }` without a `$`.
+Write: "{user.name}"
+5:8 A value in a text stands in `{ }` without a `$`.
+Write: "{row["name"]}"
+6:8 A value in a text stands in `{ }` without a `$`.
+Write: "{names[0]}"
+8:12 A value in a text is only in `{ }`, and the `$` before it would be shown. For a plain `$` before a value join two texts: `"$" + "{name}"`.
+Write: {name}
+11:11 A value in a text stands in `{ }` without a `$`.
+Write: {name}
+====
+# The other fields from what may be missing.
+struct Page { a: int, b: int = 2 }
+struct Box<T> { one: T, b: int = 2 }
+let pages: list<Page> = []
+let boxes: list<Box<int>> = []
+let a = Page { ...pages.get(0), b: 3 }
+let b = Box { ...boxes.get(0), b: 3 }
+let c: Box<int> = Box { ...boxes.get(0), b: 3 }
+let d = Page { ...pages.get(0) ?? Page { a: 1 }, b: 3 }
+let e = Box { ...boxes.get(0) ?? Box { one: 1 }, b: 3 }
+----
+5:25 This may be missing: it is `Page?`. Say with `??` where the other fields come from then, or use `if let`.
+Write: ...pages.get(...) ?? Page { ... }
+6:24 This may be missing: it is `Box<int>?`. Say with `??` where the other fields come from then, or use `if let`.
+Write: ...boxes.get(...) ?? Box { ... }
+7:34 This may be missing: it is `Box<int>?`. Say with `??` where the other fields come from then, or use `if let`.
+Write: ...boxes.get(...) ?? Box { ... }

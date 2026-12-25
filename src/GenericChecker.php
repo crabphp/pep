@@ -179,15 +179,13 @@ final class GenericChecker extends Checker
                 $this->with($types, fn() => $this->bodyOf($node, $signature, $name));
             }),
             fn(StructDeclaration|EnumDeclaration $node, Type $type, array $types): array => $found(function () use ($node, $type, $types): void {
-                $this->isDefault = true;
                 foreach ($node instanceof StructDeclaration ? [$type->fields] : $type->variants as $fields) {
                     foreach ($fields as $name => $field) {
                         if ($field['default'] !== null) {
-                            $this->attempt(fn() => $this->with($types, fn() => $this->expect($field['default'], $field['type'], "`{$name}`")));
+                            $this->attempt(fn() => $this->with($types, fn() => $this->defaultOfField($field['default'], $field['type'], $name)));
                         }
                     }
                 }
-                $this->isDefault = false;
             }),
             $this->problems,
         );
@@ -291,7 +289,7 @@ final class GenericChecker extends Checker
      */
     private function filled(string $name, Type $open, array $written, array $fields, string $owner, ?Type $expected, Position $position, ?Expression $from = null): Type
     {
-        $given = $from === null ? [] : [[$from, $open, 'What stands behind `...`']];
+        $given = $from === null ? [] : [[$from, $open, self::BEHIND]];
         $this->fields($written, $fields, $owner, $position, $from !== null, $given);
 
         return $this->generics->typeOf($name, $this->generics->solve($name, $given, $open, $expected, $position), $position);

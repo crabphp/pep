@@ -120,7 +120,7 @@ An `int` next to a `float` becomes one, and so does a whole number that is writt
 
 Text stands in `"`. A value in `{ }` is put in: `int`, `float`, `bool` and `string` can be. `+` joins two texts, and never a text and a number.
 
-**Every `{` in it starts a value.** A plain one is `\{`, and a plain `}` needs nothing. The value in the braces cannot start with a text of its own, but for a method of one, as in `{"-".repeat(5)}`.
+**Every `{` in it starts a value.** It is `"{name}"`, and neither `"${name}"` nor `"{$name}"`. For a dollar before a variable write `"$" + "{price}"`. A plain `{` is `\{`, and a plain `}` needs nothing. The value in the braces cannot start with a text of its own, but for a method of one, as in `{"-".repeat(5)}`.
 
 **In `'` a text is raw**, as in PHP: nothing is put in, and only `\'` and `\\` mean something else than what is there. So it is right for a route, for JSON, for HTML, and for a brace alone.
 
@@ -326,7 +326,7 @@ A list can give the place as well: `for i, name in names {`.
 
 ## Structs
 
-Names of types start with a capital, all other names do not. A field with a default may be left out. Fields stand on their own lines or have commas between them.
+Names of types start with a capital, all other names do not. A field with a default may be left out; the default sees no variables, calls no function and cannot fail. Fields stand on their own lines or have commas between them.
 
 ```pep
 struct User {
@@ -1444,7 +1444,7 @@ mysql.use("mysql://user:password@127.0.0.1:3306/shop")
 print(search(100, ["crab", "shrimp"])?.total)
 ```
 
-Only what you wrote yourself becomes part of the statement, and what a client sent is always behind a `?`. A struct or a map goes in with `json.write`, and a `list<int>` becomes a list of values with `ids.map(fn(id): mysql.Value { id })`.
+Only what you wrote yourself becomes part of the statement, and what a client sent is always behind a `?`. A struct or a map goes in with `json.write`, and a `list<int>` becomes a list of values, each for a `?` of its own, with `ids.map(fn(id): mysql.Value { id })`. For `in (?)` push the plain list, as above.
 
 While a request waits for the database, others go on. Each worker opens up to 10 connections. The connection has no TLS, so the network up to the database has to be trusted.
 

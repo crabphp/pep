@@ -954,7 +954,7 @@ fn @mysql_room(count: int): int {
 }
 
 fn @mysql_wrong_count(wanted: int, given: int) {
-    @mysql_stop(@join(@join(@word("This statement takes "), @int_text(wanted)), @join(@word(" values, and got "), @int_text(given))))
+    @mysql_stop(@join(@join(@word("This statement takes "), @int_text(wanted)), @join(@word(if wanted == 1 { " value, and got " } else { " values, and got " }), @int_text(given))))
 }
 
 fn @mysql_nan(c: int) {

@@ -1857,7 +1857,7 @@ final class Lowering
         $values = array_combine(array_column($written, 1), $given);
         $ordered = [];
         foreach ($fields as $name => $field) {
-            $ordered[] = $values[$name] ?? $this->value($field['default'] ?? throw new \LogicException());
+            $ordered[] = $values[$name] ?? $this->defaultValue($field['default'] ?? throw new \LogicException());
         }
 
         return $ordered;
@@ -1959,16 +1959,23 @@ final class Lowering
         if ($defaults === []) {
             return $arguments;
         }
-        // They see nothing of this place, which may have variables with the names that they give to something.
-        [$outside, $this->variables] = [$this->variables, []];
         foreach ($defaults as $index => $default) {
             if ($index >= count($node->arguments)) {
-                $arguments[] = $this->value($default);
+                $arguments[] = $this->defaultValue($default);
             }
         }
-        $this->variables = $outside;
 
         return $arguments;
+    }
+
+    /** A default sees nothing of this place, which may have variables with the names that it gives to something. */
+    private function defaultValue(Expression $default): int
+    {
+        [$outside, $this->variables] = [$this->variables, []];
+        $value = $this->value($default);
+        $this->variables = $outside;
+
+        return $value;
     }
 
     /** A mistake in a function of the library is mostly in what it was given, so it names the line of the program that called it. */

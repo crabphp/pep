@@ -118,7 +118,7 @@ same('as PDO sees them', [null, 'Not yet', '[1, 2]'], $pdo->query('select t, e, 
 
 foreach ([
     ["let v: list<mysql.Value> = [1]\nlet x: int = mysql.one(\"select ? + ?\", v)?", "3:14  This statement takes 2 values, and got 1\n"],
-    ["let v: list<mysql.Value> = []\nlet x: int = mysql.one(\"select ?\", v)?", "3:14  This statement takes 1 values, and got 0\n"],
+    ["let v: list<mysql.Value> = []\nlet x: int = mysql.one(\"select ?\", v)?", "3:14  This statement takes 1 value, and got 0\n"],
     ["let v: list<mysql.Value> = [1, [2]]\nlet x: int = mysql.one(\"select 1 where 1 in (?, ?)\", v)?", "3:14  A list in `in (...)` has to be alone there. Write `in (?)`, and put the other values into the list.\n"],
     ["let v: mysql.Value = 1.0e308 * 10.0\nlet x: int = mysql.one(\"select ?\", v)?", "3:14  A database has no `nan` and no `inf`. Use a `float?` that is `none` for them.\n"],
 ] as [$source, $problem]) {
