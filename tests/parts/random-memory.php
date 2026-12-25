@@ -505,7 +505,9 @@ final class RandomMemory
                 [$t, $u] = $this->value('T', $scope, 1, $functions);
                 [$l, $m] = $this->value('L', $scope, 1, $functions);
                 [$s, $o] = $this->value('S', $scope, 1, $functions);
-                $pep .= ["assert never({$t}, {$l}, {$s}) fails\n", "assert onlyBad({$t}, {$l}, {$s}) fails Bad\n", "if ({$t}).len < 0 {\nvar gone = {$l}\ngone.push(({$s}).t)\nprogram.exit(9)\n}\n"][$which = mt_rand(0, 2)];
+                // One in a function in this one would see the other.
+                $unused = $this->names++;
+                $pep .= ["assert never({$t}, {$l}, {$s}) fails\n", "assert onlyBad({$t}, {$l}, {$s}) fails Bad\n", "if ({$t}).len < 0 {\nvar gone{$unused} = {$l}\ngone{$unused}.push(({$s}).t)\nprogram.exit(9)\n}\n"][$which = mt_rand(0, 2)];
                 $php .= $which === 2 ? "nothing({$u});\n" : "nothing({$u}, {$m}, {$o});\n";
             }
             $type = 'TLSMOXIETLSMDGDGPQRRFFHJUUUVVWWYZBAAksuolwyzCCc'[mt_rand(0, 46)];
