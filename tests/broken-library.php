@@ -251,10 +251,7 @@ final class Hostile
                         break;
                     }
                 }
-                if ($right !== null && preg_match('//u', $right) !== 1) {
-                    // It is right, but JSON cannot say it.
-                    return [[$what, $a, $b, ''], new stdClass()];
-                }
+                $right = $right === null ? null : bin2hex($right);
                 return [[$what, $a, $b, ''], $right];
             case 'header':
                 // Any text at all, as a test can make a request by hand. No crash is all that is asked.
