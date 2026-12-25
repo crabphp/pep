@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 // Attacks a server written in Pep over real sockets: php tests/http.php [slow]
-// With `slow` it also waits for the time limits, which takes 65 seconds.
+// With `slow` it also waits for the time limits and sends a thousand bodies of 20 MB, which takes some minutes.
 
 use Pep\Compiler;
 
@@ -12,6 +12,7 @@ ini_set('memory_limit', '1G');
 
 require __DIR__ . '/ports.php';
 define('PORT', free_port());
+$isSlow = ($argv[1] ?? '') === 'slow';
 $checks = $failed = 0;
 
 function same(string $name, mixed $expected, mixed $actual): void
@@ -25,9 +26,9 @@ function same(string $name, mixed $expected, mixed $actual): void
 }
 
 /** @return resource */
-function connect()
+function connect(int $port = PORT)
 {
-    $socket = stream_socket_client('tcp://127.0.0.1:' . PORT, $code, $message, 3) ?: throw new RuntimeException($message);
+    $socket = stream_socket_client("tcp://127.0.0.1:{$port}", $code, $message, 3) ?: throw new RuntimeException($message);
     stream_set_timeout($socket, 5);
 
     return $socket;
@@ -51,10 +52,10 @@ function response($socket, bool $isHead = false): ?array
     return [(int) substr($line, 9, 3), $headers, $body];
 }
 
-function ask(string $bytes): ?array
+function ask(string $bytes, int $port = PORT): ?array
 {
-    $socket = connect();
-    fwrite($socket, $bytes);
+    $socket = connect($port);
+    @fwrite($socket, $bytes);
 
     return response($socket);
 }
@@ -66,7 +67,8 @@ function status(string $bytes): ?int
 
 $directory = '/dev/shm/peptest-http-' . bin2hex(random_bytes(6));
 mkdir($directory, 0o700);
-$program = (new Compiler(str_replace('ADDRESS', '127.0.0.1:' . PORT, (string) file_get_contents(__DIR__ . '/server.pep')), 'server.pep'))->compile();
+$source = (string) file_get_contents(__DIR__ . '/server.pep');
+$program = (new Compiler(strtr($source, ['ADDRESS' => '127.0.0.1:' . PORT, 'DIRECTORY' => $directory]), 'server.pep'))->compile();
 if (is_array($program)) {
     exit("server.pep:{$program[0]->position->line}: {$program[0]->getMessage()}\n");
 }
@@ -79,8 +81,7 @@ register_shutdown_function(static function () use ($server, $directory): void {
         proc_terminate($server);
         usleep(200_000);
     }
-    array_map(unlink(...), glob("{$directory}/*") ?: []);
-    rmdir($directory);
+    exec('rm -r ' . escapeshellarg($directory));
 });
 for ($try = 0; $try < 100 && !@fsockopen('127.0.0.1', PORT); $try++) {
     usleep(20_000);
@@ -124,6 +125,8 @@ fwrite($socket, 'abc');
 same('and then sends', 'abc', json_decode(response($socket)[2])->body);
 same('two lengths that agree', 200, status("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\na"));
 
+$chunked = "POST /chunks HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: Chunked\r\n\r\n";
+
 // Requests that are wrong, or that two programs could read differently.
 foreach ([
     'a line that ends in \n only' => [400, "GET / HTTP/1.1\nHost: x\n\n"],
@@ -144,9 +147,28 @@ foreach ([
     'an empty length' => [400, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length:\r\n\r\na"],
     'a length that is too large for a number' => [400, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 99999999999999999999\r\n\r\na"],
     'a body that is too large' => [413, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 1048577\r\n\r\n"],
-    'chunks' => [501, "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"],
-    'chunks and a length' => [501, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"],
+    'chunks and a length' => [400, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"],
     'chunks, in disguise' => [501, "POST / HTTP/1.1\r\nHost: x\r\nTRANSFER-ENCODING: xchunked\r\n\r\n"],
+    'chunks of something packed' => [501, "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n"],
+    'chunks, said twice' => [400, "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"],
+    'a length and chunks' => [400, "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n0\r\n\r\n"],
+    'chunks in HTTP/1.0' => [400, "POST / HTTP/1.0\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"],
+    'a chunk without a size' => [400, $chunked . "\r\n\r\n"],
+    'a chunk with a wrong size' => [400, $chunked . "g\r\n\r\n"],
+    'a chunk with 0x' => [400, $chunked . "0x1\r\na\r\n0\r\n\r\n"],
+    'a chunk with a sign' => [400, $chunked . "+1\r\na\r\n0\r\n\r\n"],
+    'a chunk with a space' => [400, $chunked . "1 \r\na\r\n0\r\n\r\n"],
+    'a chunk whose size fits in no number' => [400, $chunked . "ffffffffffffffff1\r\na\r\n0\r\n\r\n"],
+    'a chunk whose size ends in \n' => [400, $chunked . "1\na\r\n0\r\n\r\n"],
+    'a chunk with a new line in what comes after its size' => [400, $chunked . "1;a\nb\r\na\r\n0\r\n\r\n"],
+    'a chunk with much after its size' => [400, $chunked . '1;' . str_repeat('a', 2000)],
+    'a chunk that is longer than it says' => [400, $chunked . "1\r\nab\r\n0\r\n\r\n"],
+    'a chunk that ends in \n' => [400, $chunked . "1\r\na\n0\r\n\r\n"],
+    'chunks that are too much' => [413, $chunked . "100000\r\n" . str_repeat('a', 1048576) . "\r\n1\r\n"],
+    'a chunk that is too large' => [413, $chunked . "100001\r\n"],
+    'a wrong line after the last chunk' => [400, $chunked . "0\r\nnonsense\r\n\r\n"],
+    'much after the last chunk' => [431, $chunked . "0\r\n" . str_repeat('A: ' . str_repeat('b', 1000) . "\r\n", 70) . "\r\n"],
+    'chunks that are not UTF-8' => [400, $chunked . "1\r\n\xC3\r\n1\r\n(\r\n0\r\n\r\n"],
     'another version' => [505, "GET / HTTP/2.0\r\nHost: x\r\n\r\n"],
     'a version that is not there' => [400, "GET /\r\nHost: x\r\n\r\n"],
     'a version with more' => [400, "GET / HTTP/1.10\r\nHost: x\r\n\r\n"],
@@ -172,7 +194,7 @@ foreach ([
     same("{$name}, in two parts", $expected, response($socket)[0] ?? null);
 }
 $socket = connect();
-fwrite($socket, "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n" . $get('/hidden'));
+fwrite($socket, "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip\r\n\r\n0\r\n\r\n" . $get('/hidden'));
 same('nothing is read after a refusal', [501, 'close', null], [($r = response($socket))[0], $r[1]['connection'], response($socket)]);
 
 // Responses that cannot be sent as they are.
@@ -256,7 +278,7 @@ same('and their memory is gone', true, $memory() - $atFirst < 1500 && $memory() 
 // Random damage to requests that are right: an answer or a closed connection, and the server goes on.
 mt_srand((int) ($seed = random_int(1, 1_000_000)));
 for ($i = 0; $i < 3_000; $i++) {
-    $bytes = $post('/x?' . mt_rand(), str_repeat('b', mt_rand(0, 30))) . $get('/y');
+    $bytes = ($i % 3 === 0 ? str_replace('/chunks', '/form', $chunked) . "1e\r\n" . str_repeat('b', 30) . "\r\n3;x\r\nabc\r\n0\r\nA: b\r\n\r\n" : $post('/x?' . mt_rand(), str_repeat('b', mt_rand(0, 30)))) . $get('/y');
     for ($j = mt_rand(1, 4); $j > 0; $j--) {
         $at = mt_rand(0, strlen($bytes) - 1);
         $bytes = match (mt_rand(0, 2)) {
@@ -285,7 +307,7 @@ same('and serves', 200, status($get('/')));
 // one worker, so nobody else can answer in its place.
 $place = '127.0.0.1:' . free_port();
 $pinned = "{$directory}/pinned";
-file_put_contents($pinned, (new Pep\Compiler(str_replace('ADDRESS', $place, (string) file_get_contents(__DIR__ . '/server.pep')), 'server.pep'))->compile());
+file_put_contents($pinned, (new Pep\Compiler(strtr($source, ['ADDRESS' => $place, 'DIRECTORY' => $directory]), 'server.pep'))->compile());
 chmod($pinned, 0o700);
 $single = proc_open(['taskset', '-c', '0', $pinned], [1 => ['file', '/dev/null', 'w']], $pipes);
 for ($try = 0; $try < 100 && !($other = @stream_socket_client("tcp://{$place}")); $try++) {
@@ -314,7 +336,9 @@ same('and each gets its own hash', 3, $right);
 proc_terminate($single);
 proc_close($single);
 
-if (($argv[1] ?? '') === 'slow') {
+require __DIR__ . '/uploads.php';
+
+if ($isSlow) {
     [$idle, $part] = [connect(), connect()];
     fwrite($idle, $get('/'));
     response($idle);

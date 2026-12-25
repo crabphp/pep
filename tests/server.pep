@@ -1,4 +1,4 @@
-// What tests/http.php asks.
+// What tests/http.php asks. It runs this twice: as it is, and with settings.
 struct Seen { method: string, path: string, query: string, agent: string?, missing: string?, length: int, body: string }
 
 fn spend(depth: int): int { if depth == 0 { 0 } else { spend(depth - 1) + spend(depth - 1) } }
@@ -11,7 +11,28 @@ fn mistake(n: int): string {
     kept[n]
 }
 
+struct Sent { name: string, file: string, type: string, length: int }
+
+struct Form { fields: map<string, string>, files: list<Sent> }
+
+// Keeps the files that came, for the test to compare.
+fn form(request: http.Request): http.Response {
+    var files: list<Sent> = []
+    for i, upload in http.uploads(request) {
+        file.write("DIRECTORY/kept-{request.query}-{i}", upload.body) catch { file.Problem { problem } -> return http.Response { status: 500, body: problem } }
+        files.push(Sent { name: upload.name, file: upload.file, type: upload.type, length: upload.body.len })
+    }
+    http.json(json.write(Form { fields: http.fields(request), files: files }))
+}
+
 fn handle(request: http.Request): http.Response {
+    if http.header(request, "X-Static") != none {
+        return http.static(request, "DIRECTORY/public") ?? http.Response { status: 404, body: "not a file" }
+    }
+    if request.path == "/form" { return form(request) }
+    if request.path == "/echo" { return http.Response { type: "application/octet-stream", body: request.body } }
+    if request.path == "/print" { print("printed {request.query}") }
+    if request.path == "/nowhere" { return http.static(request, "DIRECTORY/nothing") ?? http.text("") }
     if request.path == "/big" {
         var body = ""
         let line = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-\n"

@@ -464,7 +464,56 @@ http.serve("127.0.0.1:8080", handle)?
 - `http.Request` has `method`, `path`, `query` (what comes after the `?`) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, and `http.cookie(request, "session")` a cookie. `http.setCookie("session", token, 86400)` makes the header that gives a client one for a day.
 - `http.Response` has `status` (200), `type` (plain text), `body` and `headers`, a `list<http.Header>` with `name` and `value`.
 - `path` and `query` are as they were sent, with `%20` for a space. `http.values(request.query)` makes a `map<string, string>` of `page=2&search=red+crab`. HTML forms send their body in the same form.
-- A request can have 64 KB of headers and 1 MB of body. Text that is not UTF-8 is refused.
+- A request can have 64 KB of headers and 1 MB of body, and has to be complete within 30 seconds. Text that is not UTF-8 is refused.
+
+### Settings
+
+```pep server
+fn handle(request: http.Request): http.Response { http.text("{request.body.len}") }
+
+http.serveWith("127.0.0.1:8080", handle, http.Settings { bodyLimit: 20 * 1048576, log: true })?
+```
+
+- `bodyLimit` is how many bytes a body may have, up to 100 MB. A larger one is refused with the status 413. All of a body is in memory while its request is answered.
+- `log: true` prints a line for each answer: the time in UTC, the method, the path, the status, the bytes sent and the milliseconds it took, as in `2026-12-25T05:06:07Z GET /todos 200 312 0.42`. The query is left out, as it may have secrets. A request that could not be read has `-` for what is not known.
+
+### Forms and uploads
+
+```pep server
+fn handle(request: http.Request): http.Response {
+    let title = http.fields(request)["title"] ?? "no title"
+    for upload in http.uploads(request) {
+        file.write("uploads/" + crypto.token(), upload.body) catch {
+            file.Problem { problem } -> return http.Response { status: 500, body: problem }
+        }
+        print("{upload.name} {upload.file} {upload.type} {upload.body.len}")
+    }
+    http.text(title)
+}
+
+http.serve("127.0.0.1:8080", handle)?
+```
+
+- `http.fields(request)` is a `map<string, string>` of the text fields of a form, whichever way it was sent. Of a name that is there twice the last counts.
+- `http.uploads(request)` is a `list<http.Upload>` of the files in a form with `enctype="multipart/form-data"`. `name` is the field, `file` the name of the file without folders, `type` what the client says it is, and `body` its bytes, exactly as they were sent. A field in which nobody chose a file is not there.
+- Do not use `file` as the name to store it under: a stranger chose it.
+- The `body` of a file may be no text. `file.write` and a response take it as it is, but `file.read` and JSON are only for UTF-8.
+- A part of a form that is broken or cut off is left out.
+
+### Files
+
+```pep server
+fn handle(request: http.Request): http.Response {
+    if request.path == "/hello" { return http.text("Hello") }
+    http.static(request, "public") ?? http.Response { status: 404, body: "There is no {request.path}" }
+}
+
+http.serve("127.0.0.1:8080", handle)?
+```
+
+`http.static(request, folder)` answers a GET or HEAD with the file that the path asks for: `/css/a.css` is `public/css/a.css`, and a path that ends with `/` asks for the `index.html` there. It gives `none` when there is no such file, so the program can go on. Nothing outside of the folder can be reached, also not through a link, and names that start with a dot are never given. The type comes from the end of the name. A browser that has the file already gets a 304. A file can have up to 100 MB, and all of it is read for each answer.
+
+[examples/pictures.pep](../examples/pictures.pep) puts these together.
 
 ## MySQL
 
