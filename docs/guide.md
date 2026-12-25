@@ -789,7 +789,7 @@ let next = time.from(time.Date { year: date.year, month: date.month + 1 })
 print(time.text(next))                            // -> 2027-01-01 00:00:00
 ```
 
-- `time.now()` is this moment. `time.milliseconds()` is only for how long something took.
+- `time.now()` is this moment. `time.milliseconds()` and `time.microseconds()` are only for how long something took.
 - `time.read` takes what `time.text` and `time.iso` give, also without a time of day or with a zone, and gives an `int?`.
 - `weekday` is 1 for Monday to 7 for Sunday.
 - To show the time of a zone, add its seconds: `time.text(time.now() + 7 * 3600)`.
