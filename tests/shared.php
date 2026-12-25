@@ -11,7 +11,9 @@ $sharing = <<<'PEP'
         if request.path == "/put" { return http.text("{shared.put("page", request.body, 3600)}") }
         if request.path == "/page" { return http.text(shared.text("page") ?? "none") }
         if request.path == "/limit" {
-            if shared.add("login:" + http.client().address, 1, 60) > 5 { return http.Response { status: 429 } }
+            if shared.add("login:" + http.client().address, 1, 60) > 5 {
+                return http.Response { status: 429, headers: [http.Header { name: "Retry-After", value: "{shared.left("login:" + http.client().address)}" }] }
+            }
             return http.text("in")
         }
         if request.path == "/late" { shared.reserve(2097152) }
@@ -72,6 +74,7 @@ $bytes = random_bytes(200_000);
 same('any bytes for all workers', ['true', true], [ask($post('/put', $bytes), $sharedPort)[2], array_unique(array_map(static fn(): bool => ask($get('/page'), $sharedPort)[2] === $bytes, range(1, 30))) === [true]]);
 same('a text that is too large is refused, and the old one is gone', ['false', 'none'], [ask($post('/put', str_repeat('x', 1_000_000)), $sharedPort)[2], ask($get('/page'), $sharedPort)[2]]);
 same('a limit for all workers', [200, 200, 200, 200, 200, 429, 429], array_map(static fn(): int => ask($get('/limit'), $sharedPort)[0], range(1, 7)));
+same('and how long it lasts', true, in_array(ask($get('/limit'), $sharedPort)[1]['retry-after'] ?? null, ['58', '59', '60'], true));
 same('shared.reserve is too late in a request', 500, ask($get('/late'), $sharedPort)[0]);
 // Calls that go too deep end wherever they are, and leave nothing locked.
 same('a mistake while counting', array_fill(0, 12, 500), array_map(static fn(): int => ask($get('/deep'), $sharedPort)[0], range(1, 12)));

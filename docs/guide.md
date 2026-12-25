@@ -1265,6 +1265,7 @@ print(visits)                        // -> 1
 print(shared.add("visits", 2, 86400)) // -> 3
 print(shared.count("visits"))        // -> 3
 print(shared.count("others"))        // -> 0
+print(shared.left("visits"))         // -> 86400
 
 shared.put("page", "<h1>Crabs</h1>", 60)
 print(shared.text("page") ?? "none") // -> <h1>Crabs</h1>
@@ -1272,11 +1273,11 @@ shared.forget("page")
 print(shared.text("page") ?? "none") // -> none
 ```
 
-- `shared.add(key, amount, seconds)` adds to the number of this key and gives the new one. The number is forgotten so many seconds after its *first* `add`; later ones do not change that. `shared.count(key)` only reads it, and is 0 when there is none.
+- `shared.add(key, amount, seconds)` adds to the number of this key and gives the new one. The number is forgotten so many seconds after its *first* `add`; later ones do not change that. `shared.count(key)` only reads it, and is 0 when there is none. `shared.left(key)` is how many seconds it has left, rounded up, and 0 when there is none.
 - `shared.put(key, text, seconds)` keeps a text, in place of what the key had, and `shared.text(key)` gives a copy of it as a `string?`. A text can be any bytes, and `json.write` makes one of any value.
 - `shared.forget(key)` takes away the number and the text of this key. The two know nothing of each other.
 
-So a limit is one line, and a slow query runs once a minute for all workers together:
+So a limit is a few lines, and a slow query runs once a minute for all workers together:
 
 ```pep server
 fn numbers(): string {
@@ -1288,7 +1289,11 @@ fn numbers(): string {
 }
 
 fn handle(request: http.Request): http.Response {
-    if shared.add("from " + http.client().address, 1, 60) > 100 { return http.Response { status: 429 } }
+    let key = "from " + http.client().address
+    if shared.add(key, 1, 60) > 100 {
+        let wait = http.Header { name: "Retry-After", value: "{shared.left(key)}" }
+        return http.Response { status: 429, headers: [wait] }
+    }
     http.json(numbers())
 }
 

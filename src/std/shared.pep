@@ -41,6 +41,9 @@ fn shared.add(key: string, amount: int, seconds: int): int {
 
 fn shared.count(key: string): int { @shared_count(@word(key)) }
 
+// The seconds until the number of this key is forgotten, rounded up, or 0 when there is none.
+fn shared.left(key: string): int { @shared_left(@word(key)) }
+
 // Keeps a text for so many seconds, in place of what this key had. `false` when it is too large to be kept.
 fn shared.put(key: string, text: string, seconds: int): bool {
     @shared_check(seconds)
@@ -242,6 +245,26 @@ fn @shared_count(key: int): int {
     }
     @shared_unlock(set)
     number
+}
+
+fn @shared_left(key: int): int {
+    let page = @get(13)
+    let first = @shared_hash(key, page + 64)
+    let second = @shared_hash(key, page + 80)
+    let set = @shared_set(page, first)
+    let now = @shared_now(page)
+    var end = now
+    @shared_lock(set)
+    var row = set + 32
+    while row < set + 512 {
+        if @load(row) == first && @load(row + 8) == second && @load(row + 16) > now {
+            end = @load(row + 16)
+            break
+        }
+        row += 32
+    }
+    @shared_unlock(set)
+    (end - now + 999) / 1000
 }
 
 fn @shared_forget_number(key: int) {
