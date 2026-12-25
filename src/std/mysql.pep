@@ -90,6 +90,8 @@ fn @mysql_place(text: int): int {
     var ip = 0
     var at = 0
     for i in 0..4 {
+        // Too few parts.
+        if at > colon { return -1 }
         let part = if i == 3 { colon - at } else { @find_byte(from + at, 46, colon - at) }
         let number = @mysql_number(from + at, part)
         if number < 0 || number > 255 { return -1 }

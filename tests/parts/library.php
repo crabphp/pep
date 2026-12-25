@@ -150,6 +150,12 @@ foreach ([
     ));
 }
 same('an address that is none', ['', "test.pep:2:26  http.CannotListen { address: 1.2.3:80, problem: write it like 127.0.0.1:8080 }\n", 1], program("fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serve(\"1.2.3:80\", h)?"));
+// With too few parts: what comes after the address in memory is not looked at.
+foreach (['1.2:80', '1:80', ':80', '1.2.3:80', '1.2.3.:80', '....:80', '1.2.3.4.5:80'] as $address) {
+    same("the address {$address}", ['', 'test.pep:2:' . 18 + strlen($address) . "  http.CannotListen { address: {$address}, problem: write it like 127.0.0.1:8080 }\n", 1], program("fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serve(\"{$address}\", h)?"));
+    [, $errors, $status] = program("mysql.use(\"mysql://a:b@{$address}/c\")\nmysql.run(\"select 1\")?");
+    same("the database at {$address}", [1, 1], [$status, preg_match('/^test\.pep:[12]:\d+  /', $errors)]);
+}
 
 // The guide shows what its examples print.
 // One with the name of a file, as in "```pep shop/users.pep", is for the next one without.

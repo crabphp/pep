@@ -540,6 +540,8 @@ fn @http_address(text: int): int {
     var ip = 0
     var at = 0
     for i in 0..4 {
+        // Too few parts.
+        if at > colon { return -1 }
         let part = if i == 3 { colon - at } else { @find_byte(from + at, 46, colon - at) }
         let number = @http_number(from + at, part)
         if number < 0 || number > 255 || part > 3 { return -1 }
