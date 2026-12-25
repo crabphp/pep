@@ -402,9 +402,23 @@ for title in ["milk", "bread", "tea"] {
 print(find(todos, "tea") == none)    // -> true
 ```
 
-- `a ?? b` is `a` when it is there, and else `b`. In place of `b` can stand `return`, `break`, `continue` or `fail`, and only then `b` is worked out.
+- `a ?? b` is `a` when it is there, and else `b`. In place of `b` can stand `return`, `break`, `continue`, `fail` or a block, and only then `b` is worked out.
 - `if let name = a { ... } else { ... }` gives it a name where it is there.
 - `== none` and `!= none` ask only whether it is there. `todo.note == "two"` is false when there is no note.
+
+A block after `??` is like an arm of a [match](#match): its last value counts, or it leaves.
+
+```pep
+fn greet(name: string?): string {
+    let known = name ?? {
+        print("Nobody is there.")
+        return "Bye"
+    }
+    "Hello {known}"
+}
+print(greet("Dau"))                  // -> Hello Dau
+print(greet(none))                   // -> Nobody is there. Bye
+```
 
 `??` is not for failures: "not there" and "could not look" are different things.
 

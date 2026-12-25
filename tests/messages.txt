@@ -1,3 +1,37 @@
+# A block after `??`.
+let a: int? = none
+let b = a ?? {}
+----
+2:14 This must give an `int` where there is none, or leave with `fail` or `program.exit(1)`.
+====
+fn f(a: int?): int {
+    for i in 0..3 {
+        print(a ?? {
+            let c = i
+            print(c)
+        })
+    }
+    1
+}
+----
+5:13 This must give an `int` where there is none, or leave with `return`, `continue` or `break`.
+====
+let a: int? = none
+let b = a ?? {
+    print("none")
+    "x"
+}
+----
+4:5 On the left of `??` is an `int?`, and this is a `string`.
+====
+struct User { name: string }
+let user = User { name: "a" }
+let a: User? = none
+let b = a ?? { ...user, name: "b" }
+----
+4:14 Before the `{` stands which struct it is.
+Write: User { ...user, name: "Dau" }
+====
 # Braces in a text.
 print("{")
 ----

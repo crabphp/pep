@@ -487,7 +487,7 @@ final class RandomMemory
                 [$t, $u] = $this->value('T', $scope, 1, $functions);
                 [$l, $m] = $this->value('L', $scope, 1, $functions);
                 [$s, $o] = $this->value('S', $scope, 1, $functions);
-                $pep .= ["assert never({$t}, {$l}, {$s}) fails\n", "assert onlyBad({$t}, {$l}, {$s}) fails Bad\n", "if ({$t}).len < 0 {\nvar gone = {$l}\ngone.push(({$s}).t)\nprogram.exit(9)\n}\n"][$which = mt_rand(0, 2)];
+                $pep .= ["assert never({$t}, {$l}, {$s}) fails\n", "assert onlyBad({$t}, {$l}, {$s}) fails Bad\n", "if ({$t}).len < 0 {\nvar gone{$this->names} = {$l}\ngone{$this->names}.push(({$s}).t)\nprogram.exit(9)\n}\n"][$which = mt_rand(0, 2)];
                 $php .= $which === 2 ? "nothing({$u});\n" : "nothing({$u}, {$m}, {$o});\n";
             }
             $type = 'TLSMOXIETLSMDGDGPQRRFFHJUUUVVWWYZBAAksuolwyzCCc'[mt_rand(0, 46)];
@@ -524,6 +524,18 @@ final class RandomMemory
                 [$o, $m] = $this->value($of, $scope, 2, $functions);
                 [$a, $b] = $this->block([...$scope, [$id, ['O' => 'T', 'X' => 'S', 'I' => 'N', 'J' => 'R', 'Y' => 'U'][$of], false]], $depth - 1, $functions);
                 [$c, $d] = $this->block($scope, $depth - 1, $functions);
+                if ($of !== 'I' && mt_rand(0, 2) === 0) {
+                    // The same with a block after `??`, that makes the value and gives it away, or leaves.
+                    $is = ['O' => 'T', 'X' => 'S', 'J' => 'R', 'Y' => 'U'][$of];
+                    [$e, $f] = $this->value($is, $scope, 2, $functions);
+                    [$t, $u] = $this->value('T', $scope, 0, $functions);
+                    [$leave, $same] = $this->mayFail ? ["if ({$t}).len > 2 { fail Plain }\n", "if (strlen({$u}) > 2) throw new Plain();\n"] : ['', ''];
+                    $made = 'v' . $this->names++;
+                    $pep .= "let m{$id}: {$this->type($of)} = {$o}\nvar {$id} = m{$id} ?? {\n{$c}var {$made} = {$e}\n{$leave}{$made}\n}\n";
+                    $php .= "if ((\${$id} = {$m}) === null) {\n{$d}\${$made} = {$f};\n{$same}\${$id} = \${$made};\n}\n";
+                    $scope[] = [$id, $is, true];
+                    continue;
+                }
                 // On its own `none` does not say what is missing.
                 $pep .= "let m{$id}: {$this->type($of)} = {$o}\nif let {$id} = m{$id} {\n{$a}} else {\n{$c}}\n";
                 $php .= "if ((\${$id} = {$m}) !== null) {\n{$b}} else {\n{$d}}\n";
@@ -844,6 +856,10 @@ final class RandomMemory
             [$t4, $u4] = $this->value('T', $scope, 0, $functions);
             $or = "if ({$t4}).len > 2 { fail Plain } else { {$l} }";
             $if = "if (!isset(\${$v}[\$k])) { if (strlen({$u4}) > 2) throw new Plain(); \$m = {$m}; \${$v}[\$k] = \$m; }";
+            $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}).push({$t3})\n", "\$k = strlen({$u}) % 7; \$u = {$u3}; {$if} \${$v}[\$k][] = \$u;\n"];
+            // One that changes the map itself, so that all in it may lie elsewhere after it.
+            $or = "{\nlet {$popped} = {$l}\n{$v}[8] = {$popped}\n{$v}[9] = {$popped}\nif ({$t4}).len > 2 { fail Plain }\n{$popped}\n}";
+            $if = "if (!isset(\${$v}[\$k])) { \$m = {$m}; \${$v}[8] = \$m; \${$v}[9] = \$m; if (strlen({$u4}) > 2) throw new Plain(); \${$v}[\$k] = \$m; }";
             $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}).push({$t3})\n", "\$k = strlen({$u}) % 7; \$u = {$u3}; {$if} \${$v}[\$k][] = \$u;\n"];
             $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}) += [{$t3}, {$t}]\n", "\$k = strlen({$u}) % 7; \$u = [{$u3}, {$u}]; {$if} \${$v}[\$k] = [...\${$v}[\$k], ...\$u];\n"];
             $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}).insert(0, {$t3})\n", "\$k = strlen({$u}) % 7; \$u = {$u3}; {$if} array_unshift(\${$v}[\$k], \$u);\n"];
@@ -1521,6 +1537,11 @@ final class RandomMemory
         [$v, $type] = $of[array_rand($of)];
         if ($type === 'O') {
             [$a, $b] = $this->value('T', [...$scope, [$id, 'T', false]], $depth - 1, $functions);
+            if (mt_rand(0, 2) === 0) {
+                // The value is made in a block, and moved out of it.
+                return ["({$v} ?? {\nvar {$id} = {$c}\n{$id} += \"+\"\n{$id}\n})", "(\${$v} ?? ({$d}) . '+')"];
+            }
+
             return mt_rand(0, 1)
                 ? ["({$v} ?? {$c})", "(\${$v} ?? {$d})"]
                 : ["(if let {$id} = {$v} { {$a} } else { {$c} })", "((\${$id} = \${$v}) !== null ? {$b} : {$d})"];

@@ -1172,6 +1172,9 @@ final class Parser
             return $value;
         }
         $operator = $this->takeOperator();
+        if ($this->at(TokenKind::OpenBlock) && !$this->spreads()) {
+            return new OrElse($operator->position, $value, $this->block());
+        }
         $leaves = $this->current()->kind === TokenKind::Keyword && in_array($this->current()->text, ['return', 'break', 'continue'], true);
         // From the right, so that `a ?? b ?? c` tries one after the other.
         $other = $leaves ? $this->statement() : $this->nested($this->expression(...));
@@ -1357,11 +1360,17 @@ final class Parser
     /** `{ ...user, name: "Dau" }`, as in JavaScript. */
     private function withoutName(Token $open): Problem
     {
-        for ($next = $this->index + 1; $this->tokens[$next]->kind === TokenKind::Newline; $next++);
-
-        return $this->tokens[$next]->kind === TokenKind::Spread
+        return $this->spreads()
             ? new Problem($open->position, 'Before the `{` stands which struct it is.', self::SPREAD[1])
             : new Problem($open->position, "Expected a value, found {$open->describe()}.");
+    }
+
+    /** Whether `...` comes first in the `{` here. */
+    private function spreads(): bool
+    {
+        for ($next = $this->index + 1; $this->tokens[$next]->kind === TokenKind::Newline; $next++);
+
+        return $this->tokens[$next]->kind === TokenKind::Spread;
     }
 
     /** What comes after a value: `.name`, `.method(...)` and `[index]`, as often as wanted. */

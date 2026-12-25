@@ -1541,7 +1541,8 @@ class Checker
         }
         // With another side that may be missing as well, all of it may.
         $before = count($this->problems);
-        $isNone = $node->other->statements[0] instanceof Nothing;
+        $last = $node->other->statements[count($node->other->statements) - 1] ?? null;
+        $isNone = $last instanceof Nothing;
         $other = $this->block($node->other, true, $isNone ? $type : $type->inner);
         if ($before !== count($this->problems) || $other === null) {
             throw array_pop($this->problems) ?? new \LogicException();
@@ -1549,9 +1550,11 @@ class Checker
         if ($other === Type::never() || $other === $type->inner) {
             return $type->inner;
         }
+        if ($other === Type::nothing()) {
+            throw new Problem($last->position ?? $node->other->position, "This must give {$type->inner->described()} where there is none, or leave with {$this->waysOut()}.");
+        }
         if ($other !== $type) {
-            $given = $node->other->statements[0];
-            throw new Problem($node->other->position, "On the left of `??` is {$type->described()}, and this is {$other->described()}.", $given instanceof Expression ? self::convert($type->inner, $other, $given) : null);
+            throw new Problem($last->position ?? $node->other->position, "On the left of `??` is {$type->described()}, and this is {$other->described()}.", $last instanceof Expression ? self::convert($type->inner, $other, $last) : null);
         }
 
         return $type;

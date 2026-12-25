@@ -837,7 +837,8 @@ final class Lowering
         $this->start($missing);
         $value = $this->allocate($type);
         $this->block($or->other, $value);
-        if (array_any($or->other->statements, static fn(Node $node): bool => !$node instanceof Expression || self::hasBlock($node))) {
+        $mayChange = count($or->other->statements) !== 1 || !$or->other->statements[0] instanceof Expression || self::hasBlock($or->other->statements[0]);
+        if ($mayChange) {
             // It may have changed the variable, and moved what is in it.
             $this->add(new Copy($place, $this->address($variable, $path)));
         }
@@ -845,6 +846,11 @@ final class Lowering
         if ($type->isInMemory()) {
             $kept = $this->allocate(Type::int());
             $this->add(new Ir\Call($kept, Runtime::keep($type), [$value]));
+        }
+        if ($mayChange && $part->key === null) {
+            // By now there may be something after all.
+            $this->add(new Load($word, $place, 0));
+            $this->add(new Ir\Call(null, Runtime::free($part->type), [$word], $variable));
         }
         if ($part->key !== null) {
             $this->add(new Ir\Call($this->allocate(Type::int()), '@map_set', [$place, $part->key, $this->kindOf($part->type), $kept], $variable));

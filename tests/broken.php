@@ -31,7 +31,7 @@ final class Damage
         'continue', 'true', 'false', 'error', 'test', '_', 'int', 'bool', 'string', 'list', 'map', 'float', '{', '}', '(', ')', '[', ']', '<', '>', ',', ':',
         '.', '..', '->', '?', '??', '|', '||', '&&', '=', '==', '!=', '+=', '-=', '*=', '/=', '%=', '+', '-', '*', '/', '%', '!', "\n", '"', '"{', '}"',
         '0', '1', '-1', '9223372036854775807', '9223372036854775808', '99999999999999999999999999', '""', '[]', 'print', '.len', '.push', '.pop()', '.get(0)',
-        '.keys()', '.values()', '.has', '.remove', '.sorted()', '.join(",")', '.split("")', '.trim()', '.toInt()', '?? return', '?? break', '?? continue',
+        '.keys()', '.values()', '.has', '.remove', '.sorted()', '.join(",")', '.split("")', '.trim()', '.toInt()', '?? return', '?? {', '?? break', '?? continue',
         'json.write', 'json.read', 'json.Invalid', 'http.Request', 'http.text', 'time.now()', 'time.Date', 'file.read', 'mysql.query', 'mysql.run', 'crypto.token()',
         'program.args()', 'list<int>', 'map<string, int>', 'map<int, string>', 'string?', 'int??', 'E.A', 'S { }', '@load', '@', '$', ';', '#', "'", '\\', '//', "\t", "\r",
         'use', 'use "shop/users"', 'pub', 'as', 'users.', '&', '|', '^', '~', '<<', '>>', '<<=', '&=', '0xff', '0b1', '0x', '1_000', '1.5', '1e308', '1e999', '0.0', '1.', 'int.max', 'int.min', 'math.pi', 'inf', 'nan',
