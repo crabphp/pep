@@ -117,8 +117,8 @@ foreach ([
     "let x = 1\nlet f = fn(y: int): fn(int): int { fn(x) { y } }" => '2:39 There is already a variable `x` around this function, which sees it. Choose another name.',
     "{$l}let f = fn() { for l in 0..2 { } }" => '2:20 There is already a variable `l` around this function, which sees it. Choose another name.',
     "{$l}let e = Shape.Empty\nlet f = fn(): int { match e { Named { name: l } -> 1, _ -> 2 } }" => '3:45 There is already a variable `l` around this function, which sees it. Choose another name.',
-    'let f = fn(n: int): int { if n < 2 { 1 } else { n * f(n - 1) } }' => '1:53 There is no `f` yet while its first value is made, so this function cannot call itself. Give it a name, at the top level. Write: fn f(...) {',
-    'let all: list<fn(): int> = [fn() { all.len }]' => '1:36 There is no `all` yet while its first value is made, so this function cannot call itself. Give it a name, at the top level. Write: fn all(...) {',
+    'let f = fn(n: int): int { if n < 2 { 1 } else { n * f(n - 1) } }' => '1:53 There is no `f` yet while its first value is made. A function that calls itself needs a name, at the top level. Write: fn f(...) {',
+    'let all: list<fn(): int> = [fn() { all.len }]' => '1:36 There is no `all` yet while its first value is made. A function that calls itself needs a name, at the top level. Write: fn all(...) {',
     "let f = fn(): int { late }\nlet late = 1" => '1:21 There is nothing called `late`.',
     // A function with a name still sees nothing of the script, also one without in it.
     "let limit = 1\nfn f(): int { limit }" => '2:15 A function does not see `limit`, which is outside it. Pass it as a parameter.',

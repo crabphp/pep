@@ -1976,7 +1976,7 @@ final class Checker
     /** `let f = fn(n: int): int { f(n - 1) }`. */
     private static function itself(string $name, Position $position): Problem
     {
-        return new Problem($position, "There is no `{$name}` yet while its first value is made, so this function cannot call itself. Give it a name, at the top level.", "fn {$name}(...) {");
+        return new Problem($position, "There is no `{$name}` yet while its first value is made. A function that calls itself needs a name, at the top level.", "fn {$name}(...) {");
     }
 
     private function outside(string $name, Position $position): Problem
