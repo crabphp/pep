@@ -30,7 +30,7 @@ The two never mix. A scratch value never holds owned memory that it would have t
 
 ## Results
 
-The caller says where a result goes, and that place is outside the function's own scratch. A failure's data goes there too. A result is stored there first, and only then is the function's memory released.
+The caller says where a result goes, and that place is outside the function's own scratch. A failure's data goes there too. A result is stored there first, and only then is the function's memory released. That is one copy, and the same one whether a function ends in `return all`, in `all`, or in an `if` or `match` with `all` in an arm.
 
 ## Every way out
 

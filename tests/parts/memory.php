@@ -69,6 +69,22 @@ modes('text grows in place', "var s = \"\"\nfor i in 0..100000 { s = s + \"x\" }
 modes('a list that moves is not copied', "var all = [[1]]\nfor i in 0..10 { var l: list<int> = []\n for j in 0..10000 { l.push(j) }\n all.push(l) }\nprint(all[10].len)", "10000\n", 10 * 320_000);
 modes('list grows in place', "var l: list<int> = []\nfor i in 0..100000 { l.push(i) }\nprint(l.len)", "100000\n", 4_000_000);
 
+// What a function ends in leaves it with one copy, as with `return`: 3.0 MB to make the list, and 2.2 MB for that copy.
+foreach ([
+    'return' => ['', 'return all'],
+    'its name' => ['', 'all'],
+    'if' => ['', 'if n > 5 { all } else { [] }'],
+    'match' => ['', 'match n { 1 -> [], _ -> all }'],
+    'if let' => ['', 'if let x = all.get(n) { [x] } else { all }'],
+    'catch' => ['', 'never(n) catch { _ -> all }'],
+    'a variable of an if' => ['if n < 5 { [] } else {', 'all }'],
+    'a variable of an arm' => ['match n { 1 -> [], _ -> {', 'all } }'],
+] as $name => [$before, $end]) {
+    modes("a list leaves a function: {$name}", "error Never\nfn never(n: int): list<string> fails Never { if n > 0 { fail Never }\n [] }\n"
+        . "fn make(n: int): list<string> { var other = [\"o{n}\"]\n{$before} var all: list<string> = []\n for i in 0..n { all.push(\"x{i}\") }\n other.push(all[n - 1])\n{$end} }\n"
+        . "let l = make(100000)\nprint(\"{l.len} {l[99999]}\")", "100000 x99999\n", 5_400_000);
+}
+
 // Mistakes while running.
 foreach ([
     $errors . "print(1)\nprint(f(1)?)" => ["1\n", "test.pep:7:11  B { n: 7, t: x1, l: ... }\n", 1],

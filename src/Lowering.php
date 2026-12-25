@@ -93,6 +93,9 @@ final class Lowering
     /** @var list<int> The variables with owned memory that exist here, in order. */
     private array $owned = [];
 
+    /** Where the result of the function goes. A block that gets it as its place is the last thing the function does. */
+    private ?int $result = null;
+
     /** @var list<array{Block, Block, int}> For each loop, where `continue` and `break` go, and how many of $owned are outside it. */
     private array $loops = [];
 
@@ -202,7 +205,7 @@ final class Lowering
             $this->routine->mark = $this->mark();
         }
         $gives ??= $signature?->result;
-        $result = $gives !== null && $gives->hasValue() ? $this->allocate($gives) : null;
+        $result = $this->result = $gives !== null && $gives->hasValue() ? $this->allocate($gives) : null;
         $this->block($body, $result);
         if (str_starts_with($name, self::TEST)) {
             $this->add(new Ir\Call(null, '@test_passed', []));
@@ -219,6 +222,10 @@ final class Lowering
         $outside = count($this->owned);
         foreach ($block->statements as $index => $statement) {
             $this->statement($statement, $index === $last ? $result : null);
+        }
+        if ($result !== null && $result === $this->result && count($this->owned) > $outside && $this->routine->types[$result]->isInMemory()) {
+            // As with `return`: freed first, a variable that is the result would need a copy to outlive that.
+            $this->leave($result);
         }
         $this->free($outside);
         array_splice($this->owned, $outside);
