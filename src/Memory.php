@@ -8,6 +8,7 @@ use Pep\Ir\Block;
 use Pep\Ir\Build;
 use Pep\Ir\BuildOwned;
 use Pep\Ir\Call;
+use Pep\Ir\CallValue;
 use Pep\Ir\Constant;
 use Pep\Ir\Copy;
 use Pep\Ir\Duplicate;
@@ -406,7 +407,7 @@ final class Memory
                 if (
                     $step instanceof Build
                     || $step instanceof Duplicate
-                    || ($step instanceof Call && $result !== null && $this->routine->types[$result]->isInMemory() && !isset($this->routine->owners[$result]))
+                    || (($step instanceof Call || $step instanceof CallValue) && $result !== null && $this->routine->types[$result]->isInMemory() && !isset($this->routine->owners[$result]))
                 ) {
                     return true;
                 }

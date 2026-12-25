@@ -10,6 +10,7 @@ use Pep\Ast\Binary;
 use Pep\Ast\Block;
 use Pep\Ast\Boolean;
 use Pep\Ast\Call;
+use Pep\Ast\CallValue;
 use Pep\Ast\CatchArm;
 use Pep\Ast\CatchFailures;
 use Pep\Ast\Compare;
@@ -22,6 +23,7 @@ use Pep\Ast\Field;
 use Pep\Ast\ForItem;
 use Pep\Ast\ForRange;
 use Pep\Ast\FunctionDeclaration;
+use Pep\Ast\FunctionOf;
 use Pep\Ast\IfElse;
 use Pep\Ast\IfLet;
 use Pep\Ast\Integer;
@@ -84,9 +86,6 @@ final class Parser
         'namespace' => ['A file has the names in it for itself. Remove this line.', null],
     ];
 
-    /** Methods that take a function in other languages, and that nothing in Pep has. */
-    private const array TAKE_FUNCTIONS = ['map', 'filter', 'reduce', 'fold', 'forEach', 'for_each', 'each', 'flatMap', 'flat_map', 'some', 'every', 'any', 'all', 'findIndex', 'find_index', 'findLast', 'groupBy', 'group_by', 'sortBy', 'sort_by', 'sorted_by', 'sortWith', 'usort'];
-
     /** @var list<Problem> */
     public array $problems = [];
 
@@ -101,6 +100,9 @@ final class Parser
 
     /** What stood in the last `( )`. */
     private ?Expression $grouped = null;
+
+    /** The same for the type of a function. */
+    private ?TypeName $groupedType = null;
 
     /**
      * @param non-empty-list<Token> $tokens
@@ -199,6 +201,10 @@ final class Parser
                 case 'var':
                     return $this->declaration();
                 case 'fn':
+                    if ($this->tokens[$this->index + 1]->kind === TokenKind::Open) {
+                        // One without a name is a value.
+                        break;
+                    }
                     return $this->function();
                 case 'struct':
                     return $this->struct();
@@ -328,16 +334,59 @@ final class Parser
     {
         $this->take();
         $name = $this->ownName('a name for the function');
+        $parameters = $this->parameters(true);
+        if ($this->at(TokenKind::Arrow)) {
+            throw new Problem($this->current()->position, 'The result type of a function comes after `:`.', 'fn add(a: int, b: int): int {');
+        }
+
+        return new FunctionDeclaration($name->position, $this->own($name->text), $parameters, $this->result(), $this->fails(), $this->block());
+    }
+
+    /** `fn(a: int): int { a + 1 }`, where the types may be left out. */
+    private function functionOf(): FunctionOf
+    {
+        $fn = $this->take();
+        $parameters = $this->parameters(false);
+        $result = $this->result();
+        $fails = $this->fails();
+        if (!$this->at(TokenKind::OpenBlock)) {
+            throw new Problem($this->current()->position, 'What a function does stands in `{ }`, and its result type after a `:`.', 'fn(x) { x + 1 }');
+        }
+
+        return new FunctionOf($fn->position, $parameters, $result, $fails, $this->block());
+    }
+
+    /** What a function gives, after the `:`. */
+    private function result(): ?TypeName
+    {
+        if (!$this->at(TokenKind::Colon)) {
+            return null;
+        }
+        $this->take();
+        $result = $this->type();
+        if ($result->fails !== [] && !$result->isMaybe && $result !== $this->groupedType) {
+            throw new Problem($result->position, 'This `fails` could be of either function. Put the type of the inner one in parentheses.', '(fn(int): int) fails NotFound');
+        }
+
+        return $result;
+    }
+
+    /** @return list<Parameter> */
+    private function parameters(bool $needTypes): array
+    {
         $open = $this->expect(TokenKind::Open);
         $this->skipNewlines();
         $parameters = [];
         while (!$this->at(TokenKind::Close)) {
             $parameter = $this->ownName('a parameter');
-            if (!$this->at(TokenKind::Colon)) {
+            $hasType = $this->at(TokenKind::Colon);
+            if (!$hasType && $needTypes) {
                 throw new Problem($parameter->position, "The parameter `{$parameter->text}` needs a type.", "{$parameter->text}: int");
             }
-            $this->take();
-            $parameters[] = new Parameter($parameter->position, $parameter->text, $this->type());
+            if ($hasType) {
+                $this->take();
+            }
+            $parameters[] = new Parameter($parameter->position, $parameter->text, $hasType ? $this->type() : null);
             $this->skipNewlines();
             if (!$this->at(TokenKind::Comma)) {
                 break;
@@ -346,19 +395,15 @@ final class Parser
             $this->skipNewlines();
         }
         $this->close($open);
-        $result = null;
-        if ($this->at(TokenKind::Colon)) {
-            $this->take();
-            $result = $this->type();
-        } elseif ($this->at(TokenKind::Arrow)) {
-            throw new Problem($this->current()->position, 'The result type of a function comes after `:`.', 'fn add(a: int, b: int): int {');
-        }
 
-        return new FunctionDeclaration($name->position, $this->own($name->text), $parameters, $result, $this->fails(), $this->block());
+        return $parameters;
     }
 
-    /** @return list<array{Position, string}> */
-    private function fails(): array
+    /**
+     * @param bool $isType Whether it is that of a type, after which a comma can also go on with something else.
+     * @return list<array{Position, string}>
+     */
+    private function fails(bool $isType = false): array
     {
         $next = $this->index;
         while ($this->tokens[$next]->kind === TokenKind::Newline) {
@@ -373,13 +418,21 @@ final class Parser
         do {
             $name = $this->name('the name of an error');
             $fails[] = [$name->position, $this->own($name->text)];
-            $more = $this->at(TokenKind::Comma);
+            $more = $this->at(TokenKind::Comma) && (!$isType || $this->errorFollows());
             if ($more) {
                 $this->takeOperator();
             }
         } while ($more);
 
         return $fails;
+    }
+
+    /** Whether the name of a type is behind this comma, and not that of a field or a parameter. */
+    private function errorFollows(): bool
+    {
+        for ($next = $this->index + 1; $this->tokens[$next]->kind === TokenKind::Newline; $next++);
+
+        return $this->tokens[$next]->kind === TokenKind::Name && self::isCapital($this->tokens[$next]->text);
     }
 
     /** `struct User { ... }`, `error NotFound` or `error OutOfStock { ... }`. */
@@ -553,6 +606,12 @@ final class Parser
 
     private function type(): TypeName
     {
+        if ($this->atWord('fn')) {
+            return $this->functionType();
+        }
+        if ($this->at(TokenKind::Open)) {
+            return $this->typeInBrackets($this->take());
+        }
         $name = $this->name('a type');
         if ($this->at(TokenKind::Dot)) {
             throw self::unknownFile($name);
@@ -581,6 +640,59 @@ final class Parser
         }
 
         return new TypeName($name->position, self::isCapital($name->text) ? $this->own($name->text) : $name->text, $of, $isMaybe);
+    }
+
+    /** `fn(int, string): bool fails NotFound`: like a declaration, but without names. */
+    private function functionType(): TypeName
+    {
+        $fn = $this->take();
+        if (!$this->at(TokenKind::Open)) {
+            throw new Problem($fn->position, 'The type of a function says in `( )` what it takes, and then what it gives.', 'fn(int): string');
+        }
+        $open = $this->take();
+        $this->open++;
+        $of = [];
+        $this->skipNewlines();
+        while (!$this->at(TokenKind::Close)) {
+            if ($this->at(TokenKind::Name) && $this->tokens[$this->index + 1]->kind === TokenKind::Colon) {
+                throw new Problem($this->current()->position, 'The type of a function has only types in its `( )`, and no names.', 'fn(int): string');
+            }
+            $of[] = $this->nested($this->type(...));
+            $this->skipNewlines();
+            if (!$this->at(TokenKind::Comma)) {
+                break;
+            }
+            $this->takeOperator();
+        }
+        $this->open--;
+        $this->close($open);
+        if ($this->at(TokenKind::Arrow)) {
+            throw new Problem($this->current()->position, 'The result type of a function comes after `:`.', 'fn(int): string');
+        }
+        $result = $this->nested($this->result(...));
+        $fails = $this->fails(true);
+        if ($this->at(TokenKind::Question)) {
+            throw new Problem($this->current()->position, 'For a function that may be missing, its type stands in parentheses.', '(fn(int): string)?');
+        }
+
+        return new TypeName($fn->position, 'fn', $of, false, $result, $fails);
+    }
+
+    /** `(fn(int): string)?`, as without the brackets the `?` would be about the `string`. */
+    private function typeInBrackets(Token $open): TypeName
+    {
+        $type = $this->nested($this->type(...));
+        if ($type->name !== 'fn' || $type->isMaybe) {
+            throw new Problem($open->position, 'Only the type of a function can stand in parentheses.');
+        }
+        $this->close($open);
+        if ($this->at(TokenKind::Question)) {
+            $this->take();
+
+            return new TypeName($type->position, 'fn', $type->of, true, $type->result, $type->fails);
+        }
+
+        return $this->groupedType = $type;
     }
 
     private function name(string $what): Token
@@ -770,6 +882,7 @@ final class Parser
                     'fail' => $this->fail(),
                     'match' => $this->match(),
                     'none' => new Nothing($this->take()->position),
+                    'fn' => $this->functionOf(),
                     default => throw new Problem($token->position, "Expected a value, found `{$token->text}`."),
                 };
             }
@@ -785,6 +898,7 @@ final class Parser
                 TokenKind::Open => $this->group($this->take()),
                 TokenKind::Name => $this->nameOrCall($this->take()),
                 TokenKind::Dot => throw $this->startsWithPoint($token),
+                TokenKind::Pipe, TokenKind::Or => throw new Problem($token->position, ...Habits::FUNCTION),
                 default => throw new Problem($token->position, "Expected a value, found {$token->describe()}."),
             });
         });
@@ -820,13 +934,11 @@ final class Parser
                     throw new Problem($this->tokens[$this->index - 1]->position, 'Pep joins text with `+`, or puts values in it.', '"Hello {name}"');
                 }
                 $name = $this->name('a name after the dot');
-                if ($this->at(TokenKind::Open) && in_array($name->text, self::TAKE_FUNCTIONS, true)) {
-                    // Before what is in the brackets, which is nothing that Pep can read.
-                    throw new Problem($name->position, "There is no `{$name->text}(...)`. " . Habits::NO_FUNCTIONS, 'for item in items {');
-                }
                 $value = $this->at(TokenKind::Open)
                     ? new MethodCall($name->position, $value, $name->text, $this->arguments())
                     : new Field($name->position, $value, $name->text);
+            } elseif ($this->at(TokenKind::Open)) {
+                $value = new CallValue($this->current()->position, $value, $this->arguments());
             } elseif ($this->at(TokenKind::Question)) {
                 $value = $this->propagate($value);
             } elseif ($this->atWord('catch')) {
@@ -845,11 +957,15 @@ final class Parser
         $after = $this->current();
         $startsValue = in_array($after->kind, [TokenKind::Integer, TokenKind::Decimal, TokenKind::Quote, TokenKind::Name, TokenKind::Open, TokenKind::Minus], true)
             || ($after->kind === TokenKind::Keyword && in_array($after->text, ['true', 'false', 'if'], true));
+        if ($after->kind === TokenKind::Open && !$value instanceof Name && $this->tokens[$this->afterBrackets()]->kind !== TokenKind::Colon) {
+            // `make()?(1)` calls what came out of it.
+            $startsValue = false;
+        }
         // `a? - 1` goes on after the failure; `a ? -1 : 1` is a habit.
         if ($startsValue && $after->kind !== TokenKind::Minus) {
             throw new Problem($question->position, 'Pep has no `? :`. An `if` has a value.', 'let x = if a { 1 } else { 2 }');
         }
-        if (!$value instanceof Call) {
+        if (!$value instanceof Call && !$value instanceof CallValue && !$value instanceof MethodCall) {
             throw new Problem($question->position, '`?` goes right after a call, and passes its failure on.', 'find(1)?');
         }
 
@@ -859,7 +975,7 @@ final class Parser
     private function catch(Expression $value): CatchFailures
     {
         $catch = $this->take();
-        if (!$value instanceof Call) {
+        if (!$value instanceof Call && !$value instanceof CallValue && !$value instanceof MethodCall) {
             throw new Problem($catch->position, '`catch` goes right after a call' . ($value instanceof Propagate ? ', without a `?` before it.' : '.'), 'find(1) catch {');
         }
         $arms = [];
@@ -1078,6 +1194,9 @@ final class Parser
         while (!$this->at($close)) {
             $values[] = $this->expression();
             $this->skipNewlines();
+            if ($this->at(TokenKind::Arrow) && $this->current()->position->line === $open->position->line) {
+                throw new Problem($this->current()->position, ...Habits::FUNCTION);
+            }
             if (!$this->at(TokenKind::Comma)) {
                 break;
             }
@@ -1201,9 +1320,11 @@ final class Parser
     private function nameOrCall(Token $name): Expression
     {
         if ($this->at(TokenKind::Open)) {
-            return new Call($name->position, $this->own($name->text), $this->arguments());
+            if ($name->text === 'function' && $this->isWithoutName()) {
+                throw new Problem($name->position, ...Habits::FUNCTION);
+            }
+            return new Call($name->position, $this->own($name->text), $this->arguments(), $name->text);
         }
-
         if (!self::isCapital($name->text) && $this->at(TokenKind::Dot) && $this->tokens[$this->index + 1]->kind === TokenKind::Name && self::isCapital($this->tokens[$this->index + 1]->text)) {
             throw self::unknownFile($name);
         }
@@ -1223,6 +1344,29 @@ final class Parser
         return self::isCapital($name->text) && $this->at(TokenKind::OpenBlock)
             ? $this->structOf($name)
             : new Name($name->position, $name->text, $this->own[$name->text] ?? null);
+    }
+
+    /** Whether a block comes after the brackets that start here, inside of others or after a `=`: `map(function(x) { ... })`. */
+    private function isWithoutName(): bool
+    {
+        if (!in_array($this->tokens[$this->index - 2]->kind ?? null, [TokenKind::Open, TokenKind::Comma, TokenKind::Assign, TokenKind::Colon], true)) {
+            return false;
+        }
+
+        return $this->tokens[$this->afterBrackets()]->kind === TokenKind::OpenBlock;
+    }
+
+    /** The token behind the `( )` that start here, or the last one of all. */
+    private function afterBrackets(): int
+    {
+        for ($next = $this->index, $depth = 0; $this->tokens[$next]->kind !== TokenKind::End; $next++) {
+            $depth += match ($this->tokens[$next]->kind) { TokenKind::Open => 1, TokenKind::Close => -1, default => 0 };
+            if ($depth === 0) {
+                return $next + 1;
+            }
+        }
+
+        return $next;
     }
 
     private function opensFields(): bool

@@ -285,7 +285,8 @@ final class Program
                 /** @var TypeName $type */
                 $type = array_shift($types);
                 $names[] = [$type->position, $type->name];
-                array_unshift($types, ...$type->of);
+                array_unshift($types, ...$type->of, ...array_filter([$type->result]));
+                array_push($names, ...$type->fails);
             }
             array_push($names, ...($node instanceof FunctionDeclaration ? $node->fails : []));
             foreach ($names as [$position, $name]) {

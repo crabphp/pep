@@ -18,7 +18,7 @@ for line in lines {
 - What a loop round makes is freed when the round ends.
 - What a function makes is freed when it returns, except its result.
 
-A value cannot point at another value, so there are no cycles. Trees and graphs use lists and ids.
+A value cannot point at another value, so there are no cycles. Trees and graphs use lists and ids. A [function as a value](guide.md#functions-as-values) is the address of its code, which is there as long as the program: one word, like an `int`, that nothing copies or frees.
 
 ## Two kinds of memory
 
@@ -42,7 +42,7 @@ A scope can end by reaching its end, or by `return`, `?`, `fail`, `break` or `co
 
 ## When a value is copied
 
-Values behave like copies, but copying each time would be slow, so reading borrows where that cannot be noticed. A value *comes from* a `var` if it was read from it, from anything inside it, or returned by a function that was given it. A new list or map with the items of another, as `slice`, `reversed`, `unique`, `merged` and `a + b` make it, comes from all of those: only the list is new, and its items are still the old ones.
+Values behave like copies, but copying each time would be slow, so reading borrows where that cannot be noticed. A value *comes from* a `var` if it was read from it, from anything inside it, or returned by a function that was given it. A new list or map with the items of another, as `slice`, `reversed`, `unique`, `merged` and `a + b` make it, comes from all of those: only the list is new, and its items are still the old ones. So it is with `filter`, `sorted` and `find`. `map` is as if its function were called with the list: what that gives back may be the item itself, or a part of it.
 
 The compiler copies when:
 

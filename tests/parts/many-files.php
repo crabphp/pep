@@ -263,8 +263,8 @@ $web = [
 $start = "use \"web\" as site\nfn own(request: http.Request): http.Response { site.answer(request) }\nif program.args().len > 0 { print(site.rows().len) }\n";
 same('a handler from another file', [], $problems(['main.pep' => "{$start}http.serve(\"127.0.0.1:1\", site.answer)?"] + $web));
 same('a handler of its own', [], $problems(['main.pep' => "{$start}http.serve(\"127.0.0.1:1\", own)?"] + $web));
-same('a handler that takes something else', ['main.pep:4:27 `site.broken` has to take a request and give a response. Write: fn site.broken(request: http.Request): http.Response {'], $problems(['main.pep' => "{$start}http.serve(\"127.0.0.1:1\", site.broken)?"] + $web));
-same('a function is no value', ['main.pep:4:7 `site.answer` is a function. Call it with `site.answer(...)`.'], $problems(['main.pep' => "{$start}print(site.answer)"] + $web));
+same('a handler that takes something else', ['main.pep:4:27 `http.serve` needs a `fn(http.Request): http.Response`, and this is a `fn(int): http.Response`. Write: fn site.broken(request: http.Request): http.Response {'], $problems(['main.pep' => "{$start}http.serve(\"127.0.0.1:1\", site.broken)?"] + $web));
+same('a function is no value', ['main.pep:4:7 This is a function, and `print` shows what it gives. Call it. Write: site.answer(...)'], $problems(['main.pep' => "{$start}print(site.answer)"] + $web));
 $folder = files(['main.pep' => "{$start}http.serve(\"1.2.3:80\", site.answer)?"] + $web);
 same('it compiles', ['', "main.pep:4:36  http.CannotListen { address: 1.2.3:80, problem: write it like 127.0.0.1:8080 }\n", 1], execute("cd {$folder} && {$pep} run main.pep"));
 same('it answers', ["ok      answers\n1 of 1 tests passed\n", '', 0], execute("cd {$folder} && {$pep} test web.pep"));

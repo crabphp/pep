@@ -8,6 +8,7 @@ use Pep\Ast\Assert;
 use Pep\Ast\Assignment;
 use Pep\Ast\Binary;
 use Pep\Ast\Boolean;
+use Pep\Ast\CallValue;
 use Pep\Ast\CatchFailures;
 use Pep\Ast\Compare;
 use Pep\Ast\Decimal;
@@ -19,6 +20,7 @@ use Pep\Ast\Field;
 use Pep\Ast\ForItem;
 use Pep\Ast\ForRange;
 use Pep\Ast\FunctionDeclaration;
+use Pep\Ast\FunctionOf;
 use Pep\Ast\IfElse;
 use Pep\Ast\IfLet;
 use Pep\Ast\Integer;
@@ -122,17 +124,25 @@ final class Lowering
                 $functions[$statement->name] = $statement;
             }
         }
-        $routines = $tests ? $this->tests() : [self::SCRIPT => $this->routine(self::SCRIPT, $this->program->script, [])];
-        while ($this->called !== []) {
-            $name = array_key_first($this->called);
-            unset($this->called[$name]);
-            // One that is not here is in the runtime.
-            if (!isset($routines[$name]) && isset($functions[$name])) {
-                $routines[$name] = $this->declared($functions[$name]);
-            }
+        foreach ($this->program->unnamed as $function) {
+            $functions[$function->name] = $function;
         }
+        $routines = $tests ? $this->tests() : [self::SCRIPT => $this->routine(self::SCRIPT, $this->program->script, [])];
+        $defaults = [];
+        do {
+            while ($this->called !== []) {
+                $name = array_key_first($this->called);
+                unset($this->called[$name]);
+                // One that is not here is in the runtime.
+                if (!isset($routines[$name]) && isset($functions[$name])) {
+                    $routines[$name] = $this->declared($functions[$name]);
+                }
+            }
+            // What a field is when JSON leaves it out can be a function, which may read JSON in turn.
+            $defaults += $this->defaults();
+        } while ($this->called !== []);
 
-        return [...array_values($routines), ...$this->defaults()];
+        return [...array_values($routines), ...array_values($defaults)];
     }
 
     /**
@@ -161,7 +171,7 @@ final class Lowering
         return $routines;
     }
 
-    /** @return list<Routine> A function for each field that JSON may leave out. */
+    /** @return array<string, Routine> A function for each field that JSON may leave out. */
     private function defaults(): array
     {
         $routines = $seen = [];
@@ -176,7 +186,7 @@ final class Lowering
                 $this->read[] = $field['type'];
                 if ($field['default'] !== null) {
                     $block = new Ast\Block($field['default']->position, [$field['default']]);
-                    $routines[] = $this->routine(Runtime::default($type, $name), $block, [], null, $field['type']);
+                    $routines[Runtime::default($type, $name)] = $this->routine(Runtime::default($type, $name), $block, [], null, $field['type']);
                 }
             }
         }
@@ -269,7 +279,9 @@ final class Lowering
             $this->free(0);
             $this->add(new Release($mark));
         }
-        if (($this->program->functions[$this->routine->name]->fails ?? []) !== []) {
+        $signature = $this->program->functions[$this->routine->name] ?? null;
+        // One that cannot fail says so as well, if it may be called where another could.
+        if ($signature !== null && ($signature->fails !== [] || ($this->program->loose !== [] && isset($this->program->loose[Type::function($signature)->name])))) {
             $this->add(new Ir\Call(null, '@set', [$this->constant(Runtime::ERROR), $this->constant($error)]));
         }
         $this->end(new ReturnValue($result));
@@ -311,6 +323,8 @@ final class Lowering
             $this->fail($node);
         } elseif ($node instanceof Propagate && !isset($this->program->wrapped[$node])) {
             $this->propagate($node, $result);
+        } elseif (isset($this->program->callees[$node])) {
+            $result !== null && $this->type($node)->hasValue() ? $this->into($result, $node) : $this->callValue($node, null);
         } elseif ($node instanceof MethodCall && $node->method === 'push') {
             $this->push($node);
         } elseif ($node instanceof MethodCall && $node->method === 'insert') {
@@ -361,7 +375,7 @@ final class Lowering
             $this->end(new Branch($this->areSame($type, $sides, $value->comparison), $right, $wrong));
             $this->start($wrong);
             $texts = [$this->staticText('This is not so: '), $this->whole($sides[0], $type), $this->staticText(" {$value->comparison->value} "), $this->whole($sides[1], $type)];
-        } elseif ($value instanceof Compare && !$value->right instanceof Nothing) {
+        } elseif ($value instanceof Compare && !$value->right instanceof Nothing && $type->function === null) {
             $type = $this->comparedAs($value);
             $sides = $this->sides($value, $type);
             $this->compareTo($value->comparison, $sides, $type, $right, $wrong);
@@ -863,7 +877,7 @@ final class Lowering
     /** Where the value is. For a variable that is the variable itself. */
     private function value(Expression $node): int
     {
-        if ($node instanceof Name && $this->isAsItIs($node) && $this->type($node) !== Type::functionName() && !isset($this->routine->owners[$this->variables[$node->name]])) {
+        if ($node instanceof Name && $this->isAsItIs($node) && !$this->isFunction($node) && !isset($this->routine->owners[$this->variables[$node->name]])) {
             return $this->variables[$node->name];
         }
         $result = $this->allocate($this->type($node));
@@ -881,6 +895,12 @@ final class Lowering
             return;
         }
         $this->make($result, $node);
+    }
+
+    /** Whether it is a function itself, and not a variable that has one. */
+    private function isFunction(Expression $node): bool
+    {
+        return isset($this->program->names[$node]) || $this->program->types[$node] === Type::functionName();
     }
 
     /** Whether nothing has to be done to have it where it may be missing: in memory it is the same. */
@@ -913,9 +933,12 @@ final class Lowering
             $this->add(new Constant($result, $node->value));
         } elseif ($node instanceof Boolean) {
             $this->add(new Constant($result, (int) $node->value));
-        } elseif ($node instanceof Name && $this->type($node) === Type::functionName()) {
-            $this->called[$node->name] = true;
-            $this->add(new Ir\FunctionAddress($result, $node->function ?? $node->name));
+        } elseif ($this->isFunction($node)) {
+            $function = $this->program->names[$node] ?? $node->name;
+            $this->called[$function] = true;
+            $this->add(new Ir\FunctionAddress($result, $function));
+        } elseif (isset($this->program->callees[$node])) {
+            $this->callValue($node, $result);
         } elseif ($node instanceof Name) {
             $this->add(new Copy($result, $this->variables[$node->name]));
         } elseif ($node instanceof Negate) {
@@ -1246,6 +1269,10 @@ final class Lowering
             return;
         }
         $values = $this->operands([$node->object, ...$node->arguments]);
+        if ($type->item !== null && $node->arguments !== [] && in_array($node->method, ['map', 'filter', 'find', 'any', 'all', 'sorted'], true)) {
+            $this->withFunction($result, $node->method, $type->item, $values);
+            return;
+        }
         if ($type->isNumber() || $type === Type::bool()) {
             $this->ofNumber($result, $node, $values, $type);
             return;
@@ -1429,6 +1456,27 @@ final class Lowering
         }
     }
 
+    /**
+     * What a list does with a function. The runtime goes over the items, as each is one word whatever its type.
+     *
+     * @param array{int, int} $values The list and the function.
+     */
+    private function withFunction(int $result, string $method, Type $item, array $values): void
+    {
+        if ($method === 'any' || $method === 'all' || $method === 'find') {
+            // `all` looks for the first one that is not.
+            $at = $this->allocate(Type::int());
+            $this->add(new Ir\Call($at, '@first_that', [...$values, $this->constant($method === 'all' ? 0 : 1)]));
+            $this->add($method === 'find'
+                ? new Ir\Call($result, $item->isInMemory() ? '@get_item' : '@get_place', [$values[0], $at], partOf: $values[0])
+                : new Ir\Compare($result, $method === 'all' ? Comparison::Less : Comparison::GreaterOrEqual, $at, $this->constant(0)));
+            return;
+        }
+        // The items are still those of the list, or what a function that got them gave back.
+        $isPart = $this->routine->types[$result]->item?->isInMemory() ?? false;
+        $this->add(new Ir\Call($result, ['map' => '@mapped', 'filter' => '@filtered', 'sorted' => '@sorted_by'][$method], $values, partOf: $isPart ? $values : null));
+    }
+
     /** As a loop in the program itself, where what does not fit in an int is noticed. */
     private function sum(int $result, int $list, Type $item, Position $position): void
     {
@@ -1575,6 +1623,17 @@ final class Lowering
             }
             return;
         }
+        if ($node->function === '@invoke') {
+            // The runtime calls a function of the program.
+            [$function, $given] = $this->operands($node->arguments);
+            $this->add(new Ir\CallValue($result, $function, [$given]));
+            return;
+        }
+        if ($node->function === '@invoke_both') {
+            [$function, $first, $second] = $this->operands($node->arguments);
+            $this->add(new Ir\CallValue($result, $function, [$first, $second]));
+            return;
+        }
         if ($node->function === 'json.write') {
             $this->writeJson($node, $result);
             return;
@@ -1592,6 +1651,21 @@ final class Lowering
         }
         $this->called[$node->function] = true;
         $this->add(new Ir\Call($result, $node->function, $this->operands($node->arguments)));
+    }
+
+    /** The function comes first, as it is worked out before what it gets. */
+    private function callValue(Expression $node, ?int $result): void
+    {
+        $given = $this->operands([$this->program->callees[$node], ...$node->arguments]);
+        $this->add(new Ir\CallValue($result, $given[0], array_slice($given, 1)));
+    }
+
+    /** @return array<string, Type> What a call can fail with. */
+    private function failsOf(Expression $call): array
+    {
+        return isset($this->program->callees[$call])
+            ? $this->program->types[$this->program->callees[$call]]->function->fails ?? []
+            : $this->program->functions[$call instanceof Ast\Call ? $call->function : '']->fails ?? [];
     }
 
     /** For a mistake that only the standard library notices: which line asked for it. */
@@ -1691,20 +1765,24 @@ final class Lowering
      * @param Block $worked Where to go when it did not fail. That block gets the result.
      * @return array{int, int} What it gave back, and the number.
      */
-    private function callThatFails(Ast\Call $node, ?int $result, Block $worked, Block $failed): array
+    private function callThatFails(Ast\Call|CallValue|MethodCall $node, ?int $result, Block $worked, Block $failed): array
     {
         $given = $this->allocate(Type::resultOrError());
-        $function = $node->function;
+        $function = $node instanceof Ast\Call ? $node->function : '';
         $arguments = null;
-        if (str_starts_with($function, 'mysql.') && $function !== 'mysql.use') {
+        if (isset($this->program->callees[$node])) {
+            $this->callValue($node, $given);
+        } elseif (str_starts_with($function, 'mysql.') && $function !== 'mysql.use') {
             [$function, $arguments] = $this->statementCall($node);
         } elseif ($function === 'json.read') {
             $function = Runtime::readJson($this->program->types[$node]);
             $this->read[] = $this->program->types[$node];
         }
-        $this->called[$function] = true;
-        $this->add(new Ir\Call($given, $function, $arguments ?? $this->operands($node->arguments)));
-        if ($node->function === 'mysql.one') {
+        if (!isset($this->program->callees[$node])) {
+            $this->called[$function] = true;
+            $this->add(new Ir\Call($given, $function, $arguments ?? $this->operands($node->arguments)));
+        }
+        if ($node instanceof Ast\Call && $node->function === 'mysql.one') {
             $this->fromColumns($node, $given);
         }
         $error = $this->allocate(Type::int());
@@ -1730,7 +1808,7 @@ final class Lowering
         [$given, $error] = $this->callThatFails($node->call, $result, $worked, $failed);
         $this->end(new Jump($after));
         $this->start($failed);
-        $this->passOn($this->program->functions[$node->call->function]->fails, $given, $error, $node->position);
+        $this->passOn($this->failsOf($node->call), $given, $error, $node->position);
         $this->start($after);
     }
 
@@ -1740,7 +1818,7 @@ final class Lowering
         $next = $this->newBlock();
         [$given, $error] = $this->callThatFails($node->call, $result, $this->newBlock(), $next);
         $this->end(new Jump($after));
-        $left = $this->program->functions[$node->call->function]->fails;
+        $left = $this->failsOf($node->call);
         foreach ($node->arms as $arm) {
             $this->start($next);
             $type = $arm->error === null ? null : $left[$arm->error];
@@ -1894,6 +1972,7 @@ final class Lowering
             $node instanceof Binary, $node instanceof Compare, $node instanceof Logic
                 => self::hasBlock($node->left) || self::hasBlock($node->right),
             $node instanceof Ast\Call => array_any($node->arguments, self::hasBlock(...)),
+            $node instanceof CallValue => self::hasBlock($node->function) || array_any($node->arguments, self::hasBlock(...)),
             $node instanceof MethodCall => self::hasBlock($node->object) || array_any($node->arguments, self::hasBlock(...)),
             $node instanceof Field => self::hasBlock($node->object),
             $node instanceof Item => self::hasBlock($node->list) || self::hasBlock($node->index),

@@ -86,6 +86,24 @@ The last expression of a block is its value. `return` leaves early. `if` and `ma
 
 Parameters cannot be changed. A function sees its parameters and other functions, not the variables of the script around it.
 
+A function is a value. Its type is written like a declaration without names, and `fails` is a part of it:
+
+```
+struct Route { path: string, handle: fn(Request): Response }
+
+fn retry(work: fn(int): string fails Timeout): string fails Timeout { ... }
+
+users.filter(fn(user) { user.age > 18 }).sorted(fn(a, b) { a.name < b.name })
+```
+
+- It is stored and passed on like a number, and costs as much. A framework keeps its handlers in lists, maps and structs, with nothing in the language that knows about routes.
+- There is one way to write one without a name, `fn(x) { ... }`, with a body like that of any other. The types may be left out where the place it is for says them.
+- A function that fails with less fits where one may fail with more. No other type of a function stands for another one.
+- `map`, `filter`, `find`, `any`, `all` and `sorted(less)` are all that lists have. There is no `each` and no `reduce`, as a `for` says the same, and nothing of this for maps.
+- What these get cannot fail. If it could, the call of `map` would have to say so, and that takes generics.
+
+**Next: remembering variables.** A function without a name will see the variables around it, as they are at that moment: it gets copies, like every other value that is stored. That changes no program that works today, since using one is refused until then, and so is a parameter with the name of a variable around it.
+
 ## Control flow
 
 ```
@@ -197,7 +215,7 @@ Pointers, manual memory, null, exceptions, classes, inheritance, macros, build s
 
 ## Decided for later
 
-- **Functions as values:** only passed to a call, such as `users.filter(...)`, never stored.
+- **Short names for types**: `type Handler = fn(Request): Response`. They come when real programs write a long one again and again.
 - **Generics** for your own types: not until real libraries need them.
 
 ## Undecided

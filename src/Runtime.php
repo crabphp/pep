@@ -62,6 +62,12 @@ final class Runtime
     /** The word that says which error a function failed with, or 0. */
     public const int ERROR = 6;
 
+    /** Those that call a function of the program, which may call them again. */
+    public const array CALL_BACK = ['@mapped' => true, '@filtered' => true, '@first_that' => true, '@sorted_by' => true];
+
+    /** Those that are no functions, but something for the lowering to do. */
+    private const array NO_CALLS = ['@word', '@value', '@code', '@invoke', '@invoke_both'];
+
     /** Those that may get one more argument, a fixed number to add to the address, and with how many they come. */
     public const array WITH_OFFSET = ['@load' => 1, '@store' => 2, '@load_byte' => 1, '@store_byte' => 2];
 
@@ -119,6 +125,10 @@ final class Runtime
         // The word that stands for a value, and back.
         $signatures['@word'] = new Signature([Type::anything()], Type::int());
         $signatures['@value'] = new Signature([Type::int()], Type::anything());
+
+        // Calls the function at an address with one value or two.
+        $signatures['@invoke'] = new Signature([Type::int(), Type::int()], Type::int());
+        $signatures['@invoke_both'] = new Signature([Type::int(), Type::int(), Type::int()], Type::int());
 
         return $signatures;
     }
@@ -258,8 +268,10 @@ final class Runtime
     {
         return match (true) {
             $type === Type::string() => "@{$work}_text",
+            $type->function !== null => "@{$work}_function",
             !$type->isInMemory() => "@{$work}_{$type->name}",
-            default => "@{$work}:" . strtr($type->name, [' ' => '', '.' => ':']),
+            // `fn(int): string fails A` in letters that a name can have, and still like no other type.
+            default => "@{$work}:" . strtr($type->name, [' fails ' => ':fails:', ' ' => '', '.' => ':', '(' => '<', ')' => '>']),
         };
     }
 
@@ -330,7 +342,7 @@ final class Runtime
         $source = [];
         while ($names !== []) {
             $name = array_pop($names);
-            if (isset($source[$name]) || isset(self::RAW[$name]) || isset($this->given[$name]) || in_array($name, ['@word', '@value', '@code'], true)) {
+            if (isset($source[$name]) || isset(self::RAW[$name]) || isset($this->given[$name]) || in_array($name, self::NO_CALLS, true)) {
                 continue;
             }
             if (!isset($functions[$name]) && !$hasNumbers) {
@@ -445,7 +457,7 @@ final class Runtime
 
     private function write(Type $type): void
     {
-        if ($type === Type::resultOrError() || $type === Type::handler() || $type === Type::functionName() || $type === Type::anything() || isset($this->written[$type->name])) {
+        if ($type === Type::resultOrError() || $type->function !== null || $type === Type::functionName() || $type === Type::anything() || isset($this->written[$type->name])) {
             return;
         }
         $this->written[$type->name] = true;
@@ -603,7 +615,7 @@ final class Runtime
         $same = 'fn ' . self::same($type) . "(a: int, b: int): int {\n";
         $show = 'fn ' . self::show($type) . "(at: int, value: int): int {\nvar to = at\n";
         if ($type->item !== null) {
-            $isPlain = $type->item === Type::int() || $type->item === Type::bool();
+            $isPlain = $type->item === Type::int() || $type->item === Type::bool() || $type->item->function !== null;
             $same .= "let length = @load(a + 8)\nif length != @load(b + 8) { return 0 }\n" . ($isPlain
                 ? "@equal(a + 16, b + 16, length * 8)\n"
                 : 'for i in 0..length { if !(' . self::areSame($type->item, '@item(a, i)', '@item(b, i)') . ") { return 0 } }\n1\n");
@@ -642,7 +654,7 @@ final class Runtime
 
     private static function areSame(Type $type, string $a, string $b): string
     {
-        return $type === Type::int() || $type === Type::bool() ? "{$a} == {$b}" : self::same($type) . "({$a}, {$b}) == 1";
+        return $type === Type::int() || $type === Type::bool() || $type->function !== null ? "{$a} == {$b}" : self::same($type) . "({$a}, {$b}) == 1";
     }
 
     /** @param array<string, array{type: Type, default: ?Ast\Expression}> $fields */

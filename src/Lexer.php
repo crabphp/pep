@@ -277,7 +277,7 @@ final class Lexer
             str_starts_with($rest, '!==') => ['Pep compares with `!=`. It never converts types.', '!='],
             str_starts_with($rest, '++') => ['Pep has no `++`.', 'i += 1'],
             preg_match('/^--\s*(?:$|[\n})])/', $rest) === 1 => ['Pep has no `--` after a variable.', 'i -= 1'],
-            str_starts_with($rest, '=>') && preg_match('/\(\s*\w+\s*$|[(,]\s*\([\w\s,]*\)\s*$/', substr($this->source, max(0, $this->offset - 80), min(80, $this->offset))) === 1 => [Habits::NO_FUNCTIONS, 'for item in items {'],
+            str_starts_with($rest, '=>') && preg_match('/\(\s*\w+\s*$|[(,]\s*\([\w\s,]*\)\s*$|\bfn\s*\([^()]*\)[^(){}\n]*$/', substr($this->source, max(0, $this->offset - 80), min(80, $this->offset))) === 1 => Habits::FUNCTION,
             str_starts_with($rest, '=>') => ['Pep writes `->`.', '->'],
             $rest[0] === "'" => ['A text stands in `"`.', '"hello"'],
             default => null,

@@ -772,6 +772,84 @@ fn @sorted(list: int, kind: int): int {
 
 fn @comes_first(a: int, b: int, kind: int): bool { if kind == 0 { a < b } else if kind == 1 { @text_order(a, b) < 0 } else { @float_order(a) < @float_order(b) } }
 
+// The functions of the program that these call get and give one word for each value, whatever its type.
+// What such a function gives back stays in scratch memory, behind the new list.
+fn @mapped(list: int, function: int): int {
+    let length = @load(list + 8)
+    let new = @scratch(16 + length * 8)
+    @store(new, 0)
+    @store(new + 8, length)
+    for i in 0..length { @set_item(new, i, @invoke(function, @item(list, i))) }
+    new
+}
+
+fn @filtered(list: int, function: int): int {
+    let length = @load(list + 8)
+    let new = @scratch(16 + length * 8)
+    var count = 0
+    for i in 0..length {
+        let item = @item(list, i)
+        if @invoke(function, item) != 0 {
+            @set_item(new, count, item)
+            count += 1
+        }
+    }
+    @store(new, 0)
+    @store(new + 8, count)
+    new
+}
+
+// The place of the first item for which the function gives this, or -1.
+fn @first_that(list: int, function: int, wanted: int): int {
+    for i in 0..@load(list + 8) { if @invoke(function, @item(list, i)) == wanted { return i } }
+    -1
+}
+
+// As @sorted, where the function says whether its first value comes before the second. Whatever it says,
+// every item is in the result once. Short runs are sorted by moving each item to its place.
+fn @sorted_by(list: int, less: int): int {
+    let length = @load(list + 8)
+    let size = 16 + length * 8
+    var from = @scratch(size)
+    var to = @scratch(size)
+    @copy_bytes(from + 16, list + 16, length * 8)
+    for i in 1..length {
+        if i % 8 != 0 {
+            let item = @item(from, i)
+            let first = i - i % 8
+            var at = i
+            while at > first && @invoke_both(less, item, @item(from, at - 1)) != 0 {
+                @set_item(from, at, @item(from, at - 1))
+                at -= 1
+            }
+            @set_item(from, at, item)
+        }
+    }
+    var run = 8
+    while run < length {
+        var start = 0
+        while start < length {
+            let middle = if start + run < length { start + run } else { length }
+            let end = if middle + run < length { middle + run } else { length }
+            var left = start
+            var right = middle
+            for i in start..end {
+                let isLeft = left < middle && (right == end || @invoke_both(less, @item(from, right), @item(from, left)) == 0)
+                @set_item(to, i, @item(from, if isLeft { left } else { right }))
+                if isLeft { left += 1 } else { right += 1 }
+            }
+            start = end
+        }
+        let other = from
+        from = to
+        to = other
+        run *= 2
+    }
+    @store(from, 0)
+    @store(from + 8, length)
+    from
+}
+
 fn @slice_list(list: int, from: int, to: int): int {
     let start = @place_in(from, @load(list + 8))
     let end = @place_in(to, @load(list + 8))
@@ -1119,6 +1197,8 @@ fn @same_float(a: int, b: int): int {
 fn @show_int(at: int, number: int): int { @write_json_int(at, number) }
 
 fn @show_bool(at: int, value: int): int { @write_json_bool(at, value) }
+
+fn @show_function(at: int, value: int): int { @write_bytes(at, @word("a function")) }
 
 fn @show_float(at: int, bits: int): int { @write_float(at, bits) }
 

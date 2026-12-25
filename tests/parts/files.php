@@ -211,7 +211,7 @@ foreach ([
     'let test = 1' => '',
     "var l = [2, 1]\nl.sort()" => '2:3 A list is not sorted where it is. `sorted` gives a new one. Write: l.sorted()',
     'print("a" < 1)' => '1:13 `<` needs a `string`, and this is an `int`. Write: "{...}"',
-    'print([true].sorted())' => '1:14 A `list<bool>` has no `sorted(...)`.',
+    'print([true].sorted())' => '1:14 A `list<bool>` has no `sorted(...)`. Write: (...).sorted(fn(a, b) { ... })',
 ] as $source => $expected) {
     same("refuse {$source}", $expected, implode(' + ', array_map(
         static fn(Pep\Problem $p): string => "{$p->position->line}:{$p->position->column} {$p->getMessage()}" . ($p->write === null ? '' : " Write: {$p->write}"),

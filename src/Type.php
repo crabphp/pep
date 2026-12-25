@@ -30,6 +30,9 @@ final class Type
     /** @var array<string, array{type: self, default: ?Expression}> In order; empty for all but structs. */
     public array $fields = [];
 
+    /** @var array<string, self> Of functions that give this, by what they take and fail with. */
+    private array $functions = [];
+
     private function __construct(
         public readonly string $name,
         /** What a list has in it. */
@@ -41,6 +44,8 @@ final class Type
         /** Of a map: what its keys and its values are. */
         public readonly ?self $key = null,
         public readonly ?self $value = null,
+        /** Of a function: what it takes, gives and fails with. */
+        public readonly ?Signature $function = null,
     ) {}
 
     public static function int(): self
@@ -81,7 +86,7 @@ final class Type
         return self::$simple['result or error'] ??= new self('result or error');
     }
 
-    /** The name of a function where a handler is wanted, and not a variable that has one. */
+    /** The name of a function of the runtime, of which the standard library wants the address. */
     public static function functionName(): self
     {
         return self::$simple['function name'] ??= new self('function name');
@@ -93,10 +98,32 @@ final class Type
         return self::$simple['anything'] ??= new self('anything');
     }
 
-    /** A function that answers a request: `fn(http.Request): http.Response`. */
-    public static function handler(): self
+    /** `fn(int): string`. In memory it is the address of its code: one word, which nothing copies or frees. */
+    public static function function(Signature $signature): self
     {
-        return self::$simple['http.Handler'] ??= new self('http.Handler');
+        $fails = $signature->fails;
+        ksort($fails);
+        // They stay as long as this has them, so no other type gets their numbers.
+        $key = implode(' ', array_map(spl_object_id(...), $signature->parameters)) . ' fails ' . implode(' ', array_map(spl_object_id(...), $fails));
+        if (isset($signature->result->functions[$key])) {
+            return $signature->result->functions[$key];
+        }
+        // In brackets where a `fails` could be of either of two functions.
+        $inside = static fn(self $type, bool $isClear): string => $type->function === null || ($isClear && $type->function->fails === []) ? $type->name : "({$type->name})";
+        $name = 'fn(' . implode(', ', array_map(static fn(self $type): string => $inside($type, true), $signature->parameters)) . ')'
+            . ($signature->result->hasValue() ? ": {$inside($signature->result, $fails === [])}" : '')
+            . ($fails === [] ? '' : ' fails ' . implode(', ', array_keys($fails)));
+
+        return $signature->result->functions[$key] = new self($name, function: new Signature($signature->parameters, $signature->result, $fails));
+    }
+
+    /** Whether a function of this type can be where the other one is wanted: it fails with nothing that is not listed there. */
+    public function fitsIn(self $wanted): bool
+    {
+        return $this->function !== null && $wanted->function !== null
+            && $this->function->parameters === $wanted->function->parameters
+            && $this->function->result === $wanted->function->result
+            && array_diff_key($this->function->fails, $wanted->function->fails) === [];
     }
 
     public static function list(self $item): self
@@ -112,7 +139,7 @@ final class Type
     /** `string?`: a `string`, or `none`. */
     public static function maybe(self $inner): self
     {
-        return $inner->maybe ??= new self("{$inner->name}?", inner: $inner);
+        return $inner->maybe ??= new self($inner->function === null ? "{$inner->name}?" : "({$inner->name})?", inner: $inner);
     }
 
     public static function enum(string $name): self

@@ -13,6 +13,7 @@ use Pep\Ir\Build;
 use Pep\Ir\BuildOwned;
 use Pep\Ir\Calculate;
 use Pep\Ir\Call;
+use Pep\Ir\CallValue;
 use Pep\Ir\Compare;
 use Pep\Ir\Constant;
 use Pep\Ir\Copy;
@@ -229,6 +230,7 @@ final class Generator
         return $step instanceof BuildOwned
             || $step instanceof Duplicate
             || $step instanceof PrintValue
+            || $step instanceof CallValue
             || ($step instanceof Call && (!isset(Runtime::RAW[$step->function]) || isset(self::FIXED[$step->function])));
     }
 
@@ -282,7 +284,7 @@ final class Generator
     {
         return array_any($this->routine->blocks, static fn(Block $block): bool => array_any(
             $block->steps,
-            static fn(Step $step): bool => $step instanceof Call && $step->function[0] !== '@',
+            static fn(Step $step): bool => $step instanceof CallValue || ($step instanceof Call && ($step->function[0] !== '@' || isset(Runtime::CALL_BACK[$step->function]))),
         ));
     }
 
@@ -500,6 +502,7 @@ final class Generator
             $step instanceof Compare => $this->isFloat($step->left) ? $this->compareFloats($step) : $this->compare($step),
             $step instanceof ToInt => $this->toInt($step),
             $step instanceof Call => $this->call($step),
+            $step instanceof CallValue => $this->callValue($step),
             $step instanceof PrintValue => $this->print($step),
             $step instanceof StaticText => $this->staticText($step),
             $step instanceof StaticWord => $this->staticData($step->result, pack('P', $step->word)),
@@ -871,17 +874,38 @@ final class Generator
             $this->raw($step);
             return;
         }
-        $registers = Registers::PARAMETERS;
-        foreach (array_slice($step->arguments, count($registers), null, true) as $index => $argument) {
-            // Below the return address and the saved rbp.
-            $this->assembler->memory('89', $this->inRegister($argument, self::RAX), Registers::RSP, -24 - 8 * $index);
-        }
-        $first = array_slice($step->arguments, 0, count($registers));
-        $this->moveAll(array_combine(array_slice($registers, 0, count($first)), $first), self::RAX);
+        $this->arguments($step->arguments);
         $this->assembler->jump('E8', self::name($step->function)); // call
         if ($step->result !== null) {
             $this->finish($step->result, self::RAX);
         }
+    }
+
+    /** The arguments may overwrite the register that the function is in, unless a call leaves that alone. */
+    private function callValue(CallValue $step): void
+    {
+        $register = $this->registers[$step->function] ?? self::RCX;
+        if (!in_array($register, Registers::KEPT, true)) {
+            $register = self::RCX;
+            $this->move($register, $step->function);
+        }
+        $this->arguments($step->arguments);
+        $this->assembler->registers('FF', 2, $register, false); // call register
+        if ($step->result !== null) {
+            $this->finish($step->result, self::RAX);
+        }
+    }
+
+    /** @param list<int> $arguments */
+    private function arguments(array $arguments): void
+    {
+        $registers = Registers::PARAMETERS;
+        foreach (array_slice($arguments, count($registers), null, true) as $index => $argument) {
+            // Below the return address and the saved rbp.
+            $this->assembler->memory('89', $this->inRegister($argument, self::RAX), Registers::RSP, -24 - 8 * $index);
+        }
+        $first = array_slice($arguments, 0, count($registers));
+        $this->moveAll(array_combine(array_slice($registers, 0, count($first)), $first), self::RAX);
     }
 
     /** The operations only the runtime has. */

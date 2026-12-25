@@ -451,9 +451,9 @@ fn @http_moment(text: int): int {
 }
 
 // Answers requests until it is told to stop, with Ctrl+C or a TERM signal.
-fn http.serve(address: string, handle: http.Handler) fails http.CannotListen { @http_serve(address, @word(handle), http.Settings {})? }
+fn http.serve(address: string, handle: fn(http.Request): http.Response) fails http.CannotListen { @http_serve(address, @word(handle), http.Settings {})? }
 
-fn http.serveWith(address: string, handle: http.Handler, settings: http.Settings) fails http.CannotListen { @http_serve(address, @word(handle), settings)? }
+fn http.serveWith(address: string, handle: fn(http.Request): http.Response, settings: http.Settings) fails http.CannotListen { @http_serve(address, @word(handle), settings)? }
 
 fn @http_serve(address: string, handle: int, settings: http.Settings) fails http.CannotListen {
     if settings.bodyLimit < 0 || settings.bodyLimit > 104857600 {

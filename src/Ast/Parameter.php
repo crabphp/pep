@@ -11,7 +11,8 @@ final readonly class Parameter extends Node
     public function __construct(
         Position $position,
         public string $name,
-        public TypeName $type,
+        /** Only a function without a name may leave it out. */
+        public ?TypeName $type,
     ) {
         parent::__construct($position);
     }

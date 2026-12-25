@@ -46,7 +46,9 @@ A body is collected in memory that belongs to its connection, and is copied into
 
 ## Machine code
 
-A function that can fail leaves the number of the error in a fixed word of memory, or 0, and gives back its result or the data of the error. The caller looks at the number first.
+A function that can fail leaves the number of the error in a fixed word of memory, or 0, and gives back its result or the data of the error. The caller looks at the number first. A function that cannot fail leaves nothing there, which nobody looks at. If one of its type is ever used where a function may fail, all of its type write the 0 as well.
+
+A function as a value is its address, and calling it differs from any other call in one instruction. 500 million calls through a variable took 0.9 seconds and direct ones 1.2, so other things around the call count for more. Only functions that something calls or has as a value are in the program. `map`, `filter` and the others are one function each in the runtime for all types, as an item is one word whatever it is.
 
 `Registers` decides which values live in a register, by linear scan: every value has one stretch of the code from its first use to its last, the ones used most in loops go first, and what does not fit lives on the stack. A fixed number has no place at all; it becomes a part of the instructions. Dividing by one becomes a multiplication.
 
@@ -117,3 +119,4 @@ Measured on 2026-12-25 on the development machine, which was busy with other wor
 | `split`: splitting long texts | 143 ms | 137 ms | the same |
 | `words`: 600,000 changes in maps, and one of 500,000 numbers | 132 ms | 144 ms | 0.9 times as fast |
 | `float`: the Mandelbrot set, and planets that pull at each other | 620 ms | 156 ms | 4.0 times as fast |
+| `calls`: a list of structs filtered, sorted by a field and changed | 510 ms | 54 ms | 9.4 times as fast |

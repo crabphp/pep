@@ -138,9 +138,9 @@ foreach ([
     'let x = json.read("1")?' => [[1, 9, '`json.read` has to know what to give. Write the type.', 'let value: User = json.read(...)?']],
     'let x: int = json.read("1")' => [[1, 14, '`json.read` can fail with `json.Invalid`. Pass that on with `?`, or handle it with `catch`.', 'json.read(...)?']],
     'let json = 1' => [],
-    "fn h(r: http.Request): string { \"\" }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[2, 27, '`h` has to take a request and give a response.', 'fn h(request: http.Request): http.Response {']],
-    "error A\nfn h(r: http.Request): http.Response fails A { fail A }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[3, 27, '`h` can fail with `A`, and nobody is there to handle that. Make a response of it with `catch`.', null]],
-    'http.serve("127.0.0.1:1", 5)?' => [[1, 27, '`http.serve` takes the name of a function here.', 'handle']],
+    "fn h(r: http.Request): string { \"\" }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[2, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is a `fn(http.Request): string`.', 'fn h(request: http.Request): http.Response {']],
+    "error A\nfn h(r: http.Request): http.Response fails A { fail A }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[3, 27, 'This function can fail with `A`, and here it may not fail. Handle it in the function with `catch`.', 'A -> ...']],
+    'http.serve("127.0.0.1:1", 5)?' => [[1, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is an `int`.', 'fn(request) { ... }']],
     'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `CannotListen`, `text`, `json`, `header`, `cookie`, `setCookie`, `values`, `fields`, `uploads`, `static`, `serve` and `serveWith`.', null]],
     'let x = @word("a")' => [[1, 9, 'Pep does not know `@`.', null]],
 ] as $source => $expected) {

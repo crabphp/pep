@@ -11,7 +11,7 @@ final readonly class Propagate extends Expression
 {
     public function __construct(
         Position $position,
-        public Call $call,
+        public Call|CallValue|MethodCall $call,
     ) {
         parent::__construct($position);
     }

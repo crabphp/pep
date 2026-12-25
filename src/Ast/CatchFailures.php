@@ -11,7 +11,7 @@ final readonly class CatchFailures extends Expression
 {
     public function __construct(
         Position $position,
-        public Call $call,
+        public Call|CallValue|MethodCall $call,
         /** @var list<CatchArm> */
         public array $arms,
         /** Where the `?` is. */

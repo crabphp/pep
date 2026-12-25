@@ -8,17 +8,20 @@ use Pep\Ast\Binary;
 use Pep\Ast\Decimal;
 use Pep\Ast\Expression;
 use Pep\Ast\Field;
+use Pep\Ast\FunctionOf;
 use Pep\Ast\Integer;
 use Pep\Ast\Item;
 use Pep\Ast\MethodCall;
 use Pep\Ast\Name;
 use Pep\Ast\Negate;
+use Pep\Ast\Parameter;
 use Pep\Ast\Text;
 
 /** What to write in Pep for functions and methods that other languages have for numbers, text, lists and maps. */
 final class Habits
 {
-    public const string NO_FUNCTIONS = 'Functions as values are not there yet. Write a `for`.';
+    /** For `x => x + 1` and all other ways to write a function without a name. */
+    public const array FUNCTION = ['A function without a name is written with `fn` and `{ }`.', 'fn(x) { x + 1 }'];
 
     /** Functions of PHP and Python: `$1` is the first value they get, and one that starts the text is what the method is of. */
     private const array CALLS = [
@@ -43,14 +46,13 @@ final class Habits
         'array_sum' => '$1.sum()', 'array_unique' => '$1.unique()', 'array_reverse' => '$1.reversed()', 'array_merge' => '$1 + $2', 'array_replace' => '$1.merged($2)',
         'array_key_first' => '$1.keys().first()', 'array_key_last' => '$1.keys().last()', 'array_first' => '$1.first()', 'array_last' => '$1.last()',
         'sort' => '$1 = $1.sorted()', 'rsort' => '$1 = $1.sorted().reversed()', 'sorted' => '$1.sorted()', 'range' => '0..10',
+        'array_map' => '$2.map($1)', 'array_filter' => '$1.filter($2)', 'array_any' => '$1.any($2)', 'array_all' => '$1.all($2)', 'array_find' => '$1.find($2)', 'map' => '$2.map($1)', 'filter' => '$2.filter($1)',
+        'array_reduce' => 'for item in $1 {', 'array_walk' => 'for item in $1 {', 'reduce' => 'for item in $2 {', 'usort' => '$1 = $1.sorted(fn(a, b) { a < b })', 'uasort' => 'for key in $1.keys().sorted() {', 'uksort' => 'for key in $1.keys().sorted() {',
         'json_encode' => 'json.write($1)', 'json_decode' => 'json.read($1)?',
         'file_get_contents' => 'file.read($1)?', 'file_put_contents' => 'file.write($1, $2)?', 'file_exists' => 'file.exists($1)', 'is_file' => 'file.exists($1)', 'unlink' => 'file.delete($1)?',
         'mkdir' => 'file.makeFolder($1)?', 'rename' => 'file.rename($1, $2)?', 'scandir' => 'file.list($1)?',
         'time' => 'time.now()', 'var_dump' => 'print($1)', 'print_r' => 'print($1)', 'println' => 'print($1)', 'die' => 'program.exit(1)', 'exit' => 'program.exit(1)', 'getenv' => 'program.env($1)',
     ];
-
-    /** Functions that take a function themselves. */
-    private const array CALLS_WITH_FUNCTIONS = ['array_map', 'array_filter', 'array_reduce', 'array_walk', 'array_any', 'array_all', 'array_find', 'usort', 'uasort', 'uksort', 'map', 'filter', 'reduce'];
 
     /** Of a string: `$0` is what the method is of. */
     private const array OF_STRING = [
@@ -63,21 +65,30 @@ final class Habits
         'reverse' => '$0.reversed()', 'rev' => '$0.reversed()', 'charCodeAt' => '$0.byteAt($1)', 'codePointAt' => '$0.byteAt($1)', 'splitlines' => '$0.lines()', 'toArray' => '$0.chars()', 'characters' => '$0.chars()',
         'concat' => '$0 + $1', 'append' => '$0 += $1', 'push' => '$0 += $1', 'push_str' => '$0 += $1', 'isEmpty' => '$0.len == 0', 'is_empty' => '$0.len == 0', 'empty' => '$0.len == 0', 'equals' => '$0 == $1',
         'parseInt' => '$0.toInt()', 'toFloatOrNull' => '$0.toFloat()', 'toNumber' => '$0.toFloat()', 'parse' => '$0.toInt()', 'toBase64' => '$0.base64()', 'toHex' => '$0.hex()', 'encode' => '$0.urlEncode()', 'decode' => '$0.urlDecode()', 'toBytes' => '$0.bytes()', 'as_bytes' => '$0.bytes()', 'escape' => '$0.escapeHtml()',
-        'clear' => '$0 = ""',
+        'clear' => '$0 = ""', 'map' => '$0.chars().map($1)', 'filter' => '$0.chars().filter($1)', 'any' => '$0.chars().any($1)', 'all' => '$0.chars().all($1)',
     ];
 
     private const array OF_LIST = [
         'length' => '$0.len', 'size' => '$0.len', 'count' => '$0.len', 'append' => '$0.push($1)', 'add' => '$0.push($1)', 'push_back' => '$0.push($1)', 'concat' => '$0 + $1', 'extend' => '$0 += $1', 'merge' => '$0 + $1', 'merged' => '$0 + $1', 'addAll' => '$0 += $1',
-        'includes' => '$0.contains($1)', 'include' => '$0.contains($1)', 'has' => '$0.contains($1)', 'find' => '$0.indexOf($1)', 'index' => '$0.indexOf($1)', 'position' => '$0.indexOf($1)', 'reverse' => '$0 = $0.reversed()', 'rev' => '$0.reversed()',
+        'includes' => '$0.contains($1)', 'include' => '$0.contains($1)', 'has' => '$0.contains($1)', 'index' => '$0.indexOf($1)', 'position' => '$0.indexOf($1)', 'reverse' => '$0 = $0.reversed()', 'rev' => '$0.reversed()',
         'shift' => '$0.remove(0)', 'unshift' => '$0.insert(0, $1)', 'prepend' => '$0.insert(0, $1)', 'delete' => '$0.remove($1)', 'removeAt' => '$0.remove($1)', 'remove_at' => '$0.remove($1)', 'del' => '$0.remove($1)', 'splice' => '$0.remove($1)', 'at' => '$0.get($1)',
         'distinct' => '$0.unique()', 'uniq' => '$0.unique()', 'dedup' => '$0.unique()', 'isEmpty' => '$0.len == 0', 'is_empty' => '$0.len == 0', 'empty' => '$0.len == 0', 'subarray' => '$0.slice($all)', 'copy' => 'let other = $0', 'clone' => 'let other = $0',
         'enumerate' => 'for i, item in $0 {', 'entries' => 'for i, item in $0 {', 'iter' => 'for item in $0 {', 'implode' => '$0.join($1)', 'toString' => '$0.join(", ")', 'toText' => '$0.join(", ")', 'set' => '$0[$1] = $2',
+        'some' => '$0.any($1)', 'exists' => '$0.any($1)', 'every' => '$0.all($1)', 'where' => '$0.filter($1)', 'select' => '$0.map($1)', 'detect' => '$0.find($1)', 'findLast' => '$0.reversed().find($1)',
+        'forEach' => 'for item in $0 {', 'for_each' => 'for item in $0 {', 'each' => 'for item in $0 {', 'reduce' => 'for item in $0 {', 'fold' => 'for item in $0 {', 'flatMap' => 'for item in $0 {', 'flat_map' => 'for item in $0 {',
+        'findIndex' => 'for i, item in $0 {', 'find_index' => 'for i, item in $0 {', 'groupBy' => '(groups[item...] ?? []).push(item)', 'group_by' => '(groups[item...] ?? []).push(item)',
     ];
+
+    /** All of these are `sorted` with a function. */
+    private const array SORTS = ['sort', 'sorted', 'sortBy', 'sort_by', 'sortedBy', 'sorted_by', 'sortWith', 'usort', 'orderBy', 'order_by'];
+
+    private const string OVER_MAP = 'for key, value in $0 {';
 
     private const array OF_MAP = [
         'length' => '$0.len', 'size' => '$0.len', 'count' => '$0.len', 'merge' => '$0.merged($1)', 'update' => '$0 = $0.merged($1)', 'extend' => '$0 = $0.merged($1)', 'putAll' => '$0 = $0.merged($1)',
         'items' => 'for key, value in $0 {', 'entries' => 'for key, value in $0 {', 'iter' => 'for key, value in $0 {', 'isEmpty' => '$0.len == 0', 'is_empty' => '$0.len == 0', 'empty' => '$0.len == 0', 'copy' => 'let other = $0', 'clone' => 'let other = $0',
         'pop' => '$0.remove($1)', 'contains_key' => '$0.has($1)', 'hasKey' => '$0.has($1)', 'sorted' => '$0.keys().sorted()', 'first' => '$0.values().first()', 'last' => '$0.values().last()', 'sum' => '$0.values().sum()',
+        'map' => self::OVER_MAP, 'filter' => self::OVER_MAP, 'find' => self::OVER_MAP, 'any' => self::OVER_MAP, 'all' => self::OVER_MAP, 'reduce' => self::OVER_MAP, 'forEach' => self::OVER_MAP, 'each' => self::OVER_MAP,
     ];
 
     /** Numbers: functions of one of them that are methods in Pep. In small letters, as the languages differ in that. */
@@ -109,9 +120,6 @@ final class Habits
      */
     public static function call(string $name, array $arguments, Position $position): ?Problem
     {
-        if (in_array($name, self::CALLS_WITH_FUNCTIONS, true)) {
-            return new Problem($position, "There is no function `{$name}`. " . self::NO_FUNCTIONS, 'for item in items {');
-        }
         // Of one value they are about a list: `max(l)`. With more, and for all else that calculates, about numbers.
         $ofList = count($arguments) === 1 && preg_match('/^(?:math\.)?(min|max)$/i', $name, $found) === 1 ? strtolower($found[1]) : null;
         $habit = $ofList === null ? self::ofNumbers($name, array_map(self::calculated(...), $arguments)) : null;
@@ -149,6 +157,12 @@ final class Habits
         if ($type === Type::string() && in_array($name, ['charAt', 'char_at', 'at', 'get'], true)) {
             return self::character($object, $arguments[0] ?? null);
         }
+        if ($type->item !== null && in_array($name, self::SORTS, true)) {
+            return self::filled('$0.sorted(' . self::less($type->item) . ')', $self, []);
+        }
+        if ($type->item !== null && $name === 'count' && $arguments !== []) {
+            return self::filled('$0.filter($1).len', $self, $given);
+        }
         $write = (match (true) {
             $type === Type::string() => self::OF_STRING,
             $type->item !== null => self::OF_LIST,
@@ -157,6 +171,34 @@ final class Habits
         })[$name] ?? null;
 
         return $write === null ? null : self::filled($write, $self, $given);
+    }
+
+    /**
+     * A function of this type: without a name, or as the declaration of one with this name.
+     */
+    public static function example(Type $function, ?string $name): string
+    {
+        $parameters = [];
+        foreach ($function->function->parameters ?? [] as $index => $type) {
+            // `request: http.Request`, and else a, b, c.
+            $of = $type->isStruct ? lcfirst((string) preg_replace('/^.*\./', '', $type->name)) : '';
+            $of = $of === '' || isset($parameters[$of]) ? chr(ord('a') + $index % 26) : $of;
+            $parameters[$of] = "{$of}: {$type->name}";
+        }
+        if ($name === null) {
+            return 'fn(' . implode(', ', array_keys($parameters)) . ') { ... }';
+        }
+
+        return "fn {$name}(" . implode(', ', $parameters) . ')' . substr($function->name, strlen('fn(' . implode(', ', array_map(static fn(Type $type): string => $type->name, $function->function->parameters ?? [])) . ')')) . ' {';
+    }
+
+    /** What `sorted` can get for a list of these, by the first field that has an order. */
+    public static function less(Type $item): string
+    {
+        $field = array_find_key($item->fields, static fn(array $field): bool => $field['type']->isNumber() || $field['type'] === Type::string());
+        $of = $field === null ? '' : ".{$field}";
+
+        return $field === null && !$item->isNumber() && $item !== Type::string() ? 'fn(a, b) { ... }' : "fn(a, b) { a{$of} < b{$of} }";
     }
 
     /** `s.trim` for `s.trim()`, and `s.length`. */
@@ -232,6 +274,7 @@ final class Habits
             $node instanceof Integer => (string) $node->value,
             $node instanceof Field => self::text($node->object) . ".{$node->name}",
             $node instanceof Item => self::text($node->list) . '[' . self::text($node->index) . ']',
+            $node instanceof FunctionOf => 'fn(' . implode(', ', array_map(static fn(Parameter $parameter): string => $parameter->name, $node->parameters)) . ') { ... }',
             $node instanceof Text && count($node->parts) < 2 && is_string($node->parts[0] ?? '') && strlen($node->parts[0] ?? '') < 30
                 => '"' . strtr($node->parts[0] ?? '', ['\\' => '\\\\', '"' => '\"', '{' => '\{', "\n" => '\n', "\t" => '\t', "\r" => '\r']) . '"',
             default => '...',

@@ -13,6 +13,8 @@ final readonly class Call extends Expression
         Position $position,
         public string $function,
         public array $arguments,
+        /** The name as it is written, which may be that of a variable with a function. */
+        public ?string $name = null,
     ) {
         parent::__construct($position);
     }

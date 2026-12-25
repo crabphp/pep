@@ -196,7 +196,7 @@ print(prices.indexOf(3) ?? -1)       // -> 1
 ```
 
 - `push`, `insert(at, item)`, `pop`, `remove(at)`, `clear` and `+=` change the list. All others leave it as it is and give something new.
-- `+`, `slice` (as for a string), `reversed`, `contains` and `indexOf` work on lists of anything. `sorted`, `unique`, `min` and `max` are for `int`, `float` and `string`, and `sum` is for numbers.
+- `+`, `slice` (as for a string), `reversed`, `contains` and `indexOf` work on lists of anything. `sorted`, `unique`, `min` and `max` are for `int`, `float` and `string`, and `sum` is for numbers. `sorted` puts anything in order when it gets a [function](#functions-as-values), and `map`, `filter`, `find`, `any` and `all` need one.
 - `insert` can also put an item right after the last one: `insert(list.len, item)`. Any other place that is not there stops the program.
 
 When it is not sure that there is one, `get`, `first`, `last`, `min` and `max` give an item, and `pop` and `remove` take one out. All may give nothing, so they give a `string?` here:
@@ -434,6 +434,85 @@ show(7, true)        // -> 7 7
 ```
 
 Functions stand at the top level, in any order. A function sees its parameters and other functions, not the variables of the script. Parameters cannot change.
+
+### Functions as values
+
+The name of a function without `( )` is a value, as a number is. It can be in a variable, a field, a list or a map, and go into a function or come out of one. Its type is written like its first line, without names: `fn(int, string): bool`, or `fn(int)` for one that gives nothing back.
+
+```pep
+fn double(x: int): int { x * 2 }
+
+fn twice(change: fn(int): int, x: int): int { change(change(x)) }
+
+let f = double
+print(f(4))                          // -> 8
+print(twice(double, 3))              // -> 12
+print(twice(fn(x) { x - 1 }, 3))     // -> 1
+let square = fn(x: int): int { x * x }
+print(square(5))                     // -> 25
+```
+
+`fn(x) { ... }` is a function without a name. Its types can be left out where the place it is for says them, and have to be written elsewhere. It sees only its parameters and the functions and types of the program, and not the variables around it. That comes later: until then pass them as parameters, or write a `for`.
+
+Lists take a function in `map`, `filter`, `find`, `any`, `all` and `sorted`:
+
+```pep
+struct User { name: string, age: int }
+
+let users = [User { name: "Dau", age: 30 }, User { name: "Bang", age: 17 }, User { name: "Crab", age: 25 }]
+let adults = users.filter(fn(user) { user.age >= 18 })
+for user in adults.sorted(fn(a, b) { a.age < b.age }) {
+    print(user.name)                 // -> Crab Dau
+}
+print(users.map(fn(user) { user.name }).join(", ")) // -> Dau, Bang, Crab
+if let user = users.find(fn(user) { user.age < 18 }) {
+    print(user.name)                 // -> Bang
+}
+print(users.any(fn(user) { user.age > 40 }))  // -> false
+print(users.all(fn(user) { user.age > 10 }))  // -> true
+```
+
+- `map` gives a list of what the function gives. `find` gives the first item for which it is `true`, or `none`.
+- The function for `sorted` says whether its first value comes before the second. Items of which neither does keep their order.
+- These functions cannot fail: handle a failure in them with `catch`, or write a `for`. To add up a list or to only do something with each item there is `for` as well, and so there is for maps.
+
+A list or a map of functions is all that a router needs:
+
+```pep
+struct Request { method: string, path: string }
+struct Route { method: string, path: string, handle: fn(Request): string }
+
+fn home(request: Request): string { "Welcome" }
+fn addUser(request: Request): string { "Added by {request.method}" }
+fn missing(request: Request): string { "There is no {request.path}" }
+
+let routes = [
+    Route { method: "GET", path: "/", handle: home },
+    Route { method: "POST", path: "/users", handle: addUser },
+    Route { method: "GET", path: "/hello", handle: fn(request) { "Hello from {request.path}" } },
+]
+
+fn answer(routes: list<Route>, request: Request): string {
+    for route in routes {
+        if route.method == request.method && route.path == request.path { return route.handle(request) }
+    }
+    missing(request)
+}
+
+print(answer(routes, Request { method: "POST", path: "/users" }))   // -> Added by POST
+print(answer(routes, Request { method: "GET", path: "/hello" }))    // -> Hello from /hello
+print(answer(routes, Request { method: "GET", path: "/nothing" }))  // -> There is no /nothing
+
+let byPath: map<string, fn(Request): string> = ["/": home, "/users": addUser]
+let request = Request { method: "GET", path: "/" }
+print((byPath[request.path] ?? missing)(request))                   // -> Welcome
+```
+
+- A function that can [fail](#failures) says so in its type, `fn(int): string fails NotFound`, and is called with `?` or `catch`. One that fails with less can be where one that fails with more is wanted.
+- One that may be missing is `(fn(int): string)?`, in parentheses, as `fn(int): string?` gives a `string?`. They are also needed around the type of a function that another one gives back, when one of them has a `fails`.
+- What comes out of a call or a map is called at once: `make()(1)`, `(routes[path] ?? missing)(request)`. In a field it looks like a method: `route.handle(request)`.
+- `==` says whether two are the same function. A function cannot be printed, be JSON, be stored in a database or be the key of a map.
+- Those of another file are values too, `users.find`, and so are those of Pep, such as `time.iso`. `print`, `json.write` and the like take more than one type, and the methods of a value belong to it: write a function that calls them.
 
 ## Failures
 
