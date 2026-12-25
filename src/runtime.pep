@@ -2384,6 +2384,26 @@ fn @wait_for(socket: int, writing: int, seconds: int): int {
 
 fn @call(number: int, a: int, b: int, c: int): int { @syscall(number, a, b, c, 0, 0, 0) }
 
+// Ends a process that this one started: with TERM, so that it can finish, and after two seconds with KILL.
+fn @end_process(id: int) {
+    let mark = @get(0)
+    let memory = @scratch(16)
+    // A millisecond.
+    @store(memory, 0)
+    @store(memory + 8, 1000000)
+    // wait4, without waiting. When it is over already, its number may be that of a stranger by now.
+    var ended = @syscall(61, id, 0, 1, 0, 0, 0)
+    if ended == 0 { @call(62, id, 15, 0) }
+    var waited = 0
+    while ended == 0 || ended == -4 {
+        if waited == 2000 { @call(62, id, 9, 0) }
+        @call(35, memory, 0, 0)
+        waited += 1
+        ended = @syscall(61, id, 0, 1, 0, 0, 0)
+    }
+    @set(0, mark)
+}
+
 // Where the program called the library, for a mistake in there, or else the other text.
 fn @place(other: int): int {
     let place = @get(60)

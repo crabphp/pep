@@ -4,7 +4,7 @@
 // A hash to keep in place of the password. It is bcrypt, as `password_hash` of
 // PHP makes it, and takes about 0.4 seconds on purpose: whoever steals
 // the hashes needs that long for each guess. Only the first 72 bytes count.
-fn crypto.hashPassword(password: string): string {
+fn crypto.hashPassword(password: string): string { // TEST: if true { return @crypto_hash(password, 4) }
     let salt = @crypto_bytes(16)
     // The last of 22 letters has only two bits left to say.
     let start = "$2y$12$" + @crypto_letters(salt, 16, @word("./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"))
@@ -174,4 +174,16 @@ fn @bcrypt_lock(state: int, pair: int) {
     }
     @store(pair, @xor(right, @load(state + 136)))
     @store(pair + 8, @xor(left, @load(state + 128)))
+}
+
+// As crypto.hashPassword, with a cost of your own: that one has 12, and each one more takes twice as long.
+fn crypto.hashPasswordWith(password: string, cost: int): string {
+    if cost < 10 || cost > 20 { @stop(@place(@word("")), @word("The cost of a password hash can be 10 to 20, and this one is {cost}. Less is too easy to guess, and `pep test` uses the lowest cost by itself.")) }
+    // TEST: if true { return @crypto_hash(password, 4) }
+    @crypto_hash(password, cost)
+}
+
+fn @crypto_hash(password: string, cost: int): string {
+    let letters = @word("./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+    @bcrypt(password, "$2y$" + if cost < 10 { "0" } else { "" } + "{cost}$" + @crypto_letters(@crypto_bytes(16), 16, letters))
 }

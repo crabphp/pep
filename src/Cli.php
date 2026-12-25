@@ -10,11 +10,14 @@ final class Cli
         pep run <file>               run a program
         pep test <file>              run its tests
         pep test [folder]            run the tests of every file below it
+        pep test --side-by-side      the same with files at the same time
         pep build <file> [-o <out>]  write a program Linux can run without Pep
         pep check <file> [--json]    look for mistakes only
         pep guide                    the whole language, on one page
 
         TEXT;
+
+    private const string SIDE_BY_SIDE = '--side-by-side';
 
     /** @param list<string> $arguments */
     public function run(array $arguments): int
@@ -39,6 +42,11 @@ final class Cli
     /** @param list<string> $arguments */
     private function start(array $arguments, bool $tests): int
     {
+        // Before the folder or after it. What follows is for the programs.
+        $at = $tests ? array_search(self::SIDE_BY_SIDE, array_slice($arguments, 0, 2), true) : false;
+        if ($at !== false) {
+            array_splice($arguments, $at, 1);
+        }
         $file = array_shift($arguments) ?? ($tests ? '.' : null);
         if ($file === null) {
             return $this->usage(STDERR, 2);
@@ -47,66 +55,15 @@ final class Cli
             throw new \RuntimeException('`pep run` and `pep test` need PHP with pcntl. `pep build` works without it.');
         }
         if ($tests && is_dir($file)) {
-            return $this->testAll($file, $arguments);
+            return (new TestRun($arguments, $at !== false, $this->report(...)))->run($file, self::filesBelow($file === '.' ? '' : rtrim($file, '/') . '/'));
         }
         $place = Launcher::place();
-        $program = $this->compiler($file, $tests)->compile($place);
+        $program = Compiler::ofFile($file, $tests)->compile($place);
         if (is_string($program)) {
             Launcher::start($program, $place, $arguments);
         }
 
         return $this->report($file, $program);
-    }
-
-    /** @param list<string> $arguments */
-    private function testAll(string $folder, array $arguments): int
-    {
-        $passed = $all = $files = $wrong = 0;
-        $said = [];
-        foreach (self::filesBelow($folder === '.' ? '' : rtrim($folder, '/') . '/') as $file) {
-            $compiler = $this->compiler($file, true);
-            $problems = $compiler->check();
-            if ($problems === [] && !$compiler->hasTests()) {
-                continue;
-            }
-            $files++;
-            echo "{$file}\n";
-            if ($problems !== []) {
-                $wrong++;
-                echo "FAILED  has mistakes, or uses a file that has\n";
-                // Those in a file that many use are said once.
-                $this->report($file, array_filter($problems, static function (Problem $problem) use ($file, &$said): bool {
-                    $key = ($problem->position->file ?? $file) . ":{$problem->position->line}:{$problem->position->column}";
-                    $isNew = !isset($said[$key]);
-                    $said[$key] = true;
-
-                    return $isNew;
-                }));
-                continue;
-            }
-            $place = Launcher::place();
-            $program = $compiler->compile($place);
-            $last = '';
-            // The last line is how many passed, which comes once for all files.
-            Launcher::run(is_string($program) ? $program : throw new \LogicException(), $place, $arguments, static function (string $line) use (&$last): void {
-                echo $last;
-                $last = $line;
-            });
-            if (preg_match('/^(\d+) of (\d+) tests passed$/', $last, $found) !== 1) {
-                $wrong++;
-                echo $last, "FAILED  did not get to its end\n";
-                continue;
-            }
-            $passed += (int) $found[1];
-            $all += (int) $found[2];
-        }
-        if ($files === 0) {
-            echo "There are no tests below {$folder}. Write one: test \"adds\" { assert 1 + 1 == 2 }\n";
-            return 1;
-        }
-        echo "{$passed} of {$all} tests passed in {$files} ", $files === 1 ? 'file' : 'files', $wrong === 0 ? '' : ", and {$wrong} could not be tested", "\n";
-
-        return $wrong === 0 && $passed === $all ? 0 : 1;
     }
 
     /**
@@ -146,7 +103,7 @@ final class Cli
         if (is_dir($output)) {
             throw new \RuntimeException("{$output} is a directory. Name a file with -o.");
         }
-        $compiler = $this->compiler($file);
+        $compiler = Compiler::ofFile($file);
         $program = $compiler->compile();
         if (is_array($program)) {
             return $this->report($file, $program);
@@ -177,7 +134,7 @@ final class Cli
         if (count($files) !== 1) {
             return $this->usage(STDERR, 2);
         }
-        $problems = $this->compiler($files[0])->check();
+        $problems = Compiler::ofFile($files[0])->check();
         if (!$json) {
             return $problems === [] ? 0 : $this->report($files[0], $problems);
         }
@@ -198,16 +155,6 @@ final class Cli
         readfile(__DIR__ . '/../docs/guide.md');
 
         return 0;
-    }
-
-    private function compiler(string $file, bool $tests = false): Compiler
-    {
-        $source = is_file($file) ? @file_get_contents($file) : false;
-        if ($source === false) {
-            throw new \RuntimeException("Cannot read {$file}.");
-        }
-
-        return new Compiler($source, $file, tests: $tests);
     }
 
     /** @param list<Problem> $problems */

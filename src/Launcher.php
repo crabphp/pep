@@ -23,30 +23,34 @@ final class Launcher
     }
 
     /**
-     * Runs it beside this process, for more than one after the other.
+     * Starts it beside this process, which goes on.
      *
      * @param string $program Compiled as for start().
      * @param list<string> $arguments
-     * @param \Closure(string): void $line Gets each line that the program prints.
-     * @return int Its exit status.
+     * @param bool $isTogether Whether what it writes to standard error comes in the same stream, and nothing goes in.
+     * @return array{resource, resource} The process, and what it prints. Its exit status is for ended().
      */
-    public static function run(string $program, string $file, array $arguments, \Closure $line): int
+    public static function beside(string $program, string $file, array $arguments, bool $isTogether): array
     {
-        pcntl_signal(SIGPIPE, SIG_DFL);
         pcntl_sigprocmask(SIG_BLOCK, self::ENDING);
         $written = self::write($program, $file);
-        $process = $written ? @proc_open([$file, ...$arguments], [1 => ['pipe', 'w']], $pipes) : false;
+        $streams = [1 => ['pipe', 'w']] + ($isTogether ? [0 => ['file', '/dev/null', 'r'], 2 => ['redirect', 1]] : []);
+        $process = $written ? @proc_open([$file, ...$arguments], $streams, $pipes) : false;
         pcntl_sigprocmask(SIG_UNBLOCK, self::ENDING);
-        while ($process !== false && ($text = fgets($pipes[1])) !== false) {
-            $line($text);
-        }
-        $status = $process === false ? 127 : proc_close($process);
-        // It is still there only when the program never started.
-        if ($status === 127 && @unlink($file) || !$written) {
+        if ($process === false) {
+            @unlink($file);
             throw new \RuntimeException(self::refused($written, $file));
         }
 
-        return $status;
+        return [$process, $pipes[1]];
+    }
+
+    /** Whether it ever started shows only at its end: then it is still there. */
+    public static function ended(int $status, string $file): void
+    {
+        if ($status === 127 && @unlink($file)) {
+            throw new \RuntimeException(self::refused(true, $file));
+        }
     }
 
     private static function write(string $program, string $file): bool
