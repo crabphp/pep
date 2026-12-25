@@ -1102,8 +1102,8 @@ for ($i = 0; $i < 10; $i++) {
         . "function slice(\$l, \$a, \$b) { \$n = count(\$l); return array_slice(\$l, at(\$a, \$n), max(0, at(\$b, \$n) - at(\$a, \$n))); }\n"
         . "function cut(\$t, \$a, \$b) { \$n = strlen(\$t); return substr(\$t, at(\$a, \$n), max(0, at(\$b, \$n) - at(\$a, \$n))); }\n"
         . "function unique(\$l) { return array_values(array_unique(\$l, is_string(\$l[0] ?? '') ? SORT_STRING : SORT_REGULAR)); }\n"
-        // As texts also where they look like numbers.
-        . "function least(\$l) { sort(\$l, is_string(\$l[0]) ? SORT_STRING : SORT_REGULAR); return \$l[0]; }\nfunction most(\$l) { sort(\$l, is_string(\$l[0]) ? SORT_STRING : SORT_REGULAR); return \$l[count(\$l) - 1]; }\n"
+        // As texts also where they look like numbers. Of equal ones, such as 0.0 and -0.0, the first.
+        . "function least(\$l) { sort(\$l, is_string(\$l[0]) ? SORT_STRING : SORT_REGULAR); return \$l[0]; }\nfunction most(\$l) { \$m = \$l[0]; foreach (\$l as \$x) if ((is_string(\$x) ? strcmp(\$x, \$m) : \$x <=> \$m) > 0) \$m = \$x; return \$m; }\n"
         // A copy of each value, as PHP's closures have with `use`, and to compare.
         . "final class Remembering { private static int \$calls = 0; public function __construct(public readonly string \$name, public readonly array \$values) {}\n"
         . "public function __invoke(...\$given) { if (++self::\$calls > 20000) throw new \\OverflowException(); \$result = (__NAMESPACE__ . '\\\\' . \$this->name)(...\$this->values, ...\$given);\n"
