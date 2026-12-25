@@ -4,7 +4,7 @@
 // themselves, as in runtime.pep. Each has the reason why it is right.
 //
 // One process watches over the workers, one for each processor. They share the
-// listening socket and nothing else. A worker reads from any connection that
+// listening socket and how many connections each has, and nothing else. A worker reads from any connection that
 // has something and starts a task for each complete request in it. Most are over
 // at once. One that waits, for a database, steps aside until that has answered,
 // and its connection waits with it. A connection only has memory of its own while
@@ -540,8 +540,11 @@ fn @http_watch(listener: int, handle: int, settings: http.Settings) {
     @syscall(14, 0, memory, 0, 8, 0, 0)
     let signals = @syscall(289, -1, memory, 8, 524288, 0, 0)
     let workers = memory + 1024
+    // Shared, so that each worker can tell how many connections the others have.
+    let counts = @syscall(9, 0, count * 64, 3, 33, -1, 0)
+    if counts < 0 { @no_memory() }
     @flush()
-    for i in 0..count { @store(workers + i * 8, @http_worker(listener, handle, settings, memory)) }
+    for i in 0..count { @store(workers + i * 8, @http_worker(listener, handle, settings, memory, counts, i, count)) }
     var isOver = false
     while !isOver {
         let read = @call(0, signals, memory + 256, 128)
@@ -561,7 +564,7 @@ fn @http_watch(listener: int, handle: int, settings: http.Settings) {
                     @store(memory, 0)
                     @store(memory + 8, 100000000)
                     @call(35, memory, 0, 0)
-                    @store(workers + i * 8, @http_worker(listener, handle, settings, memory))
+                    @store(workers + i * 8, @http_worker(listener, handle, settings, memory, counts, i, count))
                 }
             }
         }
@@ -585,7 +588,7 @@ fn @http_processors(memory: int): int {
     if count < 1 { 1 } else { count }
 }
 
-fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int): int {
+fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int, counts: int, number: int, workers: int): int {
     let id = @call(57, 0, 0, 0)
     if id != 0 { return id }
     // The new process. It ends with the one that watches.
@@ -595,7 +598,7 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
     // Of the signals it only waits for TERM; Ctrl+C is for the one that watches.
     @store(memory, 16384)
     let signals = @syscall(289, -1, memory, 8, 526336, 0, 0)
-    @http_work(listener, handle, settings, signals)
+    @http_work(listener, handle, settings, signals, counts, number, workers)
     @flush()
     @call(231, 0, 0, 0)
     0
@@ -609,7 +612,10 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
 // seconds, 80 the highest file so far, 88 whether it accepts, 96 whether it is
 // stopping, 104 the signals, 112 the largest body, 120 the lines of the log that
 // are not written yet, or 0 without a log, and 128 how long they are, 136 the room
-// for an incomplete request.
+// for an incomplete request, 144 how many connections each worker has, 64 bytes for
+// each in memory that all of them see, 152 which one this is and 160 how many there
+// are, 168 until when it leaves new connections to the others, or 0, and 176 whether
+// it has done so.
 //
 // About the request it looks at: 200 how long the method is, 208 where the
 // target is and 216 how long, 224 the length up to the body, 232 of the body,
@@ -641,7 +647,7 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
 // What was read of an incomplete request has 64 bytes before it: 0 the length of
 // all when that is known, and from 8 on how far its chunks are.
 
-fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int) {
+fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int, counts: int, number: int, workers: int) {
     let s = @map_memory(8192)
     @store(s + 8, listener)
     @store(s + 16, handle)
@@ -653,6 +659,11 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int)
     @store(s + 112, settings.bodyLimit)
     // The head, the body, and always some more to read into, for the lines between chunks.
     @store(s + 136, settings.bodyLimit + 131072)
+    @store(s + 144, counts)
+    @store(s + 152, number)
+    @store(s + 160, workers)
+    // The one before it may have ended with some.
+    @http_count(s, 0)
     if settings.log { @store(s + 120, @map_memory(4096)) }
     @http_name_bytes(s + 2048)
     let epoll = @call(291, 524288, 0, 0)
@@ -667,14 +678,23 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int)
         @flush()
         if @load(s + 128) != 0 { @http_write_log(s) }
         // At most a second, and not at all when a task only let others go first.
-        let count = @syscall(232, epoll, @load(s + 24), 256, if @get(57) == 0 { 1000 } else { 0 }, 0, 0)
+        let time = if @get(57) != 0 { 0 } else if @load(s + 168) != 0 { 1 } else { 1000 }
+        let count = @syscall(232, epoll, @load(s + 24), 256, time, 0, 0)
         @http_tick(s)
         @store(s + 376, 0)
+        if @load(s + 168) != 0 && @load(s + 96) == 0 && @http_microseconds(s) >= @load(s + 168) {
+            // The other workers had their chance.
+            @store(s + 168, 0)
+            @store(s + 176, 1)
+            @http_accepting(s, 1)
+        }
         for i in 0..count {
             let event = @load(s + 24) + i * 12
             let socket = @load(event + 4)
             if socket == listener {
-                @http_accept(s)
+                // Few at once, for the others to get theirs. A round with much to do takes more, or new
+                // connections would wait for long.
+                @http_accept(s, 1 + count / 16)
             } else if socket == signals {
                 @http_stop(s)
             } else if @load(@http_connection(s, socket)) == 2 {
@@ -750,8 +770,19 @@ fn @http_tick(s: int) {
     if @load(s + 96) == 0 { @http_accepting(s, 1) }
 }
 
-fn @http_accept(s: int) {
-    for i in 0..64 {
+// Linux wakes the worker that has waited for the listener longest. A worker that got a connection goes to the
+// end of that row by leaving and coming back, so they take turns, and one that is busy is passed over.
+//
+// Of many at the same time, those that are awake first would still take most. So a worker with more than its
+// share leaves them to the others for a millisecond, and then takes what is still there, as they may be busy.
+fn @http_accept(s: int, most: int) {
+    if @load(s + 96) == 1 { return }
+    for i in 0..most {
+        if @load(s + 176) == 0 && @http_has_its_share(s) {
+            @http_accepting(s, 0)
+            @store(s + 168, @http_microseconds(s) + 1000)
+            return
+        }
         // accept4: not blocking, closed in programs that this one starts.
         let socket = @syscall(288, @load(s + 8), 0, 0, 526336, 0, 0)
         if socket < 0 {
@@ -770,10 +801,31 @@ fn @http_accept(s: int) {
         let c = @http_connection(s, socket)
         @store(c, 1)
         @store(c + 48, @load(s + 72) + 30)
-        @store(s + 64, @load(s + 64) + 1)
+        @http_count(s, 1)
         if socket > @load(s + 80) { @store(s + 80, socket) }
         @http_events(s, 1, socket, 1)
     }
+    @store(s + 176, 0)
+    if @load(s + 160) > 1 {
+        @http_accepting(s, 0)
+        @http_accepting(s, 1)
+    }
+}
+
+// How many connections are open, also for the other workers to see.
+fn @http_count(s: int, change: int) {
+    let open = @load(s + 64) + change
+    @store(s + 64, open)
+    @store(@load(s + 144) + @load(s + 152) * 64, open)
+}
+
+// Whether this worker has a quarter more connections than the average of all, and some.
+fn @http_has_its_share(s: int): bool {
+    let counts = @load(s + 144)
+    let workers = @load(s + 160)
+    var all = 0
+    for i in 0..workers { all += @load(counts + i * 64) }
+    @load(s + 64) * workers * 4 > all * 5 + workers * 16
 }
 
 fn @http_close(s: int, socket: int) {
@@ -783,7 +835,7 @@ fn @http_close(s: int, socket: int) {
     @fill(c, 0, 128)
     // This takes it out of epoll as well.
     @call(3, socket, 0, 0)
-    @store(s + 64, @load(s + 64) - 1)
+    @http_count(s, -1)
 }
 
 fn @http_forget_input(s: int, c: int) {
@@ -801,6 +853,7 @@ fn @http_forget_output(c: int) {
 fn @http_stop(s: int) {
     @call(0, @load(s + 104), s + 1024, 128)
     @store(s + 96, 1)
+    @store(s + 168, 0)
     @http_accepting(s, 0)
     @call(3, @load(s + 8), 0, 0)
     for socket in 0..@load(s + 80) + 1 {

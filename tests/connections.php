@@ -134,3 +134,55 @@ for ($try = 0; $try < 150 && ($now = proc_get_status($process))['running']; $try
 same('and then it ends', false, $now['running']);
 proc_terminate($process, SIGKILL);
 proc_close($process);
+
+// Connections are shared evenly between the workers, one after the other as well as many at once.
+[$port, $process] = $start('', "{$directory}/shared");
+$workersOf = static fn($process): array => array_values(array_filter(explode(' ', trim((string) @file_get_contents('/proc/' . ($p = proc_get_status($process)['pid']) . "/task/{$p}/children")))));
+$all = $workersOf($process);
+$open = static fn(): array => array_map(static fn(string $worker): int => count(scandir("/proc/{$worker}/fd") ?: []), $all);
+usleep(100_000);
+$before = $open();
+foreach ([120 => 'one after the other', 600 => 'at once'] as $number => $how) {
+    $sockets = [];
+    for ($i = 0; $i < $number; $i++) {
+        $sockets[] = $socket = stream_socket_client("tcp://127.0.0.1:{$port}", $code, $message, 5, $number === 120 ? STREAM_CLIENT_CONNECT : STREAM_CLIENT_CONNECT | STREAM_CLIENT_ASYNC_CONNECT);
+        if ($number === 120) {
+            fwrite($socket, $get('/'));
+            response($socket);
+        }
+    }
+    if ($number === 600) {
+        foreach ($sockets as $socket) {
+            fwrite($socket, $get('/'));
+        }
+        foreach ($sockets as $socket) {
+            response($socket);
+        }
+    }
+    $shares = array_map(static fn(int $now, int $then): int => $now - $then, $open(), $before);
+    echo "{$number} connections {$how}: ", implode(' ', $shares), "\n";
+    // One after the other within a half of an equal share; at once no more than that above it, and nobody left out.
+    $equal = $number / count($all);
+    same("{$number} connections {$how} are shared evenly", [$number, true, true], [array_sum($shares), max($shares) <= $equal * 1.5 + 1, min($shares) >= $equal / ($number === 120 ? 2 : 6) - 1]);
+    $sockets = [];
+    usleep(200_000);
+}
+// Each of these keeps another worker busy for some time, but for one.
+if (count($all) > 1) {
+    $busy = [];
+    for ($i = 1; $i < count($all); $i++) {
+        $busy[] = $socket = connect($port);
+        fwrite($socket, $get('/spend?28'));
+        usleep(5_000);
+    }
+    $began = microtime(true);
+    for ($i = 0; $i < 20; $i++) {
+        ask($get('/'), $port);
+    }
+    $took = microtime(true) - $began;
+    response($busy[0]);
+    same('new connections go past workers that are busy', true, $took < (microtime(true) - $began) * 0.7);
+    $busy = [];
+}
+proc_terminate($process);
+proc_close($process);
