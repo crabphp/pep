@@ -19,10 +19,8 @@ ini_set('pcre.jit', '0');
 require __DIR__ . '/../src/autoload.php';
 
 const SECONDS = 10;
-/** What is written down in tests/found already, and only counted here. */
-const KNOWN = [
-    '02-json-of-many-fields' => '/^LogicException: runtime:\d+: This is nested too deeply/',
-];
+/** What is written down in tests/found already, and only counted here: the name of the file, and what the mistake looks like. */
+const KNOWN = [];
 const MEGABYTES = 400;
 
 /** Damages the programs of the repository. The same seed and number always give the same program. */

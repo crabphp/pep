@@ -262,6 +262,14 @@ for ($i = 0; $i < 100; $i++) {
 same('4,000 requests with 2,000 mistakes leave no memory behind', true, $memory() - $atFirst < 300);
 same('the workers are the same', $before, $workers());
 same('the mistake is in the log', true, str_contains((string) file_get_contents("{$directory}/log"), 'server.pep:11:9  There is no such place in this list.'));
+// Two that wait for each other in the same worker, and both make a mistake with the library after that.
+$sockets = array_map(static fn(): mixed => connect(), range(1, 8));
+foreach ($sockets as $index => $socket) {
+    fwrite($socket, $get($index % 2 === 0 ? '/wait?5' : '/hash?a'));
+}
+same('mistakes with the library after waiting', [500, 200, 500, 200, 500, 200, 500, 200], array_map(static fn(mixed $socket): int => response($socket)[0], $sockets));
+$line = substr_count(strstr((string) file_get_contents(__DIR__ . '/server.pep'), '/wait', true) ?: '', "\n") + 1;
+same('they name the line that called it', 4, preg_match_all("/server\.pep:{$line}:\d+  crypto\.random needs the smaller number first\.$/m", (string) file_get_contents("{$directory}/log")));
 
 // Clients that are slow, that leave, and many of them.
 $line = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-\n";

@@ -86,6 +86,100 @@ foreach ([
         . "let l = make(100000)\nprint(\"{l.len} {l[99999]}\")", "100000 x99999\n", 5_400_000);
 }
 
+// On its way into a variable nothing is copied: 3.0 MB to make the list, as it is made in owned memory and changes hands.
+$make = "var all: list<string> = []\nfor i in 0..n { all.push(\"x{i}\") }\nall";
+foreach ([
+    'a call' => 'var l = make(n)',
+    'a call that may fail' => 'var l = sure(n)?',
+    'a call with catch' => 'var l = sure(n) catch { _ -> [""] }',
+    'an arm of a catch' => "var l = sure(-1) catch { _ -> { {$make} } }",
+    'a side of an if' => "var l = if n > 5 { {$make} } else { [\"\"] }",
+    'a side of an if let' => "var l = if let given = nobody { given } else { {$make} }",
+    'an arm of a match' => "var l = match n { 1 -> [\"\"], _ -> { {$make} } }",
+    'the other side of a ??' => 'var l = nobody ?? make(n)',
+    'a function that returns an if' => 'var l = sides(n)',
+    'a function that gives what another gives' => 'var l = again(n)',
+    'a new value' => "var l = [\"\"]\nl = make(n)",
+    'a new value of an if' => "var l = [\"\"]\nl = if n > 5 { {$make} } else { [\"\"] }",
+    'a field' => "var s = S { l: [] }\ns.l = make(n)\nlet l = s.l",
+    'push' => "var more = [[\"\"]]\nmore.push(make(n))\nlet l = more[1]",
+    'insert' => "var more = [[\"\"]]\nmore.insert(0, make(n))\nlet l = more[0]",
+    'a key' => "var more: map<string, list<string>> = []\nmore[\"a\"] = make(n)\nlet l = more[\"a\"] ?? []",
+    'what may be missing' => "var some: list<string>? = make(n)\nlet l = some ?? []",
+    'what may be missing or fail' => "var some: list<string>? = sure(n)?\nlet l = some ?? []",
+] as $name => $source) {
+    modes("moves into a variable: {$name}", "error Never\nstruct S { l: list<string> }\nfn sure(n: int): list<string> fails Never { if n < 0 { fail Never }\n make(n) }\n"
+        . "fn make(n: int): list<string> { {$make} }\nfn again(n: int): list<string> { let other = 1\nmake(n) }\n"
+        . "fn sides(n: int): list<string> { return if n > 5 { {$make} } else { [] } }\n"
+        . "let n = 100000\nlet nobody: list<string>? = none\n{$source}\nprint(\"{l.len} {l[99999]}\")", "100000 x99999\n", 3_100_000);
+}
+modes('a function that returns an if copies once', "fn sides(n: int): list<string> { return if n > 5 { {$make} } else { [] } }\nlet l = sides(100000)\nprint(l.len)", "100000\n", 5_400_000);
+
+// What is not new is still copied, and a variable that is used again keeps what it has.
+modes('what somebody else holds is copied', <<<'PEP'
+    struct S { l: list<string>, t: string = "t" }
+    error Gone { l: list<string> }
+    fn same(l: list<string>): list<string> { l }
+    fn inside(s: S): list<string> { if s.t == "t" { s.l } else { [] } }
+    fn both(n: int): list<S> { var a = S { l: ["a{n}"] }
+        var out = [a]
+        out.push(a)
+        a.l.push("b")
+        out.push(a)
+        out }
+    fn late(l: list<string>, n: int): list<string> fails Gone { var own = l
+        own.push("own{n}")
+        if n == 1 { fail Gone { l: own } }
+        if n == 2 { return own }
+        for i in 0..3 { var each = own
+            each.push("e{i}")
+            if i == n - 2 { return each } }
+        own }
+    fn deep(n: int): list<string> { if n == 0 { [] } else { var l = deep(n - 1)
+        l.push("d{n}")
+        l } }
+    var a = ["x" + "1"]
+    var b = same(a)
+    b.push("y")
+    var s = S { l: a }
+    var c = inside(s)
+    c[0] = "c"
+    s.l = same(s.l)
+    s.l.push("s")
+    a = same(a) + same(a)
+    var d = if a.len > 1 { a } else { b }
+    d.push("d")
+    print(json.write([a, b, c, d, s.l]))
+    print(json.write(both(1)))
+    for n in 0..5 {
+        var got = late(a, n) catch { Gone { l } -> l }
+        got.push("+")
+        a = if n == 3 { got } else { a }
+        print(got.join(" "))
+    }
+    print(a.join(" "))
+    var e = deep(5)
+    e = deep(3) + e
+    a.push(e[0])
+    a += deep(2)
+    print(a.join(" ") + e.join(" "))
+    var t = if a.len > 0 { a[0] } else { "" }
+    t += "!"
+    print(t + a[0])
+    PEP, <<<'TEXT'
+    [["x1","x1"],["x1","y"],["c"],["x1","x1","d"],["x1","s"]]
+    [{"l":["a1"],"t":"t"},{"l":["a1"],"t":"t"},{"l":["a1","b"],"t":"t"}]
+    x1 x1 own0 +
+    x1 x1 own1 +
+    x1 x1 own2 +
+    x1 x1 own3 e1 +
+    x1 x1 own3 e1 + own4 e2 +
+    x1 x1 own3 e1 +
+    x1 x1 own3 e1 + d1 d1 d2d1 d2 d3 d1 d2 d3 d4 d5
+    x1!x1
+
+    TEXT);
+
 // Mistakes while running.
 foreach ([
     $errors . "print(1)\nprint(f(1)?)" => ["1\n", "test.pep:7:11  B { n: 7, t: x1, l: ... }\n", 1],

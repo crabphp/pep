@@ -482,6 +482,21 @@ final class RandomMemory
                 [$c, $d] = $this->value($type, $scope, $depth - 1, $functions);
                 return ["if ({$t}).len > 2 { {$a} } else { {$c} }", "(strlen({$u}) > 2 ? {$b} : {$d})"];
             }
+            if ($kind === 4) {
+                // A side with a variable of its own that is the value, and goes from there to whoever wants it.
+                [$t, $u] = $this->value('T', $scope, 0, $functions);
+                $id = 'v' . $this->names++;
+                [$a, $b] = $this->value($type, $scope, $depth - 1, $functions);
+                $inside = [...$scope, [$id, $type, true]];
+                [$c, $d] = $this->value($type, $inside, $depth - 1, $functions);
+                [$e, $f] = $this->value($type, $scope, 0, $functions);
+                $use = implode(', &$', [...array_column($scope, 0), 'none']);
+
+                return [
+                    "if ({$t}).len > 3 { {$e} } else {\nvar {$id}: {$this->type($type)} = {$a}\n{$id} = {$c}\n{$id} }",
+                    "(strlen({$u}) > 3 ? {$f} : (function () use (&\${$use}) { \${$id} = {$b}; \${$id} = {$d}; return \${$id}; })())",
+                ];
+            }
             $structs = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'S'));
             if ($kind === 2 && $structs !== [] && ($type === 'T' || $type === 'L')) {
                 $v = $structs[array_rand($structs)][0];
@@ -566,7 +581,7 @@ final class RandomMemory
                 [$r, $s] = $this->value('R', $scope, $depth - 1, $functions);
                 $digits = mt_rand(0, 3);
                 return [
-                    ["\"{{$r}}\"", "f({$s})"],
+                    [str_contains($r, "\n") ? "({$r}).toString()" : "\"{{$r}}\"", "f({$s})"],
                     ["({$r}).toString()", "f({$s})"],
                     ["({$r}).format({$digits})", "number_format({$s}, {$digits}, '.', '')"],
                     ["({$a}).len.toString(2)", "decbin(strlen({$b}))"],
@@ -575,7 +590,8 @@ final class RandomMemory
                 ][mt_rand(0, 5)];
             }
             // Cut, as in change().
-            return mt_rand(0, 1) ? ["\"{{$n}}{{$a}}.\"", "('{$n}' . {$b} . '.')"] : ["(\"\" + ({$a}) + ({$c}))", "({$b} . {$d})"];
+            // No line ends inside a text.
+            return !str_contains($a, "\n") && mt_rand(0, 1) ? ["\"{{$n}}{{$a}}.\"", "('{$n}' . {$b} . '.')"] : ["(\"\" + ({$a}) + ({$c}))", "({$b} . {$d})"];
         }
         if ($type === 'S') {
             $numbers = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'N'));

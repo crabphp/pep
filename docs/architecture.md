@@ -50,6 +50,8 @@ A body is collected in memory that belongs to its connection, and is copied into
 
 ## Machine code
 
+A mistake while running says where it is. That is fixed text next to the code that finds it, so it costs nothing until then. In the library it would name a line that nobody who uses it can change, so the program writes down the place of each call into the library, in word 60, and such a mistake says that one. A task takes its place along when it waits.
+
 A function that can fail leaves the number of the error in a fixed word of memory, or 0, and gives back its result or the data of the error. The caller looks at the number first.
 
 `Registers` decides which values live in a register, by linear scan: every value has one stretch of the code from its first use to its last, the ones used most in loops go first, and what does not fit lives on the stack. A fixed number has no place at all; it becomes a part of the instructions. Dividing by one becomes a multiplication.
