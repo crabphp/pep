@@ -48,6 +48,9 @@ foreach ([
     'sorted' => ["{$l}{$users}print(users.sorted(fn(a, b) { a.age < b.age }).map(fn(u) { u.name }).join(\" \"))\nfn down(a: int, b: int): bool { a > b }\nprint(json.write(l.sorted(down) + l.sorted()))\nprint(json.write(l))", "Bang Crab Dau\n[3,2,1,1,2,3]\n[3,1,2]\n"],
     'in a loop that changes the list' => ["var all = [\"a\" + \"1\", \"b\" + \"2\"]\nfor i in 0..5 {\n all = all.map(fn(t) { t + \"x\" }).filter(fn(t) { t.len < 5 })\n let same = all.map(fn(t) { t })\n all.push(\"n{i}\")\n if all.len > 3 { all[0] = same[1] }\n let first = all.find(fn(t) { t.len > 2 }) ?? \"none\"\n all.push(first)\n}\nprint(all.join(\" \"))", null],
     'what comes from a list stays when the list changes' => ["fn same(t: string): string { t }\nvar l = [\"a\" + \"1\", \"b\" + \"2\"]\nlet f = same\nlet some = l.filter(fn(t) { t.len > 1 })\nlet all = l.map(same)\nlet back = l.sorted(fn(a, b) { a > b })\nlet one = l.find(fn(t) { t == \"b2\" }) ?? \"none\"\nlet first = f(l[0])\nl[0] = \"new\" + \"er\"\nl.remove(1)\nl.push(\"other\" + \"s\")\nl.push(\"mo\" + \"re\")\nprint((some + all + back + [one, first] + l).join(\" \"))", "a1 b2 a1 b2 b2 a1 b2 a1 newer others more\n"],
+    // A direct call for a `var` may use another form of the function than the value is.
+    'direct and as a value it is the same function' => ["fn add(l: list<string>, t: string): list<string> { var all = l\n all.push(t + \"!\")\n all }\nfn tried(n: int): list<string> fails Bad { if n > 2 { fail Bad { n: n } }\n var all = [\"n{n}\"]\n all.push(\"x\")\n all }\nlet f = add\nlet g = tried\nlet h: fn(list<string>, string): list<string> fails Bad = add\nvar a = add([], \"a\")\nvar b = f([], \"a\")\nvar c = h([], \"a\") catch { _ -> [] }\nprint(\"{a == b} {b == c} {f == add} {h == add}\")\na = f(a, \"b\")\nb = add(b, \"b\")\nc.push(\"z\")\nvar all = [add(a, \"c\"), f(b, \"c\")]\nall.push(f(a, \"d\"))\nall.push(add(a, \"d\"))\nprint(\"{a == b} {all[0] == all[1]} {all[2] == all[3]} {all.len}\")\nfor n in [1, 3] { var d = tried(n) catch { Bad { n: m } -> [\"bad{m}\"] }\n var e = g(n) catch { Bad { n: m } -> [\"bad{m}\"] }\n d.push(\"y\")\n e.push(\"y\")\n print(\"{d == e} \" + e.join(\" \")) }\nvar k = h([], \"q\")?\nk += tried(1)? + g(2)?\nprint(k.join(\" \"))", "true true true true\ntrue true true 4\ntrue n1 x y\ntrue bad3 y\nq! n1 x n2 x\n"],
+    'a call alone on its line' => ["fn count(): int { print(\"counted\")\n 1 }\nstruct S { sorted: fn(): int }\nlet f = count\nf()\nS { sorted: f }.sorted()\nlet s = S { sorted: f }\ns.sorted()\n[f][0]()", "counted\ncounted\ncounted\ncounted\n"],
     'a test sees functions' => ["test \"t\" { assert [1].map(double) == [2] }\nprint(1)", "1\n"],
 ] as $name => [$source, $expected]) {
     if ($expected === null) {
@@ -106,6 +109,16 @@ foreach ([
 same('assert', ['', "test.pep:2:1  This is not so\n", 1], program("fn a(): int { 1 }\nassert a == fn(): int { 1 }"));
 same('assert of whole values', ['', "test.pep:3:1  This is not so: S { f: a function } == S { f: a function }\n", 1], program("struct S { f: fn(): int }\nfn a(): int { 1 }\nassert S { f: a } == S { f: fn() { 1 } }"));
 same('a mistake in one without a name', ['', "test.pep:1:25  Division by zero.\n", 1], program('print([1].map(fn(x) { 1 / (x - 1) }).len)'));
+
+// A mistake inside of the library names the call, also when that goes through a value.
+foreach ([
+    "let f = crypto.random\nlet other = f(1, 6)\nprint(\n f(6, 1))" => 'test.pep:4:2',
+    "let far = time.Date { year: 9223372036854775807 }\nlet all = [far].map(time.from)" => 'test.pep:2:17',
+    "struct S { any: fn(int, int): int }\nlet s = S { any: crypto.random }\nlet other = s.any(6, 1)" => 'test.pep:3:15',
+] as $source => $place) {
+    [, $errors, $status] = program($source);
+    same("the place of a mistake: {$source}", [$place, 1], [(string) strtok($errors, ' '), $status]);
+}
 
 // Memory does not grow.
 file_put_contents("{$directory}/steady", (new Compiler("{$start}{$users}var kept = users\nvar total = 0\nlet change: fn(User): User = fn(u) { User { name: u.name + \"x\", age: u.age, tags: [u.name] } }\nfor i in 0..200000 {\n kept = kept.map(change).sorted(fn(a, b) { a.name < b.name }).filter(fn(u) { u.name.len < 30 })\n if kept.len < 3 { kept = users }\n total += kept.map(fn(u) { u.tags.join(\"\") }).join(\"\").len\n}\nprint(total)\nprint(file.read(\"/proc/self/status\")?.split(\"VmHWM:\")[1].trim().split(\" \")[0].toInt() ?? 0)", 'test.pep'))->compile());
@@ -189,6 +202,10 @@ foreach ([
     "{$l}let a = l.map(fn(x) { if x > 1 { return 2 }\n 3 })" => '2:34 With a `return` in it, this function has to say what it gives. Write: fn(x): int {',
     "{$l}let a = l.filter(double)" => '2:18 The function for `filter` gives a `bool`, and this is a `fn(int): int`. Write: filter(fn(x) { x == ... })',
     "{$l}let a = l.filter(fn(x) { x })" => '2:26 This function gives back a `bool`, not an `int`.',
+    "{$l}l.map(double)" => '2:3 `map` gives a new list, which is not used. To only do something with each item, write a `for`. Write: for item in l {',
+    "{$l}l.filter(fn(x) { x > 1 })" => '2:3 `filter` changes nothing, and what it gives is not used. Write: let other = l.filter(fn(x) { ... })',
+    "var k = [2, 1]\nk.filter(fn(x) { x > 1 })" => '2:3 `filter` changes nothing, and what it gives is not used. Write: k = k.filter(fn(x) { ... })',
+    "var k = [2, 1]\nk.sorted(fn(a, b) { a > b })" => '2:3 `sorted` changes nothing, and what it gives is not used. Write: k = k.sorted(fn(a, b) { ... })',
     "{$l}let a = l.find(1)" => '2:16 `find` needs a function, and this is an `int`. Write: l.indexOf(1)',
     "{$l}let a = l.any()" => '2:11 `any` takes one function, and got 0 values. Write: any(fn(x) { x == ... })',
     "{$users}let a = users.sorted()" => '2:15 A `list<User>` has no `sorted(...)`. Write: users.sorted(fn(a, b) { a.name < b.name })',

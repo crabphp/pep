@@ -97,6 +97,9 @@ final class Generator
     /** @var list<array{string, string}> */
     private array $stops = [];
 
+    /** @var list<array{string, string, string}> The same in the library: where that is, and what is wrong. */
+    private array $libraryStops = [];
+
     /** @var list<int> The places that may call the runtime to release memory. */
     private array $slowReleases = [];
 
@@ -142,6 +145,7 @@ final class Generator
             $this->assembler->int32(strlen($text));
             $this->assembler->jump('E9', 'stop');           // jmp stop
         }
+        $this->stopInLibrary();
         if (in_array('@release', $names, true)) {
             $this->slowRelease();
         }
@@ -237,6 +241,7 @@ final class Generator
     private function begin(): void
     {
         $a = $this->assembler;
+        $size = 0;
         if ($this->hasFrame) {
             $size = intdiv($this->placeCount + count($this->saved) + 1, 2) * 16;
             if ($size > Layout::STACK / 2) {
@@ -247,11 +252,13 @@ final class Generator
             $a->emit('48 81 EC');                           // sub rsp, size
             $a->int32($size);
         }
-        if (!$this->inRuntime() && $this->callsFunctions()) {
+        // One with very many values takes too much of the reserve.
+        $isLarge = $size > 8192;
+        if (!$this->inRuntime() && ($isLarge || $this->callsFunctions())) {
             // The runtime never goes deep, and has the reserve.
             $a->absolute('3B', Registers::RSP, Layout::STACK_END); // cmp rsp, [stack end]
             $this->stopIf('0F 82', $this->routine->position, 'Too many calls inside each other.'); // jb
-        } elseif (Runtime::goesDeep($this->routine->name)) {
+        } elseif ($isLarge || Runtime::goesDeep($this->routine->name)) {
             // It calls itself for what is inside a value. The last 16 KiB are for what it calls besides.
             $a->memory('8D', self::RAX, Registers::RSP, 49152); // lea rax, [rsp + 49152]
             $a->absolute('3B', self::RAX, Layout::STACK_END); // cmp rax, [stack end]
@@ -1265,6 +1272,12 @@ final class Generator
 
     private function stopIf(string $jump, Position $position, string $message): void
     {
+        if ($position->isLibrary && $position->file !== null) {
+            $label = 'libraryStop' . count($this->libraryStops);
+            $this->libraryStops[] = [$label, $this->placeOf($position), $message];
+            $this->assembler->jump($jump, $label);
+            return;
+        }
         $this->assembler->jump($jump, $this->stop("{$this->placeOf($position)}{$message}\n"));
     }
 
@@ -1285,6 +1298,30 @@ final class Generator
         $this->stops[] = [$label, $text];
 
         return $label;
+    }
+
+    /** The line that called the library is what the programmer can change. Only without one it says where in the library. */
+    private function stopInLibrary(): void
+    {
+        $a = $this->assembler;
+        foreach ($this->libraryStops as [$label, $place, $message]) {
+            $a->label($label);
+            $a->text('48 8D 0D', pack('PP', 0, strlen($message)) . $message); // lea rcx, message
+            $a->text('48 8D 1D', $place);                   // lea rbx, place
+            $a->emit('41 BE');                              // mov r14d, its length
+            $a->int32(strlen($place));
+            $a->jump('E9', 'stop.library');                 // jmp stop.library
+        }
+        if ($this->libraryStops === []) {
+            return;
+        }
+        $a->label('stop.library');
+        $a->absolute('8B', self::RAX, Layout::CALLER);      // mov rax, [caller]
+        $a->emit('48 85 C0');                               // test rax, rax
+        $a->jump('0F 84', 'stop.with');                     // jz stop.with
+        $a->emit('48 8D 58 10');                            // lea rbx, [rax + 16]
+        $a->emit('4C 8B 70 08');                            // mov r14, [rax + 8]
+        $a->jump('E9', 'stop.with');                        // jmp stop.with
     }
 
     private function slowRelease(): void

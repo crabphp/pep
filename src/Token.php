@@ -10,6 +10,8 @@ final readonly class Token
         public TokenKind $kind,
         public string $text,
         public Position $position,
+        /** What stands in the source for a number that has a name, such as `math.pi`. */
+        public ?string $name = null,
     ) {}
 
     public function describe(): string

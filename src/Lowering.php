@@ -79,6 +79,15 @@ final class Lowering
     /** What the names of the tests start with, and then their number. */
     public const string TEST = 'test ';
 
+    /**
+     * What comes after the name of a function that leaves its result in owned memory, for a `var` or something
+     * in one. It is made next to the usual one, or in place of it, when a program calls it that way.
+     */
+    private const string OWNED = ':owned';
+
+    /** What has a name like a function of the library, and is written by the compiler for each type. */
+    private const array WRITTEN = ['json.read', 'json.write', 'mysql.query', 'mysql.one', 'mysql.run'];
+
     /** The functions of the runtime for what a string can do. All of them make something new. */
     private const array OF_TEXT = [
         'startsWith' => '@starts_with', 'endsWith' => '@ends_with', 'toInt' => '@to_int', 'toFloat' => '@to_float', 'isUtf8' => '@is_text',
@@ -108,6 +117,12 @@ final class Lowering
     /** @var list<int> The variables with owned memory that exist here, in order. */
     private array $owned = [];
 
+    /** Where the result of the function goes. A block that gets it as its place is the last thing the function does. */
+    private ?int $result = null;
+
+    /** Whether the function can fail, or may be called where another one could. Then it always says which it was. */
+    private bool $fails = false;
+
     /** @var list<array{Block, Block, int}> For each loop, where `continue` and `break` go, and how many of $owned are outside it. */
     private array $loops = [];
 
@@ -134,8 +149,10 @@ final class Lowering
                 $name = array_key_first($this->called);
                 unset($this->called[$name]);
                 // One that is not here is in the runtime.
-                if (!isset($routines[$name]) && isset($functions[$name])) {
-                    $routines[$name] = $this->declared($functions[$name]);
+                $isOwned = str_ends_with($name, self::OWNED);
+                $function = $functions[$isOwned ? substr($name, 0, -strlen(self::OWNED)) : $name] ?? null;
+                if (!isset($routines[$name]) && $function !== null) {
+                    $routines[$name] = $this->declared($function, $isOwned);
                 }
             }
             // What a field is when JSON leaves it out can be a function, which may read JSON in turn.
@@ -199,24 +216,28 @@ final class Lowering
     {
         $declarations = array_filter($this->program->script->statements, static fn(Node $node): bool => $node instanceof FunctionDeclaration);
 
-        return array_values(array_map($this->declared(...), $declarations));
+        return array_values(array_map(fn(FunctionDeclaration $function): Routine => $this->declared($function), $declarations));
     }
 
-    private function declared(FunctionDeclaration $function): Routine
+    private function declared(FunctionDeclaration $function, bool $isOwned = false): Routine
     {
         $names = array_map(static fn(Ast\Parameter $parameter): string => $parameter->name, $function->parameters);
 
-        return $this->routine($function->name, $function->body, $names, $function->position);
+        return $this->routine($function->name, $function->body, $names, $function->position, isOwned: $isOwned);
     }
 
-    /** @param list<string> $parameters */
-    private function routine(string $name, Ast\Block $body, array $parameters, ?Position $position = null, ?Type $gives = null): Routine
+    /**
+     * @param list<string> $parameters
+     * @param bool $isOwned Whether its result goes into owned memory: see OWNED.
+     */
+    private function routine(string $name, Ast\Block $body, array $parameters, ?Position $position = null, ?Type $gives = null, bool $isOwned = false): Routine
     {
-        $this->routine = new Routine($name, $position ?? $body->position);
+        $this->routine = new Routine($isOwned ? $name . self::OWNED : $name, $position ?? $body->position);
         $this->loops = $this->owned = $this->variables = [];
         $this->start($this->newBlock());
 
         $signature = $this->program->functions[$name] ?? null;
+        $this->fails = $signature !== null && ($signature->fails !== [] || ($this->program->loose !== [] && isset($this->program->loose[Type::function($signature)->name])));
         $this->routine->parameters = count($parameters);
         foreach ($parameters as $index => $parameter) {
             $this->variables[$parameter] = $this->allocate($signature?->parameters[$index] ?? throw new \LogicException());
@@ -225,7 +246,10 @@ final class Lowering
             $this->routine->mark = $this->mark();
         }
         $gives ??= $signature?->result;
-        $result = $gives !== null && $gives->hasValue() ? $this->allocate($gives) : null;
+        $result = $this->result = $gives !== null && $gives->hasValue() ? $this->allocate($gives) : null;
+        if ($isOwned && $result !== null) {
+            $this->routine->owners[$result] = true;
+        }
         $this->block($body, $result);
         if (str_starts_with($name, self::TEST)) {
             $this->add(new Ir\Call(null, '@test_passed', []));
@@ -242,6 +266,10 @@ final class Lowering
         $outside = count($this->owned);
         foreach ($block->statements as $index => $statement) {
             $this->statement($statement, $index === $last ? $result : null);
+        }
+        if ($result !== null && $result === $this->result && count($this->owned) > $outside && $this->routine->types[$result]->isInMemory()) {
+            // As with `return`: freed first, a variable that is the result would need a copy to outlive that.
+            $this->leave($result);
         }
         $this->free($outside);
         array_splice($this->owned, $outside);
@@ -267,7 +295,7 @@ final class Lowering
         $mark = $this->routine->mark;
         if ($mark === null) {
             $this->free(0);
-        } elseif ($result !== null && $this->routine->types[$result]->isInMemory()) {
+        } elseif ($result !== null && $this->routine->types[$result]->isInMemory() && !isset($this->routine->owners[$result])) {
             $start = $this->allocate(Type::int());
             $this->add(new Ir\Call($start, '@begin_result', [$mark]));
             $saved = $this->allocate($this->routine->types[$result]);
@@ -279,9 +307,7 @@ final class Lowering
             $this->free(0);
             $this->add(new Release($mark));
         }
-        $signature = $this->program->functions[$this->routine->name] ?? null;
-        // One that cannot fail says so as well, if it may be called where another could.
-        if ($signature !== null && ($signature->fails !== [] || ($this->program->loose !== [] && isset($this->program->loose[Type::function($signature)->name])))) {
+        if ($this->fails) {
             $this->add(new Ir\Call(null, '@set', [$this->constant(Runtime::ERROR), $this->constant($error)]));
         }
         $this->end(new ReturnValue($result));
@@ -299,12 +325,10 @@ final class Lowering
     {
         if ($node instanceof Declaration) {
             $type = $this->type($node->value);
-            $variable = $this->allocate($type);
             if ($node->changes && $type->isInMemory()) {
-                $this->add(new Ir\Call($variable, Runtime::keep($type), [$this->value($node->value)]));
-                $this->routine->owners[$variable] = true;
-                $this->owned[] = $variable;
+                $this->owned[] = $variable = $this->keep($node->value);
             } else {
+                $variable = $this->allocate($type);
                 $this->into($variable, $node->value);
             }
             $this->variables[$node->name] = $variable;
@@ -333,7 +357,7 @@ final class Lowering
             // The same as `= []`.
             $type = $this->type($node->object);
             [$variable, $path] = $this->path($node->object, []);
-            $this->replace($variable, $path, $this->nothingIn($type), $type);
+            $this->replace($variable, $path, $this->keepValue($this->nothingIn($type), $type), $type);
         } elseif ($node instanceof Expression) {
             if ($result !== null && $this->type($node)->hasValue()) {
                 $this->into($result, $node);
@@ -357,10 +381,22 @@ final class Lowering
         } elseif ($node instanceof Assert) {
             $this->assert($node);
         } elseif ($node instanceof ReturnResult) {
-            $this->leave($node->value === null ? null : $this->value($node->value));
+            $this->return($node->value);
         } elseif (!$node instanceof FunctionDeclaration && !$node instanceof StructDeclaration && !$node instanceof EnumDeclaration && !$node instanceof Test) {
             throw new \LogicException('No IR for ' . $node::class);
         }
+    }
+
+    private function return(?Expression $value): void
+    {
+        $hasSides = $value instanceof IfElse || $value instanceof IfLet || $value instanceof MatchOn || $value instanceof CatchFailures;
+        if ($value !== null && $this->result !== null && (isset($this->routine->owners[$this->result]) || ($hasSides && $this->routine->types[$this->result]->isInMemory() && $this->isAsItIs($value)))) {
+            // As at the end of the function: a variable of one side goes from there to the caller.
+            isset($this->routine->owners[$this->result]) ? $this->into($this->result, $value) : $this->statement($value, $this->result);
+            $this->leave($this->result);
+            return;
+        }
+        $this->leave($value === null ? null : $this->value($value));
     }
 
     /** With both sides of a comparison in the message, as those are the first thing to ask about. */
@@ -426,7 +462,7 @@ final class Lowering
         [$variable, $path] = $this->path($node->target, [$node->value]);
         $last = $path[count($path) - 1] ?? null;
         if ($last instanceof Inside && $last->or === null) {
-            $this->put($variable, array_slice($path, 0, -1), $last, $this->value($node->value));
+            $this->put($variable, array_slice($path, 0, -1), $last, $node->value);
             return;
         }
         $added = $node->operator === null && $type === Type::string() ? $this->addedTo($node) : null;
@@ -438,7 +474,11 @@ final class Lowering
         }
         $more = $type->item === null ? null : ($node->operator !== null ? $node->value : $this->addedItems($node));
         if ($more !== null) {
-            $this->addItems($variable, $path, $this->value($more), $type);
+            $this->addItems($variable, $path, $more, $type);
+            return;
+        }
+        if ($type->isInMemory() && $node->operator === null) {
+            $this->replace($variable, $path, $this->keep($node->value), $type);
             return;
         }
         $value = $node->operator !== null ? $this->numberAs($type, $node->value) : $this->value($node->value);
@@ -452,10 +492,8 @@ final class Lowering
                 $value = $after;
             }
             $this->add(new Store($address, $value, $variable));
-        } elseif ($node->operator !== null) {
-            $this->add(new Ir\Call(null, '@append', [$this->address($variable, $path), $value], $variable));
         } else {
-            $this->replace($variable, $path, $value, $type);
+            $this->add(new Ir\Call(null, '@append', [$this->address($variable, $path), $value], $variable));
         }
     }
 
@@ -491,15 +529,17 @@ final class Lowering
      *
      * @param list<int|array{int, Position}|Inside> $path
      */
-    private function addItems(int $variable, array $path, int $more, Type $type): void
+    private function addItems(int $variable, array $path, Expression $added, Type $type): void
     {
         $function = '@add_items';
         if ($type->item?->isInMemory()) {
-            $kept = $this->allocate(Type::int());
-            $this->add(new Ir\Call($kept, Runtime::keep($type), [$more]));
-            [$more, $function] = [$kept, '@take_items'];
+            [$more, $function] = [$this->keep($added), '@take_items'];
+            $address = $this->addressFor($more, $variable, $path);
+        } else {
+            $more = $this->value($added);
+            $address = $this->address($variable, $path);
         }
-        $this->add(new Ir\Call(null, $function, [$this->address($variable, $path), $more], $variable));
+        $this->add(new Ir\Call(null, $function, [$address, $more], $variable));
     }
 
     /** An empty list or map. */
@@ -517,18 +557,17 @@ final class Lowering
      * The new value is complete before the old one is freed.
      *
      * @param list<int|array{int, Position}> $path
+     * @param int $kept The new value, in owned memory.
      */
-    private function replace(int $variable, array $path, int $value, Type $type): void
+    private function replace(int $variable, array $path, int $kept, Type $type): void
     {
-        $kept = $this->allocate(Type::int());
-        $this->add(new Ir\Call($kept, Runtime::keep($type), [$value]));
         $old = $this->allocate(Type::int());
         if ($path === []) {
             // Taking the address of all of a variable, to free it, is no use of it: see Memory.
             $this->add(new Copy($old, $variable));
             $this->add(new Copy($variable, $kept, true));
         } else {
-            $address = $this->address($variable, $path);
+            $address = $this->addressFor($kept, $variable, $path);
             $this->add(new Load($old, $address, 0));
             $this->add(new Store($address, $kept, $variable));
         }
@@ -540,17 +579,17 @@ final class Lowering
      *
      * @param list<int|array{int, Position}|Inside> $path The way to the map.
      */
-    private function put(int $variable, array $path, Inside $at, int $value): void
+    private function put(int $variable, array $path, Inside $at, Expression $node): void
     {
         $type = $at->type->value ?? throw new \LogicException();
         if (!$type->isInMemory()) {
+            $value = $this->value($node);
             $this->add(new Ir\Call($this->allocate(Type::int()), '@map_set', [$this->address($variable, $path), $at->key ?? 0, $this->kindOf($at->type), $value], $variable));
             return;
         }
-        $kept = $this->allocate(Type::int());
-        $this->add(new Ir\Call($kept, Runtime::keep($type), [$value]));
+        $kept = $this->keep($node);
         $old = $this->allocate(Type::int());
-        $this->add(new Ir\Call($old, '@map_set', [$this->address($variable, $path), $at->key ?? 0, $this->kindOf($at->type), $kept], $variable));
+        $this->add(new Ir\Call($old, '@map_set', [$this->addressFor($kept, $variable, $path), $at->key ?? 0, $this->kindOf($at->type), $kept], $variable));
         $this->add(new Ir\Call(null, Runtime::free($type), [$old], $variable));
     }
 
@@ -564,26 +603,101 @@ final class Lowering
     {
         $type = $this->type($node->arguments[0]);
         [$variable, $path] = $this->path($node->object, $node->arguments);
-        $value = $this->value($node->arguments[0]);
         if ($type->isInMemory()) {
-            $kept = $this->allocate(Type::int());
-            $this->add(new Ir\Call($kept, Runtime::keep($type), [$value]));
-            $value = $kept;
+            $value = $this->keep($node->arguments[0]);
+            $address = $this->addressFor($value, $variable, $path);
+        } else {
+            $value = $this->value($node->arguments[0]);
+            $address = $this->address($variable, $path);
         }
-        $this->add(new Ir\Call(null, '@push', [$this->address($variable, $path), $value], $variable));
+        $this->add(new Ir\Call(null, '@push', [$address, $value], $variable));
+    }
+
+    /** The value in owned memory, on its way into a variable. What is new anyway is made there to begin with. */
+    private function keep(Expression $node): int
+    {
+        $kept = $this->allocate($this->type($node));
+        $this->routine->owners[$kept] = true;
+        $this->into($kept, $node);
+
+        return $kept;
+    }
+
+    /**
+     * Straight into owned memory. Each side of an `if` puts its own value there, so that a variable
+     * which ends with that side gives its memory away.
+     */
+    private function intoOwned(int $kept, Expression $node): void
+    {
+        if ($node instanceof CatchFailures) {
+            $this->catch($node, $kept);
+            return;
+        }
+        if ($this->isAsItIs($node)) {
+            if ($node instanceof IfElse || $node instanceof IfLet || $node instanceof MatchOn) {
+                $this->statement($node, $kept);
+                return;
+            }
+            if ($node instanceof Propagate) {
+                $this->propagate($node, $kept);
+                return;
+            }
+            if ($node instanceof OrElse) {
+                $this->orElse($kept, $node);
+                return;
+            }
+            if ($this->canGiveOwned($node)) {
+                $this->callTo($node, $node->function . self::OWNED, $kept);
+                return;
+            }
+        }
+        $this->add(new Ir\Call($kept, Runtime::keep($this->routine->types[$kept]), [$this->value($node)]));
+    }
+
+    /** Whether the function is written in Pep, and so can be there with a result in owned memory as well. One that is a value has only the usual form. */
+    private function canGiveOwned(Expression $node): bool
+    {
+        return $node instanceof Ast\Call && !isset($this->program->callees[$node]) && $node->function[0] !== '@' && !in_array($node->function, self::WRITTEN, true);
+    }
+
+    /** The same for a value that is there already. */
+    private function keepValue(int $value, Type $type): int
+    {
+        $kept = $this->allocate($type);
+        $this->add(new Ir\Call($kept, Runtime::keep($type), [$value]));
+        $this->routine->owners[$kept] = true;
+
+        return $kept;
+    }
+
+    /**
+     * Where a kept value goes. A block after a `??` on the way there may leave the function or a round
+     * of a loop. Until the value is stored it belongs to the scope, so that this frees it too.
+     *
+     * @param list<int|array{int, Position}|Inside> $path
+     */
+    private function addressFor(int $kept, int $variable, array $path): int
+    {
+        $this->owned[] = $kept;
+        $address = $this->address($variable, $path);
+        array_pop($this->owned);
+
+        return $address;
     }
 
     private function insert(MethodCall $node): void
     {
         $type = $this->type($node->arguments[1]);
         [$variable, $path] = $this->path($node->object, $node->arguments);
-        [$at, $value] = $this->operands($node->arguments);
+        $at = $this->operand($node->arguments[0], [$node->arguments[1]]);
         if ($type->isInMemory()) {
-            $kept = $this->allocate(Type::int());
-            $this->add(new Ir\Call($kept, Runtime::keep($type), [$value]));
-            $value = $kept;
+            $value = $this->keep($node->arguments[1]);
+            $address = $this->addressFor($value, $variable, $path);
+        } else {
+            $value = $this->operand($node->arguments[1], []);
+            $address = $this->address($variable, $path);
         }
-        $this->add(new Ir\Call(null, '@insert', [$this->address($variable, $path), $at, $value, $this->placeText($node->position)], $variable));
+        $this->add(new Ir\Call(null, '@insert', [$address, $at, $value, $this->placeText($node->position)], $variable));
     }
 
     /**
@@ -888,6 +1002,10 @@ final class Lowering
 
     private function into(int $result, Expression $node): void
     {
+        if (isset($this->routine->owners[$result])) {
+            $this->intoOwned($result, $node);
+            return;
+        }
         if (!$this->isAsItIs($node) && !$node instanceof CatchFailures) {
             $value = $this->allocate($this->program->types[$node]);
             $this->make($value, $node);
@@ -1148,13 +1266,28 @@ final class Lowering
         $value = $this->value($node->value);
         $this->end(new BranchCompare(Comparison::NotEqual, $value, $this->constant(0), $there, $missing));
         $this->start($there);
+        $found = $this->before($result);
         // With another side that may be missing too, the whole may be.
-        $this->routine->types[$result]->inner !== null ? $this->add(new Copy($result, $value)) : $this->unwrap($result, $value);
+        $this->routine->types[$found]->inner !== null ? $this->add(new Copy($found, $value)) : $this->unwrap($found, $value);
+        $this->after($found, $result);
         $this->end(new Jump($after));
         $this->start($missing);
         $this->block($node->other, $result);
         $this->end(new Jump($after));
         $this->start($after);
+    }
+
+    /** Where to put a value that is still somewhere else and belongs in $result: into owned memory it goes with after(). */
+    private function before(int $result): int
+    {
+        return isset($this->routine->owners[$result]) ? $this->allocate($this->routine->types[$result]) : $result;
+    }
+
+    private function after(int $value, int $result): void
+    {
+        if ($value !== $result) {
+            $this->add(new Ir\Call($result, Runtime::keep($this->routine->types[$result]), [$value]));
+        }
     }
 
     private function ifLet(IfLet $node, ?int $result): void
@@ -1270,6 +1403,7 @@ final class Lowering
         }
         $values = $this->operands([$node->object, ...$node->arguments]);
         if ($type->item !== null && $node->arguments !== [] && in_array($node->method, ['map', 'filter', 'find', 'any', 'all', 'sorted'], true)) {
+            $this->sayCallerOf($this->type($node->arguments[0]), $node->position);
             $this->withFunction($result, $node->method, $type->item, $values);
             return;
         }
@@ -1646,17 +1780,40 @@ final class Lowering
             $this->fromColumns($node, $rows);
             return;
         }
-        if ($node->function === 'mysql.use') {
+        $this->callTo($node, $node->function, $result);
+    }
+
+    private function callTo(Ast\Call $node, string $function, ?int $result): void
+    {
+        $this->called[$function] = true;
+        $arguments = $this->operands($node->arguments);
+        $this->sayCaller($node);
+        $this->add(new Ir\Call($result, $function, $arguments));
+    }
+
+    /** A mistake in a function of the library is mostly in what it was given, so it names the line of the program that called it. */
+    private function sayCaller(Ast\Call $node): void
+    {
+        if (!$node->position->isLibrary && in_array(strstr($node->function, '.', true), Lexer::MODULES, true)) {
             $this->sayPlace($node->position);
         }
-        $this->called[$node->function] = true;
-        $this->add(new Ir\Call($result, $node->function, $this->operands($node->arguments)));
+    }
+
+    /** The same for a function that is a value, if one of the library may be behind it. */
+    private function sayCallerOf(Type $type, Position $position): void
+    {
+        $signature = $type->function;
+        if ($signature !== null && $this->program->ofLibrary !== [] && !$position->isLibrary && isset($this->program->ofLibrary[Type::function(new Signature($signature->parameters, $signature->result))->name])) {
+            $this->sayPlace($position);
+        }
     }
 
     /** The function comes first, as it is worked out before what it gets. */
     private function callValue(Expression $node, ?int $result): void
     {
-        $given = $this->operands([$this->program->callees[$node], ...$node->arguments]);
+        $callee = $this->program->callees[$node];
+        $given = $this->operands([$callee, ...$node->arguments]);
+        $this->sayCallerOf($this->program->types[$callee], $node->position);
         $this->add(new Ir\CallValue($result, $given[0], array_slice($given, 1)));
     }
 
@@ -1679,6 +1836,11 @@ final class Lowering
     {
         $place = $this->allocate(Type::int());
         $this->add(new Ir\PlaceText($place, $position));
+        if ($position->isLibrary && $position->file !== null) {
+            $this->add(new Ir\Call($caller = $this->allocate(Type::int()), '@place', [$place]));
+
+            return $caller;
+        }
 
         return $place;
     }
@@ -1769,6 +1931,7 @@ final class Lowering
     {
         $given = $this->allocate(Type::resultOrError());
         $function = $node instanceof Ast\Call ? $node->function : '';
+        $isOwned = $result !== null && isset($this->routine->owners[$result]) && $this->program->types[$node]->isInMemory() && $this->canGiveOwned($node);
         $arguments = null;
         if (isset($this->program->callees[$node])) {
             $this->callValue($node, $given);
@@ -1777,10 +1940,14 @@ final class Lowering
         } elseif ($function === 'json.read') {
             $function = Runtime::readJson($this->program->types[$node]);
             $this->read[] = $this->program->types[$node];
+        } elseif ($isOwned) {
+            $function .= self::OWNED;
         }
         if (!isset($this->program->callees[$node])) {
             $this->called[$function] = true;
-            $this->add(new Ir\Call($given, $function, $arguments ?? $this->operands($node->arguments)));
+            $arguments ??= $this->operands($node->arguments);
+            $this->sayCaller($node);
+            $this->add(new Ir\Call($given, $function, $arguments));
         }
         if ($node instanceof Ast\Call && $node->function === 'mysql.one') {
             $this->fromColumns($node, $given);
@@ -1789,11 +1956,18 @@ final class Lowering
         $this->add(new Ir\Call($error, '@get', [$this->constant(Runtime::ERROR)]));
         $this->end(new BranchCompare(Comparison::Equal, $error, $this->constant(0), $worked, $failed));
         $this->start($worked);
-        if ($result !== null && isset($this->program->wrapped[$node])) {
-            $value = $this->allocate($this->program->types[$node]);
-            $this->add(new Copy($value, $given));
-            $this->wrap($result, $value);
+        if ($result !== null && !$isOwned) {
+            $place = $this->before($result);
+            if (isset($this->program->wrapped[$node])) {
+                $value = $this->allocate($this->program->types[$node]);
+                $this->add(new Copy($value, $given));
+                $this->wrap($place, $value);
+            } else {
+                $this->add(new Copy($place, $given));
+            }
+            $this->after($place, $result);
         } elseif ($result !== null) {
+            // It is there already.
             $this->add(new Copy($result, $given));
         }
 

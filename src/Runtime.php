@@ -362,10 +362,16 @@ final class Runtime
     /** @return array<string, string> The source of each function, by its name. */
     private static function functionsIn(string $source): array
     {
-        // Every function starts at the beginning of a line, and comments before it are not needed.
-        preg_match_all('/^fn (' . Lexer::RUNTIME_NAME . ').*?(?=^(?:fn|\/\/)|\z)/ms', $source, $found);
+        // Every function starts at the beginning of a line, and comments before it are not needed. One can be as
+        // long as a struct has fields, and a pattern for all of it gives up on a long one.
+        $functions = [];
+        foreach (preg_split('/^(?=fn |\/\/)/m', $source) ?: [] as $part) {
+            if (preg_match('/^fn (' . Lexer::RUNTIME_NAME . ')/', $part, $found) === 1) {
+                $functions[$found[1]] = $part;
+            }
+        }
 
-        return array_combine($found[1], $found[0]);
+        return $functions;
     }
 
     /** @return array<string, true> */
@@ -698,8 +704,9 @@ final class Runtime
             $write .= '@copy(to, @word("' . addcslashes($key, '"{') . '") + 16, ' . strlen($key) . ")\nto += " . strlen($key) . "\n"
                 . 'to = ' . self::writeJson($field['type']) . '(to, @load(value + ' . 8 * $number . "))\n";
             $variables .= "var f{$number} = 0\nvar has{$number} = 0\n";
-            $keys .= ($number === 0 ? '' : ' else ') . 'if length == ' . strlen($name) . " && @equal(@get(55), @word(\"{$name}\") + 16, " . strlen($name) . ") == 1 {\n"
-                . "f{$number} = " . self::name('read_json', $field['type']) . "()\nhas{$number} = 1\n@json_inside(@word(\"{$name}\"))\n}";
+            // One after the other, not inside each other as with `else if`: there may be hundreds.
+            $keys .= 'if length == ' . strlen($name) . " && @equal(@get(55), @word(\"{$name}\") + 16, " . strlen($name) . ") == 1 {\n"
+                . "f{$number} = " . self::name('read_json', $field['type']) . "()\nhas{$number} = 1\n@json_inside(@word(\"{$name}\"))\nmore = @json_more(125)\ncontinue\n}\n";
             $missing .= "if has{$number} == 0 { " . match (true) {
                 $field['default'] !== null => "f{$number} = " . self::default($type, $name) . '()',
                 // What may be missing in the struct may be missing in the text.
@@ -712,7 +719,7 @@ final class Runtime
         $write .= $number === 0 ? "@store_byte(to, 123)\nto += 1\n" : '';
         $this->source .= "{$write}@store_byte(to, 125)\nto + 1\n}\n"
             . "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\n{$variables}var more = @json_first(125)\nwhile more == 1 {\nlet length = @json_key()\n"
-            . ($keys === '' ? '@json_skip()' : "{$keys} else { @json_skip() }") . "\nmore = @json_more(125)\n}\nif @get(52) != 0 { return 0 }\n{$missing}if @get(52) != 0 { return 0 }\n"
+            . "{$keys}@json_skip()\nmore = @json_more(125)\n}\nif @get(52) != 0 { return 0 }\n{$missing}if @get(52) != 0 { return 0 }\n"
             . 'let new = @scratch(' . 8 * max(1, $number) . ")\n{$fill}new\n}\n";
     }
 

@@ -30,7 +30,11 @@ It is Pep, in `src/std`, and a program gets the parts whose names it uses, such 
 
 **JSON** is written by the compiler for each type that a program uses, in `Runtime`: one function that writes a struct straight into a text, and one that reads it. Nothing looks at types while running.
 
-**HTTP.** One process watches over the workers, one for each processor, which share the listening socket and nothing else. A worker waits for all its connections with epoll, answers every complete request it has read, and goes on. A connection has memory of its own only while a request or an answer is incomplete.
+**HTTP.** One process watches over the workers, one for each processor, which share the listening socket and the numbers of their connections, and nothing else. A worker waits for all its connections with epoll, answers every complete request it has read, and goes on. A connection has memory of its own only while a request or an answer is incomplete.
+
+New connections are shared evenly, as a proxy keeps its own open for hours, and each stays with its worker. The workers wait for the listener in a row and Linux wakes the first that is not busy; one that got a connection goes to the end of the row. Of many connections at the same moment, those awake first would still take most, so a worker with a quarter more than the average leaves the next to the others for a millisecond, and then takes what is still there. With 6 workers, 120 connections one after the other came out as 18 to 21 for each, and 600 at once as 43 to 129. With one listening socket for each worker (`SO_REUSEPORT`) Linux deals them out by chance, 12 to 31 and 78 to 124, also to a worker that is busy, and a second server could take the same port without a word.
+
+Answers leave whole and in the order of their requests, whatever the client sends at once and however slowly it reads. There is one way out for all of them: what does not fit into the socket is kept, and everything that comes later, from a task that has waited, a refusal or `100 Continue`, is put after it. The next request of a connection starts when the task of the last one is over. A connection that ends while its client has sent more is closed in two steps, as Linux would otherwise throw away what is still on its way.
 
 **Tasks.** Each request is a task with a stack, owned memory and scratch memory of its own, 512 MB of addresses of which it touches a few pages. When it has to wait, `@switch` puts six registers and six words away and goes on with the loop. All tasks of a worker run in one thread and only change where one waits, so nothing needs a lock. At the end all memory of the task is free at once. A mistake jumps back to before the call of the handler, and what it had goes the same way: thousands of mistakes leave nothing behind.
 
@@ -46,9 +50,11 @@ A body is collected in memory that belongs to its connection, and is copied into
 
 ## Machine code
 
+A mistake while running says where it is. That is fixed text next to the code that finds it, so it costs nothing until then. In the library it would name a line that nobody who uses it can change, so the program writes down the place of each call into the library, in word 60, and such a mistake says that one. A task takes its place along when it waits.
+
 A function that can fail leaves the number of the error in a fixed word of memory, or 0, and gives back its result or the data of the error. The caller looks at the number first. A function that cannot fail leaves nothing there, which nobody looks at. If one of its type is ever used where a function may fail, all of its type write the 0 as well.
 
-A function as a value is its address, and calling it differs from any other call in one instruction. 500 million calls through a variable took 0.9 seconds and direct ones 1.2, so other things around the call count for more. Only functions that something calls or has as a value are in the program. `map`, `filter` and the others are one function each in the runtime for all types, as an item is one word whatever it is.
+A function as a value is its address, and calling it differs from any other call in one instruction. 500 million calls through a variable took 0.9 seconds and direct ones 1.2, so other things around the call count for more. Only functions that something calls or has as a value are in the program. `map`, `filter` and the others are one function each in the runtime for all types, as an item is one word whatever it is. A function whose result can also go straight into owned memory is there twice, and a value is always the usual form: so it is one address, and a `var` gets a copy of what it gives.
 
 `Registers` decides which values live in a register, by linear scan: every value has one stretch of the code from its first use to its last, the ones used most in loops go first, and what does not fit lives on the stack. A fixed number has no place at all; it becomes a part of the instructions. Dividing by one becomes a multiplication.
 

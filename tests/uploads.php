@@ -96,7 +96,7 @@ proc_terminate($process);
 file_put_contents("{$directory}/wrong", (new Compiler("fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serveWith(\"127.0.0.1:1\", h, http.Settings { bodyLimit: 104857601 })?", 'a.pep'))->compile());
 chmod("{$directory}/wrong", 0o700);
 exec("{$directory}/wrong 2>&1", $lines, $status);
-same('a limit that is too high', [['The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is 104857601.'], 1], [$lines, $status]);
+same('a limit that is too high', [['a.pep:2:1  The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is 104857601.'], 1], [$lines, $status]);
 
 // Large bodies, with one worker, so that nobody else can answer in its place.
 [$port, $process] = $start('bodyLimit: 104857600, log: true', "{$directory}/requests", ['taskset', '-c', '0']);
@@ -406,8 +406,8 @@ $isLine = static fn(string $line): bool => preg_match('~^\d{4}-\d\d-\d\dT\d\d:\d
 $others = array_values(array_unique(array_filter($lines, static fn(string $line): bool => !$isLine($line))));
 same('what is in the log beside its lines', [
     "Listening on http://127.0.0.1:{$port}",
-    'The file for /giant is too large for http.static: 104857601 bytes, and it reads all of it at once.',
-    "There is no folder `{$directory}/nothing` for http.static. A name without a / at its start counts from where the program was started.",
+    'server.pep:35:16  The file for /giant is too large for http.static: 104857601 bytes, and it reads all of it at once.',
+    "server.pep:40:44  There is no folder `{$directory}/nothing` for http.static. A name without a / at its start counts from where the program was started.",
 ], $others);
 same('a path is written so that a terminal takes it as text', true, str_contains($log, ' GET /%C3%A9.css 200 '));
 same('a long path is cut', true, str_contains($log, ' GET /' . substr(str_repeat('a/', 600), 0, 999) . '... 404 '));

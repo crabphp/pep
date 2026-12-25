@@ -31,6 +31,8 @@ print(count)         // -> 10
 
 Also `-=`, `*=`, `/=` and `%=`, and `&=`, `|=`, `^=`, `<<=` and `>>=` for [bits](#whole-numbers). There is no `++`. A name cannot be used again while the first one can still be seen.
 
+A variable may be called like a part of Pep, such as `file` or `time`. Where it can be seen, `file.name` is about the variable: after `let file = file.read(path)?` there is no `file.write`.
+
 ## Operators
 
 From the ones that bind tightest: `-x` `!x` `~x`, then `*` `/` `%`, then `+` `-`, then `==` `!=` `<` `<=` `>` `>=`, then `&&`, then `||`, then `??`. Comparisons do not chain: write `a < b && b < c`.
@@ -418,6 +420,8 @@ print(n)             // -> 3
 
 Parameters and results always have a type. The last expression is the result; `return` leaves early. A function that gives nothing back has no result type.
 
+What a function of yours gives may be left unused. A line that is only `names.sorted()` or `http.text("no")` changes nothing at all, so it is refused: write `names = names.sorted()` or `return http.text("no")`.
+
 ```pep
 fn fib(n: int): int {
     if n < 2 { return n }
@@ -715,8 +719,8 @@ http.serve("127.0.0.1:8080", handle)?
 
 `http.serve` calls the function for each request, until Ctrl+C. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
 
-- `http.Request` has `method`, `path`, `query` (what comes after the `?`) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, and `http.cookie(request, "session")` a cookie. `http.setCookie("session", token, 86400)` makes the header that gives a client one for a day.
-- `http.Response` has `status` (200), `type` (plain text), `body` and `headers`, a `list<http.Header>` with `name` and `value`.
+- `http.Request` has `method`, `path`, `query` (what comes after the `?`) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, and `http.cookie(request, "session")` a cookie. `http.setCookie("session", token, 86400)` makes the header that gives a client one for a day. The value can be any text: what a cookie cannot have, such as `;`, a space or a new line, is sent as `%3B`, and `http.cookie` gives back the original. The name can have letters, digits and signs such as `-` and `_`; any other is a mistake.
+- `http.Response` has `status` (200), `type` (plain text), `body` and `headers`, a `list<http.Header>` with `name` and `value`. With a new line in a header or in the type the client gets the status 500 instead, so what a stranger wrote cannot add a header.
 - `path` and `query` are as they were sent, with `%20` for a space. `http.values(request.query)` makes a `map<string, string>` of `page=2&search=red+crab`. HTML forms send their body in the same form.
 - A request can have 64 KB of headers and 1 MB of body, and has to be complete within 30 seconds. The body can be any bytes. A head that is not UTF-8 is refused.
 
@@ -815,3 +819,5 @@ One process runs for each processor, and requests share nothing. There is no HTT
 ## Mistakes while running
 
 These are not failures, and cannot be caught. A result that does not fit in an `int`, a division by zero, also by `0.0`, a shift by more than 63, a place that is not in a list, calls that go too deep, and values with hundreds of thousands of others inside each other stop the program with the line and exit status 1.
+
+So does what a function of the library cannot do, such as `crypto.random(6, 1)`. The line is then that of your call.

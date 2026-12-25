@@ -230,14 +230,18 @@ foreach ([
     'the same name twice in a used file' => [['main.pep' => 'use "b"', 'b.pep' => "fn a() { }\nfn a() { }\nstruct S { }\nstruct S { }\nfn print() { }"], [
         'b.pep:2:4 There is already a function `a`.', 'b.pep:4:8 There is already a struct `S`.', 'b.pep:5:4 There is already a function `print`.',
     ]],
+    'a name of the library in a used file' => [['main.pep' => 'use "b"', 'b.pep' => "pub struct http.Request { a: int }\npub fn time.now(): int { 1 }"], [
+        'b.pep:1:12 Names that start with `http.` are those of the library. Choose another name. Write: Request',
+        'b.pep:2:8 Names that start with `time.` are those of the library. Choose another name. Write: now',
+    ]],
     'mistakes in the tokens and in the tree of a used file' => [['main.pep' => "use \"b\"\nprint(", 'b.pep' => "let a = 'x'"], ["b.pep:1:9 A text stands in `\"`. Write: \"hello\""]],
     'a used file that is no text' => [['main.pep' => 'use "b"', 'b.pep' => "\xFF"], ['b.pep:1:1 This file is not valid UTF-8 text.']],
     'a test of a used file is checked' => [['main.pep' => 'use "b"', 'b.pep' => 'test "a" { assert 1 }'], ['b.pep:1:19 An `assert` needs a `bool`, and this is an `int`.']],
     'nothing is wrong with these words' => [['main.pep' => "let use = 1\nvar pub = use\npub = 2\nprint(use + pub)\nlet page = Page { users: [1] }\nprint(page.users.len)\nstruct Page { users: list<int> }"], []],
     'a field and a function with the name of a file' => [['main.pep' => "use \"users\"\nstruct Page { users: list<users.User> }\nlet page = Page { users: [users.find()] }\nprint(page.users.len)\nfn users(): int { 1 }\nprint(users())"], []],
     'a script that never ends' => [['main.pep' => "use \"users\"\nwhile true { users.find() }"], []],
-    'a script that never ends, with the library' => [['main.pep' => "use \"users\"\nwhile true { users.find()\n time.now() }\nfn own() { }\ntest \"own\" { own() }"], []],
-    'code after a script that never ends' => [['main.pep' => "use \"users\"\nwhile true { users.find()\n time.now() }\nfn own() { }\nown()"], ['main.pep:5:1 This is never reached.']],
+    'a script that never ends, with the library' => [['main.pep' => "use \"users\"\nwhile true { users.find()\n let now = time.now() }\nfn own() { }\ntest \"own\" { own() }"], []],
+    'code after a script that never ends' => [['main.pep' => "use \"users\"\nwhile true { users.find()\n let now = time.now() }\nfn own() { }\nown()"], ['main.pep:5:1 This is never reached.']],
 ] as $name => [$files, $expected]) {
     same("refuse {$name}", $expected, $problems($files + ['users.pep' => $one]));
 }

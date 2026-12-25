@@ -30,7 +30,9 @@ The two never mix. A scratch value never holds owned memory that it would have t
 
 ## Results
 
-The caller says where a result goes, and that place is outside the function's own scratch. A failure's data goes there too. A result is stored there first, and only then is the function's memory released.
+The caller says where a result goes, and that place is outside the function's own scratch. A failure's data goes there too. A result is stored there first, and only then is the function's memory released. That is one copy, and the same one whether a function ends in `return all`, in `all`, or in an `if` or `match` with `all` in an arm.
+
+When the caller stores the result in a `var`, or in something inside one, that place is owned memory: `var l = make()`, `l = make()?`, `all.push(make())`. The compiler then makes a second form of the function, whose result is owned from the start, or only that one when nobody calls the other. If the function ends in a `var` of its own, the memory changes hands and nothing is copied. A failure's data goes into scratch memory as always.
 
 ## Every way out
 
@@ -39,6 +41,8 @@ A scope can end by reaching its end, or by `return`, `?`, `fail`, `break` or `co
 1. store the value that leaves, if there is one, in its destination;
 2. free each `var` of every scope being left, exactly once, innermost first;
 3. release the scratch of those scopes.
+
+A value can also be on its way: in `(m[k] ?? f()?).push(x)` a copy of `x` is ready before `f` runs, and `f` may fail. Until it is stored, such a value belongs to the scope like a `var`, and step 2 frees it.
 
 ## When a value is copied
 
@@ -53,11 +57,21 @@ The compiler copies when:
 
 A text that is written in the program is never copied: it is there as long as the program and never changes.
 
-The first needs no copy in two cases. A `var` that is not used again gives its memory away, as in `all.push(user)` at the end of a round. And a struct or list that is only made to be stored is made in owned memory to begin with.
+The first needs no copy in three cases. A `var` that is not used again gives its memory away, as in `all.push(user)` at the end of a round, or where a side of an `if` ends in one: `var l = if a { var all = ... all } else { [] }`. A struct or list that is only made to be stored is made in owned memory to begin with. And so is the result of a function, as [above](#results). Not yet when it is a part of something new: `var s = S { items: make() }` still copies it.
 
 A `for` loop uses its list until the last round, so changing that list in the loop makes the loop run over a copy. In an assignment, the new value is complete before the old one is freed; so `xs.push(xs[0])` and `xs = [xs[1]]` are safe.
 
 **If the compiler cannot tell, it copies.** A missed optimization is slow; a missed copy is a memory bug.
+
+## What a server keeps
+
+Each request that runs next to others has memory of its own. What it had is free at its end, all at once, and the next request uses the same pages again, as asking Linux for new ones costs time. More than 4 MB of one kind goes back to Linux at once. The rest goes back when nobody has used it for 3 seconds:
+
+- the stack, owned memory and scratch memory of each place for a request. The place that was free last is used first, so under a steady load the same few stay in use and keep their pages, and those that only a peak needed come to rest;
+- the room that a worker reads into and writes answers to, when more than 256 KB of it was used;
+- what a connection to the database has sent and received.
+
+A worker looks for this once a second, and gives back one place in each round of its loop, so that nobody waits for more than one. Measured with one worker and 200 requests at the same time that each hold 1.9 MB of text: 204 KB before, 583 MB at the peak, 980 KB 7 seconds later. What stays is one page for each place, up to 4096 of them.
 
 ## Growing a value
 
@@ -98,6 +112,8 @@ Three more came to light with step 4, all in work that was already done. Two wer
 - after a `return` at the very end of a function, its variables were freed a second time;
 - a list that is made in owned memory is made later than it is written, and by then a place on the stack that it needed could hold something else;
 - for the same reason it could get the new value of a number that had changed in between.
+
+Another came later, also from a random program: a value on its way into a `var`, as above, was never freed when the block after the `??` left. That only wasted memory.
 
 The lesson is about the tests: a random program only finds what it can say. When the language grows, the generator has to grow with it, before the feature counts as done.
 

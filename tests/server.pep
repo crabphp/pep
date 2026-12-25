@@ -51,6 +51,18 @@ fn handle(request: http.Request): http.Response {
         return http.Response { headers: [http.Header { name: "X-Given", value: request.body }, http.Header { name: "X-Two", value: "2" }] }
     }
     if request.path == "/hash" { return http.text(crypto.hashPassword(request.query)) }
+    if request.path == "/peak" {
+        var body = ""
+        for i in 0..number(request.query) { body += "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-\n" }
+        return http.text("{turned()} {body.len}")
+    }
+    if request.path == "/cookie" {
+        let name = http.values(request.query)["name"] ?? "session"
+        return http.Response { headers: [http.setCookie(name, request.body, 60)], body: http.cookie(request, name) ?? "none" }
+    }
+    if request.path == "/type" { return http.Response { type: request.body, body: "body" } }
+    if request.path == "/turns" { return http.text(turned()) }
+    if request.path == "/wait" { return http.text(crypto.hashPassword(time.text(0)).slice(0, crypto.random(number(request.query), 1))) }
     if request.path == "/name" { return http.Response { headers: [http.Header { name: request.body, value: "1" }] } }
     if request.path == "/status" { return http.Response { status: number(request.query), body: "body" } }
     http.json(json.write(Seen {
@@ -63,6 +75,9 @@ fn handle(request: http.Request): http.Response {
         body: if request.body.len < 100 { request.body } else { "" },
     }))
 }
+
+// Lets others go first, without working for long. The hash is of another password.
+fn turned(): string { if crypto.checkPassword("", "$2y$06$abcdefghijklmnopqrstuu5s2v8.iXieOjg/.AySBTTZIIVFJeBui") { "" } else { "turned" } }
 
 fn endless(n: int): int { endless(n + 1) + 1 }
 

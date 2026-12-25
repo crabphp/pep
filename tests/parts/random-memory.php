@@ -63,6 +63,7 @@ final class RandomMemory
                 0 => ["fail {$badPep}", "throw {$badPhp}"],
                 1 => ["if a.len % 3 == 0 { fail Plain }\nreturn {$p}", "if (strlen(\$a) % 3 == 0) throw new Plain();\nreturn {$q}"],
                 2, 3 => ["return {$p}", "return {$q}"],
+                4 => $this->arms($type, $scope, $f),
                 default => [$p, "return {$q}"],
             };
             $pep .= "fn f{$type}(a: string, b: list<string>, c: S, d: list<S>): {$written} fails Plain, Bad {\n{$x}for z in b { var w = z + \"w\"\nif w.len > 9 { {$out} } }\n{$end}\n}\n";
@@ -134,6 +135,21 @@ final class RandomMemory
         }
 
         return [$files, $output];
+    }
+
+    /** The end of a function in two arms, each with a variable of its own that is the result. */
+    private function arms(string $type, array $scope, int $functions): array
+    {
+        $pep = $php = [];
+        for ($i = 0; $i < 2; $i++) {
+            $id = 'v' . $this->names++;
+            [$x, $y] = $this->value($type, $scope, 1, $functions);
+            [$a, $b] = $this->block([...$scope, [$id, $type, true]], 1, $functions);
+            $pep[] = "var {$id}: {$this->type($type)} = {$x}\n{$a}{$id}";
+            $php[] = "\${$id} = {$y};\n{$b}return \${$id};";
+        }
+
+        return ["if a.len % 2 == 0 {\n{$pep[0]}\n} else {\n{$pep[1]}\n}", "if (strlen(\$a) % 2 == 0) {\n{$php[0]}\n}\n{$php[1]}"];
     }
 
     /** A call of the function for this type, with something for its failures. */
@@ -507,6 +523,15 @@ final class RandomMemory
             ],
         };
         $choices[] = ["{$v} = {$x}\n", "\${$v} = {$y};\n"];
+        if ($type === 'G' && $this->mayFail) {
+            // The block after the `??` may leave the function while a value waits to be stored.
+            [$t4, $u4] = $this->value('T', $scope, 0, $functions);
+            $or = "if ({$t4}).len > 2 { fail Plain } else { {$l} }";
+            $if = "if (!isset(\${$v}[\$k])) { if (strlen({$u4}) > 2) throw new Plain(); \$m = {$m}; \${$v}[\$k] = \$m; }";
+            $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}).push({$t3})\n", "\$k = strlen({$u}) % 7; \$u = {$u3}; {$if} \${$v}[\$k][] = \$u;\n"];
+            $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}) += [{$t3}, {$t}]\n", "\$k = strlen({$u}) % 7; \$u = [{$u3}, {$u}]; {$if} \${$v}[\$k] = [...\${$v}[\$k], ...\$u];\n"];
+            $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}).insert(0, {$t3})\n", "\$k = strlen({$u}) % 7; \$u = {$u3}; {$if} array_unshift(\${$v}[\$k], \$u);\n"];
+        }
         $choices = $ofLists !== [] && mt_rand(0, 1) ? $ofLists : $choices;
         [$c, $p] = $choices[array_rand($choices)];
         // Lists stay short, for the same reason.
@@ -536,6 +561,21 @@ final class RandomMemory
                 [$a, $b] = $this->value($type, $scope, $depth - 1, $functions);
                 [$c, $d] = $this->value($type, $scope, $depth - 1, $functions);
                 return ["if ({$t}).len > 2 { {$a} } else { {$c} }", "(strlen({$u}) > 2 ? {$b} : {$d})"];
+            }
+            if ($kind === 4) {
+                // A side with a variable of its own that is the value, and goes from there to whoever wants it.
+                [$t, $u] = $this->value('T', $scope, 0, $functions);
+                $id = 'v' . $this->names++;
+                [$a, $b] = $this->value($type, $scope, $depth - 1, $functions);
+                $inside = [...$scope, [$id, $type, true]];
+                [$c, $d] = $this->value($type, $inside, $depth - 1, $functions);
+                [$e, $f] = $this->value($type, $scope, 0, $functions);
+                $use = implode(', &$', [...array_column($scope, 0), 'none']);
+
+                return [
+                    "if ({$t}).len > 3 { {$e} } else {\nvar {$id}: {$this->type($type)} = {$a}\n{$id} = {$c}\n{$id} }",
+                    "(strlen({$u}) > 3 ? {$f} : (function () use (&\${$use}) { \${$id} = {$b}; \${$id} = {$d}; return \${$id}; })())",
+                ];
             }
             $structs = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'S'));
             if ($kind === 2 && $structs !== [] && ($type === 'T' || $type === 'L')) {
@@ -646,7 +686,7 @@ final class RandomMemory
                 [$r, $s] = $this->value('R', $scope, $depth - 1, $functions);
                 $digits = mt_rand(0, 3);
                 return [
-                    str_contains($r, "\n") ? ["({$r}).toString()", "f({$s})"] : ["\"{{$r}}\"", "f({$s})"],
+                    [str_contains($r, "\n") ? "({$r}).toString()" : "\"{{$r}}\"", "f({$s})"],
                     ["({$r}).toString()", "f({$s})"],
                     ["({$r}).format({$digits})", "number_format({$s}, {$digits}, '.', '')"],
                     ["({$a}).len.toString(2)", "decbin(strlen({$b}))"],
@@ -654,12 +694,9 @@ final class RandomMemory
                     ["(({$r}).toInt().toString(16).toInt(16) ?? 5).toString()", "(string) (int) ({$s})"],
                 ][mt_rand(0, 5)];
             }
-            if (str_contains($a, "\n")) {
-                // A function with a body of several lines, for which there is no place in a text.
-                return ["(\"{$n}\" + ({$a}) + \".\")", "('{$n}' . {$b} . '.')"];
-            }
             // Cut, as in change().
-            return mt_rand(0, 1) ? ["\"{{$n}}{{$a}}.\"", "('{$n}' . {$b} . '.')"] : ["(\"\" + ({$a}) + ({$c}))", "({$b} . {$d})"];
+            // No line ends inside a text.
+            return !str_contains($a, "\n") && mt_rand(0, 1) ? ["\"{{$n}}{{$a}}.\"", "('{$n}' . {$b} . '.')"] : ["(\"\" + ({$a}) + ({$c}))", "({$b} . {$d})"];
         }
         if ($type === 'S') {
             $numbers = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'N'));
@@ -754,6 +791,11 @@ final class RandomMemory
             return ["pick({$a}, {$c}, {$t})", "pick({$b}, {$d}, {$u})"];
         }
         if ($type === 'T') {
+            if ($this->ups > 0 && mt_rand(0, 3) === 0) {
+                // By its name, for which a program may have another form of it than the value.
+                $up = 'up' . mt_rand(0, $this->ups - 1);
+                return ["{$up}({$t})", "{$up}({$u})"];
+            }
             $of = [...$all('U'), ...$all('V'), ...$all('W'), ...$all('Y'), ...$all('Z')];
             if ($of === [] || $this->ups === 0) {
                 [$f, $g] = $this->function('U');
@@ -772,6 +814,9 @@ final class RandomMemory
         if ($type === 'S') {
             $of = $all('B');
             [$s, $o] = $this->value('S', $scope, $depth - 1, $functions);
+            if ($this->hasOdd && mt_rand(0, 3) === 0) {
+                return $this->handled('S', "odd({$s})", "odd({$o})", "odd(...), [{$o}]", $scope);
+            }
             [$f, $g] = $of === [] ? [null, null] : [$of[array_rand($of)][0], null];
             return $f === null ? ["keepS({$s})", "keepS({$o})"] : $this->handled('S', "{$f}({$s})", "\${$f}({$o})", "\${$f}, [{$o}]", $scope);
         }

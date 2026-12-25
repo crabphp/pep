@@ -198,7 +198,7 @@ foreach ([
 same('a test after a loop', ["ok      f\n1 of 1 tests passed\n", '', 0], execute([PHP_BINARY, '-n', __DIR__ . '/../../bin/pep', 'test', files(['a.pep' => "{$loop}\ntest \"f\" { assert f() == 1 }\nfn f(): int { 1 }"]) . '/a.pep']));
 
 foreach ([
-    "while true { time.now() }\nfn f() { }\nprint(1)\nprint(2)" => '3:1 This is never reached.',
+    "while true { let now = time.now() }\nfn f() { }\nprint(1)\nprint(2)" => '3:1 This is never reached.',
     "error Bad\nfail Bad\nstruct S { }\nprint(time.now())" => '4:1 This is never reached.',
     "fn f(): int { return time.now()\n print(1) }" => '2:2 This is never reached.',
     "fn f() { return\n fn g() { } }" => '2:5 A function cannot be inside another block. Move it to the top level.',

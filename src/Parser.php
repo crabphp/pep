@@ -98,6 +98,9 @@ final class Parser
     /** How many `(` and `[` are open. A line does not end inside one. */
     private int $open = 0;
 
+    /** @var array<string, true> The variables here that are called like a part of the library, such as `file`. */
+    private array $hiding = [];
+
     /** What stood in the last `( )`. */
     private ?Expression $grouped = null;
 
@@ -140,12 +143,14 @@ final class Parser
                 return $statements;
             }
             $start = $this->index;
+            $hiding = $this->hiding;
             try {
                 $statements[] = $this->statement();
                 $this->endStatement();
             } catch (Problem $problem) {
                 $this->problems[] = $problem;
                 $this->depth = $depth;
+                $this->hiding = $hiding;
                 $this->open = 0;
                 $this->skipStatement($start);
             }
@@ -205,11 +210,11 @@ final class Parser
                         // One without a name is a value.
                         break;
                     }
-                    return $this->function();
+                    return $this->alone($this->function(...));
                 case 'struct':
-                    return $this->struct();
+                    return $this->alone($this->struct(...));
                 case 'enum':
-                    return $this->enum();
+                    return $this->alone($this->enum(...));
                 case 'assert':
                     $this->take();
                     return new Assert($token->position, $this->expression());
@@ -217,7 +222,7 @@ final class Parser
                     $this->take();
                     return new WhileLoop($token->position, $this->condition(), $this->block());
                 case 'for':
-                    return $this->for();
+                    return $this->scoped($this->for(...));
                 case 'break':
                 case 'continue':
                     $this->take();
@@ -234,7 +239,7 @@ final class Parser
             $next = $this->tokens[$this->index + 1];
             if ($token->text === 'error' && in_array($next->kind, [TokenKind::Name, TokenKind::Keyword], true)) {
                 // Only here: `let error = ...` is far too useful to refuse.
-                return $this->struct();
+                return $this->alone($this->struct(...));
             }
             if ($token->text === 'test' && $next->kind === TokenKind::Quote) {
                 return $this->test();
@@ -297,8 +302,11 @@ final class Parser
         }
         $this->take();
         $this->skipNewlines();
+        $value = $this->expression();
+        // Only from here on: `let file = file.read(path)?` is right.
+        $this->hide($name->text);
 
-        return new Declaration($name->position, $name->text, $word->text === 'var', $type, $this->expression());
+        return new Declaration($name->position, $name->text, $word->text === 'var', $type, $value);
     }
 
     private function test(): Test
@@ -307,7 +315,47 @@ final class Parser
         $position = $this->current()->position;
         $name = $this->plainText($this->current(), 'The name of a test is a plain text.', 'test "adds two numbers" {');
 
-        return new Test($position, $name, $this->block());
+        return new Test($position, $name, $this->alone($this->block(...)));
+    }
+
+    /** A variable that is called like a part of the library is meant from here on, as in `file.name`. */
+    private function hide(string $name): void
+    {
+        if ($name === 'int' || in_array($name, Lexer::MODULES, true)) {
+            $this->hiding[$name] = true;
+        }
+    }
+
+    /**
+     * What declares variables that end with it.
+     *
+     * @template T
+     * @param \Closure(): T $parse
+     * @return T
+     */
+    private function scoped(\Closure $parse): mixed
+    {
+        $outside = $this->hiding;
+        $result = $parse();
+        $this->hiding = $outside;
+
+        return $result;
+    }
+
+    /**
+     * What does not see the variables around it.
+     *
+     * @template T
+     * @param \Closure(): T $parse
+     * @return T
+     */
+    private function alone(\Closure $parse): mixed
+    {
+        return $this->scoped(function () use ($parse): mixed {
+            $this->hiding = [];
+
+            return $parse();
+        });
     }
 
     /** A text without values in it. */
@@ -387,6 +435,7 @@ final class Parser
                 $this->take();
             }
             $parameters[] = new Parameter($parameter->position, $parameter->text, $hasType ? $this->type() : null);
+            $this->hide($parameter->text);
             $this->skipNewlines();
             if (!$this->at(TokenKind::Comma)) {
                 break;
@@ -440,7 +489,7 @@ final class Parser
     {
         $kind = $this->take()->text;
         $isError = $kind === 'error';
-        $name = $this->name("a name for the {$kind}");
+        $name = $this->newName("a name for the {$kind}");
         if (!self::isCapital($name->text)) {
             throw new Problem($name->position, "The name of a {$kind} starts with a capital.", "{$kind} " . ucfirst($name->text) . ($isError ? '' : ' {'));
         }
@@ -475,13 +524,13 @@ final class Parser
     private function enum(): EnumDeclaration
     {
         $this->take();
-        $name = $this->name('a name for the enum');
+        $name = $this->newName('a name for the enum');
         if (!self::isCapital($name->text)) {
             throw new Problem($name->position, 'The name of an enum starts with a capital.', 'enum ' . ucfirst($name->text) . ' {');
         }
         $variants = [];
         $this->each(function () use (&$variants): void {
-            $variant = $this->name('a variant');
+            $variant = $this->newName('a variant');
             if (!self::isCapital($variant->text)) {
                 throw new Problem($variant->position, 'The name of a variant starts with a capital.', ucfirst($variant->text));
             }
@@ -546,6 +595,9 @@ final class Parser
         $this->take();
         $from = $this->expression();
         if (!$this->at(TokenKind::Range)) {
+            $this->hide($name->text);
+            $this->hide($key->text ?? '');
+
             return new ForItem($name->position, $name->text, $from, $this->block(), $key?->text);
         }
         if ($key !== null) {
@@ -554,20 +606,28 @@ final class Parser
         $this->take();
         $this->skipNewlines();
 
-        return new ForRange($name->position, $name->text, $from, $this->expression(), $this->block());
+        $to = $this->expression();
+        $this->hide($name->text);
+
+        return new ForRange($name->position, $name->text, $from, $to, $this->block());
     }
 
     private function if(): IfElse|IfLet
     {
         $if = $this->take();
         $isLet = $this->atWord('let');
+        $name = null;
         if ($isLet) {
             $this->take();
             $name = $this->ownName('a name for the value');
             $this->expect(TokenKind::Assign);
         }
         $condition = $this->condition();
-        $then = $this->block();
+        $then = $this->scoped(function () use ($name): Block {
+            $this->hide($name->text ?? '');
+
+            return $this->block();
+        });
         $else = null;
         if ($this->atWord('else')) {
             $word = $this->take();
@@ -594,7 +654,7 @@ final class Parser
         // Inside a block lines end again, even when the block is inside brackets.
         $brackets = $this->open;
         $this->open = 0;
-        $statements = $this->nested($this->statements(...));
+        $statements = $this->scoped(fn(): array => $this->nested($this->statements(...)));
         $this->open = $brackets;
         if ($this->at(TokenKind::End)) {
             throw new Problem($open->position, 'This `{` is never closed.');
@@ -708,10 +768,22 @@ final class Parser
         return $this->take();
     }
 
+    /** A name that something gets here, so not one of the library: `http.Request` is one name. */
+    private function newName(string $what): Token
+    {
+        $name = $this->name($what);
+        $module = strstr($name->text, '.', true);
+        if (!$name->position->isLibrary && in_array($module, Lexer::MODULES, true)) {
+            throw new Problem($name->position, "Names that start with `{$module}.` are those of the library. Choose another name.", substr($name->text, strlen($module) + 1));
+        }
+
+        return $name;
+    }
+
     /** A name for anything but a type. That is how `if a {` and `A { }` are told apart. */
     private function ownName(string $what): Token
     {
-        $name = $this->name($what);
+        $name = $this->newName($what);
         if (self::isCapital($name->text)) {
             throw new Problem($name->position, 'Only the names of your types start with a capital.', lcfirst($name->text));
         }
@@ -882,9 +954,14 @@ final class Parser
                     'fail' => $this->fail(),
                     'match' => $this->match(),
                     'none' => new Nothing($this->take()->position),
-                    'fn' => $this->functionOf(),
+                    // With the variables around it: it cannot see them yet, and will later.
+                    'fn' => $this->scoped($this->functionOf(...)),
                     default => throw new Problem($token->position, "Expected a value, found `{$token->text}`."),
                 };
+            }
+
+            if ($this->isHidden($token)) {
+                return $this->parts($this->ofVariable($this->take()));
             }
 
             return $this->parts(match ($token->kind) {
@@ -902,6 +979,25 @@ final class Parser
                 default => throw new Problem($token->position, "Expected a value, found {$token->describe()}."),
             });
         });
+    }
+
+    /** Whether `file.name`, or `math.e`, is about a variable here and not the library. Types start with a capital, and no field does. */
+    private function isHidden(Token $token): bool
+    {
+        $name = $token->name ?? ($token->kind === TokenKind::Name ? $token->text : '');
+
+        return $this->hiding !== [] && str_contains($name, '.') && isset($this->hiding[strstr($name, '.', true)]) && !self::isCapital($name);
+    }
+
+    /** `file.name` where `file` is a variable: a field of it, or a method. */
+    private function ofVariable(Token $token): Expression
+    {
+        [$variable, $name] = explode('.', $token->name ?? $token->text);
+        $object = new Name($token->position, $variable);
+        $at = $token->position;
+        $position = new Position($at->line, $at->column + strlen($variable) + 1, $at->file, $at->isLibrary);
+
+        return $this->at(TokenKind::Open) ? new MethodCall($position, $object, $name, $this->arguments()) : new Field($position, $object, $name);
     }
 
     /** What comes after a value: `.name`, `.method(...)` and `[index]`, as often as wanted. */
@@ -980,7 +1076,7 @@ final class Parser
         }
         $arms = [];
         $this->each(function () use (&$arms): void {
-            $arms[] = $this->arm();
+            $arms[] = $this->scoped($this->arm(...));
         });
         $passesOn = $this->at(TokenKind::Question) ? $this->take()->position : null;
 
@@ -1027,6 +1123,7 @@ final class Parser
                 $given = $this->ownName('another name for it');
             }
             $fields[] = [$given->position, $field->text, $given->text];
+            $this->hide($given->text);
             $this->skipNewlines();
             if (!$this->at(TokenKind::Comma)) {
                 break;
@@ -1046,12 +1143,15 @@ final class Parser
         $subject = $this->expression();
         $arms = [];
         $this->each(function () use (&$arms): void {
-            $patterns = [$this->pattern(false)];
-            while ($this->at(TokenKind::Pipe)) {
-                $this->takeOperator();
-                $patterns[] = $this->pattern(false);
-            }
-            $arms[] = new MatchArm($patterns[0]->position, $patterns, $this->armBody('_ -> ...'));
+            $arms[] = $this->scoped(function (): MatchArm {
+                $patterns = [$this->pattern(false)];
+                while ($this->at(TokenKind::Pipe)) {
+                    $this->takeOperator();
+                    $patterns[] = $this->pattern(false);
+                }
+
+                return new MatchArm($patterns[0]->position, $patterns, $this->armBody('_ -> ...'));
+            });
         });
 
         return new MatchOn($match->position, $subject, $arms);
@@ -1114,6 +1214,8 @@ final class Parser
         if (!$inList) {
             throw new Problem($name->position, "`{$name->text}` is nothing to compare with. Use a value, a variant, or `_` for all others.", '_');
         }
+
+        $this->hide($name->text);
 
         return new Pattern($name->position, name: $name->text);
     }
@@ -1264,6 +1366,9 @@ final class Parser
     /** The smallest int has no positive counterpart, so a minus belongs to the digits after it. */
     private function negative(Token $minus): Expression
     {
+        if ($this->isHidden($this->current())) {
+            return new Negate($minus->position, $this->value());
+        }
         if ($this->at(TokenKind::Integer)) {
             return $this->integer($minus, '-' . $this->take()->text);
         }

@@ -235,3 +235,23 @@ rmdir("{$directory}/public");
 // The first example of the README.
 preg_match('/```\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../README.md'), $example);
 same('README', ["Hello Dau\nHello Bang\n", '', 0], program($example[1]));
+
+// A mistake inside the library is about what it was given, so it names the line that called it.
+foreach ([
+    "\n\nprint(time.from(time.Date { year: 9223372036854775807 }))" => 'test.pep:3:7  This result does not fit in an int.',
+    "fn show(at: int): string {\n  time.iso(at) }\nprint(time.iso(0))\nprint(show(-9223372036854775807))" => 'test.pep:2:3  This result does not fit in an int.',
+    // The inner call is done by then, and what is worked out for the outer one comes before it.
+    "print(time.text(\n    time.from(time.Date { year: 9223372036854775807 })))" => 'test.pep:2:5  This result does not fit in an int.',
+    "print(time.from(\n    time.Date { year: time.from(time.Date { year: 0 }) * 0 + 9223372036854775807 }))" => 'test.pep:1:7  This result does not fit in an int.',
+    'print(crypto.random(6, 1))' => 'test.pep:1:7  crypto.random needs the smaller number first.',
+    "let n = 1\nprint(crypto.random(-9223372036854775807, 9223372036854775807))" => 'test.pep:2:7  This result does not fit in an int.',
+    "var a = [1]\nlet n = time.now()\na.insert(5, n)" => 'test.pep:3:3  There is no such place in this list.',
+    "fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serveWith(\"127.0.0.1:1\", h, http.Settings { bodyLimit: -1 })?" => 'test.pep:2:1  The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is -1.',
+] as $source => $expected) {
+    [, $errors, $status] = program($source);
+    same("a mistake with the library: {$source}", ["{$expected}\n", 1], [$errors, $status]);
+}
+same('a mistake with the library in another file', ['', "times.pep:2:31  This result does not fit in an int.\n", 1], execute('cd ' . files([
+    'main.pep' => "use \"times\"\nprint(times.show(9223372036854775807))",
+    'times.pep' => "\npub fn show(year: int): int { time.from(time.Date { year: year }) }",
+]) . ' && ' . realpath(__DIR__ . '/../../bin/pep') . ' run main.pep'));
