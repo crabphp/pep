@@ -4,7 +4,15 @@ declare(strict_types=1);
 
 // What the parts of the tests share. See run.php.
 
+use Pep\Checker;
 use Pep\Compiler;
+use Pep\Lexer;
+use Pep\Lowering;
+use Pep\Memory;
+use Pep\Parser;
+use Pep\Runtime;
+use Pep\X86\Elf;
+use Pep\X86\Generator;
 
 // PHP's usual 128 MB is meant for web requests, and too little to compile a large file.
 ini_set('memory_limit', '1G');
@@ -55,9 +63,13 @@ function files(array $files): string
 }
 
 /** @param list<string>|string $command @return array{string, string, int} */
-function execute(array|string $command): array
+function execute(array|string $command, ?string $input = null): array
 {
-    $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    global $directory;
+    if ($input !== null) {
+        file_put_contents("{$directory}/input", $input);
+    }
+    $process = proc_open($command, ($input === null ? [] : [['file', "{$directory}/input", 'r']]) + [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     $output = stream_get_contents($pipes[1]);
     $errors = stream_get_contents($pipes[2]);
 
@@ -130,4 +142,35 @@ function modes(string $name, string $source, string $expected, int $copiedAtMost
     }
 
     return true;
+}
+
+/**
+ * Runs a program that may use the raw operations, and the files of the standard library that it names.
+ *
+ * @param list<string> $parts Such as `hash`.
+ * @return array{string, string, int}
+ */
+function raw(string $source, array $parts = [], ?string $input = null): array
+{
+    global $directory;
+    foreach ($parts as $part) {
+        $source .= "\n" . file_get_contents(__DIR__ . "/../src/std/{$part}.pep");
+    }
+    $lexer = new Lexer($source, true);
+    $parser = new Parser($lexer->tokens());
+    $script = $parser->script();
+    $checker = new Checker(Runtime::signatures());
+    $checked = $checker->check($script);
+    foreach ([...$lexer->problems, ...$parser->problems, ...$checker->problems] as $problem) {
+        return ['', "{$problem->position->line}: {$problem->getMessage()}", -1];
+    }
+    $routines = (new Lowering($checked))->lower();
+    foreach ($routines as $routine) {
+        Memory::manage($routine, false);
+    }
+    array_push($routines, ...Runtime::routines($routines, $checked, 0));
+    file_put_contents("{$directory}/program", Elf::build((new Generator('raw.pep'))->generate($routines)));
+    chmod("{$directory}/program", 0o700);
+
+    return execute(['timeout', '60', "{$directory}/program"], $input);
 }

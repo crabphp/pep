@@ -31,6 +31,7 @@ bin/pep test examples/shop                # run the tests of all files in a fold
 bin/pep guide
 php tests/run.php
 php tests/http.php
+php tests/client.php
 PEP_TEST_MYSQL='mysql://root:secret@127.0.0.1:3306/test' php tests/mysql.php
 php bench/run.php     # against PHP
 ```

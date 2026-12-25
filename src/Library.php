@@ -11,8 +11,11 @@ use Pep\Ast\Node;
 /** The standard library: Pep files in src/std that come with the compiler. A program gets those that it names. */
 final class Library
 {
-    /** What a part needs from others. `hash` is only for them. */
-    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash']];
+    /** What a part needs from others. Those that are not in Lexer::MODULES are only for them. */
+    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash']];
+
+    /** A part in two files, as most programs with a server ask nobody else anything: names in the second one bring it along. */
+    private const array SECOND = ['http' => 'client'];
 
     /** What the compiler makes itself: see Checker and Runtime. */
     private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run']];
@@ -23,7 +26,7 @@ final class Library
      */
     public const array ONLY_GIVE = [
         'crypto.random', 'crypto.same', 'crypto.sha256', 'crypto.sign', 'crypto.token', 'file.exists', 'file.isFolder', 'file.isLink',
-        'http.cookie', 'http.fields', 'http.header', 'http.json', 'http.makeHead', 'http.redirect', 'http.redirectWith', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
+        'http.cookie', 'http.fields', 'http.header', 'http.headerOf', 'http.isOk', 'http.json', 'http.makeHead', 'http.redirect', 'http.redirectWith', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
         'json.write', 'program.args', 'program.env', 'time.date', 'time.from', 'time.iso', 'time.milliseconds', 'time.now', 'time.read', 'time.text',
     ];
 
@@ -35,12 +38,20 @@ final class Library
     {
         if (!isset(self::$names[$module])) {
             // `math` has only values, which the lexer knows.
-            $source = $module === 'math' ? '' : (string) file_get_contents(__DIR__ . "/std/{$module}.pep");
-            preg_match_all("/^(?:fn|struct|error|enum) {$module}\.(\w+)/m", $source, $found);
-            self::$names[$module] = [...self::MADE[$module] ?? [], ...$found[1]];
+            $names = $module === 'math' ? [] : self::namesIn($module, $module);
+            $second = isset(self::SECOND[$module]) ? self::namesIn(self::SECOND[$module], $module) : [];
+            self::$names[$module] = [...self::MADE[$module] ?? [], ...$names, ...$second];
         }
 
         return self::$names[$module];
+    }
+
+    /** @return list<string> */
+    private static function namesIn(string $file, string $module): array
+    {
+        preg_match_all("/^(?:fn|struct|error|enum) {$module}\.(\w+)/m", (string) file_get_contents(__DIR__ . "/std/{$file}.pep"), $found);
+
+        return $found[1];
     }
 
     /** `file.read(...)` below a `let file` is about that variable. Who meant the library has to hear why it is not. */
@@ -62,9 +73,17 @@ final class Library
     public static function load(array $tokens, bool $tests): array
     {
         $modules = $tests ? ['test' => true] : [];
+        $names = [];
         foreach ($tokens as $token) {
             if ($token->kind === TokenKind::Name && str_contains($token->text, '.')) {
-                $modules[strstr($token->text, '.', true)] = true;
+                [$module, $name] = explode('.', $token->text, 2);
+                $modules[$module] = true;
+                $names[$module][] = $name;
+            }
+        }
+        foreach (self::SECOND as $module => $second) {
+            if (array_intersect($names[$module] ?? [], isset($names[$module]) ? self::namesIn($second, $module) : []) !== []) {
+                $modules[$second] = true;
             }
         }
         foreach (array_keys($modules) as $module) {
