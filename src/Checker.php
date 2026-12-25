@@ -57,6 +57,9 @@ final class Checker
     /** Of a struct, and the variants of an enum. With more, compiling takes minutes and all memory. */
     private const int MAX_FIELDS = 5000;
 
+    /** The methods that change what they are of. All others only give something. */
+    private const array CHANGING = ['push', 'pop', 'remove', 'insert', 'clear'];
+
     /** @var list<Problem> */
     public array $problems = [];
 
@@ -523,6 +526,16 @@ final class Checker
                 ? new Problem($node->position, 'This value is not used. To give it back, the function needs a result type.', "): {$type->name} {")
                 : new Problem($node->position, 'This value is not used.', 'print(...)');
         }
+        if ($node instanceof MethodCall && !in_array($node->method, self::CHANGING, true)) {
+            $call = Habits::calculated($node);
+            throw new Problem($node->position, "`{$node->method}` changes nothing, and what it gives is not used.", $type === $this->types[$node->object] && $this->canChange($node->object)
+                ? Habits::text($node->object) . " = {$call}"
+                : "let other = {$call}");
+        }
+        if ($node instanceof Call && in_array($node->function, Library::ONLY_GIVE, true)) {
+            $call = "{$node->function}(" . implode(', ', array_map(Habits::calculated(...), $node->arguments)) . ')';
+            throw new Problem($node->position, "`{$node->function}` changes nothing, and what it gives is not used.", ($this->function?->result === $type ? 'return ' : 'let other = ') . $call);
+        }
 
         return Type::nothing();
     }
@@ -581,6 +594,16 @@ final class Checker
         if ($type !== $wanted && !($node->operator !== null && $wanted === Type::float() && $type === Type::int())) {
             throw new Problem($node->value->position, "`{$name}` is {$wanted->described()}, but this is {$type->described()}.", $node->operator !== null && $wanted->item === $type ? "{$name}.push(" . Habits::text($node->value) . ')' : self::insert($wanted, $type, $node->value));
         }
+    }
+
+    /** Whether it is a `var`, or a field of one, that can get a new value. */
+    private function canChange(Expression $node): bool
+    {
+        while ($node instanceof Field) {
+            $node = $node->object;
+        }
+
+        return $node instanceof Name && ($this->variables[$node->name]['changes'] ?? false);
     }
 
     /** What is changed must be a `var`, or inside one. */
@@ -1416,7 +1439,7 @@ final class Checker
         if ($object->inner !== null || $object->isStruct || $object->isEnum) {
             Library::refuseHidden($node->object, $node->method);
         }
-        $changes = in_array($node->method, ['push', 'pop', 'remove', 'insert', 'clear'], true);
+        $changes = in_array($node->method, self::CHANGING, true);
         if ($object->inner !== null && $changes) {
             $text = self::text($node->object);
             throw new Problem($node->object->position, "This may be missing: it is {$object->described()}. Say what comes there then.", "({$text} ?? " . ($object->inner->isInMemory() ? '[]' : '...') . ").{$node->method}(...)");

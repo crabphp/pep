@@ -17,6 +17,16 @@ final class Library
     /** What the compiler makes itself: see Checker and Runtime. */
     private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run']];
 
+    /**
+     * What only gives something, so that a line with nothing but a call of it is a mistake. The two about
+     * passwords are not here: a login takes as long for a name that is not there when it calls one for nothing.
+     */
+    public const array ONLY_GIVE = [
+        'crypto.random', 'crypto.same', 'crypto.sha256', 'crypto.sign', 'crypto.token', 'file.exists',
+        'http.cookie', 'http.fields', 'http.header', 'http.json', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
+        'json.write', 'program.args', 'program.env', 'time.date', 'time.from', 'time.iso', 'time.milliseconds', 'time.now', 'time.read', 'time.text',
+    ];
+
     /** @var array<string, list<string>> */
     private static array $names = [];
 

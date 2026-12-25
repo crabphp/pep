@@ -420,6 +420,8 @@ print(n)             // -> 3
 
 Parameters and results always have a type. The last expression is the result; `return` leaves early. A function that gives nothing back has no result type.
 
+What a function of yours gives may be left unused. A line that is only `names.sorted()` or `http.text("no")` changes nothing at all, so it is refused: write `names = names.sorted()` or `return http.text("no")`.
+
 ```pep
 fn fib(n: int): int {
     if n < 2 { return n }
