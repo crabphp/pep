@@ -1407,3 +1407,478 @@ assert take(1) fails TooFew { left: 3 }
 ----
 3:29 `fails` takes the name of one error. To look at what is in it, use `catch`.
 Write: let left = take(9) catch { TooFew { left } -> left }
+====
+# Generics: what is wrong for every type is told once, also when nothing uses it.
+fn first<T>(items: list<T>): T? { itms.get(0) }
+print(first([1]) ?? 0)
+print(first(["a"]) ?? "")
+----
+1:35 There is nothing called `itms`.
+====
+fn first<T>(items: list<T>): T? { second(items) }
+----
+1:35 There is no function `second`.
+====
+fn two<T>(a: T, b: T): T { a }
+fn one<T>(a: T): T { two(a) }
+----
+2:22 `two` takes 2 values, and got 1.
+====
+fn two<T>(a: T, b: T): T { a }
+print(two(1))
+----
+2:7 `two` takes 2 values, and got 1.
+====
+struct Box<T> { value: T, other: Bax }
+let b: Box<int> = Box { value: 1 }
+----
+1:34 There is no type `Bax`.
+====
+struct Box<T> { value: T }
+let b: Box = Box { value: 1 }
+----
+2:8 `Box` takes 1 type in `< >`.
+Write: Box<int>
+====
+struct Box<T> { value: T }
+let b: Box<int, string> = Box { value: 1 }
+----
+2:8 `Box` takes 1 type in `< >`, and got 2.
+Write: Box<int>
+====
+struct Pair<A, B> { a: A, b: B }
+fn f(p: Pair<int>) {}
+----
+2:9 `Pair` takes 2 types in `< >`, and got 1.
+Write: Pair<int, string>
+====
+struct Box { value: int }
+let b: Box<int> = Box { value: 1 }
+----
+2:8 `Box` takes no type in `< >`.
+====
+# What cannot be worked out.
+fn body<T>(text: string): T fails json.Invalid { json.read(text)? }
+let x = body("1")?
+----
+2:9 Nothing here says what `T` of `body` is. Write the type on the `let`.
+Write: let value: int = body(...)?
+====
+fn body<T>(text: string): T fails json.Invalid { json.read(text)? }
+test "a" { assert body("1") fails json.Invalid }
+----
+2:19 `body` has to know what to give, and an `assert` does not say it. Call it in a function that does.
+====
+enum Loaded<T> { Missing, Found { value: T } }
+let x = Loaded.Missing
+----
+2:9 Nothing here says what `T` of `Loaded` is. Write the type on the `let`.
+Write: let value: Loaded<int> = Loaded...
+====
+struct Box<T> { items: list<T> = [] }
+let x = Box {}
+----
+2:9 Nothing here says what `T` of `Box` is. Write the type on the `let`.
+Write: let value: Box<int> = Box { ... }
+====
+fn first<T>(items: list<T>): T? { items.get(0) }
+let f = first
+----
+2:9 `first` is a function for any type, and nothing here says for which. Write the type on the `let`.
+Write: let value: fn(list<int>): int? = first
+====
+fn first<T>(items: list<T>): T? { items.get(0) }
+let f: fn(int): int = first
+----
+2:23 Here has to be a `fn(int): int`, and `first` is a `fn(list<T>): T?`.
+====
+fn first<T>(items: list<T>): T? { items.get(0) }
+print(first([]) ?? 1)
+----
+2:13 An empty list or map does not tell what goes in it. Write the type.
+Write: let names: list<string> = []
+====
+fn change<T, U>(items: list<T>, how: fn(T): U): list<U> { items.map(how) }
+let x = change([], fn(x) { 1 })
+----
+2:23 Nothing here says what `x` is, so it needs a type.
+Write: x: int
+====
+# What does not fit.
+fn first<T>(items: list<T>): T? { items.get(0) }
+print(first(5) ?? 1)
+----
+2:13 `first` needs a `list<T>`, and this is an `int`.
+====
+fn two<T>(a: T, b: T): T { a }
+print(two(1, "a"))
+----
+2:11 `two` needs a `string`, and this is an `int`.
+Write: "1"
+====
+fn two<T>(a: T, b: T): T { a }
+let x: string = two(1, 2)
+----
+2:21 `two` needs a `string`, and this is an `int`.
+Write: "1"
+====
+struct Page<T> { items: list<T>, total: int }
+let p: Page<string> = Page { items: [1], total: 1 }
+----
+2:38 This list has a `string` in it, and this is an `int`.
+====
+struct Page<T> { items: list<T>, total: int }
+let p = Page { items: [1], total: "a" }
+----
+2:35 `total` needs an `int`, and this is a `string`.
+====
+struct Page<T> { items: list<T>, total: int }
+let p = Page { items: [1] }
+----
+2:9 `Page` needs its field `total`.
+Write: total: ...
+====
+struct Page<T> { items: list<T>, total: int }
+let p = Page { items: [1], totl: 1 }
+----
+2:28 `Page` has no field `totl`. It has `items`, `total`.
+====
+enum Loaded<T> { Missing, Found { value: T } }
+let x: Loaded<int> = Loaded.Fund { value: 1 }
+----
+2:22 `Loaded` has no variant `Fund`, but `Missing` and `Found`.
+====
+fn change<T, U>(items: list<T>, how: fn(T): U): list<U> { items.map(how) }
+print(change([1], fn(x) { print(x) }).len)
+----
+2:19 This function has to give a value, and can end without one.
+====
+# A T can be anything, so nothing is known of it.
+fn name<T>(x: T): string { x.name }
+----
+1:30 `T` can be any type, so nothing is known of its `name`. Take a function for it as a parameter.
+Write: name: fn(T): string
+====
+fn name<T>(x: T): string { x.show() }
+----
+1:30 `T` can be any type, so nothing is known of its `show`. Take a function for it as a parameter.
+Write: show: fn(T): string
+====
+fn most<T>(x: T, y: T): T { if x > y { x } else { y } }
+----
+1:32 `T` can be any type, so it may have no order. Take a function for it as a parameter.
+Write: less: fn(T, T): bool
+====
+fn sum<T>(x: T, y: T): T { x + y }
+----
+1:28 `T` can be any type, so `+` may not work on it. Take a function for it as a parameter.
+Write: add: fn(T, T): T
+====
+fn twice<T>(x: T): T { x * 2 }
+----
+1:24 `T` can be any type, so `*` may not work on it. Take a function for it as a parameter.
+Write: calculate: fn(T, T): T
+====
+fn same<T>(x: T): bool { x == 1 }
+----
+1:28 `==` compares two of the same type, not `T` and `int`.
+====
+fn give<T>(x: T): T { 5 }
+----
+1:23 `give` gives back a `T`, not an `int`.
+====
+fn go<T>(x: T) { for y in x { print("a") } }
+----
+1:27 A `for` goes over a list, a map or a range, and this is a `T`.
+====
+# A mistake that depends on the type names both places.
+struct Link { url: string }
+struct Page<T> { items: list<T>, total: int }
+fn save<T>(value: T): string {
+    json.write(value)
+}
+print(save(5))
+let page = Page { items: [fn(x: int): int { x }], total: 1 }
+print(save(page))
+----
+8:7 `save` does not work with `T` as `Page<fn(int): int>`. In line 4: `Page<fn(int): int>` has a function in it, which is code and nothing to write down. Leave it out, in a struct of its own.
+====
+fn count<K>(words: list<K>): int {
+    var all: map<K, int> = []
+    for word in words { all[word] = 1 }
+    all.len
+}
+print(count(["a"]))
+print(count([true]))
+----
+7:7 `count` does not work with `K` as a `bool`. In line 2: A key is a `string` or an `int`, and not a `bool`.
+====
+struct Index<K> { all: map<K, int> }
+fn use(i: Index<bool>) {}
+----
+2:11 `Index` does not work with `K` as a `bool`. In line 1: A key is a `string` or an `int`, and not a `bool`.
+====
+fn row<T>(id: int): T fails mysql.NoRow {
+    mysql.one("select 1 where 1 = ?", id)?
+}
+let a: int = row(1)?
+let b: list<int> = row(1)?
+----
+5:20 `row` does not work with `T` as a `list<int>`. In line 2: A row cannot become a `list<int>`. It can be a struct with a field for each column.
+====
+fn show<T>(x: T): string { "<{x}>" }
+fn both<T>(x: T): string { show([x]) }
+print(show(1))
+print(both(1))
+----
+4:7 `show` does not work with `T` as a `list<int>`. In line 1: A text can show `string`, `int`, `float`, `bool` and an enum without data, and this is a `list<int>`.
+====
+fn body<T>(text: string): T fails json.Invalid { json.read(text)? }
+enum E { A, B { n: int } }
+let e: E = body("1")?
+----
+3:12 `body` does not work with `T` as `E`. In line 1: `E` is an enum with data, which has no usual form in JSON. Put it into a struct of your own.
+====
+# Refused.
+struct Tree<T> { value: T, next: Tree<list<T>>? }
+----
+1:34 `Tree` needs itself with a larger type each time, without end, and each would be a copy of its own. Let it need itself only with the types that it has.
+====
+fn grow<T>(x: T, n: int): int { if n == 0 { 0 } else { grow([x], n - 1) } }
+----
+1:56 `grow` needs itself with a larger type each time, without end, and each would be a copy of its own. Let it need itself only with the types that it has.
+====
+fn a<T>(x: T): int { b([x]) }
+fn b<T>(x: T): int { a(x) }
+print(a(1))
+----
+1:22 `b` needs itself with a larger type each time, without end, and each would be a copy of its own. Let it need itself only with the types that it has.
+====
+struct Pair<A, B> { a: A, b: B }
+fn grow<T>(x: T): int { grow(Pair { a: x, b: x }) }
+----
+2:25 `grow` needs itself with a larger type each time, without end, and each would be a copy of its own. Let it need itself only with the types that it has.
+====
+type Loop<T> = list<Loop<T>>
+----
+1:6 `Loop` would have itself in it, without end. Only a `struct` or an `enum` can have that.
+====
+struct Node<T> { value: T, next: Node<T> }
+----
+1:8 `Node` contains itself, without end. Put it in a list, or let it be missing with `?`.
+Write: list<Node<T>>
+====
+struct Box<T> { value: int }
+----
+1:12 Nothing in `Box` is of the type `T`. Remove it.
+====
+enum Box<T> { A, B { n: int } }
+----
+1:10 Nothing in `Box` is of the type `T`. Remove it.
+====
+fn f<T>(n: int): int { n }
+----
+1:6 No parameter of `f` has `T` in its type, and its result has not, so nothing could say what it is. Remove it.
+====
+type Name<T> = int
+----
+1:11 Nothing in `Name` is of the type `T`. Remove it.
+====
+struct Pair<T, T> { a: T }
+----
+1:16 There is already a `T` in this `< >`. Choose another name.
+====
+struct Link { url: string }
+struct Page<Link> { items: list<Link> }
+----
+2:13 There is already a type `Link`, and here it is to stand for any type. Choose another name.
+Write: T
+====
+fn first<string>(x: string): string { x }
+----
+1:10 What stands for any type has a name with a capital.
+Write: S
+====
+fn first<t>(x: t): t { x }
+----
+1:10 What stands for any type has a name with a capital.
+Write: T
+====
+const limit<T> = 5
+----
+1:12 A constant is one value of one type, so it takes no types in `< >`.
+Write: const limit = ...
+====
+error Bad<T> { x: T }
+----
+1:10 An error takes no types in `< >`, as a `fails` names it alone. Say in its fields what it has.
+Write: error Bad { problem: string }
+====
+fn less<T: Ordered>(x: T): T { x }
+----
+1:10 `T` stands for any type, and there is no way to ask for more. What has to be done with one is a function that is handed in.
+Write: less: fn(T, T): bool
+====
+struct Box<T = int> { x: T }
+----
+1:14 `T` has no default. Which type it is follows from where it is used.
+====
+fn first<T>(items: list<T>): T? { items.get(0) }
+print(first<int>([1]) ?? 0)
+----
+2:12 No types are written here: they follow from the values, and from the type that is expected. Where both do not tell, write it on the `let`.
+Write: first(...)
+====
+struct Box<T> { value: T }
+let b = Box<int> { value: 1 }
+----
+2:12 No types are written here: they follow from the values, and from the type that is expected. Where both do not tell, write it on the `let`.
+Write: let value: Box<...> = Box...
+====
+let f = fn<T>(x: T): T { x }
+----
+1:11 A function without a name takes no types in `< >`. It sees those of the function around it.
+Write: fn first<T>(items: list<T>): T? {
+====
+struct Box<T> { value: T }
+struct Box { value: int }
+----
+1:8 There is already a type `Box`.
+====
+fn f<T>(x: T): T { x }
+fn f(x: int): int { x }
+----
+1:4 There is already a function `f`.
+====
+fn f<T>(x: T): T { x }
+fn f<T>(x: T): T { x }
+----
+2:4 There is already a function `f`.
+====
+struct Box<T> { value: T }
+type Box = int
+----
+1:8 There is already a type `Box`.
+====
+struct Box<> { value: int }
+----
+1:12 Expected a name for a type, such as `T`, found `>`.
+====
+struct Box<T> { value: T = 5 }
+----
+1:28 `value` needs a `T`, and this is an `int`.
+====
+struct Box<T> { value: T, n: int = "a" }
+----
+1:36 `n` needs an `int`, and this is a `string`.
+====
+fn f<T>(x: T): T { x }
+f(1)
+let g = f
+----
+3:9 `f` is a function for any type, and nothing here says for which. Write the type on the `let`.
+Write: let value: fn(int): int = f
+====
+fn f(x: T): T { x }
+----
+1:9 There is no type `T`.
+====
+fn all<T>(items: list<T>) { for i in items { print("a") } }
+let x = all([1])
+----
+2:9 `all` gives no value back.
+====
+fn body<T>(text: string): T fails json.Invalid { json.read(text)? }
+let x: int = body("1")
+----
+2:14 `body` can fail with `json.Invalid`. Pass that on with `?`, or handle it with `catch`.
+Write: body(...)?
+====
+fn body<T>(text: string): T { json.read(text)? }
+
+----
+1:46 This function has to say that it can fail with `json.Invalid`.
+Write: fails json.Invalid
+====
+struct Page<T> { items: list<T> }
+type Pages<T> = list<Page<T>>
+let x: Pages<int> = [Page { items: ["a"] }]
+----
+3:37 This list has an `int` in it, and this is a `string`.
+====
+type Way<T> = fn(T): string
+let x = Way { a: 1 }
+----
+2:9 `Way` is `Way<T>` (`fn(T): string`), and no struct.
+====
+type Nested<T> = map<T, int>
+let x: Nested<float> = []
+----
+2:8 `Nested` does not work with `T` as a `float`. In line 1: A key is a `string` or an `int`, and not a `float`.
+====
+fn first<T>(items: list<T>): T? { items.get(0) }
+let x: int = first([1])
+----
+2:14 `x` is an `int`, but this is an `int?`.
+====
+fn body<T>(text: string): T { json.read(text) catch { _ -> program.exit(1) } }
+print(body("1") + 1)
+----
+2:7 Nothing here says what `T` of `body` is. Write the type on the `let`.
+Write: let value: int = body(...)
+====
+struct P<T> { a: P<map<string, T>>?, b: P<list<T>>?, v: T }
+let p: P<int>? = none
+----
+1:18 `P` needs itself with a larger type each time, without end, and each would be a copy of its own. Let it need itself only with the types that it has.
+====
+struct A<T> { b: B<list<T>>? }
+struct B<T> { a: A<T>?, v: T }
+----
+2:18 `B` needs itself with a larger type each time, without end, and each would be a copy of its own. Let it need itself only with the types that it has.
+====
+struct Pair<A, B> { a: A, b: B }
+struct Q<T> { n: Q<Pair<T, T>>? }
+----
+2:18 `Q` needs itself with a larger type each time, without end, and each would be a copy of its own. Let it need itself only with the types that it has.
+====
+struct Box<T> { v: T }
+struct A { b: Box<A> }
+----
+2:8 `A` contains itself, without end. Put it in a list, or let it be missing with `?`.
+Write: list<A>
+====
+fn f<T>(x: T): int { g(x) }
+fn g<T>(x: T): int { f([x]) + g(["a": x]) }
+fn h<T>(x: T): int { f(x) }
+print(h(1))
+----
+2:31 `g` needs itself with a larger type each time, without end, and each would be a copy of its own. Let it need itself only with the types that it has.
+====
+fn id<T>(x: T): T { x }
+fn a<T>(x: T): T { id }
+----
+2:20 `id` is a function for any type, and nothing here says for which. Write the type on the `let`.
+Write: let value: fn(int): int = id
+====
+fn f<T>(x: T): T { let y: T = x
+let y: T = x
+z
+y }
+print(f(1))
+----
+2:5 There is already a variable `y` here. Choose another name.
+3:1 There is nothing called `z`.
+====
+fn sort<T>(l: list<T>): list<T> { l.sorted() }
+----
+1:37 A `list<T>` has no `sorted(...)`.
+Write: l.sorted(fn(a, b) { ... })
+====
+fn f<T>(x: T?): T { x }
+----
+1:21 `f` gives back a `T`, not a `T?`.
+====
+fn f<T>(x: T): bool { x == none }
+----
+1:25 This is a `T`, and always there.

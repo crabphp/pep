@@ -76,6 +76,41 @@ function text(string $value): string
     return '"' . strtr($value, ['\\' => '\\\\', '"' => '\\"', '{' => '\\{', "\n" => '\\n', "\t" => '\\t', "\r" => '\\r']) . '"';
 }
 
+// Rows and values of whatever type is wanted, by way of functions that take any.
+foreach ([0, 2] as $checking) {
+    [$output, $errors, $status] = program(<<<'PEP'
+        struct Row { id: int, name: string, tags: list<string> }
+        struct Paged<T> { items: list<T>, total: int }
+        fn row<T>(id: int): T fails mysql.NoRow { mysql.one("select 7 as id, 'a' as name, '[\"x\"]' as tags where 7 = ?", id)? }
+        fn all<T>(sql: string): list<T> { mysql.query(sql) }
+        fn save<T>(x: T): string fails mysql.NoRow { mysql.one("select ?", x)? }
+        fn paged<T>(sql: string): Paged<T> { let items: list<T> = mysql.query(sql)
+        Paged { items, total: items.len } }
+        let r: Row = row(7)?
+        print("{r.id}{r.name}{r.tags[0]}")
+        let m: Row? = row(7)?
+        print((m ?? r).name)
+        let n: list<int> = all("select 1 union select 2")
+        print(n.sum())
+        print(save(["a"])? + save("t")?)
+        let p: Paged<Row> = paged("select 1 as id, 'q' as name, '[]' as tags")
+        print(json.write(p))
+        print(p == p)
+        let g: Row = row(8) catch { mysql.NoRow -> r }
+        print(g.name)
+        PEP, $checking);
+    same("rows of any type ({$checking})", [<<<'TEXT'
+        7ax
+        a
+        3
+        ["a"]t
+        {"items":[{"id":1,"name":"q","tags":[]}],"total":1}
+        true
+        a
+
+        TEXT, 0], [$output, $status]);
+}
+
 // Every type of column at its limits, and what it cannot be.
 $types = [
     'tinyint' => [-128, 0, 127], 'tinyint unsigned' => [255, 128], 'smallint' => [-32768, 32767], 'smallint unsigned' => [65535],

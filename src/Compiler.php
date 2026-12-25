@@ -115,7 +115,8 @@ final class Compiler
     private function checked(Ast\Block $script, array $tokens): array
     {
         $library = Library::load($tokens, $this->tests);
-        $checker = new Checker($library === [] ? [] : Runtime::signatures(), $this->program);
+        $isGeneric = array_any($script->statements, static fn(Ast\Node $node): bool => ($node->types ?? []) !== []);
+        $checker = new ($isGeneric ? GenericChecker::class : Checker::class)($library === [] ? [] : Runtime::signatures(), $this->program);
         $checked = $checker->check($library === [] ? $script : new Ast\Block($script->position, [...$script->statements, ...$library]));
         foreach ($checker->problems as $problem) {
             if ($problem->position->isLibrary) {

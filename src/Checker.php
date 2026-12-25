@@ -55,8 +55,8 @@ use Pep\Ast\TypeName;
 use Pep\Ast\VariantOf;
 use Pep\Ast\WhileLoop;
 
-/** Gives every expression a type, and refuses programs that mean nothing. */
-final class Checker
+/** Gives every expression a type, and refuses programs that mean nothing. For one with a `T` there is GenericChecker. */
+class Checker
 {
     private const int MAX_PARAMETERS = 100;
 
@@ -70,25 +70,25 @@ final class Checker
     public array $problems = [];
 
     /** @var \SplObjectStorage<Expression, Type> */
-    private \SplObjectStorage $types;
+    protected \SplObjectStorage $types;
 
     /** @var \SplObjectStorage<Expression, Type> A `string` where a `string?` is wanted becomes one: the wanted types. */
     private \SplObjectStorage $wrapped;
 
     /** @var \SplObjectStorage<Expression, string> The functions that stand for themselves as a value, and what each is called. */
-    private \SplObjectStorage $names;
+    protected \SplObjectStorage $names;
 
     /** @var \SplObjectStorage<Expression, Expression> For a call of a value, the expression that gives the function. */
-    private \SplObjectStorage $callees;
+    protected \SplObjectStorage $callees;
 
     /** @var array<string, FunctionDeclaration> The functions without a name, by one that no other has. */
-    private array $unnamed = [];
+    protected array $unnamed = [];
 
     /** @var array<string, true> The types of functions that cannot fail and are also used where one may. */
-    private array $loose = [];
+    protected array $loose = [];
 
     /** @var array<string, true> The types, without what they fail with, of functions of the library that are values. */
-    private array $ofLibrary = [];
+    protected array $ofLibrary = [];
 
     /** @var array<string, array{type: ?Type, changes: bool}> The variables around a function without a name, of which it remembers those that it uses. */
     private array $around = [];
@@ -97,7 +97,7 @@ final class Checker
     private array $remembered = [];
 
     /** @var array<string, array<string, Type>> What each function without a name remembers, by the name of the function, if it is anything. */
-    private array $remembering = [];
+    protected array $remembering = [];
 
     /** The variable whose first value this is. */
     private ?string $declaring = null;
@@ -109,22 +109,22 @@ final class Checker
     private bool $isGivenAway = false;
 
     /** Whether this is what a field is when it is left out. */
-    private bool $isDefault = false;
+    protected bool $isDefault = false;
 
     /** @var array<FunctionDeclaration> Those at the top level, the only place for them. */
     private array $declarations = [];
 
     /** @var array<string, Type> The structs, enums and errors. */
-    private array $structs = [];
+    protected array $structs = [];
 
     /** @var array<string, TypeDeclaration> What `type` gives a name to. */
-    private array $given = [];
+    protected array $given = [];
 
     /** @var array<string, ?Type> What those stand for: null after a mistake, or while it is being looked at. */
     private array $meant = [];
 
     /** @var array<string, true> The functions and types with a mistake in their first lines. What uses them is not wrong because of that. */
-    private array $broken = [];
+    protected array $broken = [];
 
     /**
      * What can be seen now, by name. The type is null after a mistake in the
@@ -153,22 +153,16 @@ final class Checker
 
     private Constants $constants;
 
-    /** What the program has with a `T`. Null in most. */
-    private ?Generics $generics = null;
-
-    /** @var array<string, Type> What each `T` stands for here. */
-    private array $parameters = [];
-
     /** @var ?\SplObjectStorage<Expression, string> For a call of a function with a `T`, which one it is. */
-    private ?\SplObjectStorage $chosen = null;
+    protected ?\SplObjectStorage $chosen = null;
 
     /** @var list<bool> The loops around this place, innermost last: has it a `break`? */
     private array $loops = [];
 
     /** @param array<string, Signature> $functions Those that exist from the start. */
     public function __construct(
-        private array $functions = [],
-        private readonly ?Program $program = null,
+        protected array $functions = [],
+        protected readonly ?Program $program = null,
     ) {
         $this->types = new \SplObjectStorage();
         $this->wrapped = new \SplObjectStorage();
@@ -182,12 +176,7 @@ final class Checker
         $this->constants = new Constants($script, $this->program, $this->value(...), $this->type(...));
         $script = $this->constants->putIn();
         array_push($this->problems, ...$this->constants->problems);
-        $generic = array_filter($script->statements, static fn(Node $node): bool => ($node->types ?? []) !== []);
-        if ($generic !== []) {
-            $script = new Block($script->position, array_values(array_diff_key($script->statements, $generic)));
-            $this->generics = $this->generics($generic);
-            $this->chosen = new \SplObjectStorage();
-        }
+        $script = $this->withoutGeneric($script);
         $this->declarations = array_filter($script->statements, static fn(Node $node): bool => $node instanceof FunctionDeclaration);
         $this->structs($script);
         if (isset($this->structs['json.Invalid'])) {
@@ -200,18 +189,7 @@ final class Checker
             $this->functions['mysql.one'] = new Signature([Type::string()], Type::anything(), ['mysql.NoRow' => $this->structs['mysql.NoRow']]);
             $this->functions['mysql.run'] = new Signature([Type::string()], $this->structs['mysql.Done'], ['mysql.Duplicate' => $this->structs['mysql.Duplicate']]);
         }
-        foreach ($this->declarations as $declaration) {
-            $this->attempt(fn() => $this->signature($declaration), $declaration->name);
-        }
-        foreach ($this->generics?->functions() ?? [] as $name => $declaration) {
-            $this->attempt(function () use ($name, $declaration, $generic): void {
-                if ($name === 'print' || isset($this->functions[$name]) || !in_array($declaration, $generic, true)) {
-                    throw new Problem($declaration->position, "There is already a function `{$name}`.");
-                }
-                $this->generics->refuseNames($declaration, $this->isType(...));
-                $this->signatureOf($declaration, $this->generics->parametersOf($name));
-            }, $name);
-        }
+        $this->signatures();
         // Only now, as a function can be one.
         $this->isDefault = true;
         $this->defaults($script);
@@ -230,9 +208,7 @@ final class Checker
                 $this->test($statement);
             }
         }
-        if ($this->generics !== null) {
-            $script = new Block($script->position, [...$script->statements, ...$this->copies()]);
-        }
+        $script = $this->withCopies($script);
         usort($this->problems, static fn(Problem $a, Problem $b): int =>
             [$a->position->line, $a->position->column] <=> [$b->position->line, $b->position->column]);
         $this->problems = Problem::told($this->problems);
@@ -240,129 +216,27 @@ final class Checker
         return new Checked($script, $this->types, $this->functions, array_filter($this->structs, static fn(Type $type): bool => $type->error > 0), $this->wrapped, $this->program, $this->names, $this->callees, array_values($this->unnamed), $this->loose, $this->ofLibrary, $this->remembering, $this->chosen);
     }
 
-    /** @param array<Node> $declarations Those with a `T`. */
-    private function generics(array $declarations): Generics
+    protected function signatures(): void
     {
-        $names = [];
-        foreach ($declarations as $node) {
-            if (isset($names[$node->name])) {
-                $this->problems[] = new Problem($node->position, 'There is already a ' . ($node instanceof FunctionDeclaration ? 'function' : 'type') . " `{$node->name}`.");
-            }
-            $names[$node->name] = true;
-        }
-
-        return new Generics(
-            $declarations,
-            $this->program,
-            $this->value(...),
-            fn(TypeName $name, ?array $types): Type => $this->with($types ?? $this->parameters, fn(): Type => $this->type($name)),
-            function (Expression $node, Type $actual, Type $type, string $who): void {
-                $this->need($node, $actual === $type ? $type : $this->fit($node, $actual, $type), $type, $who);
-            },
-            fn(StructDeclaration|EnumDeclaration $node, Type $type, array $types) => $this->with($types, fn() => $node instanceof EnumDeclaration ? $this->variants($node, $type) : $this->fieldsOf($node, $type)),
-            $this->signatureOf(...),
-        );
-    }
-
-    /**
-     * Does something where each `T` stands for one of these.
-     *
-     * @template R
-     * @param array<string, Type> $types
-     * @param \Closure(): R $work
-     * @return R
-     */
-    private function with(array $types, \Closure $work): mixed
-    {
-        [$outside, $this->parameters] = [$this->parameters, $types];
-        try {
-            return $work();
-        } finally {
-            $this->parameters = $outside;
+        foreach ($this->declarations as $declaration) {
+            $this->attempt(fn() => $this->signature($declaration), $declaration->name);
         }
     }
 
-    /** Whether something of the program has this name already, as a type. */
-    private function isType(string $name): bool
+    /** With the copies of what has a `T`. */
+    protected function withCopies(Block $script): Block
     {
-        return isset($this->structs[$name]) || isset($this->given[$name]) || isset($this->generics?->types()[$name]);
+        return $script;
     }
 
-    /** The structs, enums and names for types with a `T`, each looked at for any type. */
-    private function genericTypes(): void
+    /** Without the declarations that have a `T`, which are looked at on their own. */
+    protected function withoutGeneric(Block $script): Block
     {
-        foreach ($this->generics?->types() ?? [] as $name => $node) {
-            if (isset($this->structs[$name]) || isset($this->given[$name])) {
-                $this->problems[] = new Problem($node->position, "There is already a type `{$name}`.");
-                continue;
-            }
-            $this->attempt(function () use ($name, $node): void {
-                try {
-                    $this->generics->refuseNames($node, $this->isType(...));
-                } catch (Problem $problem) {
-                    $this->generics->break($name);
-                    throw $problem;
-                }
-                $this->generics->look($name);
-            }, $name);
-        }
+        return $script;
     }
 
-    /**
-     * What is generic, looked at for any type, and then a copy of each function for the types that it is used with.
-     *
-     * @return list<FunctionDeclaration>
-     */
-    private function copies(): array
-    {
-        $generics = $this->generics ?? throw new \LogicException();
-        // What is only looked at is no part of the program.
-        $before = [$this->functions, $this->unnamed, $this->remembering, $this->loose, $this->ofLibrary];
-        foreach ($generics->functions() as $name => $declaration) {
-            if (!isset($this->broken[$name])) {
-                $count = count($this->problems);
-                $generics->lookAt($name, fn(FunctionDeclaration $node, array $types) => $this->attempt(fn() => $this->with($types, fn() => $this->bodyOf($node, $this->signatureOf($node, $types)))));
-                $this->broken += $count === count($this->problems) ? [] : [$name => true];
-            }
-        }
-        [$this->functions, $this->unnamed, $this->remembering, $this->loose, $this->ofLibrary] = $before;
-        array_walk($this->broken, static fn(bool $is, string $name) => $generics->break($name));
-        foreach (array_keys($generics->functions()) as $name) {
-            try {
-                $generics->refuseGrowing($name);
-            } catch (Problem $problem) {
-                $this->problems[] = $problem;
-
-                // Those that use it would never end either.
-                return [];
-            }
-        }
-        $found = function (\Closure $check): array {
-            $count = count($this->problems);
-            $this->attempt($check);
-
-            return array_splice($this->problems, $count);
-        };
-
-        return $generics->finish(
-            fn(FunctionDeclaration $node, array $types, Signature $signature): array => $found(function () use ($node, $types, $signature): void {
-                $this->functions[$node->name] = $signature;
-                $this->with($types, fn() => $this->bodyOf($node, $signature));
-            }),
-            fn(StructDeclaration|EnumDeclaration $node, Type $type, array $types): array => $found(function () use ($node, $type, $types): void {
-                $this->isDefault = true;
-                foreach ($node instanceof StructDeclaration ? [$type->fields] : $type->variants as $fields) {
-                    foreach ($fields as $name => $field) {
-                        if ($field['default'] !== null) {
-                            $this->attempt(fn() => $this->with($types, fn() => $this->expect($field['default'], $field['type'], "`{$name}`")));
-                        }
-                    }
-                }
-                $this->isDefault = false;
-            }),
-            $this->problems,
-        );
-    }
+    /** Looks at the types with a `T`, before anything has one of them. */
+    protected function genericTypes(): void {}
 
     private function structs(Block $script): void
     {
@@ -419,30 +293,12 @@ final class Checker
         foreach ($structs as $struct) {
             $this->attempt(fn() => $this->refuseEndless($struct, $this->structs[$struct->name]));
         }
-        foreach ($this->generics?->types() ?? [] as $name => $struct) {
-            $type = $struct instanceof StructDeclaration ? $this->generics->open($name) : null;
-            if ($type !== null) {
-                $this->attempt(fn() => $this->refuseEndless($struct, $type), $name);
-            }
-        }
     }
 
-    private function refuseLarge(StructDeclaration $struct): void
+    protected function refuseLarge(StructDeclaration $struct): void
     {
         if (count($struct->fields) > self::MAX_FIELDS) {
             $this->problems[] = new Problem($struct->position, "`{$struct->name}` has more than " . self::MAX_FIELDS . ' fields. Put them into several structs, or use a map.');
-        }
-    }
-
-    /** The fields of a struct with a `T`, up to the first mistake. */
-    private function fieldsOf(StructDeclaration $struct, Type $type): void
-    {
-        $this->refuseLarge($struct);
-        foreach ($struct->fields as [$position, $name, $typeName, $default]) {
-            if (isset($type->fields[$name])) {
-                throw new Problem($position, "`{$struct->name}` already has a field `{$name}`.");
-            }
-            $type->fields[$name] = ['type' => $this->type($typeName), 'default' => $default];
         }
     }
 
@@ -464,7 +320,7 @@ final class Checker
         }
     }
 
-    private function variants(EnumDeclaration $enum, Type $type): void
+    protected function variants(EnumDeclaration $enum, Type $type): void
     {
         if ($enum->variants === []) {
             throw new Problem($enum->position, 'An enum needs at least one variant.');
@@ -496,7 +352,7 @@ final class Checker
     }
 
     /** A struct inside itself would have no end. In a list it can, as a list may be empty, and behind a `?`. */
-    private function refuseEndless(StructDeclaration $struct, Type $type): void
+    protected function refuseEndless(StructDeclaration $struct, Type $type): void
     {
         $seen = [];
         $next = [$type];
@@ -513,7 +369,7 @@ final class Checker
     }
 
     /** @param ?string $of The function or type that is broken when it goes wrong. */
-    private function attempt(\Closure $check, ?string $of = null): void
+    protected function attempt(\Closure $check, ?string $of = null): void
     {
         try {
             $check();
@@ -528,15 +384,11 @@ final class Checker
         if ($declaration->name === 'print' || isset($this->functions[$declaration->name])) {
             throw new Problem($declaration->position, "There is already a function `{$declaration->name}`.");
         }
-        $this->functions[$declaration->name] = $this->signatureOf($declaration, []);
+        $this->functions[$declaration->name] = $this->signatureOf($declaration);
     }
 
-    /** @param array<string, Type> $types What each `T` stands for. */
-    private function signatureOf(FunctionDeclaration $declaration, array $types): Signature
+    protected function signatureOf(FunctionDeclaration $declaration): Signature
     {
-        if ($types !== []) {
-            return $this->with($types, fn(): Signature => $this->signatureOf($declaration, []));
-        }
         if (count($declaration->parameters) > self::MAX_PARAMETERS) {
             throw new Problem($declaration->position, 'A function takes at most ' . self::MAX_PARAMETERS . ' parameters.');
         }
@@ -579,7 +431,7 @@ final class Checker
     }
 
     /** What a name from `type` stands for. */
-    private function given(string $name, Position $position): Type
+    protected function given(string $name, Position $position): Type
     {
         $given = $this->given[$name];
         if (array_key_exists($name, $this->meant)) {
@@ -590,7 +442,7 @@ final class Checker
         }
         $this->broken[$name] = true;
         try {
-            $type = $this->parameters === [] ? $this->type($given->type) : $this->with([], fn(): Type => $this->type($given->type));
+            $type = $this->type($given->type);
         } catch (Problem $problem) {
             $this->meant[$name] = null;
             throw $problem;
@@ -603,15 +455,10 @@ final class Checker
         return $this->meant[$name] = $type;
     }
 
-    private function type(TypeName $name): Type
+    protected function type(TypeName $name): Type
     {
         if ($name->isMaybe) {
             $type = $this->type(new TypeName($name->position, $name->name, $name->of, false, $name->result, $name->fails));
-
-            if ($type->inner !== null && isset($this->parameters[$name->name])) {
-                // `T?` where the T may be missing by itself.
-                return $type;
-            }
 
             return $type->inner === null ? Type::maybe($type) : throw new Problem($name->position, "`{$name->name}` is {$type->described()}, which may be missing already. Remove the `?`.", $name->name);
         }
@@ -629,9 +476,6 @@ final class Checker
 
             return Type::map($key, $this->type($name->of[1]));
         }
-        if ($this->generics !== null && isset($this->generics->types()[$name->name])) {
-            return $this->generics->typeOf($name->name, array_map($this->type(...), $name->of), $name->position);
-        }
         if ($name->of !== []) {
             if ($name->name !== 'list' || count($name->of) !== 1) {
                 throw new Problem($name->position, $name->name === 'list' ? 'A list has one type in `< >`.' : "`{$name->name}` takes no type in `< >`.");
@@ -643,7 +487,7 @@ final class Checker
             'float' => Type::float(),
             'bool' => Type::bool(),
             'string' => Type::string(),
-            default => $this->structs[$name->name] ?? $this->parameters[$name->name] ?? (isset($this->given[$name->name]) ? $this->given($name->name, $name->position) : null),
+            default => $this->structs[$name->name] ?? (isset($this->given[$name->name]) ? $this->given($name->name, $name->position) : null),
         };
         if ($type !== null) {
             if ($type->error > 0) {
@@ -684,11 +528,12 @@ final class Checker
     {
         $signature = $this->functions[$declaration->name] ?? null;
         if ($signature !== null && count($signature->parameters) === count($declaration->parameters)) {
-            $this->bodyOf($declaration, $signature);
+            $this->bodyOf($declaration, $signature, $declaration->name);
         }
     }
 
-    private function bodyOf(FunctionDeclaration $declaration, Signature $signature): void
+    /** @param string $name What it is called in messages. */
+    protected function bodyOf(FunctionDeclaration $declaration, Signature $signature, string $name): void
     {
         $this->variables = [];
         $this->loops = [];
@@ -696,8 +541,7 @@ final class Checker
         foreach ($declaration->parameters as $index => $parameter) {
             $this->declare($parameter->name, $parameter->position, $signature->parameters[$index], false);
         }
-        // A copy is called like what it was made from.
-        $this->body($declaration->body, $signature->result, '`' . (strstr($declaration->name, '<', true) ?: $declaration->name) . '`', $declaration->position);
+        $this->body($declaration->body, $signature->result, "`{$name}`", $declaration->position);
     }
 
     /** What a function does, and whether it gives what it says. */
@@ -784,7 +628,7 @@ final class Checker
         return Type::function($signature);
     }
 
-    private static function values(int $count): string
+    protected static function values(int $count): string
     {
         return $count . ($count === 1 ? ' value' : ' values');
     }
@@ -1047,14 +891,11 @@ final class Checker
     }
 
     /** `assert find(9) fails NotFound`. */
-    private function assertFails(AssertFails $node): void
+    protected function assertFails(AssertFails $node): void
     {
         $name = self::nameOf($node->call);
         if ($node->call instanceof Call && !isset($this->callees[$node->call]) && ($this->functions[$node->call->function] ?? null)?->result === Type::anything()) {
             throw new Problem($node->call->position, "{$name} has to know what to give, and an `assert` does not say it. Call it in a function that does.", "fn read(text: string): User fails json.Invalid { json.read(text)? }");
-        }
-        if ($node->call instanceof Call && !isset($this->functions[$node->call->function]) && isset($this->generics?->functions()[$node->call->function]) && $this->seen($node->call->name ?? '') === null && $this->generics->needsExpected($node->call->function)) {
-            throw new Problem($node->call->position, "{$name} has to know what to give, and an `assert` does not say it. Call it in a function that does.");
         }
         $this->anyCall($node->call, true, null);
         $fails = $this->failsOf($node->call);
@@ -1235,7 +1076,7 @@ final class Checker
     }
 
     /** @param array<string, mixed> $names */
-    private static function names(array $names): string
+    protected static function names(array $names): string
     {
         $quoted = array_map(static fn(string $name): string => "`{$name}`", array_keys($names));
         $last = array_pop($quoted);
@@ -1274,7 +1115,7 @@ final class Checker
      *
      * @param array<string, Type> $fails
      */
-    private function unhandled(Call|CallValue|MethodCall $node, array $fails): Problem
+    protected function unhandled(Call|CallValue|MethodCall $node, array $fails): Problem
     {
         $call = Habits::text($node);
         $who = self::nameOf($node) . ' can fail with ' . self::names($fails) . '.';
@@ -1289,14 +1130,10 @@ final class Checker
     }
 
     /** What a call has to give where a `string?` is wanted: most give a `string`. */
-    private function wantedOf(Call|CallValue|MethodCall $call, ?Type $wanted): ?Type
+    protected function wantedOf(Call|CallValue|MethodCall $call, ?Type $wanted): ?Type
     {
         if (!$call instanceof Call) {
             return $wanted?->inner ?? $wanted;
-        }
-        if (isset($this->generics?->functions()[$call->function])) {
-            // Its `T` can be a `string?` as well.
-            return $wanted;
         }
         // A `null` is one of the values that these can read. A whole row is there, or it is `mysql.NoRow`.
         $canBeNone = $call->function === 'json.read' || ($call->function === 'mysql.one' && $wanted?->inner?->isStruct === false);
@@ -1315,17 +1152,17 @@ final class Checker
     }
 
     /** @return array<string, Type> What a call that was looked at can fail with. */
-    private function failsOf(Expression $call): array
+    protected function failsOf(Expression $call): array
     {
         return match (true) {
             isset($this->callees[$call]) => $this->types[$this->callees[$call]]->function->fails ?? [],
-            $call instanceof Call => $this->functions[$this->chosen[$call] ?? $call->function]->fails ?? [],
+            $call instanceof Call => $this->functions[$call->function]->fails ?? [],
             default => [],
         };
     }
 
     /** What is called, for messages. */
-    private static function nameOf(Call|CallValue|MethodCall $call): string
+    protected static function nameOf(Call|CallValue|MethodCall $call): string
     {
         $name = match (true) {
             $call instanceof Call => $call->function,
@@ -1453,7 +1290,7 @@ final class Checker
     }
 
     /** The type of a value, or what it becomes where a `string?` is wanted. */
-    private function fit(Expression $node, Type $type, ?Type $wanted): Type
+    protected function fit(Expression $node, Type $type, ?Type $wanted): Type
     {
         $function = $wanted?->inner ?? $wanted;
         if ($function !== null && $type !== $function && $type->fitsIn($function)) {
@@ -1684,7 +1521,7 @@ final class Checker
     }
 
     /** The type of an expression that must have a value. */
-    private function value(Expression $node, ?Type $expected = null): Type
+    protected function value(Expression $node, ?Type $expected = null): Type
     {
         $before = count($this->problems);
         $type = match (true) {
@@ -1739,14 +1576,14 @@ final class Checker
         return $this->fit($node, $type, $expected);
     }
 
-    private function expect(Expression $node, Type $type, string $who): Type
+    protected function expect(Expression $node, Type $type, string $who): Type
     {
         $this->need($node, $this->value($node, $type), $type, $who);
 
         return $type;
     }
 
-    private function need(Expression $node, Type $actual, Type $type, string $who): void
+    protected function need(Expression $node, Type $actual, Type $type, string $who): void
     {
         if ($actual !== $type) {
             throw new Problem(
@@ -1777,9 +1614,7 @@ final class Checker
      */
     private function pair(Expression $left, Expression $right, ?Type $expected, bool $isSame): array
     {
-        $isWritten = fn(Expression $node): bool => $node instanceof ListOf || $node instanceof MapOf
-            || ($this->generics !== null && ($node instanceof VariantOf || $node instanceof StructOf) && $this->generics->canBeOther($node));
-        if ($expected === null && $isWritten($left) && (!$isWritten($right) || ($left instanceof ListOf && $left->items === []))) {
+        if ($expected === null && $this->isWritten($left) && (!$this->isWritten($right) || ($left instanceof ListOf && $left->items === []))) {
             $type = $this->value($right);
 
             return [$this->value($left, $type), $type];
@@ -1787,6 +1622,11 @@ final class Checker
         $type = $this->value($left, $expected);
 
         return [$type, $this->value($right, ($isSame && $type->function === null) || $type->item !== null ? $type : null)];
+    }
+
+    protected function isWritten(Expression $node): bool
+    {
+        return $node instanceof ListOf || $node instanceof MapOf;
     }
 
     private function binary(Binary $node, ?Type $expected): Type
@@ -1827,7 +1667,9 @@ final class Checker
             return $left;
         }
         foreach ([[$node->left, $left], [$node->right, $right]] as [$side, $type]) {
-            $this->refuseAny($side, $type, '`+` may not work on it', 'add', "{$type->name}, {$type->name}", $type->name);
+            if ($type->isParameter) {
+                throw self::ofAny($side, $type, '`+` may not work on it', "add: fn({$type->name}, {$type->name}): {$type->name}");
+            }
             if (!$type->isNumber()) {
                 $this->need($side, $type, Type::int(), $sign);
             }
@@ -1855,19 +1697,19 @@ final class Checker
         return $left;
     }
 
-    /** A `T` can be anything, so it can only be passed on, stored, compared and written down. */
-    private function refuseAny(Expression|MethodCall|Field $node, Type $type, string $what, string $name, string $takes, string $gives): void
+    /** A `T` can only be passed on, stored, compared and written down. */
+    private static function ofAny(Expression $node, Type $type, string $what, string $write): Problem
     {
-        if ($type->isParameter) {
-            throw new Problem($node->position, "`{$type->name}` can be any type, so {$what}. Take a function that does it.", "{$name}: fn({$takes}): {$gives}");
-        }
+        return new Problem($node->position, "`{$type->name}` can be any type, so {$what}. Take a function for it as a parameter.", $write);
     }
 
     /** The type of a value to calculate with. An `int` next to a `float` becomes one: see Lowering. */
     private function number(Expression $node, string $who): Type
     {
         $type = $this->value($node);
-        $this->refuseAny($node, $type, "{$who} may not work on it", 'calculate', "{$type->name}, {$type->name}", $type->name);
+        if ($type->isParameter) {
+            throw self::ofAny($node, $type, "{$who} may not work on it", "calculate: fn({$type->name}, {$type->name}): {$type->name}");
+        }
         if (!$type->isNumber()) {
             $this->need($node, $type, $type->inner === Type::float() ? $type->inner : Type::int(), $who);
         }
@@ -1974,16 +1816,9 @@ final class Checker
         return true;
     }
 
-    private function structOf(StructOf $node, ?Type $expected): Type
+    /** @param ?Type $expected Only for one with a `T`. */
+    protected function structOf(StructOf $node, ?Type $expected): Type
     {
-        if (isset($this->generics?->types()[$node->struct])) {
-            $open = $this->openType($node->struct, $node->position);
-            if (!$open->isStruct) {
-                throw new Problem($node->position, "`{$node->struct}` is {$open->described()}, and no struct.");
-            }
-
-            return $this->filled($node->struct, $open, $node->fields, $open->fields, $node->struct, $expected, $node->position);
-        }
         $type = $this->structs[$node->struct] ?? null;
         if ($type === null && isset($this->given[$node->struct])) {
             $type = $this->given($node->struct, $node->position);
@@ -2000,39 +1835,9 @@ final class Checker
         return $type;
     }
 
-    /** A type with a `T` that stands for any. */
-    private function openType(string $name, Position $position): Type
+    /** @param ?Type $expected Only for one with a `T`. */
+    protected function variantOf(VariantOf $node, ?Type $expected): Type
     {
-        return $this->generics?->isBroken($name) === false && $this->generics->open($name) !== null
-            ? $this->generics->open($name)
-            : throw new Problem($position, "`{$name}` has a mistake in its own lines.", isFollowUp: true);
-    }
-
-    /**
-     * A struct or a variant of a type with a `T`. What that is follows from the fields and from what is expected.
-     *
-     * @param list<array{Position, string, Expression}> $written
-     * @param array<string, array{type: Type, default: ?Expression}> $fields
-     */
-    private function filled(string $name, Type $open, array $written, array $fields, string $owner, ?Type $expected, Position $position): Type
-    {
-        $given = [];
-        $this->fields($written, $fields, $owner, $position, $given);
-        $types = $this->generics?->solve($name, $given, $open, $expected, $position) ?? [];
-
-        return $this->generics?->typeOf($name, $types, $position) ?? $open;
-    }
-
-    private function variantOf(VariantOf $node, ?Type $expected): Type
-    {
-        if (isset($this->generics?->types()[$node->enum])) {
-            $open = $this->openType($node->enum, $node->position);
-            if ($open->isEnum) {
-                $fields = $open->variants[$node->variant] ?? throw new Problem($node->position, "`{$node->enum}` has no variant `{$node->variant}`, but " . self::names($open->variants) . '.');
-
-                return $this->filled($node->enum, $open, $node->fields, $fields, "{$node->enum}.{$node->variant}", $expected, $node->position);
-            }
-        }
         $type = $this->structs[$node->enum] ?? (isset($this->given[$node->enum]) ? $this->given($node->enum, $node->position) : null);
         if ($type === null || !$type->isEnum) {
             throw new Problem($node->position, "There is no enum `{$node->enum}`.", $node->enum === 'Math' && in_array($node->variant, ['PI', 'E'], true) ? 'math.' . strtolower($node->variant) : $this->program?->elsewhere($node->enum, $node->position));
@@ -2048,7 +1853,7 @@ final class Checker
      * @param array<string, array{type: Type, default: ?Expression}> $fields
      * @param ?list<array{Expression, Type, string}> $open Gets the values that are for a type with a `T`, which are looked at later.
      */
-    private function fields(array $written, array $fields, string $owner, Position $place, ?array &$open = null): void
+    protected function fields(array $written, array $fields, string $owner, Position $place, ?array &$open = null): void
     {
         $given = [];
         foreach ($written as [$position, $name, $value]) {
@@ -2057,7 +1862,7 @@ final class Checker
             }
             $given[$name] = true;
             $field = $fields[$name] ?? throw $this->noField($owner, $fields, $name, $position);
-            if ($value instanceof Name && $value->position === $position && $value->name === $name && $this->seen($name) === null && !$this->constants->isBroken($value) && !isset($this->functions[$value->function ?? $name]) && $this->generics?->isFunction($value) !== true) {
+            if ($value instanceof Name && $value->position === $position && $value->name === $name && $this->seen($name) === null && !$this->constants->isBroken($value) && !$this->isFunction($value->function ?? $name)) {
                 // `Count { word }`
                 throw new Problem($position, "There is no variable `{$name}` here to give the field its value.", "{$name}: ...");
             }
@@ -2072,6 +1877,11 @@ final class Checker
                 throw new Problem($place, "`{$owner}` needs its field `{$name}`." . ($field['type']->inner === null ? '' : " It may be left out when the struct says `{$name}: {$field['type']->name} = none`."), $field['type']->inner === null ? "{$name}: ..." : "{$name}: none");
             }
         }
+    }
+
+    protected function isFunction(string $name): bool
+    {
+        return isset($this->functions[$name]);
     }
 
     /** @param array<string, mixed> $fields */
@@ -2101,7 +1911,9 @@ final class Checker
             return Type::int();
         }
         Library::refuseHidden($node->object, $node->name);
-        $this->refuseAny($node, $type, "nothing is known of its `{$node->name}`", $node->name, $type->name, 'string');
+        if ($type->isParameter) {
+            throw self::ofAny($node, $type, "nothing is known of its `{$node->name}`", "{$node->name}: fn({$type->name}): string");
+        }
         $wanted = ($expected?->inner ?? $expected)?->function;
         if ($wanted !== null) {
             throw new Problem($node->position, 'What a value can do is no function by itself. Write one that calls it.', count($wanted->parameters) === 1 ? "fn(x) { x.{$node->name}() }" : "fn(...) { ....{$node->name}(...) }");
@@ -2156,7 +1968,9 @@ final class Checker
         if ($object->inner !== null || ($object->isStruct && !isset($object->fields[$node->method])) || $object->isEnum) {
             Library::refuseHidden($node->object, $node->method);
         }
-        $this->refuseAny($node, $object, "nothing is known of its `{$node->method}`", $node->method, $object->name, 'string');
+        if ($object->isParameter) {
+            throw self::ofAny($node, $object, "nothing is known of its `{$node->method}`", "{$node->method}: fn({$object->name}): string");
+        }
         $changes = in_array($node->method, self::CHANGING, true);
         if ($object->inner !== null && $changes) {
             $text = Habits::text($node->object);
@@ -2316,8 +2130,9 @@ final class Checker
         $takes = $isSorted ? [$item, $item] : [$item];
         if ($node->method === 'map') {
             // What the function gives is for it to say, unless the place of the list does.
-            $gives = $argument instanceof FunctionOf ? ($expected?->inner ?? $expected)?->item : null;
-            $wanted = $argument instanceof FunctionOf || $this->generics?->isFunction($argument) ? Type::function(new Signature($takes, $gives ?? Type::anything())) : null;
+            $isOpen = $this->takesTypes($argument);
+            $gives = $isOpen ? ($expected?->inner ?? $expected)?->item : null;
+            $wanted = $isOpen ? Type::function(new Signature($takes, $gives ?? Type::anything())) : null;
         } else {
             $wanted = Type::function(new Signature($takes, Type::bool()));
         }
@@ -2353,6 +2168,12 @@ final class Checker
         };
     }
 
+    /** Whether it is a function that gets what it does not say from the place it is for. */
+    protected function takesTypes(Expression $node): bool
+    {
+        return $node instanceof FunctionOf;
+    }
+
     /** A list of what may be missing gives that as it is: there is no `string??`. */
     private function maybeItem(Type $item): Type
     {
@@ -2365,7 +2186,9 @@ final class Checker
         if ($node->comparison !== Comparison::Equal && $node->comparison !== Comparison::NotEqual) {
             // Texts go by their bytes, which is the order of the alphabet for plain letters.
             $left = $this->value($node->left);
-            $this->refuseAny($node->left, $left, 'it may have no order', 'less', "{$left->name}, {$left->name}", 'bool');
+            if ($left->isParameter) {
+                throw self::ofAny($node->left, $left, 'it may have no order', "less: fn({$left->name}, {$left->name}): bool");
+            }
             if ($left === Type::string()) {
                 $this->both($node->left, $node->right, Type::string(), $sign);
             } else {
@@ -2394,8 +2217,8 @@ final class Checker
         return Type::bool();
     }
 
-    /** @param ?Type $expected What it is to be, for a function with a `T`. */
-    private function variable(Name $node, ?Type $expected): Type
+    /** @param ?Type $expected Only for a function with a `T`. */
+    protected function variable(Name $node, ?Type $expected): Type
     {
         $seen = $this->seen($node->name);
         if ($seen !== null) {
@@ -2424,13 +2247,6 @@ final class Checker
                 // Whoever calls a function like this has to say where, for a mistake in there.
                 $this->ofLibrary[Type::function(new Signature($signature->parameters, $signature->result))->name] = true;
             }
-
-            return Type::function($signature);
-        }
-        if ($this->generics?->isFunction($node)) {
-            $this->refuseBroken($function, $node->position);
-            [$this->names[$node], $signature] = $this->generics->asValue($node, $expected);
-            $this->functions[$this->names[$node]] = $signature;
 
             return Type::function($signature);
         }
@@ -2478,7 +2294,7 @@ final class Checker
      *
      * @return ?array{type: ?Type, changes: bool}
      */
-    private function seen(string $name): ?array
+    protected function seen(string $name): ?array
     {
         return $this->variables[$name] ?? $this->around[$name] ?? null;
     }
@@ -2580,7 +2396,7 @@ final class Checker
      * @param bool $isHandled Whether a `?` or a `catch` is there for its failures.
      * @param ?Type $expected What it is to give, which `json.read` and calls like it ask about.
      */
-    private function call(Call $node, bool $isHandled = false, ?Type $expected = null): Type
+    protected function call(Call $node, bool $isHandled = false, ?Type $expected = null): Type
     {
         $count = count($node->arguments);
         $name = $node->name ?? $node->function;
@@ -2596,9 +2412,6 @@ final class Checker
         }
         if (!$isKnown && isset($this->unfinished[$name])) {
             throw self::itself($name, $node->position);
-        }
-        if (!$isKnown && isset($this->generics?->functions()[$node->function])) {
-            return $this->genericCall($node, $isHandled, $expected);
         }
         if ($node->function === 'print') {
             if ($count !== 1) {
@@ -2656,34 +2469,5 @@ final class Checker
         }
 
         return $result;
-    }
-
-    private function refuseBroken(string $name, Position $position): void
-    {
-        if (isset($this->broken[$name])) {
-            throw new Problem($position, "`{$name}` has a mistake in its own lines.", isFollowUp: true);
-        }
-    }
-
-    /** A call of a function with a `T`. */
-    private function genericCall(Call $node, bool $isHandled, ?Type $expected): Type
-    {
-        $generics = $this->generics ?? throw new \LogicException();
-        $name = $node->function;
-        $this->refuseBroken($name, $node->position);
-        $open = $this->signatureOf($generics->functions()[$name], $generics->parametersOf($name));
-        if (count($node->arguments) !== count($open->parameters)) {
-            throw new Problem($node->position, "`{$name}` takes " . self::values(count($open->parameters)) . ', and got ' . count($node->arguments) . '.');
-        }
-        $given = array_map(static fn(Expression $argument, Type $type): array => [$argument, $type, "`{$name}`"], $node->arguments, $open->parameters);
-        [$full, $signature] = $generics->function($name, $generics->solve($name, $given, $open->result, $expected, $node->position), $node->position);
-        $this->chosen[$node] = $full;
-        $this->functions[$full] = $signature;
-        $this->types[$node] = $signature->result;
-        if ($signature->fails !== [] && !$isHandled) {
-            throw $this->unhandled($node, $signature->fails);
-        }
-
-        return $signature->result;
     }
 }

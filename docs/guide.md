@@ -620,6 +620,48 @@ print(wrapped(home, [closed])(Request { path: "/" }).status)  // -> 503
 
 It is only another name: a `Handler` and an `fn(Request): Response` are the same type. It can stand for any type, `type Tags = list<string>`, and be used wherever a type is. It cannot have itself in it, which only a struct or an enum can.
 
+### Types for any type
+
+A struct, an enum, a function and a name for a type can take types in `< >`, as `list<T>` does. A `T` in it stands for any type:
+
+```pep
+struct Link { url: string, clicks: int = 0 }
+
+struct Page<T> { items: list<T>, total: int, page: int = 1 }
+enum Loaded<T> { Missing, Found { value: T } }
+
+fn first<T>(items: list<T>): T? { items.get(0) }
+
+fn find<T>(items: list<T>, isIt: fn(T): bool): Loaded<T> {
+    for item in items { if isIt(item) { return Loaded.Found { value: item } } }
+    Loaded.Missing
+}
+
+fn read<T>(text: string): T fails json.Invalid { json.read(text)? }
+
+let links = [Link { url: "/a" }, Link { url: "/b", clicks: 5 }]
+let page = Page { items: links, total: 12 }                     // a Page<Link>
+print(json.write(page).len > 50)                                // -> true
+print(first(["a", "b"]) ?? "nothing")                           // -> a
+match find(links, fn(link) { link.clicks > 0 }) {
+    Found { value } -> print(value.url)                         // -> /b
+    Missing -> print("nowhere")
+}
+
+let again: Page<Link> = read(json.write(page))?
+print(again == page)                                            // -> true
+let empty: Loaded<int> = Loaded.Missing
+print(empty == Loaded.Found { value: 1 })                       // -> false
+```
+
+- In a type the types are written, `Page<Link>`, and with a value or a call never: `Page { ... }` and `first(names)`. What each `T` is follows from the values and from the type that is expected. When both do not tell, as with `read` above, write the type on the `let`.
+- Nothing is known of a `T`. It can be stored, passed on, given back and compared with `==`, and it can go into a text, `json.write`, `json.read` and MySQL. For all else take a function, as `find` does, or `less: fn(T, T): bool`.
+- Some types cannot do what a function does with its `T`, such as a function in `json.write` or a `bool` as the key of a `map<K, int>`. The message names the line that chose the type, and the line that it does not work in.
+- A function like this is a value where the type says which one: `let f: fn(list<int>): int? = first`.
+- `T?` is the `T` itself when that is a type like `string?`, as nothing can be missing twice.
+- Each use with other types is compiled as if you had written it out, so it is as fast.
+- Not there: asking for more of a `T`, types that are left out, and an `error` or a `const` with a `T`. What needs itself with a larger type each time, such as a `Page<T>` with a `Page<list<T>>` in it, is refused.
+
 ### Functions that remember
 
 A function without a name can use the variables around it. It gets a copy of each when it is made, as with `use ($x)` in PHP, and keeps that as long as it exists itself:
@@ -1168,6 +1210,7 @@ So does what a function of the library cannot do, such as `crypto.random(6, 1)`.
 What people reach for who know other languages, and what to write instead:
 
 - **Methods on your own types.** A function takes the value: `fn total(cart: Cart): int`, and `total(cart)`. Also no classes, no inheritance and no interfaces: use an `enum`, or a field with a function in it.
+- **Asking for more of a `T`**, as with traits and `where`. Take [a function](#types-for-any-type) that does what is needed.
 - **Default values and names for parameters.** Take a struct, whose fields can have defaults.
 - **A condition on an arm** of a `match`, such as `n if n > 3 ->`. Put an `if` behind the `->`.
 - **A pattern for a struct or for what may be missing.** Use the fields, and `if let` or `??`.
@@ -1175,6 +1218,6 @@ What people reach for who know other languages, and what to write instead:
 - **`null`, exceptions, `try` and `throw`.** See [missing values](#missing-values) and [failures](#failures).
 - **`? :`, `++`, `;`, `/* */`, `while let` and `0..=3`.** Write an `if` with a value, `i += 1`, nothing, `//`, `?? break` and `0..4`.
 - **A copy with other fields**, such as `{ ...user, name }`. Write `var other = user` and change it. That copies all of it. When it holds something large, such as the body of a request, build a new one from its fields, which copies nothing: `Request { body: old.body, user }`.
-- **Generics, `async` and threads.** Each request of a server is on its own, and others go on while it waits.
+- **`async` and threads.** Each request of a server is on its own, and others go on while it waits.
 - **Regular expressions.** Use `split`, `indexOf`, `slice` and `match` on a list.
 - **Transactions as a block, an ORM and migrations.** Write the SQL.

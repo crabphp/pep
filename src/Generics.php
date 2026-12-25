@@ -397,7 +397,7 @@ final class Generics
     /**
      * Looks at every function and default that some use needs, and what those need in turn.
      *
-     * @param \Closure(FunctionDeclaration, array<string, Type>, Signature): list<Problem> $check
+     * @param \Closure(FunctionDeclaration, array<string, Type>, Signature, string): list<Problem> $check
      * @param \Closure(StructDeclaration|EnumDeclaration, Type, array<string, Type>): list<Problem> $defaults
      * @param list<Problem> $problems Gets what is wrong.
      * @return list<FunctionDeclaration> The functions, as if they had been written.
@@ -425,7 +425,7 @@ final class Generics
                 }
                 $copy = $this->copyOf($node);
                 $functions[] = $copy = new FunctionDeclaration($copy->position, $full, $copy->parameters, $copy->result, $copy->fails, $copy->body);
-                $found = $check($copy, $types, $this->signatures[self::key($name, array_values($types))][1]);
+                $found = $check($copy, $types, $this->signatures[self::key($name, array_values($types))][1], $name);
             }
             foreach ($found as $problem) {
                 $problems[] = $this->of($problem, $name, $types, $this->origin ?? $problem->position);

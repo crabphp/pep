@@ -18,6 +18,10 @@ A program of more than one file becomes one tree. `Program` reads each file once
 
 Constants are gone before the checker looks at the program: `Constants` works out the value of each `const` and puts it into the tree where its name stands, as a number, a text or a `bool` that is written there. A text with such a value in it becomes one text.
 
+**Something with a `T`** is gone after the checker. `GenericChecker`, which only a program with one loads, looks at each once with a `T` that is like no other type. For each use `Generics::solve` works out the types, and the checker goes through a copy of the tree with them, as each expression has one type. The copy is called after its types: `first<list<int>>` for a function, `Page<2.User>` for a struct. No name in a source has a `<` and no two types have the same name, so no two copies have, nor what the runtime writes for them. The stages after that see more functions and structs, and nothing new. A copy exists when something that is checked uses it, and like all functions it is only in the program when something reaches it.
+
+A program with one struct and two functions, each for five types, is 8,790 bytes, and 9,125 with everything written out by hand. `pep build` took 47.9 ms for it, and 46.3 written out.
+
 Each stage only knows the one before it. The memory pass works on the IR because every way out of a scope is visible there, including the hidden ones in `?`. The IR is the border: everything above it is the same for every CPU, and everything below knows nothing about Pep's syntax. ARM is a second code generator, not a second compiler.
 
 The memory pass is a stage of its own so that it can be read, tested and switched to "copy everything" alone.

@@ -105,7 +105,7 @@ users.filter(fn(user) { user.age > 18 }).sorted(fn(a, b) { a.name < b.name })
 - There is one way to write one without a name, `fn(x) { ... }`, with a body like that of any other. The types may be left out where the place it is for says them.
 - A function that fails with less fits where one may fail with more. No other type of a function stands for another one.
 - `map`, `filter`, `find`, `any`, `all` and `sorted(less)` are all that lists have. There is no `each` and no `reduce`, as a `for` says the same, and nothing of this for maps.
-- What these get cannot fail. If it could, the call of `map` would have to say so, and that takes generics.
+- What these get cannot fail. If it could, the call of `map` would have to say so, and for that a function would have to say that it fails with whatever another one does. Generics have no such thing.
 
 **A function without a name remembers the variables around it that it uses**, as they are at that moment:
 
@@ -121,6 +121,23 @@ fn auth(next: fn(Request): Response, token: string): fn(Request): Response {
 - Two functions are equal when they are the same code and remember equal values, however deep. So `==` means the same as for a struct, and structs with a function in them can be compared.
 - It cannot use the name of a variable around it for one of its own, as no block can.
 - It cannot call itself. The variable for it is only there once it is made, and a copy of itself would have no end.
+
+## Generics
+
+```
+struct Page<T> { items: list<T>, total: int, page: int }
+enum Loaded<T> { Missing, Found { value: T } }
+fn first<T>(items: list<T>): T? { items.get(0) }
+```
+
+The first web framework had a struct for each list with pages, and could not read a body into the type that a handler wants. This is the least that solves it.
+
+- Structs, enums, functions and names for types take types, and nothing else does.
+- A `T` can be stored, passed on, compared, and given to what works by the type, such as `json.read`. There is nothing to ask for more, so there are no traits: what else is to be done with one is a function that is handed in, as with `sorted(less)`.
+- Which types are meant is worked out, from the values and from what is expected, and never written at a call. `first<int>(x)` could also be two comparisons, and `let x: int = ...` says the same.
+- Each use with other types is a copy of its own, so nothing is looked at while running, and a `T` costs nothing.
+- Everything with a `T` is checked once for a type like no other. So a mistake for every type is told where it is, also when nothing uses the function. What only some types cannot do is told where the type was chosen, with both lines.
+- Refused: what needs itself with ever larger types, which would be copies without end, a `T` that nothing has, and one that is called like a type.
 
 ## Control flow
 
@@ -238,7 +255,7 @@ Pointers, manual memory, null, exceptions, classes, inheritance, macros, build s
 
 ## Decided for later
 
-- **Generics** for your own types: not until real libraries need them.
+- **More for generics:** asking what a `T` can do, and a function that fails with whatever the one that it gets fails with. Not until real libraries need them.
 
 ## Undecided
 
