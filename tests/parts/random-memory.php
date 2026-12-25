@@ -23,6 +23,9 @@ final class RandomMemory
     /** The same for `odd`, which can fail. */
     private bool $hasOdd = false;
 
+    /** @var list<string> What the last parameters of `laid` are when a call leaves them out, in PHP. It is there once they are. */
+    private array $defaults = [];
+
     /** Whether a `?` can stand here. */
     private bool $mayFail = false;
 
@@ -57,6 +60,7 @@ final class RandomMemory
         }
         fn either<T>(x: T, y: T, t: string): T { if t.len % 2 == 0 { return x }
         y }
+        fn laidOut<T>(x: T, l: list<T> = [], o: T? = none, f: fn(T): T = itself): T { f(o ?? l.get(0) ?? x) }
         fn isSame<T>(x: T, y: T): bool { [x, y].indexOf(y) == 0 && Way.Straight { x } == Way.Straight { x: y } }
         fn wayOf<T>(x: T, t: string): Way<T> { match t.len % 3 { 0 -> Way.Straight { x }, 1 -> Way.Round { b: boxed(x, x), t }, _ -> Way.Many { of: [Way.Gone, Way.Straight { x }] } } }
         fn wayOut<T>(w: Way<T>, other: T): T { match w { Gone -> other, Straight { x } -> x, Round { b } -> unboxed(b, 5), Many { of } -> {
@@ -86,6 +90,7 @@ final class RandomMemory
         function boxed($x, $y) { return box($x, [$y, $x], ['a' => $y], $y); }
         function unboxed($b, $n) { return [$b['one'], $b['all'][0] ?? $b['one'], $b['more']['a'] ?? $b['one'], $b['o'] ?? $b['one']][$n % 4]; }
         function either($x, $y, $t) { return strlen($t) % 2 === 0 ? $x : $y; }
+        function laidOut($x, $l = [], $o = null) { return $o ?? $l[0] ?? $x; }
         function wayOf($x, $t) { return [[1, $x], [2, boxed($x, $x), $t], [3, [[0], [1, $x]]]][strlen($t) % 3]; }
         function wayOut($w, $other) { if ($w[0] === 3) { foreach ($w[1] as $one) $other = wayOut($one, $other); return $other; } return [$other, $w[1] ?? null, $w[0] === 2 ? unboxed($w[1], 5) : null][$w[0]]; }
         function levels($w) { return $w[0] === 3 ? $w[1] : [$w, [0]]; }
@@ -122,6 +127,16 @@ final class RandomMemory
             $php .= "function up{$i}(\$a) {\nif (strlen(\$a) > 60) return 'long';\n{$y}return {$q};\n}\n";
             $this->ups++;
         }
+        // What a call leaves out is worked out there each time. It has names of its own in it, and calls other functions.
+        $given = '';
+        $defaults = [];
+        foreach (['L', 'S', 'U', 'O'] as $index => $type) {
+            [$p, $defaults[]] = $this->value($type, [], 2, 0);
+            $given .= ", p{$index}: {$this->type($type)} = {$p}";
+        }
+        $this->defaults = $defaults;
+        $pep .= "fn laid(t: string{$given}): S {\nif isLong(p1) || t.len > 60 { return S { t: \"long\" } }\nvar kept = p0\nkept.push(p2(t))\nS { ...p1, t: t + (p3 ?? p1.t), l: kept }\n}\n";
+        $php .= "function laid(\$t, \$l, \$s, \$u, \$o) {\nif (isLong(\$s) || strlen(\$t) > 60) return ['t' => 'long', 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0];\n\$l[] = \$u(\$t);\nreturn array_replace(\$s, ['t' => \$t . (\$o ?? \$s['t']), 'l' => \$l]);\n}\n";
         $this->mayFail = true;
         [$x, $y] = $this->block([['c', 'S', false]], 0, 0);
         [$p, $q] = $this->value('S', [['c', 'S', false]], 1, 0);
@@ -955,6 +970,15 @@ final class RandomMemory
             // No line ends inside a text.
             return !str_contains($a, "\n") && mt_rand(0, 1) ? ["\"{({$n})}{({$a})}.\"", "('{$n}' . {$b} . '.')"] : ["(\"\" + ({$a}) + ({$c}))", "({$b} . {$d})"];
         }
+        if ($type === 'S' && $depth > 0 && $this->defaults !== [] && mt_rand(0, 3) === 0) {
+            // With some of its values, and defaults for the rest.
+            $pep = $php = [];
+            foreach (array_slice(['T', 'L', 'S', 'U', 'O'], 0, mt_rand(1, 5)) as $of) {
+                [$pep[], $php[]] = $this->value($of, $scope, $depth - 1, $functions);
+            }
+
+            return ['laid(' . implode(', ', $pep) . ')', 'laid(' . implode(', ', [...$php, ...array_slice($this->defaults, count($php) - 1)]) . ')'];
+        }
         if ($type === 'S') {
             $numbers = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'N'));
             $number = $numbers === [] ? "{$n}" : $numbers[array_rand($numbers)][0];
@@ -1033,6 +1057,9 @@ final class RandomMemory
             ["unboxed(boxed({$a}, {$c}), {$n})", "unboxed(boxed({$b}, {$d}), {$n})"],
             ["either({$a}, {$c}, {$t})", "either({$b}, {$d}, {$u})"],
             ["wayOut(wayOf({$a}, {$t}), {$c})", "wayOut(wayOf({$b}, {$u}), {$d})"],
+            ["laidOut({$a})", $b],
+            ["laidOut({$a}, [{$c}])", "laidOut({$b}, [{$d}])"],
+            ["laidOut({$a}, [], {$c})", "laidOut({$b}, [], {$d})"],
         ];
         if (str_contains('TLSMODGPQ', $type)) {
             $ways[] = ["reread({$a})", $b];

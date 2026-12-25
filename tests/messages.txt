@@ -1146,10 +1146,82 @@ let mut count = 5
 1:5 A variable that can change is a `var`.
 Write: var count = ...
 ====
-fn f(n: int = 5) { }
+fn f(n: int = 5, m: int) { }
+fn g(a: int = 1, b: list<int>, c: int) { }
 ----
-1:13 A parameter has no default: a call gives all of them. What may be left out can be a field of a struct.
-Write: struct Options { limit: int = 10 }
+1:18 A call leaves values out from the end, so those with a default come last. Give `m` one too, or move it to the front.
+Write: m: int = ...
+2:18 A call leaves values out from the end, so those with a default come last. Give `b` one too, or move it to the front.
+Write: b: list<int> = ...
+====
+fn f(a: int, b: int = a): int { b }
+fn g(a: fn(): int, b: list<int>? = [a()]) { }
+----
+1:23 A default cannot use another parameter, and `a` is one. Let `b` be missing, and say in the function with `??` what counts then.
+Write: b: int? = none
+2:37 A default cannot use another parameter, and `a` is one. Let `b` be missing, and say in the function with `??` what counts then.
+Write: b: list<int>? = none
+====
+fn f(a: int = f()): int { a }
+fn g(a: int = h()): int { a }
+fn h(a: int = g()): int { a }
+fn fine(a: int = fine(1), b: int = fine(2, 3)): int { a }
+----
+1:15 The default of `a` calls `f`, which needs that default again, without end. Give `f` all of its values here.
+3:15 The default of `a` calls `g`, which needs that default again, without end. Give `g` all of its values here.
+====
+fn f(a: int = "x"): int { a }
+fn g<T>(a: T, b: T = 5): T { b }
+print(f())
+----
+1:15 `a` needs an `int`, and this is a `string`.
+2:22 `b` needs a `T`, and this is an `int`.
+====
+fn f(a: int, b: int = 1): int { a }
+fn g(a: int, b: int = 1, c: int = 2): int { a }
+fn h<T>(a: T, b: int = 1): T { a }
+print(f())
+print(f(1, 2, 3))
+print(g())
+print(h())
+----
+4:7 `f` takes 1 or 2 values, and got 0.
+5:7 `f` takes 1 or 2 values, and got 3.
+6:7 `g` takes 1 to 3 values, and got 0.
+7:7 `h` takes 1 or 2 values, and got 0.
+====
+fn f(a: int, b: int = 1): int { a }
+let g = f
+print(g(1))
+print(g(1, 2))
+let h = fn(a: int, b: int): int { a }
+----
+3:7 `g` takes 2 values, and got 1. A function that is a value gets all of them, also those with a default.
+====
+fn f(a: int, b: int = 1): int { a }
+let g: fn(int): int = f
+print([1].map(f).len)
+----
+2:23 As a value `f` takes all of its parameters, also those with a default: it is a `fn(int, int): int`. Write a function that calls it.
+Write: fn(a) { f(a) }
+3:15 As a value `f` takes all of its parameters, also those with a default: it is a `fn(int, int): int`. Write a function that calls it.
+Write: fn(a) { f(a) }
+====
+let f = fn(a: int, b: int = 1): int { a }
+----
+1:27 A function without a name has no defaults: a call of a value gives all of them. Remove it, or give the function a name at the top level.
+====
+error E
+fn m(): int fails E { fail E }
+fn f(a: int = m()): int { a }
+fn g(a: int = m()?): int { a }
+fn h(a: int = m() catch { _ -> return 5 }): int { a }
+----
+3:15 `m` can fail with `E`. Handle it with `catch`, as a default cannot fail.
+Write: m() catch { E -> ... }
+4:18 A default cannot fail, and this one can with `E`. Handle it here with `catch`.
+Write: E -> ...
+5:32 A default gives a value, and has nothing to return from.
 ====
 fn f(n: int) { }
 f(n: 5)

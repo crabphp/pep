@@ -13,6 +13,8 @@ final readonly class Parameter extends Node
         public string $name,
         /** Only a function without a name may leave it out. */
         public ?TypeName $type,
+        /** What it is when a call leaves it out, worked out by each such call. */
+        public ?Expression $default = null,
     ) {
         parent::__construct($position);
     }

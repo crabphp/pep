@@ -1887,12 +1887,36 @@ final class Lowering
     private function callTo(Ast\Call $node, string $function, ?int $result): void
     {
         $this->called[$function] = true;
-        $arguments = $this->operands($node->arguments);
+        $arguments = $this->arguments($node);
         $this->sayCaller($node);
         $this->add(new Ir\Call($result, $function, $arguments));
         if ($function === 'program.exit') {
             $this->end(new Over());
         }
+    }
+
+    /**
+     * What a call gives, and the defaults of the parameters that it leaves out.
+     *
+     * @return list<int>
+     */
+    private function arguments(Ast\Call $node): array
+    {
+        $arguments = $this->operands($node->arguments);
+        $defaults = $this->program->functions[$this->program->called($node)]->defaults ?? [];
+        if ($defaults === []) {
+            return $arguments;
+        }
+        // They see nothing of this place, which may have variables with the names that they give to something.
+        [$outside, $this->variables] = [$this->variables, []];
+        foreach ($defaults as $index => $default) {
+            if ($index >= count($node->arguments)) {
+                $arguments[] = $this->value($default);
+            }
+        }
+        $this->variables = $outside;
+
+        return $arguments;
     }
 
     /** A mistake in a function of the library is mostly in what it was given, so it names the line of the program that called it. */
@@ -2072,7 +2096,7 @@ final class Lowering
         }
         if (!isset($this->program->callees[$node])) {
             $this->called[$function] = true;
-            $arguments ??= $this->operands($node->arguments);
+            $arguments ??= $node instanceof Ast\Call ? $this->arguments($node) : $this->operands($node->arguments);
             $this->sayCaller($node);
             $this->add(new Ir\Call($given, $function, $arguments));
         }

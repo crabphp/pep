@@ -43,6 +43,7 @@ use Pep\Ast\Node;
 use Pep\Ast\Not;
 use Pep\Ast\Nothing;
 use Pep\Ast\OrElse;
+use Pep\Ast\Parameter;
 use Pep\Ast\Pattern;
 use Pep\Ast\Propagate;
 use Pep\Ast\ReturnResult;
@@ -110,6 +111,12 @@ class Checker
 
     /** Whether this is what a field is when it is left out. */
     protected bool $isDefault = false;
+
+    /** @var ?array{string, int, list<string>, string} In the default of a parameter: the function, the number of that parameter, the names of all, and its type if it may be missing. */
+    private ?array $ofParameter = null;
+
+    /** @var array<string, array<string, true>> The defaults that each default needs, as it calls their functions without these values: `f 1` for the second parameter of `f`. */
+    private array $leftOut = [];
 
     /** @var array<FunctionDeclaration> Those at the top level, the only place for them. */
     private array $declarations = [];
@@ -404,7 +411,13 @@ class Checker
         }
         $result = $declaration->result === null ? Type::nothing() : $this->type($declaration->result);
 
-        return new Signature($parameters, $result, $this->errors($declaration->fails));
+        return new Signature($parameters, $result, $this->errors($declaration->fails), array_filter(array_column($declaration->parameters, 'default')) === [] ? [] : self::defaultsOf($declaration));
+    }
+
+    /** @return array<int, Expression> By the number of the parameter. */
+    protected static function defaultsOf(FunctionDeclaration $declaration): array
+    {
+        return array_filter(array_map(static fn(Parameter $parameter): ?Expression => $parameter->default, $declaration->parameters));
     }
 
     /** Whether a name from `type` stands for errors: some with a `|` between them, or the name of one, or of such a set. */
@@ -599,6 +612,9 @@ class Checker
     /** @param string $name What it is called in messages. */
     protected function bodyOf(FunctionDeclaration $declaration, Signature $signature, string $name): void
     {
+        foreach ($signature->defaults === [] ? [] : self::defaultsOf($declaration) as $index => $default) {
+            $this->attempt(fn() => $this->defaultOf($declaration, $index, $default, $signature->parameters[$index], $name));
+        }
         $this->variables = [];
         $this->loops = [];
         $this->function = $signature;
@@ -606,6 +622,64 @@ class Checker
             $this->declare($parameter->name, $parameter->position, $signature->parameters[$index], false);
         }
         $this->body($declaration->body, $signature->result, "`{$name}`", $declaration->position);
+    }
+
+    /** What a parameter is when it is left out. Each call that does works it out where it stands, so it sees no variables and cannot leave. */
+    private function defaultOf(FunctionDeclaration $declaration, int $index, Expression $default, Type $type, string $name): void
+    {
+        $parameter = $declaration->parameters[$index]->name;
+        $this->variables = $this->loops = [];
+        $this->function = new Signature([], Type::nothing());
+        $this->ofParameter = [$name, $index, array_column($declaration->parameters, 'name'), ($type->inner === null ? Type::maybe($type) : $type)->name];
+        try {
+            $this->expect($default, $type, "`{$parameter}`");
+        } finally {
+            $this->ofParameter = null;
+        }
+    }
+
+    /** `fn f(a: int, b: int = a)`. */
+    private function refuseParameter(string $name, Position $position): void
+    {
+        if (in_array($name, $this->ofParameter[2] ?? [], true)) {
+            $own = $this->ofParameter[2][$this->ofParameter[1]];
+            throw new Problem($position, "A default cannot use another parameter, and `{$name}` is one. Let `{$own}` be missing, and say in the function with `??` what counts then.", "{$own}: {$this->ofParameter[3]} = none");
+        }
+    }
+
+    /** A default that calls its own function without that value would have no end. */
+    private function refuseCircle(string $function, int $from, int $to, Position $position): void
+    {
+        if ($this->ofParameter === null) {
+            return;
+        }
+        $own = "{$this->ofParameter[0]} {$this->ofParameter[1]}";
+        $next = array_map(static fn(int $index): string => "{$function} {$index}", range($from, $to));
+        $this->leftOut[$own] = array_fill_keys($next, true) + ($this->leftOut[$own] ?? []);
+        $seen = [];
+        while ($next !== []) {
+            $one = array_pop($next);
+            if ($one === $own) {
+                throw new Problem($position, "The default of `{$this->ofParameter[2][$this->ofParameter[1]]}` calls `{$function}`, which needs that default again, without end. Give `{$function}` all of its values here.");
+            }
+            array_push($next, ...array_keys(array_diff_key($this->leftOut[$one] ?? [], $seen)));
+            $seen[$one] = true;
+        }
+    }
+
+    /**
+     * A function that could be called with these values, but as a value takes all of its parameters.
+     *
+     * @param list<Type> $takes What the place it is for gives it.
+     */
+    private function refuseLeftOut(Expression $node, Type $type, array $takes): void
+    {
+        $signature = $this->functions[$this->names[$node] ?? ''] ?? null;
+        if (!$node instanceof Name || $signature === null || !$signature->takes(count($takes)) || count($takes) === count($signature->parameters) || array_slice($signature->parameters, 0, count($takes)) !== $takes) {
+            return;
+        }
+        $names = implode(', ', array_slice(['a', 'b', 'c', 'd', 'e', 'f'], 0, count($takes)));
+        throw new Problem($node->position, "As a value `{$node->name}` takes all of its parameters, also those with a default: it is {$type->described()}. Write a function that calls it.", count($takes) > 6 ? null : "fn({$names}) { {$node->name}({$names}) }");
     }
 
     /** What a function does, and whether it gives what it says. */
@@ -649,7 +723,7 @@ class Checker
         $result = $node->result !== null ? $this->type($node->result) : $wanted?->result ?? Type::nothing();
         $signature = new Signature($parameters, $result, $node->fails !== [] ? $this->errors($node->fails) : $wanted?->fails ?? []);
 
-        $outside = [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isTarget, $this->isGivenAway, $this->isDefault];
+        $outside = [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter];
         $this->around = $this->variables + $this->around;
         $this->unfinished += $this->declaring === null ? [] : [$this->declaring => true];
         $this->declaring = null;
@@ -657,6 +731,8 @@ class Checker
         $this->function = $signature;
         $this->isTest = $this->isTarget = $this->isDefault = false;
         $this->isGivenAway = $wanted !== null && $node->fails === [];
+        // It runs later, so what it calls is no part of the default itself.
+        $this->ofParameter = null;
         $before = count($this->problems);
         try {
             foreach ($node->parameters as $index => $parameter) {
@@ -673,7 +749,7 @@ class Checker
             }
         } finally {
             $remembered = $this->remembered;
-            [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isTarget, $this->isGivenAway, $this->isDefault] = $outside;
+            [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter] = $outside;
         }
         if ($before !== count($this->problems)) {
             throw array_pop($this->problems);
@@ -1093,6 +1169,9 @@ class Checker
                 ? new Problem($node->position, 'A test gives nothing back. `return` alone ends it.', 'return')
                 : new Problem($node->position, '`return` works only in a function. The script ends with `program.exit`.', 'program.exit(' . ($node->value instanceof Integer ? $node->value->value : 0) . ')');
         }
+        if ($this->ofParameter !== null) {
+            throw new Problem($node->position, 'A default gives a value, and has nothing to return from.');
+        }
         $result = $this->function->result;
         if ($result === Type::anything()) {
             throw new Problem($node->position, 'With a `return` in it, this function has to say what it gives.', 'fn(x): int {');
@@ -1130,6 +1209,9 @@ class Checker
     private function needListed(array $errors, Position $position): void
     {
         $missing = $this->function === null ? [] : array_diff_key($errors, $this->function->fails);
+        if ($missing !== [] && $this->ofParameter !== null) {
+            throw new Problem($position, 'A default cannot fail, and this one can with ' . self::names($missing) . '. Handle it here with `catch`.', array_key_first($missing) . ' -> ...');
+        }
         if ($missing !== [] && $this->isGivenAway) {
             throw new Problem($position, 'Where this function goes, nothing handles ' . self::names($missing) . '. Handle it here with `catch`.', array_key_first($missing) . ' -> ...');
         }
@@ -1188,9 +1270,11 @@ class Checker
         }
         $write = "{$call} catch { " . implode(', ', array_map(static fn(string $name): string => "{$name} -> ...", array_keys($fails))) . ' }';
 
-        return new Problem($node->position, $who . ($this->isGivenAway
-            ? ' Handle it with `catch`, as nothing does where this function goes.'
-            : ' Handle it with `catch`. To pass it on with `?`, this function has to say `fails ' . implode(', ', array_keys($this->function->fails + $fails)) . '`.'), $write);
+        return new Problem($node->position, $who . match (true) {
+            $this->ofParameter !== null => ' Handle it with `catch`, as a default cannot fail.',
+            $this->isGivenAway => ' Handle it with `catch`, as nothing does where this function goes.',
+            default => ' Handle it with `catch`. To pass it on with `?`, this function has to say `fails ' . implode(', ', array_keys($this->function->fails + $fails)) . '`.',
+        }, $write);
     }
 
     /** What a call has to give where a `string?` is wanted: most give a `string`. */
@@ -1251,7 +1335,8 @@ class Checker
         }
         $signature = $type->function ?? throw new Problem($node->position, ($who === 'This function' ? 'This' : $who) . " is {$type->described()}, and only a function can be called.");
         if (count($arguments) !== count($signature->parameters)) {
-            throw new Problem($node->position, "{$who} takes " . self::values(count($signature->parameters)) . ', and got ' . count($arguments) . '.');
+            $hasDefaults = array_any($this->functions, static fn(Signature $one): bool => $one->defaults !== [] && $one->takes(count($arguments)) && Type::function($one) === $type);
+            throw new Problem($node->position, "{$who} takes " . self::values(count($signature->parameters)) . ', and got ' . count($arguments) . '.' . ($hasDefaults ? ' A function that is a value gets all of them, also those with a default.' : ''));
         }
         foreach ($arguments as $index => $argument) {
             $this->expect($argument, $signature->parameters[$index], $who);
@@ -1364,6 +1449,9 @@ class Checker
                 $this->loose[$type->name] = true;
             }
             $type = $function;
+        }
+        if ($type->function !== null && $function?->function !== null && $type !== $function) {
+            $this->refuseLeftOut($node, $type, $function->function->parameters);
         }
         if ($type->function !== null && $function?->function !== null && $type !== $function && $type->function->parameters === $function->function->parameters && $type->function->result === $function->function->result) {
             $more = array_diff_key($type->function->fails, $function->function->fails);
@@ -2231,6 +2319,7 @@ class Checker
             throw new Problem($argument->position, "`{$node->method}` needs a function, and this is {$type->described()}.", $node->method === 'find' && $type === $item ? Habits::text($node->object) . '.indexOf(' . Habits::text($argument) . ')' : $write);
         }
         if ($function->parameters !== $takes) {
+            $this->refuseLeftOut($argument, $type, $takes);
             throw new Problem($argument->position, "`{$node->method}` gives its function " . ($isSorted ? 'two values, each ' : '') . "{$item->described()}, and this is {$type->described()}.", $write);
         }
         if ($function->fails !== []) {
@@ -2312,6 +2401,7 @@ class Checker
 
             return $type;
         }
+        $this->refuseParameter($node->name, $node->position);
         if ($this->constants->isBroken($node)) {
             throw self::follows($node);
         }
@@ -2474,6 +2564,17 @@ class Checker
         }
     }
 
+    protected function needCount(Signature $signature, Call $node): void
+    {
+        $count = count($node->arguments);
+        if (!$signature->takes($count)) {
+            throw new Problem($node->position, "`{$node->function}` takes {$signature->count()}, and got {$count}.");
+        }
+        if ($count < count($signature->parameters)) {
+            $this->refuseCircle($node->function, $count, count($signature->parameters) - 1, $node->position);
+        }
+    }
+
     /**
      * @param bool $isHandled Whether a `?` or a `catch` is there for its failures.
      * @param ?Type $expected What it is to give, which `json.read` and calls like it ask about.
@@ -2491,6 +2592,9 @@ class Checker
         }
         if ($this->isDefault) {
             throw new Problem($node->position, 'What a field is when it is left out cannot come from a call. Give it where the value is made.');
+        }
+        if (!$isKnown) {
+            $this->refuseParameter($name, $node->position);
         }
         if (!$isKnown && isset($this->unfinished[$name])) {
             throw self::itself($name, $node->position);
@@ -2514,10 +2618,7 @@ class Checker
         if ($isStatement) {
             $signature = $this->statementWith($node, $signature);
         }
-        $wanted = count($signature->parameters);
-        if ($count !== $wanted) {
-            throw new Problem($node->position, "`{$node->function}` takes {$wanted} " . ($wanted === 1 ? 'value' : 'values') . ", and got {$count}.");
-        }
+        $this->needCount($signature, $node);
         $result = $signature->result;
         foreach ($node->arguments as $index => $argument) {
             $parameter = $signature->parameters[$index];

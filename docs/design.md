@@ -93,6 +93,13 @@ The last expression of a block is its value. `return` leaves early. `if` and `ma
 
 Parameters cannot be changed. A function with a name sees its parameters, constants and other functions, not the variables of the script around it.
 
+The last parameters can have a default, `fn problem(status: int, message: string = "", fields: list<Field> = [])`:
+
+- A call leaves out any number of them from the end. There are no names in a call: what has so many settings that they need names is a struct.
+- It means the same as writing the default in the call, and costs the same. So a list is a new one each time, and a call in it runs each time. Unlike there, it sees only what the function itself would see without its parameters.
+- It cannot use other parameters, which would need an order to work them out in, and it cannot fail, as the call says nothing about that.
+- The type of a function does not have them. A value of the type `fn(int): string` is called with one `int`, whatever is behind it.
+
 A function is a value. Its type is written like a declaration without names, and `fails` is a part of it:
 
 ```

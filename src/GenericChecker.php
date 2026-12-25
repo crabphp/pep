@@ -174,7 +174,8 @@ final class GenericChecker extends Checker
         };
         $copies = $this->generics->finish(
             fn(FunctionDeclaration $node, array $types, Signature $signature, string $name): array => $found(function () use ($node, $types, $signature, $name): void {
-                $this->functions[$node->name] = $signature;
+                // With the defaults of this copy, whose types are its own.
+                $this->functions[$node->name] = $signature->defaults === [] ? $signature : new Signature($signature->parameters, $signature->result, $signature->fails, self::defaultsOf($node));
                 $this->with($types, fn() => $this->bodyOf($node, $signature, $name));
             }),
             fn(StructDeclaration|EnumDeclaration $node, Type $type, array $types): array => $found(function () use ($node, $type, $types): void {
@@ -304,7 +305,7 @@ final class GenericChecker extends Checker
         $this->refuseBroken($node->function ?? $node->name, $node->position);
         [$name, $signature] = $this->generics->asValue($node, $expected);
         $this->names[$node] = $name;
-        $this->functions[$name] = $signature;
+        $this->functions[$name] ??= $signature;
 
         return Type::function($signature);
     }
@@ -336,13 +337,12 @@ final class GenericChecker extends Checker
         $name = $node->function;
         $this->refuseBroken($name, $node->position);
         $open = $this->with($this->generics->parametersOf($name), fn(): Signature => $this->signatureOf($this->generics->functions()[$name]));
-        if (count($node->arguments) !== count($open->parameters)) {
-            throw new Problem($node->position, "`{$name}` takes " . self::values(count($open->parameters)) . ', and got ' . count($node->arguments) . '.');
-        }
-        $given = array_map(static fn(Expression $argument, Type $type): array => [$argument, $type, "`{$name}`"], $node->arguments, $open->parameters);
+        $this->needCount($open, $node);
+        $given = array_map(static fn(Expression $argument, Type $type): array => [$argument, $type, "`{$name}`"], $node->arguments, array_slice($open->parameters, 0, count($node->arguments)));
         [$copy, $signature] = $this->generics->function($name, $this->generics->solve($name, $given, $open->result, $expected, $node->position), $node->position);
         $this->chosen[$node] = $copy;
-        $this->functions[$copy] = $signature;
+        // One that was looked at has defaults of its own already.
+        $this->functions[$copy] ??= $signature;
         $this->types[$node] = $signature->result;
         if ($signature->fails !== [] && !$isHandled) {
             throw $this->unhandled($node, $signature->fails);

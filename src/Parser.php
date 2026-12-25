@@ -647,10 +647,15 @@ final class Parser
             if ($hasType) {
                 $this->take();
             }
-            $parameters[] = new Parameter($parameter->position, $parameter->text, $hasType ? $this->type() : null);
-            if ($this->at(TokenKind::Assign)) {
-                throw new Problem($this->current()->position, 'A parameter has no default: a call gives all of them. What may be left out can be a field of a struct.', 'struct Options { limit: int = 10 }');
+            $type = $hasType ? $this->type() : null;
+            if ($this->at(TokenKind::Assign) && !$needTypes) {
+                throw new Problem($this->current()->position, 'A function without a name has no defaults: a call of a value gives all of them. Remove it, or give the function a name at the top level.');
             }
+            $default = $this->at(TokenKind::Assign) ? $this->alone($this->default(...)) : null;
+            if ($default === null && ($parameters[count($parameters) - 1]->default ?? null) !== null) {
+                throw new Problem($parameter->position, "A call leaves values out from the end, so those with a default come last. Give `{$parameter->text}` one too, or move it to the front.", "{$parameter->text}: " . ($type?->written() ?? 'int') . ' = ...');
+            }
+            $parameters[] = new Parameter($parameter->position, $parameter->text, $type, $default);
             $this->hide($parameter->text);
             $this->skipNewlines();
             if (!$this->at(TokenKind::Comma)) {
@@ -662,6 +667,17 @@ final class Parser
         $this->close($open);
 
         return $parameters;
+    }
+
+    /** What a parameter is when it is left out. It sees none of the others. */
+    private function default(): Expression
+    {
+        $this->takeOperator();
+        $this->open++;
+        $default = $this->expression();
+        $this->open--;
+
+        return $default;
     }
 
     /**

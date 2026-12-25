@@ -529,6 +529,21 @@ show(7, true)        // -> 7 7
 
 Functions stand at the top level, in any order. A function sees its parameters and other functions, not the variables of the script. Parameters cannot change.
 
+A parameter can have a default, for a call that leaves it out:
+
+```pep
+fn problem(status: int, message: string = "no reason", fields: list<string> = []): string {
+    "{status}: {message}, {fields.len} fields"
+}
+
+print(problem(404))                     // -> 404: no reason, 0 fields
+print(problem(422, "wrong", ["name"]))  // -> 422: wrong, 1 fields
+```
+
+- Those with a default come last, and a call leaves out as many as it wants from the end. Values have no names in a call. For many settings take a struct, whose fields can have defaults.
+- The default is worked out anew by each call that needs it. It can be any value, also a call, but it cannot use the other parameters, and it cannot fail. For one that depends on another parameter write `size: int? = none`, and `size ?? names.len` in the function.
+- As [a value](#functions-as-values) a function takes all of its parameters, so write `fn(status) { problem(status) }` for less.
+
 ### Functions as values
 
 The name of a function without `( )` is a value, as a number is. It can be in a variable, a field, a list or a map, and go into a function or come out of one. Its type is written like its first line, without names: `fn(int, string): bool`, or `fn(int)` for one that gives nothing back.
@@ -1252,7 +1267,7 @@ What people reach for who know other languages, and what to write instead:
 
 - **Methods on your own types.** A function takes the value: `fn total(cart: Cart): int`, and `total(cart)`. Also no classes, no inheritance and no interfaces: use an `enum`, or a field with a function in it.
 - **Asking for more of a `T`**, as with traits and `where`. Take [a function](#types-for-any-type) that does what is needed.
-- **Default values and names for parameters.** Take a struct, whose fields can have defaults.
+- **Names for the values of a call.** Take a struct, whose fields have names and can have defaults.
 - **A condition on an arm** of a `match`, such as `n if n > 3 ->`. Put an `if` behind the `->`.
 - **A pattern for a struct or for what may be missing.** Use the fields, and `if let` or `??`.
 - **Two values from one function.** Give a struct, or a list.
