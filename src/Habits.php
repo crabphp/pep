@@ -195,7 +195,13 @@ final class Habits
             return 'fn(' . implode(', ', array_keys($parameters)) . ') { ... }';
         }
 
-        return "fn {$name}(" . implode(', ', $parameters) . ')' . substr($function->name, strlen('fn(' . implode(', ', array_map(static fn(Type $type): string => $type->name, $function->function->parameters ?? [])) . ')')) . ' {';
+        $rest = substr($function->name, strlen('fn(' . implode(', ', array_map(static fn(Type $type): string => $type->name, $function->function->parameters ?? [])) . ')'));
+        if (isset(Type::$failing[$function->name])) {
+            // `fails Problems`, and not all that are in it.
+            $rest = substr($rest, 0, -strlen(implode(', ', array_keys($function->function->fails ?? [])))) . Type::$failing[$function->name];
+        }
+
+        return "fn {$name}(" . implode(', ', $parameters) . "){$rest} {";
     }
 
     /** What `sorted` can get for a list of these, by the first field that has an order. */

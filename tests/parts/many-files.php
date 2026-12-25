@@ -157,6 +157,10 @@ foreach ([
         'main.pep:5:1 There is no `goen` in app.pep. It has `gone`, `Gone`, `get`, `post`, `put` and 2 more. Write: my.gone',
         'main.pep:6:1 There is no `x` in app.pep. It has `Gone`, `gone`, `get`, `post`, `put` and 2 more.',
     ]],
+    'a handler of a type that fails with a set' => [['main.pep' => "use \"app\"\nfn a(request: app.Request): string { \"\" }\napp.get(a)\napp.ask(a)", 'app.pep' => "pub struct Request { }\npub error Stop\npub error Other\npub type Problems = Stop | json.Invalid\npub type Handler = fn(Request): int fails Problems\npub fn get(h: Handler) { }\npub fn ask(h: fn(Request) fails Other, Problems) { }"], [
+        'main.pep:3:9 `app.get` needs `app.Handler` (`fn(app.Request): int fails app.Stop, json.Invalid`), and this is a `fn(app.Request): string`. Write: fn a(request: app.Request): int fails app.Problems {',
+        'main.pep:4:9 `app.ask` needs a `fn(app.Request) fails app.Other, app.Stop, json.Invalid`, and this is a `fn(app.Request): string`. Write: fn a(request: app.Request) fails app.Other, app.Problems {',
+    ]],
     'braces in a text with a name that another file has' => [['main.pep' => "use \"app\"\nprint(\"/{id}\")\nprint(\"{id + 1}\")\nprint(id)", 'app.pep' => 'pub fn id(): int { 1 }'], [
         'main.pep:2:10 There is nothing called `id`. If this `{` is meant as it is, write `\{`, or put the text in `\'`. Write: \'/{id}\'',
         'main.pep:3:9 There is nothing called `id`. If this `{` is meant as it is, write `\{`.',
