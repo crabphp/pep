@@ -106,6 +106,26 @@ final class Type
         return self::$simple['string'] ??= new self('string');
     }
 
+    /** A statement for MySQL or a part of one, which no `string` can become. Lowering never sees it: see plain(). */
+    public static function sql(): self
+    {
+        return self::$simple['mysql.Sql'] ??= new self('mysql.Sql');
+    }
+
+    /** The same type with a `string` for every `mysql.Sql`, which is what that is in memory. The fields of a struct stay. */
+    public function plain(): self
+    {
+        return match (true) {
+            $this === self::sql() => self::string(),
+            !str_contains($this->name, 'mysql.Sql') => $this,
+            $this->item !== null => self::list($this->item->plain()),
+            $this->inner !== null => self::maybe($this->inner->plain()),
+            $this->key !== null && $this->value !== null => self::map($this->key->plain(), $this->value->plain()),
+            $this->function !== null => self::function($this->function->plain()),
+            default => $this,
+        };
+    }
+
     /** No value. */
     public static function nothing(): self
     {
@@ -217,7 +237,7 @@ final class Type
     /** Whether it lives in memory, instead of being a number itself. */
     public function isInMemory(): bool
     {
-        return $this === self::string() || $this === self::resultOrError() || $this->inner !== null || $this->isEnum || $this->item !== null || $this->isStruct || $this->key !== null || ($this->function !== null && self::$canRemember);
+        return $this === self::string() || $this === self::sql() || $this === self::resultOrError() || $this->inner !== null || $this->isEnum || $this->item !== null || $this->isStruct || $this->key !== null || ($this->function !== null && self::$canRemember);
     }
 
     /** "an `int`", "a `bool`", and only "`User`" for a type of the program: it is "a user", but "an usher". */

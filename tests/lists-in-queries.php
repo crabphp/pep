@@ -78,7 +78,7 @@ foreach ($cases as $number => [$column, $type, $length, $place]) {
     $text = $number % 2 === 0 ? $text : 'later(' . $text . ')';
     $source .= "fn case{$number}() {\nlet list: list<{$type}> = {$written($list, $type)}\nshow(mysql.one({$text}, {$low}, list, {$high}) catch { _ -> Sum { count: -1, sum: 0 } })\n}\ncase{$number}()\n";
 }
-$source .= "fn later(sql: string): string { sql + \" \" }\n";
+$source .= "fn later(sql: mysql.Sql): mysql.Sql { sql + \" \" }\n";
 foreach ([0, 2] as $checking) {
     [$output, $errors, $status] = program($source, $checking);
     [$wanted, $got] = [explode("\n", $expected), explode("\n", $output)];
@@ -111,7 +111,7 @@ $source = $start . <<<'PEP'
     PEP;
 same('several lists, and those that change rows', ["0 true\n5999\n2\n2\n0\n[7, 8] [7, 8]\n", '', 0], program($source));
 // Null is in no list, so with `not in` it only counts when that is empty.
-same('null and lists', ["0 0 1 1 0\n", '', 0], program("fn count(sql: string, list: list<int>): int { mysql.one(sql, list) catch { _ -> -1 } }\nlet no: list<int> = []\n"
+same('null and lists', ["0 0 1 1 0\n", '', 0], program("fn count(sql: mysql.Sql, list: list<int>): int { mysql.one(sql, list) catch { _ -> -1 } }\nlet no: list<int> = []\n"
     . "print(\"{count(\"select count(*) from pep_lists where id = 7 and n in (?)\", no)} {count(\"select count(*) from pep_lists where id = 7 and n not in (?)\", [1])} {count(\"select count(*) from pep_lists where id = 7 and n not in (?)\", no)} {count(\"select 5 in (?)\", [5, 6])} {count(\"select null in (?)\", no)}\")"));
 
 // Everywhere else a list is JSON.
@@ -122,7 +122,7 @@ $json = [
     "select if('[1,2]' in (select concat(?, '')), 'yes', 'no')" => 'yes', "select if('[1,2]' in (select ?), 'yes', 'no')" => 'yes',
 ];
 $json = array_filter($json, static fn(?string $value): bool => $value !== null);
-$source = "fn text(sql: string, list: list<int>): string { mysql.one(sql, list) catch { _ -> \"nothing\" } }\n" . implode("\n", array_map(static fn(string $sql): string => 'print(text(' . text($sql) . ', [1, 2]))', array_keys($json)));
+$source = "fn text(sql: mysql.Sql, list: list<int>): string { mysql.one(sql, list) catch { _ -> \"nothing\" } }\n" . implode("\n", array_map(static fn(string $sql): string => 'print(text(' . text($sql) . ', [1, 2]))', array_keys($json)));
 same('a list is JSON everywhere else', [implode("\n", $json) . "\n", '', 0], program($source));
 
 // Where nobody can tell what is meant, it says so.
@@ -140,5 +140,5 @@ foreach ([
     same("refuse {$where} with {$values}", ['', "test.pep:2:15  {$problem}\n", 1], program("let x: int? = mysql.one(\"select id from pep_lists where {$where}\", {$values})?\n"
         . "fn maybe(): list<int>? { none }\nfn many(): list<int> { \"a\".repeat(65600).bytes() }"));
 }
-same('a wrong number of values besides a list', "test.pep:3:22  This statement takes 2 values, and got 1\n", program("let sql = \"select id from pep_lists where id in (?)\" + \" and id = ?\"\nlet all: list<int> = mysql.query(sql, [1, 2, 3])")[1]);
+same('a wrong number of values besides a list', "test.pep:3:22  This statement takes 2 values, and got 1: select id from pep_lists where id in (?) and id = ?\n", program("let sql: mysql.Sql = \"select id from pep_lists where id in (?)\" + \" and id = ?\"\nlet all: list<int> = mysql.query(sql, [1, 2, 3])")[1]);
 $pdo->exec('drop table pep_lists');

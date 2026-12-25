@@ -126,7 +126,7 @@ final class RandomMemory
 
         PHP;
 
-    /** Values for MySQL, made of others that change afterwards. Only some programs have them, as they need all of that part of the library. */
+    /** Values and statements for MySQL, made of others that change afterwards. Only some programs have them, as they need all of that part of the library. */
     private const string VALUES = <<<'PEP'
         fn valueText(v: mysql.Value): string { match v { Null -> "null", Text { value } -> value, Int { value } -> "{value}", Ints { values } -> json.write(values), Texts { values } -> values.join("+"), _ -> "other" } }
         fn valuesOf(t: string, l: list<string>, o: string?): list<mysql.Value> {
@@ -151,6 +151,30 @@ final class RandomMemory
         all = [old[1]] + all.slice(-3)
         old.map(valueText).join(",") + "{all.len}" + all.map(valueText).join(";")
         }
+        struct Part { where: mysql.Sql, all: list<mysql.Sql> = ["x = ?"], o: mysql.Sql? = none, by: map<string, mysql.Sql> = [] }
+        fn partOf(t: string, l: list<string>, o: string?): Part {
+        var where = mysql.raw(t)
+        let old = where
+        where += " and {old}" + old
+        var all: list<mysql.Sql> = l.map(fn(x) { mysql.raw(x) })
+        all.push(where)
+        var p = Part { where: old, all, o: if let x = o { mysql.raw(x) } else { none } }
+        where = "gone"
+        all[0] = where + all.join("|")
+        p.by["k"] = all[0]
+        let f = fn(): mysql.Sql { where + p.where }
+        all = []
+        p.where = itself(f())
+        p
+        }
+        fn stated(t: string, l: list<string>, o: string?): string {
+        let p = partOf(t, l, o)
+        let q = Part { ...p, where: p.o ?? p.by["k"] ?? "none" }
+        let all = "{p.all.join(",")}"
+        let both = "{q.where}{either(q.where, p.where, t)}"
+        let isNew = Part { where: "a" }.all == ["x = ?"]
+        "{p.where};{all.len};{both.len}{q.where == p.where}{isNew}"
+        }
 
         PEP;
 
@@ -160,6 +184,11 @@ final class RandomMemory
         $x = fn($v) => $v === null ? 'null' : (is_array($v) ? implode('+', $v) : $v);
         return implode(',', array_map($x, [strlen($t) % 2 === 0 ? $m : $o, $l, $o, strlen($t), json_encode(array_map(strlen(...), $l)), null, 'one', ['P0', 'one'], $t . '!', 'gone', $m, 'gone']))
             . '4' . implode(';', array_map($x, [$l, 'gone', $m, 'gone']));
+        }
+        function stated($t, $l, $o) {
+        $all = [...$l, "{$t} and {$t}{$t}"];
+        $q = $o ?? 'gone' . implode('|', $all);
+        return "gone{$t};" . strlen(implode(',', $all)) . ';' . strlen($q . (strlen($t) % 2 === 0 ? $q : "gone{$t}")) . ($q === "gone{$t}" ? 'true' : 'false') . 'true';
         }
 
         PHP;
@@ -1065,7 +1094,9 @@ final class RandomMemory
             if ($this->hasValues && mt_rand(0, 7) === 0) {
                 [$o, $p] = $this->value('O', $scope, $depth - 1, $functions);
                 [$e, $f] = $this->value('L', $scope, $depth - 1, $functions);
-                return ["valued({$a}, {$e}, {$o})", "valued({$b}, {$f}, {$p})"];
+                $name = ['valued', 'stated'][mt_rand(0, 1)];
+
+                return ["{$name}({$a}, {$e}, {$o})", "{$name}({$b}, {$f}, {$p})"];
             }
             if (mt_rand(0, 5) === 0) {
                 [$r, $s] = $this->value('R', $scope, $depth - 1, $functions);

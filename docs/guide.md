@@ -1382,30 +1382,57 @@ print(show(1).status)
 ```
 
 - `mysql.query` gives a list, `mysql.one` the first row or fails with `mysql.NoRow`, and `mysql.run` is for all that gives no rows: it gives `changed`, how many rows it changed, and `id`, the number of a new one. An `update` to what a row has already does not count, so `changed` is no way to ask whether there is such a row.
-- `mysql.run` fails with `mysql.Duplicate` when something may be there only once, so an `insert` and an `update` need a `?` or a `catch`. So does a statement that is not written there as a text, such as one from a variable.
+- `mysql.run` fails with `mysql.Duplicate` when something may be there only once, so an `insert` and an `update` need a `?` or a `catch`. So does a statement that is not written there as a text, such as one from a variable or with a `+`.
 - A `delete`, `create`, `start transaction` and all else that stores nothing twice needs neither: `mysql.run("delete from products where id = ?", id)`.
 - A row becomes the struct that is written, by the names of its columns. Every field needs a column; other columns are ignored. For one column it can also be an `int`, `float`, `string`, `bool` or an enum.
 - A field that is an enum takes its text. A list, a map or a struct in a field is JSON in the column. Values after the statement go in the same way, so `mysql.run("update todos set tags = ?", ["home"])` is right.
 - In `in (?)` and `not in (?)` a list is its items: `mysql.query("select * from products where id in (?)", [1, 5])`. It can be a list of `int`, `float`, `string`, `bool` or an enum. With an empty list `in` finds nothing and `not in` everything. The `?` has to be alone in there: `in (?, ?)` with a list is a mistake, as is a list that is `none`. MySQL takes at most 65,535 values in one statement.
 - Whole numbers become `int`, or `float` when the field is one. `FLOAT` and `DOUBLE` become `float`, and a `DECIMAL` a `float` or, with every digit, a `string`. Dates are a `string`: see `time.read`. So is a `BLOB`, with its bytes as they are. A column that can be null needs a type like `string?`, and `none` as a value is written as null.
-- The statement can also come from a variable, such as one that is put together while running or read from a file. Then the number of `?` is only checked when it runs.
 - A value inside the text of a statement, `"... where id = {id}"`, is refused. That is how strangers get to write statements of their own.
+- A statement is a [`mysql.Sql`](#statements-in-parts) and no `string`, also in a variable or as the parameter of a function. When it is put together while running, the number of `?` is only checked then.
 - A wrong statement or a database that is gone is not a failure to handle. It ends the request with the status 500 and says why, with the line.
 - For a transaction, `mysql.run("start transaction")` and then `mysql.run("commit")`. One that a request does not end is rolled back.
 
-Conditions and values can be chosen while the program runs. A `mysql.Value` is made by itself of an `int`, a `float`, a `bool`, a `string`, an enum, one of these that may be missing, or a list of these. A `list<mysql.Value>` after a statement stands for all that is in it, also between other values:
+### Statements in parts
+
+A statement has the type `mysql.Sql`, and only what the source says can be one: a text that is written, or parts that are a `mysql.Sql` themselves, with `+`, `+=`, in the braces of a text, or with `join`. A `string` never becomes one, whatever functions it goes through. So say the type where a part gets its first text, as `var where = "id > ?"` is a `string`:
+
+```pep server
+fn find(sort: string, most: int?): list<string> {
+    var where: mysql.Sql = "id > 0"
+    var values: list<mysql.Value> = []
+    if let price = most {
+        where += " and price <= ?"
+        values.push(price)
+    }
+    let order: mysql.Sql = match sort { "new" -> "id desc", _ -> "name" }
+    mysql.query("select name from products where {where} order by {order}", values)
+}
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+print(find("new", 100).len)
+```
+
+- `match` is how a client chooses what cannot be a `?`, such as the column to sort by: it picks one of your texts.
+- A `mysql.Sql` can be all that other values can: a parameter with a default, a result, a field, an item of a `list<mysql.Sql>`. With `conditions.join(" and ")` such a list is a `mysql.Sql` again. A `const` with a text can go into a statement too.
+- `print(where)` and `"{where}"` give its text. It has no methods of its own, and it is not for JSON, a column or a `mysql.Value`.
+- `mysql.raw(text)` makes a `mysql.Sql` of any `string`, for a statement from a file or the name of a table from a setting. Pep checks nothing of it: whoever writes `mysql.raw` answers for what is in the text, so never give it what a client sent.
+
+### Values that are chosen
+
+A `mysql.Value` is made by itself of an `int`, a `float`, a `bool`, a `string`, an enum, one of these that may be missing, or a list of these. A `list<mysql.Value>` after a statement stands for all that is in it, also between other values:
 
 ```pep server
 struct Paged<T> { items: list<T>, total: int }
 
 // The values are those of the `?` in `sql`, in the same order.
-fn paged<T>(sql: string, values: list<mysql.Value>, size: int, offset: int): Paged<T> fails mysql.NoRow {
+fn paged<T>(sql: mysql.Sql, values: list<mysql.Value>, size: int, offset: int): Paged<T> fails mysql.NoRow {
     let total: int = mysql.one("select count(*) from (" + sql + ") as counted", values)?
     Paged { items: mysql.query(sql + " limit ? offset ?", values, size, offset), total }
 }
 
 fn search(most: int?, names: list<string>): Paged<string> fails mysql.NoRow {
-    var where = "id > ?"
+    var where: mysql.Sql = "id > ?"
     var values: list<mysql.Value> = [0]
     if let price = most {
         where += " and price <= ?"
@@ -1422,7 +1449,7 @@ mysql.use("mysql://user:password@127.0.0.1:3306/shop")
 print(search(100, ["crab", "shrimp"])?.total)
 ```
 
-Only what you wrote yourself becomes part of the statement, and what a client sent is always behind a `?`. A struct or a map goes in with `json.write`, and a `list<int>` becomes a list of values with `ids.map(fn(id): mysql.Value { id })`.
+A struct or a map goes in with `json.write`, and a `list<int>` becomes a list of values with `ids.map(fn(id): mysql.Value { id })`.
 
 While a request waits for the database, others go on. Each worker opens up to 10 connections. The connection has no TLS, so the network up to the database has to be trusted.
 

@@ -82,9 +82,9 @@ foreach ([0, 2] as $checking) {
         struct Row { id: int, name: string, tags: list<string> }
         struct Paged<T> { items: list<T>, total: int }
         fn row<T>(id: int): T fails mysql.NoRow { mysql.one("select 7 as id, 'a' as name, '[\"x\"]' as tags where 7 = ?", id)? }
-        fn all<T>(sql: string): list<T> { mysql.query(sql) }
+        fn all<T>(sql: mysql.Sql): list<T> { mysql.query(sql) }
         fn save<T>(x: T): string fails mysql.NoRow { mysql.one("select ?", x)? }
-        fn paged<T>(sql: string): Paged<T> { let items: list<T> = mysql.query(sql)
+        fn paged<T>(sql: mysql.Sql): Paged<T> { let items: list<T> = mysql.query(sql)
         Paged { items, total: items.len } }
         let r: Row = row(7)?
         print("{r.id}{r.name}{r.tags[0]}")
@@ -187,7 +187,7 @@ foreach ([
 same('run with rows', "test.pep:2:1  This statement gives rows. Read them with mysql.query or mysql.one.\n", program('mysql.run("select 1")')[1]);
 same('a missing column', "test.pep:3:12  This statement gives no column `b`, which the struct has.\n", program("struct R { a: int, b: int }\nlet r: R = mysql.one(\"select 1 a, 2 c\")?")[1]);
 $sql = 'select ?, ?';
-same('a wrong number of values in a text that is not known before', "test.pep:3:22  This statement takes 2 values, and got 1\n", program("let sql = \"select ? \" + \", ?\"\nlet all: list<int> = mysql.query(sql, 1)")[1]);
+same('a wrong number of values in a text that is not known before', "test.pep:3:22  This statement takes 2 values, and got 1: select ? , ?\n", program("let sql: mysql.Sql = \"select ? \" + \", ?\"\nlet all: list<int> = mysql.query(sql, 1)")[1]);
 
 // What the compiler refuses.
 $refusals = [
@@ -351,7 +351,7 @@ same('one value that may be null', ["none\n0\nnone\nnull\n[null,1]\nno row\n", '
 $pdo->exec('truncate pep_random');
 $pdo->exec('insert into pep_random with recursive n as (select 1 i union all select i + 1 from n where i < 1000) select a.i + b.i * 1000, a.i, repeat(\'r\', a.i % 50), a.i, a.i % 2 from n a join (select i from n where i < 30) b');
 same('30,000 rows', ["29000\n" . $pdo->query('select sum(a + length(b) + d) from pep_random')->fetchColumn() . "\n", '', 0], program("struct R { a: int, b: string, d: bool }\nlet all: list<R> = mysql.query(\"select a, b, d from pep_random\")\nprint(all.len)\nvar sum = 0\nfor r in all { sum += r.a + r.b.len + if r.d { 1 } else { 0 } }\nprint(sum)"));
-same('300 different statements, twice', ["90300\n", '', 0], program("var sum = 0\nfor round in 0..2 { for i in 1..301 {\nlet sql = \"select \" + \"{i}\" + \" + ?\"\nlet x: int = mysql.one(sql, 0)?\nsum += x } }\nprint(sum)"));
+same('300 different statements, twice', ["90300\n", '', 0], program("var sum = 0\nfor round in 0..2 { for i in 1..301 {\nlet sql = mysql.raw(\"select {i} + ?\")\nlet x: int = mysql.one(sql, 0)?\nsum += x } }\nprint(sum)"));
 same('a text of 5 MB', ["5000000\n5000000\n", '', 0], program("var t = \"\"\nfor i in 0..500000 { t += \"0123456789\" }\nlet n: int = mysql.one(\"select length(?)\", t)?\nprint(n)\nlet back: string = mysql.one(\"select ?\", t)?\nprint(back.len)"));
 same('what run did', ["1 7\n2 0\nDuplicate entry '7' for key 'pep_types.PRIMARY'\n", '', 0], (static function () use ($pdo): array {
     $pdo->exec('drop table pep_types');

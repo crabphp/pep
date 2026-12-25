@@ -48,11 +48,11 @@ $source = <<<'PEP'
     fn number(x: int): int? { x }
     fn ints(x: list<int>): list<int> { x }
     fn texts(x: list<string>): list<string> { x }
-    fn paged<T>(sql: string, values: list<mysql.Value>, size: int): Paged<T> fails mysql.NoRow {
+    fn paged<T>(sql: mysql.Sql, values: list<mysql.Value>, size: int): Paged<T> fails mysql.NoRow {
         let total: int = mysql.one("select count(*) from (" + sql + ") as counted", values)?
         Paged { items: mysql.query(sql + " limit ? offset ?", values, size, 1), total }
     }
-    fn show(low: int, where: list<string>, values: list<mysql.Value>, high: int) {
+    fn show(low: int, where: list<mysql.Sql>, values: list<mysql.Value>, high: int) {
         let sum: Sum = mysql.one("select count(*) count, coalesce(cast(sum(id) as signed), 0) sum from pep_chosen where id > ? and " + where.join(" and ") + " and id < ?", low, values, high) catch { _ -> Sum { count: -1, sum: 0 } }
         print("{sum.count} {sum.sum}")
     }
@@ -60,7 +60,7 @@ $source = <<<'PEP'
     PEP;
 $expected = '';
 foreach (range(1, 80) as $number) {
-    $source .= "fn case{$number}() {\nvar where = [\"1 = 1\"]\nvar values: list<mysql.Value> = []\n";
+    $source .= "fn case{$number}() {\nvar where: list<mysql.Sql> = [\"1 = 1\"]\nvar values: list<mysql.Value> = []\n";
     $where = '1 = 1';
     $values = [$low = mt_rand(0, 50)];
     for ($i = mt_rand(0, 4); $i > 0; $i--) {
@@ -100,7 +100,7 @@ $source = <<<'PEP'
     let one: mysql.Value = 7
     let all: list<mysql.Value> = [1, 2.5, true, "it's ?", State.Open, none, n, no, yes, [1, 2], [0.5], [true, false], ["a\"", "é"], [State.NotYet]]
     var empty: list<mysql.Value> = []
-    let marks = all.map(fn(value) { "coalesce(?, 'null')" }).join(", '|', ")
+    let marks: mysql.Sql = all.map(fn(value) { "coalesce(?, 'null')" }).join(", '|', ")
     let told: string = mysql.one("select concat('', " + marks + ")", all)?
     print(told)
     let two: int = mysql.one("select ? = 7 and ? = 'x'", one, "x")?
@@ -117,11 +117,67 @@ same('every kind of value', ["1|2.5|1|it's ?|Open|null|5|null|Not yet|[1,2]|[0.5
 same('as PDO sees them', [null, 'Not yet', '[1, 2]'], $pdo->query('select t, e, j from pep_chosen where id = 1000')->fetch(PDO::FETCH_NUM));
 
 foreach ([
-    ["let v: list<mysql.Value> = [1]\nlet x: int = mysql.one(\"select ? + ?\", v)?", "3:14  This statement takes 2 values, and got 1\n"],
-    ["let v: list<mysql.Value> = []\nlet x: int = mysql.one(\"select ?\", v)?", "3:14  This statement takes 1 values, and got 0\n"],
+    ["let v: list<mysql.Value> = [1]\nlet x: int = mysql.one(\"select ? + ?\", v)?", "3:14  This statement takes 2 values, and got 1: select ? + ?\n"],
+    ["let v: list<mysql.Value> = []\nlet x: int = mysql.one(\"select ?\", v)?", "3:14  This statement takes 1 values, and got 0: select ?\n"],
     ["let v: list<mysql.Value> = [1, [2]]\nlet x: int = mysql.one(\"select 1 where 1 in (?, ?)\", v)?", "3:14  A list in `in (...)` has to be alone there. Write `in (?)`, and put the other values into the list.\n"],
     ["let v: mysql.Value = 1.0e308 * 10.0\nlet x: int = mysql.one(\"select ?\", v)?", "3:14  A database has no `nan` and no `inf`. Use a `float?` that is `none` for them.\n"],
 ] as [$source, $problem]) {
     same("refuse {$source}", ['', "test.pep:{$problem}", 1], program($source));
 }
+
+// Statements that are put together in every way there is, against PDO with the same text.
+$source = <<<'PEP'
+    enum State { Open, NotYet = "Not yet" }
+    struct Search { where: mysql.Sql = "1 = 1", by: mysql.Sql?, values: list<mysql.Value> = [] }
+    const columns = "id"
+    fn order(sort: string): mysql.Sql { match sort { "new" -> "id desc", "text" -> "coalesce(t, '?') desc, id", _ -> "n, id" } }
+    fn ids(search: Search, most: int): list<int> {
+        let by = search.by ?? "id"
+        mysql.query("select {columns} from {mysql.raw(["pep", "chosen"].join("_"))} where {search.where} order by {by} limit ?", search.values, most)
+    }
+    fn search(sort: string, least: int?, states: list<State>, text: string?): Search {
+        var all: list<mysql.Sql> = ["f < 100"]
+        var values: list<mysql.Value> = []
+        if let n = least {
+            all.push("n > ?")
+            values.push(n)
+        }
+        if states.len > 0 {
+            all += ["e in (?)"]
+            values.push(states)
+        }
+        var where = all.join(" and ")
+        if let part = text {
+            where += " and instr(t, ?)"
+            values.push(part)
+        }
+        Search { where, by: if sort == "" { none } else { order(sort) }, values }
+    }
+    print(json.write(ids(Search { by: none }, 5)))
+
+    PEP;
+$select = static function (string $sql, array $values) use ($pdo): string {
+    $query = $pdo->prepare($sql);
+    $query->execute($values);
+
+    return json_encode($query->fetchAll(PDO::FETCH_COLUMN)) . "\n";
+};
+$expected = $select('select id from pep_chosen order by id limit 5', []);
+foreach (range(1, 60) as $number) {
+    $sort = ['', 'new', 'text', 'n; drop table pep_chosen'][mt_rand(0, 3)];
+    $least = mt_rand(0, 1) === 0 ? null : mt_rand(-20, 20);
+    $state = mt_rand(0, 1) === 0 ? null : ['Open', 'Not yet'][mt_rand(0, 1)];
+    $text = mt_rand(0, 1) === 0 ? null : $pieces[mt_rand(0, 11)];
+    $source .= 'print(json.write(ids(search(' . text($sort) . ', ' . ($least ?? 'none') . ', ' . ($state === null ? '[]' : ($state === 'Open' ? '[State.Open]' : '[State.NotYet]')) . ', ' . ($text === null ? 'none' : text($text)) . "), 20)))\n";
+    $expected .= $select('select id from pep_chosen where f < 100' . ($least === null ? '' : ' and n > ?') . ($state === null ? '' : ' and e in (?)') . ($text === null ? '' : ' and instr(t, ?)')
+        . ' order by ' . (['' => 'id', 'new' => 'id desc', 'text' => "coalesce(t, '?') desc, id"][$sort] ?? 'n, id') . ' limit 20', array_values(array_filter([$least, $state, $text], static fn(mixed $value): bool => $value !== null)));
+}
+foreach ([0, 2] as $checking) {
+    [$output, $errors, $status] = program($source, $checking);
+    same("statements put together as with PDO (checking {$checking})", [$expected, $checking === 0 ? '' : '0', 0], [$output, $checking === 0 ? $errors : strtok($errors, ' '), $status]);
+}
+// A message about the number of values shows the start of the statement, on one line and with whole characters.
+$long = 'select 1 from pep_chosen where t <> ' . "'" . str_repeat('a', 62) . 'é' . "' and id = ?";
+same('the start of a long statement', "test.pep:3:20  This statement takes 1 values, and got 0: " . substr($long, 0, 99) . "...\n", program("let sql: mysql.Sql = \"\" + " . text($long) . "\nlet x: list<int> = mysql.query(sql)")[1]);
+same('one of several lines', "test.pep:7:1  This statement takes 1 values, and got 2: delete from pep_chosen where id = ?\n", program("let sql: mysql.Sql = \"\"\"\n    delete from pep_chosen\n    where id = ?\n    \"\"\"\n\nmysql.run(sql, 1, 2)?")[1]);
 $pdo->exec('drop table pep_chosen');

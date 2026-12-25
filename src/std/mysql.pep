@@ -24,6 +24,10 @@ error mysql.Duplicate { problem: string }
 // Each worker of a server opens up to 10 connections, when it needs them.
 fn mysql.use(address: string) { @mysql_use(@word(address)) }
 
+// A statement from a file, or with a name in it that is a setting. Whoever calls this answers for what is in the text:
+// it is the only way to make a `mysql.Sql` of a `string`, and the checker allows it only in this file.
+fn mysql.raw(text: string): mysql.Sql { text }
+
 // The place of the call is in the task: others may call while this one waits.
 fn @mysql_stop(problem: int) {
     let place = @load(@get(46) + 192)
@@ -709,7 +713,7 @@ fn @mysql_ask(c: int, sql: int, kinds: int, values: int): int {
         if @load_byte(answer) != 0 && @load_byte(answer) != 255 { @mysql_lost(c, @word("The rows of this command cannot be read.")) }
         return answer
     }
-    if @load(statement + 24) != count { @mysql_wrong_count(@load(statement + 24), count) }
+    if @load(statement + 24) != count { @mysql_wrong_count(sql, @load(statement + 24), count) }
     @mysql_begin(c)
     let start = @mysql_output(c)
     @store_byte(start, 23)
@@ -886,7 +890,7 @@ fn @mysql_spread(sql: int, kinds: int, values: int): int {
     @mysql_called()
     // Before the numbers are other ones than those of the program.
     @mysql_find_in(sql, -1)
-    if @get(61) != given { @mysql_wrong_count(@get(61), given) }
+    if @get(61) != given { @mysql_wrong_count(sql, @get(61), given) }
     if count > 65535 { @mysql_stop(@join(@word("MySQL takes at most 65535 values in one statement, and here are "), @int_text(count))) }
     let nothing = @word("select null from dual where false")
     let newSql = @scratch(16 + @load(sql + 8) + count * 2 + spreads * @load(nothing + 8))
@@ -953,8 +957,23 @@ fn @mysql_room(count: int): int {
     if room > 65535 { count } else { room }
 }
 
-fn @mysql_wrong_count(wanted: int, given: int) {
-    @mysql_stop(@join(@join(@word("This statement takes "), @int_text(wanted)), @join(@word(" values, and got "), @int_text(given))))
+fn @mysql_wrong_count(sql: int, wanted: int, given: int) {
+    let counts = @join(@join(@word("This statement takes "), @int_text(wanted)), @join(@word(" values, and got "), @int_text(given)))
+    @mysql_stop(@join(@join(counts, @word(": ")), @mysql_start_of(sql)))
+}
+
+// The first line of what a message says about a statement: it may have been put together far from the call.
+fn @mysql_start_of(sql: int): int {
+    let size = @load(sql + 8)
+    var length = size
+    if size > 100 {
+        length = 100
+        // Not in the middle of a character.
+        while length > 0 && @load_byte(sql + 16 + length) / 64 == 2 { length -= 1 }
+    }
+    let start = @copied_text(sql + 16, length)
+    for i in 0..length { if @load_byte(start + 16 + i) < 32 { @store_byte(start + 16 + i, 32) } }
+    if length < size { @join(start, @word("...")) } else { start }
 }
 
 fn @mysql_nan(c: int) {

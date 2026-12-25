@@ -2388,3 +2388,127 @@ Write: json.valueOf(c.note)
 Write: note: string?
 6:1 `json.changed` changes nothing, and what it gives is not used.
 Write: let other = json.changed(c.note, "a")
+====
+# A statement is only what the source says: `mysql.Sql`.
+var where = "user_id = ?"
+where += " and state = ?"
+let values: list<mysql.Value> = [1, "a"]
+let ids: list<int> = mysql.query("select id from links where " + where, values)
+let more: list<int> = mysql.query("select id from links where {where}", values)
+let all = "select id from links"
+let less: list<int> = mysql.query(all)
+let sort = file.read("sort")?
+let last: list<int> = mysql.query("select id from links order by {sort}")
+let old: list<int> = mysql.query("select id from links order by " + sort)
+let own: list<int> = mysql.query(sort)
+mysql.run("delete from links limit " + 5)?
+mysql.run(5)?
+----
+4:66 `where` is a `string`, which can be anything, and a statement is only what the source says. Give `where` the type `mysql.Sql` in line 1. If it is a value, write `?` and give it after the statement.
+Write: var where: mysql.Sql = "user_id = ?"
+5:64 `where` is a `string`, which can be anything, and a statement is only what the source says. Give `where` the type `mysql.Sql` in line 1. If it is a value, write `?` and give it after the statement.
+Write: var where: mysql.Sql = "user_id = ?"
+7:35 `all` is a `string`, which can be anything, and a statement is only what the source says. Give `all` the type `mysql.Sql` in line 6. If it is a value, write `?` and give it after the statement.
+Write: let all: mysql.Sql = "select id from links"
+9:35 Values do not go into the text of a statement. Write `?` for each, and give them after it. A part that is no value, such as what to sort by, is chosen with `match` between texts, as a `mysql.Sql`.
+Write: mysql.query("... where id = ?", sort)
+10:69 Values do not go into the text of a statement. Write `?` for each, and give them after it. A part that is no value, such as what to sort by, is chosen with `match` between texts, as a `mysql.Sql`.
+Write: mysql.query("... where id = ?", sort)
+11:34 `sort` is a `string`, which can be anything, and a statement is only what the source says. Choose between texts with `if` or `match`. For a statement from a file of your own there is `mysql.raw`, and whoever writes that answers for what is in it.
+12:40 Values do not go into the text of a statement. Write `?` for each, and give them after it.
+Write: mysql.run("... where id = ?", 5)
+13:11 `mysql.run` needs a `mysql.Sql`, and this is an `int`.
+====
+struct Filter { where: string, by: mysql.Sql? = none }
+fn order(sort: string): string { if sort == "new" { "id desc" } else { "title" } }
+fn rows(sql: string, filter: Filter, conditions: list<string>): list<int> {
+    let a: list<int> = mysql.query(sql)
+    let b: list<int> = mysql.query("select id from a where " + sql)
+    let c: list<int> = mysql.query(filter.where)
+    let d: list<int> = mysql.query("select id from a where {filter.where}")
+    let e: list<int> = mysql.query(order(sql))
+    let f: list<int> = mysql.query("select id from a order by {order(sql)}")
+    let g: list<int> = mysql.query(conditions.join(" and "))
+    var some: list<string> = []
+    let h: list<int> = mysql.query("select id from a where " + some.join(" and "))
+    let i: list<int> = mysql.query("select id from a order by {filter.by}")
+    for one in conditions { mysql.run(one)? }
+    a
+}
+----
+4:36 `sql` is a `string`, which can be anything, and a statement is only what the source says. Give `sql` the type `mysql.Sql` in line 3.
+Write: sql: mysql.Sql
+5:64 Values do not go into the text of a statement. Write `?` for each, and give them after it. Give `sql` the type `mysql.Sql` in line 3, if it is a part of the statement.
+Write: mysql.query("... where id = ?", sql)
+6:43 This is a `string`, which can be anything, and a statement is only what the source says. Give the field `where` of `Filter` the type `mysql.Sql`.
+Write: where: mysql.Sql
+7:36 Values do not go into the text of a statement. Write `?` for each, and give them after it. Give the field `where` of `Filter` the type `mysql.Sql`, if it is a part of the statement.
+Write: mysql.query("... where id = ?", filter.where)
+8:36 This is a `string`, which can be anything, and a statement is only what the source says. Let `order` give a `mysql.Sql`.
+Write: ): mysql.Sql {
+9:36 Values do not go into the text of a statement. Write `?` for each, and give them after it. Let `order` give a `mysql.Sql`, if that is a part of the statement.
+Write: mysql.query("... where id = ?", id)
+10:47 This is a `string`, which can be anything, and a statement is only what the source says. Give `conditions` the type `list<mysql.Sql>` in line 3.
+Write: conditions: list<mysql.Sql>
+12:69 This is a `string`, which can be anything, and a statement is only what the source says. Give `some` the type `list<mysql.Sql>` in line 11.
+Write: var some: list<mysql.Sql> = []
+13:71 This may be missing: it is a `mysql.Sql?`. Use `if let`, or give another value with `??`.
+Write: if let value = filter.by {
+14:39 `one` is a `string`, which can be anything, and a statement is only what the source says. Choose between texts with `if` or `match`. For a statement from a file of your own there is `mysql.raw`, and whoever writes that answers for what is in it.
+====
+let where: mysql.Sql = "a = ?"
+let sort = "new"
+let a = where.len
+let b = where.contains("a")
+let c: string = where
+let d = if sort == "new" { where } else { "b = ?" }
+let e = match sort { "new" -> where, _ -> "b = ?" }
+let f = ["b = ?", where]
+let g = where == sort
+var h: mysql.Sql = "a"
+h += sort
+h += 5
+let i: string = "ran " + where
+let j: mysql.Value = where
+mysql.run("update a set b = ?", where)?
+print(json.write(where))
+mysql.raw("a")
+let k: fn(string): mysql.Sql = mysql.raw
+----
+3:15 A `mysql.Sql` has no `len`.
+Write: "{where}".len
+4:15 A `mysql.Sql` has no `contains(...)`.
+Write: "{where}".contains("a")
+5:17 `c` is a `string`, but this is a `mysql.Sql`.
+Write: "{where}"
+6:9 One side of this `if` is `mysql.Sql` and the other `string`.
+Write: let x: mysql.Sql = if ... {
+7:38 This arm gives a `string`, and those before it a `mysql.Sql`.
+Write: let x: mysql.Sql = match ... {
+8:19 This list has a `string` in it, and this is a `mysql.Sql`.
+Write: let parts: list<mysql.Sql> = [...]
+9:15 `==` compares two of the same type, not `mysql.Sql` and `string`.
+11:6 `sort` is a `string`, which can be anything, and a statement is only what the source says. Give `sort` the type `mysql.Sql` in line 2. If it is a value, write `?` and give it after the statement.
+Write: let sort: mysql.Sql = "new"
+12:6 Values do not go into the text of a statement. Write `?` for each, and give them after it.
+Write: ?
+13:26 `+` joins two texts, and this is a `mysql.Sql`.
+Write: "{where}"
+14:22 A `mysql.Value` is made of an `int`, a `float`, a `bool`, a `string`, an enum without data, one of these that may be missing, or a list of these, and this is a `mysql.Sql`.
+Write: "{where}"
+15:33 This is a `mysql.Sql`, which is a statement and no data: it never comes from outside, and `"{sql}"` gives its text. Take a `string`.
+16:18 This is a `mysql.Sql`, which is a statement and no data: it never comes from outside, and `"{sql}"` gives its text. Take a `string`.
+17:1 `mysql.raw` changes nothing, and what it gives is not used.
+Write: let other = mysql.raw("a")
+18:32 `mysql.raw` is no value, as what it takes and gives is not always the same. Write a function that calls it.
+====
+struct Filter { where: mysql.Sql }
+let a: Filter = json.read("1")?
+let b: mysql.Sql = json.read("1")?
+let c: list<mysql.Sql> = mysql.query("select 1")
+let d: Filter = mysql.one("select 1")?
+----
+2:17 `Filter` has a `mysql.Sql` in it, which is a statement and no data: it never comes from outside, and `"{sql}"` gives its text. Leave it out, in a struct of its own.
+3:20 This is a `mysql.Sql`, which is a statement and no data: it never comes from outside, and `"{sql}"` gives its text. Take a `string`.
+4:26 A row cannot become a `mysql.Sql`. It can be a struct with a field for each column.
+5:17 This is a `mysql.Sql`, which is a statement and no data: it never comes from outside, and `"{sql}"` gives its text. Take a `string`.

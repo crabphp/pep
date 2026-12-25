@@ -18,6 +18,14 @@ final readonly class Signature
         public array $defaults = [],
     ) {}
 
+    /** See Type::plain(). */
+    public function plain(): self
+    {
+        $of = static fn(Type $type): Type => $type->plain();
+
+        return new self(array_map($of, $this->parameters), $of($this->result), $this->fails, $this->defaults);
+    }
+
     /** Whether a call can give this many values. */
     public function takes(int $count): bool
     {

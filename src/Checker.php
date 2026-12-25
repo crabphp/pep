@@ -91,7 +91,7 @@ class Checker
     /** @var array<string, true> The types, without what they fail with, of functions of the library that are values. */
     protected array $ofLibrary = [];
 
-    /** @var array<string, array{type: ?Type, changes: bool}> The variables around a function without a name, of which it remembers those that it uses. */
+    /** @var array<string, array{type: ?Type, changes: bool, from: Declaration|Parameter|null}> The variables around a function without a name, of which it remembers those that it uses. */
     private array $around = [];
 
     /** @var array<string, Type> What this function has used of them so far. */
@@ -143,7 +143,7 @@ class Checker
      * What can be seen now, by name. The type is null after a mistake in the
      * variable's own line, so that its uses are not reported as well.
      *
-     * @var array<string, array{type: ?Type, changes: bool}>
+     * @var array<string, array{type: ?Type, changes: bool, from: Declaration|Parameter|null}>
      */
     private array $variables = [];
 
@@ -166,6 +166,12 @@ class Checker
 
     private Constants $constants;
 
+    /** @var \SplObjectStorage<Expression, Expression> What is put into a statement, and into which text or `+`. */
+    private \SplObjectStorage $partOf;
+
+    /** @var ?string The function whose statement this is. */
+    private ?string $statement = null;
+
     /** @var ?\SplObjectStorage<Expression, string> For a call of a function with a `T`, which one it is. */
     protected ?\SplObjectStorage $chosen = null;
 
@@ -181,6 +187,7 @@ class Checker
         $this->wrapped = new \SplObjectStorage();
         $this->names = new \SplObjectStorage();
         $this->callees = new \SplObjectStorage();
+        $this->partOf = new \SplObjectStorage();
         Type::$given = Type::$failing = [];
     }
 
@@ -200,9 +207,9 @@ class Checker
         }
         if (isset($this->structs['mysql.Done'])) {
             // With as many values as the statement has question marks: see mysql().
-            $this->functions['mysql.query'] = new Signature([Type::string()], Type::anything());
-            $this->functions['mysql.one'] = new Signature([Type::string()], Type::anything(), ['mysql.NoRow' => $this->structs['mysql.NoRow']]);
-            $this->functions['mysql.run'] = new Signature([Type::string()], $this->structs['mysql.Done'], ['mysql.Duplicate' => $this->structs['mysql.Duplicate']]);
+            $this->functions['mysql.query'] = new Signature([Type::sql()], Type::anything());
+            $this->functions['mysql.one'] = new Signature([Type::sql()], Type::anything(), ['mysql.NoRow' => $this->structs['mysql.NoRow']]);
+            $this->functions['mysql.run'] = new Signature([Type::sql()], $this->structs['mysql.Done'], ['mysql.Duplicate' => $this->structs['mysql.Duplicate']]);
         }
         $this->signatures();
         // Only now, as a function can be one.
@@ -227,8 +234,49 @@ class Checker
         usort($this->problems, static fn(Problem $a, Problem $b): int =>
             [$a->position->line, $a->position->column] <=> [$b->position->line, $b->position->column]);
         $this->problems = Problem::told($this->problems);
+        if (isset($this->structs['mysql.Done']) && $this->problems === []) {
+            $this->forgetSql();
+        }
 
         return new Checked($script, $this->types, $this->functions, array_filter($this->structs, static fn(Type $type): bool => $type->error > 0), $this->wrapped, $this->program, $this->names, $this->callees, array_values($this->unnamed), $this->loose, $this->ofLibrary, $this->remembering, $this->chosen);
+    }
+
+    /** From here on a `mysql.Sql` is the `string` that it is in memory: only the checker keeps them apart. */
+    private function forgetSql(): void
+    {
+        $next = [];
+        foreach ([$this->types, $this->wrapped] as $types) {
+            foreach ($types as $node) {
+                $next[] = $types[$node];
+                $types->setInfo($types[$node]->plain());
+            }
+        }
+        foreach ($this->functions as $name => $signature) {
+            array_push($next, $signature->result, ...$signature->parameters);
+            $this->functions[$name] = $signature->plain();
+        }
+        foreach ($this->remembering as $name => $types) {
+            $this->remembering[$name] = array_map(static fn(Type $type): Type => $type->plain(), $types);
+        }
+        $seen = new \SplObjectStorage();
+        array_push($next, ...array_values($this->structs));
+        while ($next !== []) {
+            $type = array_pop($next);
+            if (isset($seen[$type])) {
+                continue;
+            }
+            $seen[$type] = true;
+            array_push($next, ...$type->parts(), ...array_column($type->fields, 'type'));
+            foreach ($type->fields as $name => $field) {
+                $type->fields[$name]['type'] = $field['type']->plain();
+            }
+            foreach ($type->variants as $variant => $fields) {
+                array_push($next, ...array_column($fields, 'type'));
+                foreach ($fields as $name => $field) {
+                    $type->variants[$variant][$name]['type'] = $field['type']->plain();
+                }
+            }
+        }
     }
 
     protected function signatures(): void
@@ -572,6 +620,7 @@ class Checker
             'float' => Type::float(),
             'bool' => Type::bool(),
             'string' => Type::string(),
+            'mysql.Sql' => Type::sql(),
             default => $this->structs[$name->name] ?? (isset($this->given[$name->name]) ? $this->given($name->name, $name->position) : null),
         };
         if ($type !== null) {
@@ -625,7 +674,7 @@ class Checker
         $this->loops = [];
         $this->function = $signature;
         foreach ($declaration->parameters as $index => $parameter) {
-            $this->declare($parameter->name, $parameter->position, $signature->parameters[$index], false);
+            $this->declare($parameter->name, $parameter->position, $signature->parameters[$index], false, $parameter);
         }
         $this->body($declaration->body, $signature->result, "`{$name}`", $declaration->position);
     }
@@ -742,7 +791,7 @@ class Checker
         $before = count($this->problems);
         try {
             foreach ($node->parameters as $index => $parameter) {
-                $this->declare($parameter->name, $parameter->position, $parameters[$index], false);
+                $this->declare($parameter->name, $parameter->position, $parameters[$index], false, $parameter);
             }
             if ($result === Type::anything()) {
                 $given = $this->block($node->body, true);
@@ -987,11 +1036,12 @@ class Checker
             }
         } finally {
             $this->declaring = $outside;
-            $this->declare($node->name, $node->position, $type, $node->changes);
+            $this->declare($node->name, $node->position, $type, $node->changes, $node);
         }
     }
 
-    private function declare(string $name, Position $position, ?Type $type, bool $changes): void
+    /** @param Declaration|Parameter|null $from Where a type can be written for it. */
+    private function declare(string $name, Position $position, ?Type $type, bool $changes, Declaration|Parameter|null $from = null): void
     {
         if (isset($this->variables[$name])) {
             throw new Problem($position, "There is already a variable `{$name}` here. Choose another name.");
@@ -1002,7 +1052,7 @@ class Checker
         if (isset($this->around[$name])) {
             throw new Problem($position, "There is already a variable `{$name}` around this function, which sees it. Choose another name.");
         }
-        $this->variables[$name] = ['type' => $type, 'changes' => $changes];
+        $this->variables[$name] = ['type' => $type, 'changes' => $changes, 'from' => $from];
     }
 
     private function assignment(Assignment $node): void
@@ -1025,10 +1075,16 @@ class Checker
         if ($wanted->inner !== null && $node->operator !== null) {
             throw new Problem($node->position, "`{$name}` may be missing. Say what it starts from.", "({$name} ?? " . match ($wanted->inner) { Type::int() => '0', Type::float() => '0.0', default => $wanted->inner->item !== null ? '[]' : '""' } . ") {$node->operator->value}= ...");
         }
-        if ($node->operator !== null && !($wanted === Type::int() || ($wanted === Type::float() && !$node->operator->isOfBits())) && !(($wanted === Type::string() || $wanted->item !== null) && $node->operator === Operator::Add)) {
+        if ($node->operator !== null && !($wanted === Type::int() || ($wanted === Type::float() && !$node->operator->isOfBits())) && !(($wanted === Type::string() || $wanted === Type::sql() || $wanted->item !== null) && $node->operator === Operator::Add)) {
             throw new Problem($node->position, "`{$node->operator->value}=` works on " . ($node->operator->isOfBits() ? '`int`' : '`int` and `float`') . ", and `{$name}` is {$wanted->described()}.", $wanted->key !== null && $node->operator === Operator::Add ? "{$name} = {$name}.merged(...)" : null);
         }
+        if ($node->operator !== null && $wanted === Type::sql()) {
+            $this->partOf[$node->value] = $node->value;
+        }
         $type = $this->value($node->value, $wanted);
+        if ($node->operator !== null && $wanted === Type::sql() && $type !== $wanted) {
+            throw $this->isValue($node->value);
+        }
         // As in `x + 1` an int next to a float becomes one.
         if ($type !== $wanted && !($node->operator !== null && $wanted === Type::float() && $type === Type::int())) {
             throw new Problem($node->value->position, "`{$name}` is {$wanted->described()}, but this is {$type->described()}.", $node->operator !== null && $wanted->item === $type ? "{$name}.push(" . Habits::text($node->value) . ')' : self::insert($wanted, $type, $node->value));
@@ -1143,6 +1199,9 @@ class Checker
     {
         if ($actual->function !== null && $actual->function->result === $wanted) {
             return Habits::text($node) . ($actual->function->parameters === [] ? '()' : '(...)');
+        }
+        if ($wanted === Type::string() && $actual === Type::sql()) {
+            return '"{' . Habits::text($node) . '}"';
         }
         if (!$wanted->isNumber() || !$actual->isNumber() || $wanted === $actual) {
             return null;
@@ -1473,10 +1532,14 @@ class Checker
         if ($wanted !== null && $this->isSqlValue($wanted) && !$this->isSqlValue($type)) {
             return $this->sqlValue($node, $type, $wanted);
         }
+        if (self::isSql($wanted) && ($type->inner ?? $type) === Type::string()) {
+            // That of mysql.raw is all that becomes one.
+            $type = $node->position->isLibrary && $node->position->file === 'mysql.pep' ? Type::sql() : throw $this->noSql($node);
+        }
         $function = $wanted?->inner ?? $wanted;
         if ($function !== null && $type !== $function && $type->fitsIn($function)) {
             if ($type->function?->fails === []) {
-                $this->loose[$type->name] = true;
+                $this->loose[$type->plain()->name] = true;
             }
             $type = $function;
         }
@@ -1496,6 +1559,96 @@ class Checker
         return $wanted;
     }
 
+    private static function isSql(?Type $type): bool
+    {
+        return $type !== null && ($type->inner ?? $type) === Type::sql();
+    }
+
+    /** Where a type that is written makes both a `mysql.Sql`, if the text is written there. */
+    private static function areSqlAndText(Type $one, Type $other): bool
+    {
+        return $one !== $other && array_all([$one, $other], static fn(Type $type): bool => $type === Type::sql() || $type === Type::string());
+    }
+
+    /** What stands between a `string` and a statement. Only what the source says is a `mysql.Sql`: this says how it becomes one, or that it is a value. */
+    private function noSql(Expression $node): Problem
+    {
+        $isPart = isset($this->partOf[$node]);
+        $start = ($node instanceof Name ? "`{$node->name}`" : 'This') . ' is a `string`, which can be anything, and a statement is only what the source says.';
+        // The list that a `join` is of may be what needs the type.
+        $of = $node instanceof MethodCall && $node->method === 'join' ? $node->object : $node;
+        $from = $of instanceof Name ? $this->seen($of->name)['from'] ?? null : null;
+        $wanted = $of === $node ? 'mysql.Sql' : 'list<mysql.Sql>';
+        if ($from !== null && ($from instanceof Parameter || $of !== $node || self::isPiece($from->value))) {
+            $given = "Give `{$of->name}` the type `{$wanted}` in line {$from->position->line}";
+            if ($from instanceof Parameter) {
+                return $isPart
+                    ? $this->isValue($node, " {$given}, if it is a part of the statement.")
+                    : new Problem($node->position, "{$start} {$given}.", "{$of->name}: {$wanted}");
+            }
+            $first = $from->value instanceof ListOf && $from->value->items === [] ? '[]' : Habits::calculated($from->value);
+            $first = strlen($first) > 80 || str_contains($first, "\n") || str_contains($first, '(...)') ? '...' : $first;
+
+            return new Problem($node->position, "{$start} {$given}." . ($of === $node ? ' If it is a value, write `?` and give it after the statement.' : ''), ($from->changes ? 'var' : 'let') . " {$of->name}: {$wanted} = {$first}");
+        }
+        $field = $node instanceof Field ? $this->types[$node->object] ?? null : null;
+        if ($field !== null && isset($field->fields[$node->name])) {
+            $given = " Give the field `{$node->name}` of `{$field->name}` the type `mysql.Sql`";
+
+            return $isPart ? $this->isValue($node, "{$given}, if it is a part of the statement.") : new Problem($node->position, "{$start}{$given}.", "{$node->name}: mysql.Sql");
+        }
+        $called = $node instanceof Propagate || $node instanceof CatchFailures ? $node->call : $node;
+        $function = $called instanceof Call && !isset($this->callees[$called]) && !in_array(strstr($called->function, '.', true), Lexer::MODULES, true) ? self::nameOf($called) : null;
+        if ($function !== null) {
+            $given = " Let {$function} give a `mysql.Sql`";
+
+            return $isPart ? $this->isValue($node, "{$given}, if that is a part of the statement.") : new Problem($node->position, "{$start}{$given}.", '): mysql.Sql {');
+        }
+
+        return $isPart ? $this->isValue($node, ' A part that is no value, such as what to sort by, is chosen with `match` between texts, as a `mysql.Sql`.') : new Problem($node->position, "{$start} Choose between texts with `if` or `match`. For a statement from a file of your own there is `mysql.raw`, and whoever writes that answers for what is in it.");
+    }
+
+    /** The one mistake that lets strangers write statements of their own. */
+    private function isValue(Expression $node, string $more = ''): Problem
+    {
+        $around = $this->partOf[$node] ?? $node;
+        $text = Habits::text($node);
+
+        return new Problem(
+            $around instanceof Text ? $around->position : $node->position,
+            "Values do not go into the text of a statement. Write `?` for each, and give them after it.{$more}",
+            $this->statement === null ? '?' : "{$this->statement}(\"... where id = ?\", " . (str_contains($text, '...') ? 'id' : $text) . ')',
+        );
+    }
+
+    /** Whether it can be a part of a statement, as far as can be seen: a text that is written, or a choice between some. */
+    private static function isPiece(Expression $node): bool
+    {
+        $last = static fn(?Block $block): bool => ($last = $block?->statements[count($block->statements) - 1] ?? null) instanceof Expression && self::isPiece($last);
+
+        return match (true) {
+            $node instanceof Text => true,
+            $node instanceof Binary => $node->operator === Operator::Add && (self::isPiece($node->left) || self::isPiece($node->right)),
+            $node instanceof IfElse, $node instanceof IfLet => $last($node->then) || $last($node->else),
+            $node instanceof MatchOn => array_any($node->arms, static fn(MatchArm $arm): bool => $last($arm->body)),
+            $node instanceof OrElse => $last($node->other),
+            default => false,
+        };
+    }
+
+    /** A part of a statement, in braces or next to a `+`. */
+    private function part(Expression $node, Text|Binary $around): void
+    {
+        $this->partOf[$node] = $around;
+        $type = $this->value($node, Type::sql());
+        if ($type->inner === Type::sql()) {
+            throw $this->maybeMissing($node, $type);
+        }
+        if ($type !== Type::sql()) {
+            throw $this->isValue($node);
+        }
+    }
+
     /** Whether it is the `mysql.Value` that values of several types can become. */
     private function isSqlValue(?Type $type): bool
     {
@@ -1509,7 +1662,7 @@ class Checker
         if (!in_array($simple, [Type::int(), Type::float(), Type::bool(), Type::string()], true) && !$simple->isPlainEnum() && !$simple->isParameter && $type !== Type::never()) {
             $isMissing = $type->inner?->item !== null;
             throw new Problem($node->position, 'A `mysql.Value` is made of an `int`, a `float`, a `bool`, a `string`, an enum without data, one of these that may be missing, or a list of these, and this is ' . $type->described() . '.'
-                . ($isMissing ? ' Say with `??` what counts when there is none.' : ''), $isMissing ? Habits::text($node) . ' ?? []' : ($type->generic === 'json.Field' ? 'json.valueOf(' : 'json.write(') . Habits::text($node) . ')');
+                . ($isMissing ? ' Say with `??` what counts when there is none.' : ''), $isMissing ? Habits::text($node) . ' ?? []' : ($type === Type::sql() ? '"{' . Habits::text($node) . '}"' : ($type->generic === 'json.Field' ? 'json.valueOf(' : 'json.write(') . Habits::text($node) . ')'));
         }
         $this->types[$node] = $type;
         $this->wrapped[$node] = $wanted;
@@ -1625,7 +1778,7 @@ class Checker
             if ($pattern->value instanceof Name && !$this->constants->isBroken($pattern->value)) {
                 throw Parser::noPattern($pattern->position, $pattern->value->name);
             }
-            $type = $this->value($pattern->value);
+            $type = $this->value($pattern->value, $subject === Type::sql() ? $subject : null);
             if ($subject === Type::float()) {
                 throw new Problem($pattern->position, 'A `float` is not compared by a pattern. Give it a name here, and compare that with an `if`.', 'x');
             }
@@ -1708,9 +1861,9 @@ class Checker
             $type = Type::nothing();
         } else {
             if ($node instanceof MatchOn) {
-                throw new Problem($position ?? $node->position, "This arm gives {$else->described()}, and those before it {$then->described()}.", $then->isNumber() && $else->isNumber() ? 'let x: float = match ... {' : null);
+                throw new Problem($position ?? $node->position, "This arm gives {$else->described()}, and those before it {$then->described()}.", $then->isNumber() && $else->isNumber() ? 'let x: float = match ... {' : (self::areSqlAndText($then, $else) ? 'let x: mysql.Sql = match ... {' : null));
             }
-            throw new Problem($node->position, "One side of this `if` is `{$then->name}` and the other `{$else->name}`.", $this->floatOf($then === Type::int() ? $node->then : $node->else, $then, $else));
+            throw new Problem($node->position, "One side of this `if` is `{$then->name}` and the other `{$else->name}`.", self::areSqlAndText($then, $else) ? 'let x: mysql.Sql = if ... {' : $this->floatOf($then === Type::int() ? $node->then : $node->else, $then, $else));
         }
         $this->types[$node] = $type;
 
@@ -1755,7 +1908,7 @@ class Checker
             $node instanceof Propagate => $this->propagate($node, $expected),
             $node instanceof CatchFailures => $this->catch($node, true, $expected),
             $node instanceof Fail => $this->fail($node),
-            $node instanceof Text => $this->textOf($node),
+            $node instanceof Text => $this->textOf($node, self::isSql($expected)),
             $node instanceof ListOf => $this->listOf($node, $expected?->inner ?? $expected),
             $node instanceof MapOf => $this->mapOf($node, $expected?->inner ?? $expected),
             $node instanceof StructOf => $this->structOf($node, $expected),
@@ -1828,7 +1981,10 @@ class Checker
         }
         $type = $this->value($left, $expected);
 
-        return [$type, $this->value($right, ($isSame && $type->function === null) || $type->item !== null ? $type : null)];
+        // A `string` next to a statement is compared as what it is, which says best what is wrong.
+        $isSame = $isSame && $type->function === null && (!self::isSql($type) || self::isPiece($right) || self::isSql($this->value($right)));
+
+        return [$type, $this->value($right, $isSame || $type->item !== null ? $type : null)];
     }
 
     protected function isWritten(Expression $node): bool
@@ -1856,6 +2012,12 @@ class Checker
 
             return $left === Type::float() ? $left : $right;
         }
+        if (self::isSql($expected)) {
+            $this->part($node->left, $node);
+            $this->part($node->right, $node);
+
+            return Type::sql();
+        }
         $list = ($expected?->inner ?? $expected)?->item !== null ? $expected->inner ?? $expected : null;
         [$left, $right] = $this->pair($node->left, $node->right, $list, false);
         if (($left->inner ?? $left)->item !== null || ($right->inner ?? $right)->item !== null) {
@@ -1863,6 +2025,15 @@ class Checker
         }
         if ($left->key !== null && $left === $right) {
             throw new Problem($node->position, '`+` does not say which value counts when both maps have a key. In `merged` it is that of the second.', Habits::text($node->left) . '.merged(' . Habits::text($node->right) . ')');
+        }
+        if ($left === Type::sql() || $right === Type::sql()) {
+            if ($expected !== Type::string() || $left === $right) {
+                // A text next to it is a part of the statement as well, if it is written there.
+                $left === Type::sql() || $this->part($node->left, $node);
+                $right === Type::sql() || $this->part($node->right, $node);
+
+                return Type::sql();
+            }
         }
         if ($left === Type::string() || $right === Type::string()) {
             // Two texts are joined.
@@ -1924,7 +2095,8 @@ class Checker
         return $type;
     }
 
-    private function textOf(Text $node): Type
+    /** @param bool $isSql Whether it is to be a statement, or a part of one. */
+    private function textOf(Text $node, bool $isSql): Type
     {
         foreach ($node->parts as $part) {
             if (is_string($part)) {
@@ -1933,13 +2105,13 @@ class Checker
             $outside = $this->inText;
             $this->inText = $node;
             try {
-                $this->shown($part, 'A text');
+                $isSql ? $this->part($part, $node) : $this->shown($part, 'A text');
             } finally {
                 $this->inText = $outside;
             }
         }
 
-        return Type::string();
+        return $isSql ? Type::sql() : Type::string();
     }
 
     private function shown(Expression $node, string $who): void
@@ -1993,7 +2165,7 @@ class Checker
                 $item = $type;
             }
             if ($type !== $item) {
-                throw new Problem($value->position, "This list has {$item->described()} in it, and this is {$type->described()}.", self::convert($item, $type, $value));
+                throw new Problem($value->position, "This list has {$item->described()} in it, and this is {$type->described()}.", $expected === null && self::areSqlAndText($item, $type) ? 'let parts: list<mysql.Sql> = [...]' : self::convert($item, $type, $value));
             }
         }
         if ($item === null) {
@@ -2147,7 +2319,7 @@ class Checker
         throw new Problem(
             $node->position,
             ucfirst($type->described()) . " has no `{$node->name}`.",
-            Habits::field($type, $node->name),
+            $type === Type::sql() ? self::convert(Type::string(), $type, $node->object) . ".{$node->name}" : Habits::field($type, $node->name),
         );
     }
 
@@ -2205,7 +2377,7 @@ class Checker
                 throw $habit;
             }
         }
-        $object = $this->value($node->object);
+        $object = $this->value($node->object, $node->method === 'join' && self::isSql($expected) ? Type::list(Type::sql()) : null);
         if ($object->inner !== null || ($object->isStruct && !isset($object->fields[$node->method])) || $object->isEnum) {
             $this->refuseHidden($node->object, $node->method);
         }
@@ -2282,7 +2454,7 @@ class Checker
                 $node->method === 'push' => [[$object->item], Type::nothing()],
                 $node->method === 'pop' => [[], $this->maybeItem($object->item)],
                 $node->method === 'get' => [[Type::int()], $this->maybeItem($object->item)],
-                $node->method === 'join' && $object->item === $string => [[$string], $string],
+                $node->method === 'join' && ($object->item === $string || $object->item === Type::sql()) => [[$object->item], $object->item],
                 $node->method === 'slice' => [$from, $object],
                 $node->method === 'reversed' => [[], $object],
                 $node->method === 'contains' => [[$object->item], Type::bool()],
@@ -2320,6 +2492,7 @@ class Checker
                 $object->key !== null && in_array($node->method, ['contains', 'exists', 'containsKey'], true) => 'has',
                 $object->key !== null && $node->method === 'delete' => 'remove',
                 $object === Type::int() && in_array($node->method, ['round', 'floor', 'ceil', 'sqrt', 'exp', 'log', 'log10', 'log2', 'sin', 'cos', 'tan', 'atan', 'atan2', 'format'], true) => self::convert(Type::float(), $object, $node->object) . ".{$node->method}(" . implode(', ', array_map(Habits::calculated(...), $node->arguments)) . ')',
+                $object === Type::sql() => self::convert($string, $object, $node->object) . ".{$node->method}(" . implode(', ', array_map(Habits::calculated(...), $node->arguments)) . ')',
                 default => Habits::method($object, $node->object, $node->method, $node->arguments),
             });
         }
@@ -2450,7 +2623,7 @@ class Checker
             return Type::bool();
         }
         [$left, $right] = $this->pair($node->left, $node->right, null, true);
-        if ($left !== $right && (($left->inner === null && $right->inner !== null) || $node->left instanceof Integer)) {
+        if ($left !== $right && (($left->inner === null && $right->inner !== null) || $node->left instanceof Integer || (self::isSql($right) && self::isPiece($node->left)))) {
             // The left side can also be what the right one is, as in `1 == count` for an `int?`.
             $left = $this->value($node->left, $right);
         }
@@ -2490,7 +2663,7 @@ class Checker
             $this->names[$node] = $function;
             if (in_array(strstr($function, '.', true), Lexer::MODULES, true)) {
                 // Whoever calls a function like this has to say where, for a mistake in there.
-                $this->ofLibrary[Type::function(new Signature($signature->parameters, $signature->result))->name] = true;
+                $this->ofLibrary[Type::function(new Signature($signature->parameters, $signature->result))->plain()->name] = true;
             }
 
             return Type::function($signature);
@@ -2538,7 +2711,7 @@ class Checker
     /**
      * The variable with this name, here or around the function without a name that this is in.
      *
-     * @return ?array{type: ?Type, changes: bool}
+     * @return ?array{type: ?Type, changes: bool, from: Declaration|Parameter|null}
      */
     protected function seen(string $name): ?array
     {
@@ -2570,15 +2743,22 @@ class Checker
     private function statementWith(Call $node, Signature $signature): Signature
     {
         $sql = $node->arguments[0] ?? throw new Problem($node->position, "`{$node->function}` needs a statement.", "{$node->function}(\"select ...\")");
-        if ($sql instanceof Text && array_any($sql->parts, static fn(string|Expression $part): bool => !is_string($part))) {
-            // The one mistake that lets strangers write statements of their own.
-            throw new Problem($sql->position, 'Values do not go into the text of a statement. Write `?` for each, and give them after it.', "{$node->function}(\"... where id = ?\", id)");
+        // Whole when the compiler knows all of it.
+        $isWhole = $sql instanceof Text && array_all($sql->parts, static fn(string|Expression $part): bool => is_string($part));
+        if (!$isWhole) {
+            $outside = $this->statement;
+            $this->statement = $node->function;
+            try {
+                $this->expect($sql, Type::sql(), "`{$node->function}`");
+            } finally {
+                $this->statement = $outside;
+            }
         }
         $types = array_map(fn(Expression $value): Type => $this->value($value), array_slice($node->arguments, 1));
         // Each of these lists has as many values as it happens to have while running.
         $lists = count(array_filter($types, fn(Type $type): bool => $this->isSqlValue($type->item)));
         $count = count($types) - $lists;
-        if ($sql instanceof Text) {
+        if ($isWhole) {
             // Not those in quotes or comments.
             $outside = (string) preg_replace('/\'(?:[^\'\\\\]++|\\\\.|\'\')*+\'|"(?:[^"\\\\]++|\\\\.|"")*+"|`[^`]*`|--(?=\s)[^\n]*|#[^\n]*|\/\*.*?\*\//s', '', implode('', $sql->parts));
             $marks = substr_count($outside, '?');
@@ -2586,7 +2766,7 @@ class Checker
                 throw new Problem($node->position, "This statement has {$marks} `?`, and gets {$count} " . ($count === 1 ? 'value' : 'values') . ($lists === 0 ? '.' : ' and those of a list.'));
             }
         }
-        $parameters = [Type::string()];
+        $parameters = [Type::sql()];
         $areSqlValues = $lists > 0 || array_any($types, $this->isSqlValue(...));
         foreach (array_slice($node->arguments, 1) as $index => $value) {
             $type = $types[$index];
@@ -2610,7 +2790,9 @@ class Checker
     private static function isSure(Call $call): ?string
     {
         $sql = $call->function === 'mysql.run' ? $call->arguments[0] ?? null : null;
-        if (!$sql instanceof Text || preg_match('/^(?:\s++|\/\*(?!!).*?\*\/|--(?=\s)[^\n]*+|#[^\n]*+)*+([a-z]++)/is', implode('', array_filter($sql->parts, is_string(...))), $found) !== 1) {
+        // What is in braces further on does not change that word, unless it is right behind it.
+        $start = $sql instanceof Text && is_string($sql->parts[0] ?? null) ? $sql->parts[0] : '';
+        if (preg_match('/^(?:\s++|\/\*(?!!).*?\*\/|--(?=\s)[^\n]*+|#[^\n]*+)*+([a-z]++)' . (count($sql->parts ?? []) > 1 ? '(?=.)' : '') . '/is', $start, $found) !== 1) {
             return null;
         }
         $word = strtolower($found[1]);
@@ -2666,6 +2848,9 @@ class Checker
             $seen[] = $part;
             if ($part->function !== null) {
                 throw new Problem($position, ($part === $type ? 'This is a function' : ucfirst($type->described()) . ' has a function in it') . ', which is code and nothing to write down. ' . ($part === $type ? 'Call it.' : 'Leave it out, in a struct of its own.'));
+            }
+            if ($part === Type::sql()) {
+                throw new Problem($position, ($part === $type ? 'This is a `mysql.Sql`' : ucfirst($type->described()) . ' has a `mysql.Sql` in it') . ', which is a statement and no data: it never comes from outside, and `"{sql}"` gives its text. ' . ($part === $type ? 'Take a `string`.' : 'Leave it out, in a struct of its own.'));
             }
             if ($part->inner?->generic === 'json.Field') {
                 throw new Problem($position, "`{$part->inner->name}` can be missing by itself, and with a `?` nobody could tell a `null` from that. Remove the `?`.", $part->inner->name);
