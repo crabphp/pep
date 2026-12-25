@@ -17,10 +17,14 @@ final class RandomProgram
         $functions = ['', ''];
         foreach ([0, 1, 2] as $f) {
             $scope = ['int' => ['a', 'b'], 'bool' => ['c'], 'var' => []];
+            [$first, $same] = $this->number($scope, 1, $f);
+            $scope['int'][] = $scope['var'][] = 'r';
+            // It changes what may be on its way out.
+            [$last, $after] = $this->block($scope, 1, $f);
             [$pep, $php] = $this->block($scope, 2, $f);
             [$x, $y] = $this->number($scope, 2, $f);
-            $functions[0] .= "fn f{$f}(a: int, b: int, c: bool): int {\n{$pep}if a > b { return b }\n{$x}\n}\n";
-            $functions[1] .= "function f{$f}(\$a, \$b, \$c) {\n{$php}if (\$a > \$b) return \$b;\nreturn {$y};\n}\n";
+            $functions[0] .= "fn f{$f}(a: int, b: int, c: bool): int {\nvar r = {$first}\ndefer {\n{$last}r += 1\n}\n{$pep}if a > b { return b }\nif c { return r }\n{$x}\n}\n";
+            $functions[1] .= "function f{$f}(\$a, \$b, \$c) {\n\$r = {$same};\ntry {\n{$php}if (\$a > \$b) return \$b;\nif (\$c) return \$r;\nreturn {$y};\n} finally {\n{$after}\$r += 1;\n}\n}\n";
         }
         [$pep, $php] = $this->block(['int' => [], 'bool' => [], 'var' => []], 4, 3);
 
