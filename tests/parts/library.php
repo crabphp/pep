@@ -141,7 +141,7 @@ foreach ([
     "fn h(r: http.Request): string { \"\" }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[2, 27, '`h` has to take a request and give a response.', 'fn h(request: http.Request): http.Response {']],
     "error A\nfn h(r: http.Request): http.Response fails A { fail A }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[3, 27, '`h` can fail with `A`, and nobody is there to handle that. Make a response of it with `catch`.', null]],
     'http.serve("127.0.0.1:1", 5)?' => [[1, 27, '`http.serve` takes the name of a function here.', 'handle']],
-    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `CannotListen`, `text`, `json`, `header`, `cookie`, `setCookie`, `values` and `serve`.', null]],
+    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `CannotListen`, `text`, `json`, `header`, `cookie`, `setCookie`, `values`, `fields`, `uploads`, `static`, `serve` and `serveWith`.', null]],
     'let x = @word("a")' => [[1, 9, 'Pep does not know `@`.', null]],
 ] as $source => $expected) {
     same("refuse {$source}", $expected, array_map(
@@ -167,7 +167,7 @@ foreach ($examples[2] as $index => $example) {
 }
 
 preg_match_all('/```pep server\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);
-same('the servers in the guide', [[], [], []], [(new Compiler($examples[1][0], 'guide.pep'))->check(), (new Compiler($examples[1][1], 'guide.pep'))->check(), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
+same('the servers in the guide', [array_fill(0, 5, []), []], [array_map(static fn(string $example): array => (new Compiler($example, 'guide.pep'))->check(), $examples[1]), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
 
 // Values in a query, against PHP.
 $source = $expected = '';
@@ -192,6 +192,45 @@ for ($i = 0; $i < 300; $i++) {
 }
 same('values in a query', [$expected, '', 0], program($source));
 same('values that are no text', ["{\"b\":\"1\"}\n", '', 0], program('print(json.write(http.values("a=%FF&%C3=2&b=1")))'));
+
+// Forms and files without a server, in every mode of memory. tests/uploads.php has the rest.
+mkdir("{$directory}/public");
+file_put_contents("{$directory}/public/a.css", 'p');
+file_put_contents("{$directory}/public/index.html", 'home');
+touch("{$directory}/public/a.css", 784_111_777);
+modes('forms and files', str_replace('DIR', $directory, <<<'PEP'
+    fn part(line: string, value: string): string { "--B\r\nContent-Disposition: form-data; {line}\r\n\r\n{value}\r\n" }
+    fn ask(path: string, more: string): string {
+        let answer = http.static(http.Request { path: path, head: more }, "DIR/public") ?? return "none"
+        "{answer.status} {answer.type} {answer.body} {answer.headers[0].name} {answer.headers.len}"
+    }
+    var body = ""
+    for i in 0..30 { body += part("name=\"n{i % 7}\"", "value {i}") + part("name=\"f{i}\"; filename=\"C:\\x\\{i}.txt\"\r\nContent-Type: text/plain; charset=x", "file {i}") }
+    var request = http.Request { method: "POST", head: "Content-Type: multipart/form-data; boundary=\"B\"\r\n", body: body + "--B--" }
+    body = ""
+    print(json.write(http.fields(request)))
+    var all: list<http.Upload> = []
+    for upload in http.uploads(request) { all.push(upload) }
+    request = http.Request { body: "a=1&b=c+d" }
+    print("{all.len} {json.write(all[29])} {all[0].body}")
+    print(json.write(http.fields(request)) + " {http.uploads(request).len}")
+    for path in ["/a.css", "/", "/b", "/../a.css"] { print(ask(path, "")) }
+    print(ask("/a.css", "If-Modified-Since: Sun, 06 Nov 1994 08:49:37 GMT\r\n"))
+    print(ask("/a.css", "If-Modified-Since: Sun, 06 Nov 1994 08:49:36 GMT\r\n"))
+    PEP), <<<'TEXT'
+    {"n0":"value 28","n1":"value 29","n2":"value 23","n3":"value 24","n4":"value 25","n5":"value 26","n6":"value 27"}
+    30 {"name":"f29","file":"29.txt","type":"text/plain","body":"file 29"} file 0
+    {"a":"1","b":"c d"} 0
+    200 text/css; charset=utf-8 p Last-Modified 1
+    200 text/html; charset=utf-8 home Last-Modified 1
+    none
+    none
+    304 text/plain; charset=utf-8  Last-Modified 1
+    200 text/css; charset=utf-8 p Last-Modified 1
+
+    TEXT);
+array_map(unlink(...), glob("{$directory}/public/*") ?: []);
+rmdir("{$directory}/public");
 
 // The first example of the README.
 preg_match('/```\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../README.md'), $example);

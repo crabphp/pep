@@ -17,6 +17,13 @@ struct http.Header { name: string, value: string }
 
 struct http.Response { status: int = 200, type: string = "text/plain; charset=utf-8", body: string = "", headers: list<http.Header> = [] }
 
+// `bodyLimit` is the most bytes that a body may have, up to 100 MB. With `log` there is a line for every answer.
+struct http.Settings { bodyLimit: int = 1048576, log: bool = false }
+
+// A file that a form sent: `name` is that of the field and `file` that of the file, without folders. `type` is
+// what the client says that it is.
+struct http.Upload { name: string, file: string, type: string, body: string }
+
 error http.CannotListen { address: string, problem: string }
 
 fn http.text(body: string): http.Response { http.Response { body: body } }
@@ -88,8 +95,400 @@ fn @http_hex(byte: int): int {
     if byte >= 48 && byte <= 57 { byte - 48 } else if byte >= 65 && byte <= 70 { byte - 55 } else if byte >= 97 && byte <= 102 { byte - 87 } else { -1 }
 }
 
+// The text fields of a form, in both of the ways that HTML has to send one. Of a name that is there twice
+// the last counts. What is no text, and a part that is broken or never ends, is left out.
+fn http.fields(request: http.Request): map<string, string> {
+    var fields: map<string, string> = []
+    let type = @word(http.header(request, "Content-Type") ?? "application/x-www-form-urlencoded")
+    if @http_is_type(type, @word("application/x-www-form-urlencoded")) { return http.values(request.body) }
+    let body = @word(request.body)
+    let mark = @http_mark(type)
+    var at = @http_first_part(body, mark)
+    var read = 0
+    while at >= 0 {
+        let end = @http_part_end(body, mark, at)
+        if end < 0 { break }
+        // The compiler does not see what the raw operations here use, so it is given back by hand.
+        let scratch = @get(0)
+        let part = @http_part(body + 16 + at, end - at)
+        if part != 0 && @load(part + 8) == 0 {
+            let start = at + @load(part + 24)
+            if @is_utf8(body + 16 + start, end - start) {
+                let name: string = @value(@load(part))
+                fields[name] = @value(@copied_text(body + 16 + start, end - start))
+            }
+        }
+        @release(scratch)
+        // A few milliseconds: then others have their turn.
+        read += end - at + 1000
+        if read > 4194304 {
+            @task_turn()
+            read = 0
+        }
+        at = @http_next_part(body, mark, end)
+    }
+    fields
+}
+
+// The files of a form with `enctype="multipart/form-data"`, byte for byte as they were sent. A field for
+// a file in which nobody chose one is left out.
+fn http.uploads(request: http.Request): list<http.Upload> {
+    var uploads: list<http.Upload> = []
+    let body = @word(request.body)
+    let mark = @http_mark(@word(http.header(request, "Content-Type") ?? ""))
+    var at = @http_first_part(body, mark)
+    var read = 0
+    while at >= 0 {
+        let end = @http_part_end(body, mark, at)
+        if end < 0 { break }
+        // The compiler does not see what the raw operations here use, so it is given back by hand.
+        let scratch = @get(0)
+        let part = @http_part(body + 16 + at, end - at)
+        if part != 0 && @load(part + 8) != 0 && @load(@load(part + 8) + 8) != 0 {
+            let start = at + @load(part + 24)
+            uploads.push(http.Upload {
+                name: @value(@load(part)),
+                file: @value(@load(part + 8)),
+                type: @value(@load(part + 16)),
+                body: @value(@copied_text(body + 16 + start, end - start)),
+            })
+        }
+        @release(scratch)
+        read += end - at + 1000
+        if read > 4194304 {
+            @task_turn()
+            read = 0
+        }
+        at = @http_next_part(body, mark, end)
+    }
+    // With `return` the compiler makes one copy of all the files, and without it two.
+    return uploads
+}
+
+// Whether a Content-Type is this one, whatever comes after a `;`. The second is in small letters.
+fn @http_is_type(type: int, wanted: int): bool { @http_starts_type(type + 16, @load(type + 8), wanted) }
+
+fn @http_starts_type(from: int, length: int, wanted: int): bool {
+    let size = @load(wanted + 8)
+    if length < size || !@http_same(from, wanted, size) { return false }
+    if length == size { return true }
+    let next = @load_byte(from + size)
+    next == 59 || @http_is_space(next)
+}
+
+// What stands between the parts of a body: a new line, `--` and the boundary. 0 when it is not in parts.
+fn @http_mark(type: int): int {
+    if !@http_is_type(type, @word("multipart/form-data")) { return 0 }
+    let boundary = @http_parameter(type + 16, @load(type + 8), @word("boundary"))
+    if boundary == 0 || @load(boundary + 8) == 0 { return 0 }
+    @join(@word("\r\n--"), boundary)
+}
+
+// Where the first part starts, or -1. The new line before its mark may be missing, as the body starts there.
+fn @http_first_part(body: int, mark: int): int {
+    if mark == 0 { return -1 }
+    let size = @load(mark + 8)
+    if @load(body + 8) >= size && @equal(body + 16, mark + 18, size - 2) == 1 && @http_mark_ends(body, size - 2) {
+        return @http_next_part(body, mark, -2)
+    }
+    let end = @http_part_end(body, mark, 0)
+    if end < 0 { -1 } else { @http_next_part(body, mark, end) }
+}
+
+// Where the next part starts, after the mark that is here, or -1 after the last.
+fn @http_next_part(body: int, mark: int, end: int): int {
+    let after = end + @load(mark + 8)
+    if @load_byte(body + 16 + after) == 45 { -1 } else { after + 2 }
+}
+
+// Where the part ends that starts here: at the next mark, or -1. Without a mark the body was cut off.
+fn @http_part_end(body: int, mark: int, from: int): int {
+    let length = @load(body + 8)
+    var at = from
+    while true {
+        at = @find(body, mark, at)
+        if at >= length { return -1 }
+        // It may also be the start of something longer in a file.
+        if @http_mark_ends(body, at + @load(mark + 8)) { return at }
+        at += 2
+    }
+}
+
+// After a mark comes a new line, or `--` when it is the last.
+fn @http_mark_ends(body: int, at: int): bool {
+    if at + 2 > @load(body + 8) { return false }
+    let first = @load_byte(body + 16 + at)
+    let second = @load_byte(body + 17 + at)
+    (first == 13 && second == 10) || (first == 45 && second == 45)
+}
+
+// What the lines at the start of a part say: 0 its name, 8 that of the file or 0 when it is none, 16 its type, 24
+// where its value starts. Gives 0 when it has no name or something is wrong.
+fn @http_part(from: int, length: int): int {
+    var name = 0
+    var file = 0
+    var type = 0
+    var at = 0
+    while true {
+        let size = @find_byte(from + at, 13, length - at)
+        if at + size + 1 >= length || @load_byte(from + at + size + 1) != 10 { return 0 }
+        if size == 0 { break }
+        let line = from + at
+        let colon = @find_byte(line, 58, size)
+        if colon == 19 && name == 0 && @http_same(line, @word("content-disposition"), 19) {
+            name = @http_parameter(line, size, @word("name"))
+            file = @http_parameter(line, size, @word("filename"))
+        } else if colon == 12 && type == 0 && @http_same(line, @word("content-type"), 12) {
+            type = @trim(@copied_text(line + 13, @find_byte(line + 13, 59, size - 13)))
+        }
+        at += size + 2
+    }
+    if name == 0 || !@is_utf8(name + 16, @load(name + 8)) { return 0 }
+    if file != 0 {
+        if !@is_utf8(file + 16, @load(file + 8)) { return 0 }
+        file = @http_last_name(file)
+    }
+    if type == 0 || @load(type + 8) == 0 || !@is_utf8(type + 16, @load(type + 8)) { type = @word("application/octet-stream") }
+    let part = @scratch(32)
+    @store(part, name)
+    @store(part + 8, file)
+    @store(part + 16, type)
+    @store(part + 24, at + 2)
+    part
+}
+
+// The name of a file without the folders before it, as some clients send those. What is a folder itself has no name.
+fn @http_last_name(file: int): int {
+    let length = @load(file + 8)
+    var start = length
+    while start > 0 && @load_byte(file + 15 + start) != 47 && @load_byte(file + 15 + start) != 92 { start -= 1 }
+    let name = @part(file, start, length)
+    let isFolder = length - start < 3 && @equal(name + 16, @word("..") + 16, length - start) == 1
+    if isFolder { @word("") } else { name }
+}
+
+// `b` for `name` in a line such as `form-data; name="b"; filename="c"`, or 0. In quotes, `\"` is a quote and `\\` a `\`.
+fn @http_parameter(from: int, length: int, name: int): int {
+    var at = @find_byte(from, 59, length)
+    while at < length {
+        at += 1
+        while at < length && @http_is_space(@load_byte(from + at)) { at += 1 }
+        let start = at
+        while at < length && @load_byte(from + at) != 61 && @load_byte(from + at) != 59 { at += 1 }
+        if at == length || @load_byte(from + at) == 59 { continue }
+        let isIt = at - start == @load(name + 8) && @http_same(from + start, name, at - start)
+        at += 1
+        let first = at
+        if at < length && @load_byte(from + at) == 34 {
+            at += 1
+            while at < length && @load_byte(from + at) != 34 { at += if @http_is_escape(from, at, length) { 2 } else { 1 } }
+            if at >= length { return 0 }
+            if isIt { return @http_unquoted(from, first + 1, at) }
+            at += @find_byte(from + at, 59, length - at)
+        } else {
+            at += @find_byte(from + at, 59, length - at)
+            if isIt { return @trim(@copied_text(from + first, at - first)) }
+        }
+    }
+    0
+}
+
+fn @http_is_escape(from: int, at: int, length: int): bool {
+    if @load_byte(from + at) != 92 || at + 1 >= length { return false }
+    let next = @load_byte(from + at + 1)
+    next == 34 || next == 92
+}
+
+fn @http_unquoted(from: int, start: int, end: int): int {
+    let text = @scratch(16 + end - start)
+    var to = text + 16
+    var at = start
+    while at < end {
+        if @http_is_escape(from, at, end) { at += 1 }
+        @store_byte(to, @load_byte(from + at))
+        to += 1
+        at += 1
+    }
+    @store(text, 0)
+    @store(text + 8, to - text - 16)
+    text
+}
+
+// Files
+//
+// The file in this folder that the path asks for, or `none` so that the handler goes on. A path that ends with
+// `/` asks for its index.html. What starts with a dot is never there, and neither is what is outside of the folder,
+// also when a link in it leads there.
+fn http.static(request: http.Request, folder: string): http.Response? {
+    if request.method != "GET" && request.method != "HEAD" { return none }
+    let path = @http_file_path(@word(request.path))
+    if path == 0 { return none }
+    let file = @http_open(folder, path)
+    if file < 0 { return none }
+    // fstat: what it is at 24, its size at 48 and when it changed at 88.
+    let about = @scratch(144)
+    @call(5, file, about, 0)
+    if @and(@load(about + 24), 61440) != 32768 {
+        @call(3, file, 0, 0)
+        return none
+    }
+    var headers: list<http.Header> = []
+    let changed = @load(about + 88)
+    // Years with four digits only.
+    if changed >= 0 && changed < 253402300800 {
+        let date = @scratch(48)
+        @store(date, 0)
+        @store(date + 8, 29)
+        @http_date(date + 16, changed)
+        headers.push(http.Header { name: "Last-Modified", value: @value(date) })
+        // With If-None-Match the other one does not count, and that asks for something that no file here has.
+        let since = if http.header(request, "If-None-Match") == none { http.header(request, "If-Modified-Since") ?? "" } else { "" }
+        if @http_moment(@word(since)) >= @http_moment(date) {
+            @call(3, file, 0, 0)
+            return http.Response { status: 304, headers: headers }
+        }
+    }
+    let size = @load(about + 48)
+    if size > 104857600 || size + 1048576 > @get(48) - @get(0) {
+        @call(3, file, 0, 0)
+        @stop(@word(""), @word("The file for {request.path} is too large for http.static: {size} bytes, and it reads all of it at once."))
+    }
+    let text = @scratch(16 + size)
+    var length = 0
+    while length < size {
+        let count = @call(0, file, text + 16 + length, size - length)
+        if count == -4 { continue }
+        // It may have become shorter since.
+        if count <= 0 { break }
+        length += count
+    }
+    @call(3, file, 0, 0)
+    @store(text, 0)
+    @store(text + 8, length)
+    // One copy with `return`, as above.
+    return http.Response { type: @http_type_of(@value(@http_ending(path))), body: @value(text), headers: headers }
+}
+
+// The place of a file inside of a folder, with a 0 after it for Linux, or 0 for a path that cannot be one. What
+// is written in more than one way, or could mean something to Linux, is no such place: `//`, `.`, `..`, a `/` as `%2F`.
+fn @http_file_path(text: int): int {
+    let from = text + 16
+    let length = @load(text + 8)
+    if length == 0 || @load_byte(from) != 47 { return 0 }
+    let path = @scratch(length + 16)
+    var to = path
+    var at = 1
+    var isStart = true
+    while at < length {
+        var byte = @load_byte(from + at)
+        at += 1
+        if byte == 37 {
+            let high = if at + 1 < length { @http_hex(@load_byte(from + at)) } else { -1 }
+            let low = if high >= 0 { @http_hex(@load_byte(from + at + 1)) } else { -1 }
+            if low < 0 { return 0 }
+            byte = high * 16 + low
+            at += 2
+            if byte == 47 { return 0 }
+        }
+        if byte < 32 || byte == 92 || byte == 127 || (isStart && (byte == 46 || byte == 47)) { return 0 }
+        isStart = byte == 47
+        @store_byte(to, byte)
+        to += 1
+    }
+    if isStart {
+        @copy(to, @word("index.html") + 16, 10)
+        to += 10
+    }
+    @store_byte(to, 0)
+    path
+}
+
+// Opens it to read, or gives a number below 0 when there is no such file for others to see.
+fn @http_open(folder: string, path: int): int {
+    let place = @scratch(folder.len + 1)
+    @copy(place, @word(folder) + 16, folder.len)
+    @store_byte(place + folder.len, 0)
+    // open: only as a place to start from, which has to be a directory. Closed in programs that this one starts.
+    let start = if @find_byte(place, 0, folder.len) != folder.len { -2 } else { @call(2, place, 2686976, 0) }
+    if start == -2 || start == -20 { @stop(@word(""), @word("There is no folder `{folder}` for http.static. A name without a / at its start counts from where the program was started.")) }
+    if start < 0 { @stop(@word(""), @word("http.static cannot open the folder `{folder}`: Linux error {-start}.")) }
+    // openat2, where Linux itself takes care that nothing leads out of the folder, also when a link changes at
+    // this moment. Not waiting, as for a pipe that would never end.
+    let how = @scratch(24)
+    @store(how, 526592)
+    @store(how + 8, 0)
+    @store(how + 16, 10)
+    var file = -11
+    for i in 0..10 { if file == -11 { file = @syscall(437, start, path, how, 24, 0, 0) } }
+    @call(3, start, 0, 0)
+    if file == -38 { @stop(@word(""), @word("http.static needs Linux 5.6 or later.")) }
+    // No files left, or no memory: that says nothing about this one.
+    if file == -23 || file == -24 || file == -12 { @stop(@word(""), @word("http.static cannot open a file: Linux error {-file}.")) }
+    file
+}
+
+// What comes after the last dot of a name.
+fn @http_ending(path: int): int {
+    let length = @find_byte(path, 0, 65536)
+    var at = length
+    while at > 0 && @load_byte(path + at - 1) != 46 && @load_byte(path + at - 1) != 47 { at -= 1 }
+    if at == 0 || @load_byte(path + at - 1) == 47 { @word("") } else { @lower(@copied_text(path + at, length - at)) }
+}
+
+fn @http_type_of(ending: string): string {
+    match ending {
+        "html" | "htm" -> "text/html; charset=utf-8"
+        "css" -> "text/css; charset=utf-8"
+        "js" | "mjs" -> "text/javascript; charset=utf-8"
+        "json" | "map" -> "application/json"
+        "txt" | "md" -> "text/plain; charset=utf-8"
+        "csv" -> "text/csv; charset=utf-8"
+        "xml" -> "application/xml"
+        "svg" -> "image/svg+xml"
+        "png" -> "image/png"
+        "jpg" | "jpeg" -> "image/jpeg"
+        "gif" -> "image/gif"
+        "webp" -> "image/webp"
+        "avif" -> "image/avif"
+        "ico" -> "image/x-icon"
+        "woff" -> "font/woff"
+        "woff2" -> "font/woff2"
+        "ttf" -> "font/ttf"
+        "mp3" -> "audio/mpeg"
+        "mp4" -> "video/mp4"
+        "webm" -> "video/webm"
+        "pdf" -> "application/pdf"
+        "zip" -> "application/zip"
+        "wasm" -> "application/wasm"
+        "webmanifest" -> "application/manifest+json"
+        _ -> "application/octet-stream"
+    }
+}
+
+// `Sun, 06 Nov 1994 08:49:37 GMT` as a number that is larger for a later one, only to compare. -1 when it is none.
+fn @http_moment(text: int): int {
+    let from = text + 16
+    if @load(text + 8) != 29 || @equal(from + 25, @word(" GMT") + 16, 4) == 0 { return -1 }
+    var month = 0
+    while month < 12 && @equal(from + 8, @word("JanFebMarAprMayJunJulAugSepOctNovDec") + 16 + month * 3, 3) == 0 { month += 1 }
+    let day = @http_number(from + 5, 2)
+    let year = @http_number(from + 12, 4)
+    let hour = @http_number(from + 17, 2)
+    let minute = @http_number(from + 20, 2)
+    let second = @http_number(from + 23, 2)
+    if month == 12 || day < 1 || day > 31 || year < 0 || hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 60 { return -1 }
+    ((((year * 12 + month) * 32 + day) * 24 + hour) * 60 + minute) * 61 + second
+}
+
 // Answers requests until it is told to stop, with Ctrl+C or a TERM signal.
-fn http.serve(address: string, handle: http.Handler) fails http.CannotListen {
+fn http.serve(address: string, handle: http.Handler) fails http.CannotListen { @http_serve(address, @word(handle), http.Settings {})? }
+
+fn http.serveWith(address: string, handle: http.Handler, settings: http.Settings) fails http.CannotListen { @http_serve(address, @word(handle), settings)? }
+
+fn @http_serve(address: string, handle: int, settings: http.Settings) fails http.CannotListen {
+    if settings.bodyLimit < 0 || settings.bodyLimit > 104857600 {
+        @stop(@word(""), @word("The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is {settings.bodyLimit}."))
+    }
     let place = @http_address(@word(address))
     if place < 0 { fail http.CannotListen { address: address, problem: "write it like 127.0.0.1:8080" } }
     let listener = @http_listen(place)
@@ -97,7 +496,7 @@ fn http.serve(address: string, handle: http.Handler) fails http.CannotListen {
     if listener == -13 { fail http.CannotListen { address: address, problem: "ports below 1024 need more rights" } }
     if listener < 0 { fail http.CannotListen { address: address, problem: "Linux refused it, with error {-listener}" } }
     print("Listening on http://{address}")
-    @http_watch(listener, @word(handle))
+    @http_watch(listener, handle, settings)
 }
 
 // 127.0.0.1:8080 as one number, or -1.
@@ -163,7 +562,7 @@ fn @http_listen(place: int): int {
 
 // The process that watches over the workers
 
-fn @http_watch(listener: int, handle: int) {
+fn @http_watch(listener: int, handle: int, settings: http.Settings) {
     let memory = @map_memory(65536)
     let count = @http_processors(memory)
     // HUP, INT, TERM and CHLD come through a file from now on, and end nothing by themselves.
@@ -172,7 +571,7 @@ fn @http_watch(listener: int, handle: int) {
     let signals = @syscall(289, -1, memory, 8, 524288, 0, 0)
     let workers = memory + 1024
     @flush()
-    for i in 0..count { @store(workers + i * 8, @http_worker(listener, handle, memory)) }
+    for i in 0..count { @store(workers + i * 8, @http_worker(listener, handle, settings, memory)) }
     var isOver = false
     while !isOver {
         let read = @call(0, signals, memory + 256, 128)
@@ -192,7 +591,7 @@ fn @http_watch(listener: int, handle: int) {
                     @store(memory, 0)
                     @store(memory + 8, 100000000)
                     @call(35, memory, 0, 0)
-                    @store(workers + i * 8, @http_worker(listener, handle, memory))
+                    @store(workers + i * 8, @http_worker(listener, handle, settings, memory))
                 }
             }
         }
@@ -216,7 +615,7 @@ fn @http_processors(memory: int): int {
     if count < 1 { 1 } else { count }
 }
 
-fn @http_worker(listener: int, handle: int, memory: int): int {
+fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int): int {
     let id = @call(57, 0, 0, 0)
     if id != 0 { return id }
     // The new process. It ends with the one that watches.
@@ -226,7 +625,7 @@ fn @http_worker(listener: int, handle: int, memory: int): int {
     // Of the signals it only waits for TERM; Ctrl+C is for the one that watches.
     @store(memory, 16384)
     let signals = @syscall(289, -1, memory, 8, 526336, 0, 0)
-    @http_work(listener, handle, signals)
+    @http_work(listener, handle, settings, signals)
     @flush()
     @call(231, 0, 0, 0)
     0
@@ -238,27 +637,36 @@ fn @http_worker(listener: int, handle: int, memory: int): int {
 // handler, 24 room for events, 32 room to read into, 40 what is to be sent and
 // 48 how long that is, 56 the files, 64 how many are open, 72 the time in
 // seconds, 80 the highest file so far, 88 whether it accepts, 96 whether it is
-// stopping, 104 the signals.
+// stopping, 104 the signals, 112 the largest body, 120 the lines of the log that
+// are not written yet, or 0 without a log, and 128 how long they are, 136 the room
+// for an incomplete request.
 //
 // About the request it looks at: 200 how long the method is, 208 where the
 // target is and 216 how long, 224 the length up to the body, 232 of the body,
 // 240 whether the connection stays, 248 whether the client waits for a go, 256
 // the minor version, 264 how many hosts, 272 whether the length was given, 280
-// the length of all when that is known, 288 where it starts.
+// the length of all when that is known, 288 where it starts, 296 whether its body
+// is a form in parts, 360 whether it is in chunks, and from 304 on how far those
+// are: see @http_chunks. 368 is the status of the last answer, and 376 when that was
+// there, in microseconds, or 0 when other things came after it.
 //
-// From 512 on is the date as text, from 1024 room for what Linux reads and
+// From 512 on is the date as text, from 560 the same for the log, from 1024 room for what Linux reads and
 // writes, and from 2048 on which bytes a name can have.
 //
 // What the task of a request knows: 136 the file of its connection, 144 whether
-// that stays, 152 the minor version.
+// that stays, 152 the minor version, 200 how long its body is, 208 whether it has
+// waited. What is in between is for mysql.pep.
 //
 // A connection has 128 bytes, at the number of its file: 0 whether it is open, 8
 // what was read of an incomplete request and 16 how much, 24 what is left to
 // send, 32 from where and 40 how much, 48 when its time is over, 56 what comes
 // after sending: 0 the next request, 1 closing, 2 closing once the client has,
 // 64 the task that works on a request, 72 whether it is not listened to meanwhile.
+//
+// What was read of an incomplete request has 64 bytes before it: 0 the length of
+// all when that is known, and from 8 on how far its chunks are.
 
-fn @http_work(listener: int, handle: int, signals: int) {
+fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int) {
     let s = @map_memory(8192)
     @store(s + 8, listener)
     @store(s + 16, handle)
@@ -267,6 +675,10 @@ fn @http_work(listener: int, handle: int, signals: int) {
     @store(s + 40, @map_memory(4294967296))
     @store(s + 56, @map_memory(8388608))
     @store(s + 104, signals)
+    @store(s + 112, settings.bodyLimit)
+    // The head, the body, and always some more to read into, for the lines between chunks.
+    @store(s + 136, settings.bodyLimit + 131072)
+    if settings.log { @store(s + 120, @map_memory(4096)) }
     @http_name_bytes(s + 2048)
     let epoll = @call(291, 524288, 0, 0)
     @store(s, epoll)
@@ -278,9 +690,11 @@ fn @http_work(listener: int, handle: int, signals: int) {
     @http_tick(s)
     while true {
         @flush()
+        if @load(s + 128) != 0 { @http_write_log(s) }
         // At most a second, and not at all when a task only let others go first.
         let count = @syscall(232, epoll, @load(s + 24), 256, if @get(57) == 0 { 1000 } else { 0 }, 0, 0)
         @http_tick(s)
+        @store(s + 376, 0)
         for i in 0..count {
             let event = @load(s + 24) + i * 12
             let socket = @load(event + 4)
@@ -303,7 +717,10 @@ fn @http_work(listener: int, handle: int, signals: int) {
             next = @load(task + 128)
             @http_resume(s, task, 1)
         }
-        if @load(s + 96) == 1 && @load(s + 64) == 0 { return }
+        if @load(s + 96) == 1 && @load(s + 64) == 0 {
+            if @load(s + 128) != 0 { @http_write_log(s) }
+            return
+        }
     }
 }
 
@@ -334,7 +751,19 @@ fn @http_tick(s: int) {
     @store(s + 72, now)
     @set(56, now)
     @call(228, 5, memory, 0)
-    @http_date(s + 512, @load(memory))
+    let month = @http_date(s + 512, @load(memory))
+    if @load(s + 120) != 0 {
+        // From `Fri, 25 Dec 2026 05:06:07 GMT` to `2026-12-25T05:06:07Z`.
+        let time = s + 560
+        @copy(time, s + 524, 4)
+        @store_byte(time + 4, 45)
+        @http_two(time + 5, month + 1)
+        @store_byte(time + 7, 45)
+        @copy(time + 8, s + 517, 2)
+        @store_byte(time + 10, 84)
+        @copy(time + 11, s + 529, 8)
+        @store_byte(time + 19, 90)
+    }
     for socket in 0..@load(s + 80) + 1 {
         let c = @http_connection(s, socket)
         if @load(c) == 1 && @load(c + 48) < now { @http_close(s, socket) }
@@ -374,7 +803,7 @@ fn @http_accept(s: int) {
 
 fn @http_close(s: int, socket: int) {
     let c = @http_connection(s, socket)
-    @http_forget_input(c)
+    @http_forget_input(s, c)
     @http_forget_output(c)
     @fill(c, 0, 128)
     // This takes it out of epoll as well.
@@ -382,8 +811,8 @@ fn @http_close(s: int, socket: int) {
     @store(s + 64, @load(s + 64) - 1)
 }
 
-fn @http_forget_input(c: int) {
-    if @load(c + 8) != 0 { @call(11, @load(c + 8), 1114176, 0) }
+fn @http_forget_input(s: int, c: int) {
+    if @load(c + 8) != 0 { @call(11, @load(c + 8), @load(s + 136) + 64, 0) }
     @store(c + 8, 0)
     @store(c + 16, 0)
 }
@@ -428,9 +857,11 @@ fn @http_ready(s: int, socket: int, events: int) {
 fn @http_read(s: int, c: int, socket: int) {
     let before = @load(c + 16)
     let kept = @load(c + 8)
-    // An incomplete request has room for the largest that is accepted, so this is never full.
+    // An incomplete request has room for the largest that is accepted, so this is never full. Not more
+    // than a part of something large at once, as others wait.
     let data = if kept == 0 { @load(s + 32) } else { kept + 64 }
-    let count = @call(0, socket, data + before, 1114112 - before)
+    let room = @load(s + 136) - before
+    let count = @call(0, socket, data + before, if room < 1114112 { room } else { 1114112 })
     if count == -11 || count == -4 { return }
     if count < 1 {
         @http_close(s, socket)
@@ -439,7 +870,13 @@ fn @http_read(s: int, c: int, socket: int) {
     // After a refusal the client may still be sending. Closing now would lose the refusal on its way.
     if @load(c + 56) == 2 { return }
     let total = before + count
-    if kept != 0 {
+    if kept != 0 && @load(kept + 32) != 0 {
+        @http_chunks(s, kept + 8, data, total)
+        if @http_wants_chunks(kept + 8) {
+            @store(c + 16, @load(kept + 48))
+            return
+        }
+    } else if kept != 0 {
         // Looking at it again costs time, so only when that can change something.
         let whole = @load(kept)
         if whole > total || (whole == 0 && total < 65536 && @http_head_ends(data, before, total) == 0) {
@@ -463,13 +900,20 @@ fn @http_head_ends(data: int, before: int, total: int): int {
 }
 
 // Answers all complete requests in the data, and keeps the rest.
-fn @http_process(s: int, c: int, socket: int, data: int, total: int) {
+fn @http_process(s: int, c: int, socket: int, data: int, length: int) {
+    var total = length
     var at = 0
     var sent = 1
     @store(s + 280, 0)
+    // What is known of the chunks of a request that was incomplete, or that there are none so far.
+    if data == @load(c + 8) + 64 { @copy(s + 304, data - 56, 56) } else { @store(s + 328, 0) }
     while at < total && sent == 1 && @load(c + 56) == 0 && @load(c + 64) == 0 {
         let size = @http_parse(s, data + at, total - at)
-        if size == 0 { break }
+        if size == 0 {
+            // Chunks that were read are shorter now.
+            if @load(s + 328) != 0 { total = at + @load(s + 344) }
+            break
+        }
         if size < 0 {
             @http_refuse(s, -size)
             @store(c + 56, 2)
@@ -488,11 +932,15 @@ fn @http_process(s: int, c: int, socket: int, data: int, total: int) {
         @store(task + 152, @load(s + 256))
         @store(s + 288, data + at)
         at += size
+        @store(task + 200, @load(s + 232))
+        @store(task + 208, 0)
         if @task_begin(task, @code(@http_answer), s) == 2 {
             @store(c + 64, task)
+            @store(task + 208, 1)
+            @store(s + 376, 0)
             break
         }
-        @task_give(task)
+        @http_give(task)
         if @load(s + 240) == 0 || @load(s + 96) == 1 {
             @store(c + 56, 1)
             at = total
@@ -508,7 +956,7 @@ fn @http_process(s: int, c: int, socket: int, data: int, total: int) {
     let now = @load(s + 72)
     let rest = total - at
     if rest == 0 {
-        @http_forget_input(c)
+        @http_forget_input(s, c)
         if sent == 1 { @store(c + 48, now + if @load(c + 64) == 0 { 60 } else { 3600 }) }
     } else {
         var kept = @load(c + 8)
@@ -517,18 +965,23 @@ fn @http_process(s: int, c: int, socket: int, data: int, total: int) {
             @store(c + 48, now + if @load(c + 64) == 0 { 30 } else { 3600 })
         }
         if kept == 0 {
-            kept = @map_memory(1114176)
+            kept = @map_memory(@load(s + 136) + 64)
             @store(c + 8, kept)
         }
         if data + at != kept + 64 { @copy(kept + 64, data + at, rest) }
+        // After something large, the memory goes back to Linux.
+        if at > 4194304 { @forget(data + rest, at) }
         @store(c + 16, rest)
         @store(kept, @load(s + 280))
-        if @load(s + 280) != 0 && @load(s + 248) == 1 && sent == 1 && @load(c + 64) == 0 {
+        @copy(kept + 8, s + 304, 56)
+        if (@load(s + 280) != 0 || @load(s + 328) != 0) && @load(s + 248) == 1 && sent == 1 && @load(c + 64) == 0 {
             @store(s + 248, 0)
             let go = @word("HTTP/1.1 100 Continue\r\n\r\n")
             @syscall(44, socket, go + 16, 25, 16384, 0, 0)
         }
     }
+    // The place that all connections are read into goes back as well when it had a part of something large.
+    if length > 262144 && data == @load(s + 32) { @forget(data, length) }
     if sent == 1 && @load(c + 64) == 0 { @http_sent(s, c, socket) }
 }
 
@@ -543,10 +996,11 @@ fn @http_resume(s: int, task: int, reason: int) {
     // It may have been made ready twice, by what it waited for and by its time.
     if @load(task + 88) != 2 { return }
     @store(task + 104, reason)
+    @store(s + 376, 0)
     if @task_go(task) == 2 { return }
     let socket = @load(task + 136)
     let stays = @load(task + 144)
-    @task_give(task)
+    @http_give(task)
     let c = @http_connection(s, socket)
     if @load(c + 64) != task {
         // The client left before the answer was there.
@@ -561,6 +1015,15 @@ fn @http_resume(s: int, task: int, reason: int) {
         return
     }
     if sent == 1 { @http_go_on(s, c, socket) }
+}
+
+// The task is over. It would keep up to 4 MB for the next one, and with large bodies every task would soon do so.
+fn @http_give(task: int) {
+    if @load(task + 200) > 1048576 {
+        @forget(@load(task + 48), 16777216)
+        @forget(@load(task + 536), @load(task + 512) - @load(task + 536))
+    }
+    @task_give(task)
 }
 
 // The answer is gone: the end, or the next request.
@@ -655,6 +1118,9 @@ fn @http_parse(s: int, data: int, total: int): int {
     @store(s + 264, 0)
     @store(s + 272, 0)
     @store(s + 280, 0)
+    @store(s + 216, 0)
+    @store(s + 296, 0)
+    @store(s + 360, 0)
     let line = @find_control(data, total)
     if line > 8192 { return -414 }
     if line + 1 >= total { return if line < total && @load_byte(data + line) != 13 { -400 } else { 0 } }
@@ -697,20 +1163,139 @@ fn @http_parse(s: int, data: int, total: int): int {
     if minor == 1 && @load(s + 264) != 1 { return -400 }
     if !@is_utf8(data, at) { return -400 }
     @store(s + 224, at)
-    let all = at + @load(s + 232)
-    if all > total {
+    var end = at + @load(s + 232)
+    var all = end
+    if @load(s + 360) == 1 {
+        // With a length as well, or in a version that has no chunks, two programs could see different ends.
+        if minor == 0 || @load(s + 272) == 1 { return -400 }
+        let chunks = s + 304
+        if @load(chunks + 24) == 0 {
+            @store(chunks, at)
+            @store(chunks + 8, at)
+            @store(chunks + 24, 1)
+            @store(chunks + 32, 0)
+            @store(chunks + 48, at)
+        }
+        @http_chunks(s, chunks, data, total)
+        if @http_wants_chunks(chunks) { return 0 }
+        let result = @load(chunks + 24)
+        @store(chunks + 24, 0)
+        if result < 0 { return result }
+        end = @load(chunks + 8)
+        all = @load(chunks)
+        @store(s + 232, end - at)
+    } else if all > total {
         @store(s + 280, all)
         return 0
     }
-    if !@is_utf8(data + at, all - at) { return -400 }
+    // The files in a form can have any bytes.
+    if @load(s + 296) == 0 && !@is_utf8(data + at, end - at) { return -400 }
     all
+}
+
+// Chunks: each a line with its size in hexadecimal, that many bytes, and a new line. The bytes are moved together
+// right where they are, so what is kept is never more than the body and a part of a line. What is known in between:
+// 0 where to read on, 8 where the body ends so far, 16 how much of this chunk is still to come, 24 what comes next, 32
+// how long the lines after the last chunk are, 40 how much there is of the request now, and 48 where the body starts.
+//
+// Next is 1 a size, 2 bytes, 3 the end of a chunk, 4 a line after the last chunk, 5 nothing more, or what is wrong, as
+// a status below 0. It is 0 when nobody has looked yet.
+fn @http_chunks(s: int, k: int, data: int, total: int) {
+    var at = @load(k)
+    var to = @load(k + 8)
+    var next = @load(k + 24)
+    while next > 0 && next < 5 {
+        if next == 2 {
+            let left = @load(k + 16)
+            let count = if left < total - at { left } else { total - at }
+            if count == 0 { break }
+            @http_move_down(data + to, data + at, count)
+            at += count
+            to += count
+            @store(k + 16, left - count)
+            if count == left { next = 3 }
+            continue
+        }
+        var length = @find_control(data + at, total - at)
+        while next == 4 && at + length < total && @load_byte(data + at + length) == 9 {
+            length += 1
+            length += @find_control(data + at + length, total - at - length)
+        }
+        if length > (if next == 4 { 8192 } else { 1024 }) {
+            next = if next == 4 { -431 } else { -400 }
+            break
+        }
+        if (next == 3 && length > 0) || (at + length < total && @load_byte(data + at + length) != 13) {
+            next = -400
+            break
+        }
+        if at + length + 1 >= total { break }
+        if @load_byte(data + at + length + 1) != 10 {
+            next = -400
+            break
+        }
+        if next == 3 {
+            next = 1
+        } else if next == 1 {
+            let size = @http_chunk_size(data + at, length)
+            if size < 0 {
+                next = -400
+            } else if size > @load(s + 112) - (to - @load(k + 48)) {
+                next = -413
+            } else {
+                @store(k + 16, size)
+                next = if size == 0 { 4 } else { 2 }
+            }
+        } else if length == 0 {
+            next = 5
+        } else {
+            // Headers after the body. Nobody asks for them, but they have to be right.
+            let name = @find_byte(data + at, 58, length)
+            let all = @load(k + 32) + length + 2
+            @store(k + 32, all)
+            if name == 0 || name == length || !@http_is_name(s, data + at, name) { next = -400 } else if all > 65536 { next = -431 }
+        }
+        at += length + 2
+    }
+    if next > 0 && next < 5 {
+        let rest = total - at
+        @http_move_down(data + to, data + at, rest)
+        at = to
+        @store(k + 40, to + rest)
+    }
+    @store(k, at)
+    @store(k + 8, to)
+    @store(k + 24, next)
+}
+
+fn @http_wants_chunks(k: int): bool { @load(k + 24) > 0 && @load(k + 24) < 5 }
+
+// `1a` or `1a;name=value`, of which only the size counts. Or -1.
+fn @http_chunk_size(from: int, length: int): int {
+    let digits = @find_byte(from, 59, length)
+    if digits < 1 || digits > 15 { return -1 }
+    var size = 0
+    for i in 0..digits {
+        let digit = @http_hex(@load_byte(from + i))
+        if digit < 0 { return -1 }
+        size = size * 16 + digit
+    }
+    size
+}
+
+// Less than 8 bytes down, @copy is only right for whole words, or for less than one.
+fn @http_move_down(to: int, from: int, length: int) {
+    if to == from { return }
+    let words = length / 8 * 8
+    @copy(to, from, words)
+    @copy(to + words, from + words, length - words)
 }
 
 // One line `name: value`. Gives a status when it is wrong, or 0.
 fn @http_field(s: int, from: int, length: int): int {
     let name = @find_byte(from, 58, length)
     if name == 0 || name == length || !@http_is_name(s, from, name) { return 400 }
-    if name != 4 && name != 6 && name != 10 && name != 14 && name != 17 { return 0 }
+    if name != 4 && name != 6 && name != 10 && name != 12 && name != 14 && name != 17 { return 0 }
     var value = from + name + 1
     var size = length - name - 1
     while size > 0 && @http_is_space(@load_byte(value)) {
@@ -723,14 +1308,20 @@ fn @http_field(s: int, from: int, length: int): int {
     } else if name == 14 && @http_same(from, @word("content-length"), 14) {
         let number = @http_number(value, size)
         if number < 0 || (@load(s + 272) == 1 && @load(s + 232) != number) { return 400 }
-        if number > 1048576 { return 413 }
+        if number > @load(s + 112) { return 413 }
         @store(s + 272, 1)
         @store(s + 232, number)
     } else if name == 17 && @http_same(from, @word("transfer-encoding"), 17) {
-        return 501
+        // Anything else that a client did to the body, such as gzip, is not undone here.
+        if size != 7 || !@http_same(value, @word("chunked"), 7) { return 501 }
+        if @load(s + 360) == 1 { return 400 }
+        @store(s + 360, 1)
+    } else if name == 12 && @http_same(from, @word("content-type"), 12) {
+        if @http_starts_type(value, size, @word("multipart/form-data")) { @store(s + 296, 1) }
     } else if name == 6 && @http_same(from, @word("expect"), 6) {
         if size != 12 || !@http_same(value, @word("100-continue"), 12) { return 417 }
-        @store(s + 248, 1)
+        // A client with HTTP/1.0 would not know what to do with the go.
+        @store(s + 248, @load(s + 256))
     } else if name == 10 && @http_same(from, @word("connection"), 10) {
         if @http_has(value, size, @word("close"), 5) {
             @store(s + 240, 0)
@@ -820,6 +1411,8 @@ fn @http_same_name(a: int, b: int, length: int): bool {
 // needed then is in the task.
 fn @http_answer(s: int) {
     let task = @get(46)
+    // The end of the last request is the start of this one when nothing was in between. Asking Linux takes time.
+    let started = if @load(s + 120) == 0 { 0 } else if @load(s + 376) != 0 { @load(s + 376) } else { @http_microseconds(s) }
     let data = @load(s + 288)
     let method = @load(s + 200)
     let target = @load(s + 208)
@@ -833,14 +1426,24 @@ fn @http_answer(s: int) {
         head: @value(@copied_text(headers, data + @load(s + 224) - 2 - headers)),
         body: @value(if @load(s + 232) == 0 { @word("") } else { @copied_text(data + @load(s + 224), @load(s + 232)) }),
     }
+    // It has the body now. While it works, nobody needs a large one twice.
+    if @load(s + 232) > 4194304 { @forget(data + @load(s + 224), @load(s + 232)) }
     let isHead = request.method == "HEAD"
     let address = @guarded(@load(s + 16), @word(request))
     // The last thing that may wait. From here on the answer is in a place that all requests share.
     @task_settle()
     @store(s + 240, @load(task + 144))
     @store(s + 256, @load(task + 152))
+    let before = @load(s + 48)
     if address == 0 || !@http_respond(s, @value(address), isHead) {
         @http_respond(s, http.Response { status: 500, body: "Something went wrong here.\n" }, isHead)
+    }
+    if @load(s + 120) != 0 {
+        // Nothing is sent when the client left while this waited.
+        let isGone = @load(task + 208) == 1 && @load(@http_connection(s, @load(task + 136)) + 64) != task
+        let ended = @http_microseconds(s)
+        @store(s + 376, ended)
+        @http_log(s, @word(request.method) + 16, request.method.len, @word(request.path) + 16, request.path.len, if isGone { 0 } else { @load(s + 48) - before }, ended - started)
     }
 }
 
@@ -848,8 +1451,76 @@ fn @http_refuse(s: int, status: int) {
     @store(s + 240, 0)
     @store(s + 256, 1)
     let scratch = @get(0)
+    let before = @load(s + 48)
     @http_respond(s, http.Response { status: status, body: "{@http_reason(status)}\n" }, false)
+    if @load(s + 120) != 0 {
+        // What it wanted, when its first line was right.
+        let target = @load(s + 208)
+        let size = @load(s + 216)
+        let method = @load(s + 200)
+        if size == 0 {
+            @http_log(s, @word("-") + 16, 1, @word("-") + 16, 1, @load(s + 48) - before, 0)
+        } else {
+            @http_log(s, target - method - 1, method, target, @find_byte(target, 63, size), @load(s + 48) - before, 0)
+        }
+    }
     @release(scratch)
+}
+
+// A line of the log: `2026-12-25T05:06:07Z GET /todos 200 312 0.42`. The query is left out, as it may have secrets.
+fn @http_log(s: int, method: int, methodLength: int, path: int, pathLength: int, sent: int, took: int) {
+    let shown = if pathLength > 1000 { 1000 } else { pathLength }
+    if @load(s + 128) + shown * 3 + 120 > 4096 { @http_write_log(s) }
+    let start = @load(s + 120) + @load(s + 128)
+    var to = start
+    @copy(to, s + 560, 20)
+    @store_byte(to + 20, 32)
+    to += 21
+    @copy(to, method, methodLength)
+    to += methodLength
+    @store_byte(to, 32)
+    to += 1
+    for i in 0..shown {
+        let byte = @load_byte(path + i)
+        if byte < 127 {
+            @store_byte(to, byte)
+            to += 1
+        } else {
+            // Some of these mean something to a terminal.
+            @store_byte(to, 37)
+            @store_byte(to + 1, @http_digit(byte / 16))
+            @store_byte(to + 2, @http_digit(byte % 16))
+            to += 3
+        }
+    }
+    if shown < pathLength { to = @http_put(to, @word("...")) }
+    @store_byte(to, 32)
+    to = @write_json_int(to + 1, @load(s + 368))
+    @store_byte(to, 32)
+    to = @write_json_int(to + 1, sent)
+    @store_byte(to, 32)
+    to = @write_json_int(to + 1, took / 1000)
+    @store_byte(to, 46)
+    @http_two(to + 1, took / 10 % 100)
+    @store_byte(to + 3, 10)
+    @store(s + 128, to + 4 - @load(s + 120))
+}
+
+fn @http_digit(number: int): int { if number < 10 { 48 + number } else { 55 + number } }
+
+// Whole lines, and at most 4096 bytes at once: Linux never puts what others write in the middle of so little.
+// When the log cannot be written, the server goes on without.
+fn @http_write_log(s: int) {
+    // What the handlers printed before it.
+    @flush()
+    var count = -4
+    while count == -4 { count = @call(1, 1, @load(s + 120), @load(s + 128)) }
+    @store(s + 128, 0)
+}
+
+fn @http_microseconds(s: int): int {
+    @call(228, 1, s + 1024, 0)
+    @load(s + 1024) * 1000000 + @load(s + 1032) / 1000
 }
 
 fn @http_reason(status: int): string {
@@ -893,6 +1564,7 @@ fn @http_respond(s: int, response: http.Response, isHead: bool): bool {
     let body = @word(response.body)
     let size = @load(body + 8)
     if @load(s + 48) + size > 4000000000 { return @http_wrong("This response is too large.") }
+    @store(s + 368, status)
     let start = @load(s + 40) + @load(s + 48)
     var to = start
     to = @http_put(to, @word("HTTP/1.1 "))
@@ -949,8 +1621,8 @@ fn @http_is_own(name: int): bool {
         || (length == 4 && @http_same(name + 16, @word("date"), 4))
 }
 
-// Sun, 06 Nov 1994 08:49:37 GMT
-fn @http_date(to: int, time: int) {
+// Sun, 06 Nov 1994 08:49:37 GMT. Gives the month, from 0 on.
+fn @http_date(to: int, time: int): int {
     let days = time / 86400
     let second = time % 86400
     // Counted in years that start in March, so that the day that is sometimes there comes last.
@@ -977,6 +1649,7 @@ fn @http_date(to: int, time: int) {
     @store_byte(to + 22, 58)
     @http_two(to + 23, second % 60)
     @copy(to + 25, @word(" GMT") + 16, 4)
+    month
 }
 
 fn @http_two(to: int, number: int) {

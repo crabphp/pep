@@ -40,6 +40,10 @@ What tasks share must not be touched while one waits. The answer goes into a pla
 
 What two programs could read differently in a request is refused: two lengths, a length with chunks, wrong ends of lines, spaces before a colon. `tests/http.php` has the list.
 
+A body is collected in memory that belongs to its connection, and is copied into that of the task once it is complete. Chunks are put together where they are, as they come in. Linux gives memory only for what has arrived, and gets back all of a large body at the end of its request. Uploads are found in the body when the handler asks for them, and long work there lets others go on after every few megabytes.
+
+`http.static` leaves the question whether a file is inside of the folder to Linux, with `openat2`, so it needs Linux 5.6. Reading and writing files does not wait like a query: the worker stands still until the disk has answered.
+
 ## Machine code
 
 A function that can fail leaves the number of the error in a fixed word of memory, or 0, and gives back its result or the data of the error. The caller looks at the number first.

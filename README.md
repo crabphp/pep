@@ -19,7 +19,7 @@ for user in users {
 }
 ```
 
-**Status: all steps of v0.1 in the [plan](docs/plan.md).** Pep is an experiment. The program above runs, and memory without a GC [works](docs/memory.md#results). Failures, JSON, a web server and MySQL work too, and in [a comparison](bench/web/README.md) with Go, Bun, Rust and PHP it answered the most requests. Two applications with their own tests, [todos](examples/todos.pep) and [a login](examples/login.pep), show how it fits together. The [guide](docs/guide.md) shows all that works today.
+**Status: all steps of v0.1 in the [plan](docs/plan.md).** Pep is an experiment. The program above runs, and memory without a GC [works](docs/memory.md#results). Failures, JSON, a web server and MySQL work too, and in [a comparison](bench/web/README.md) with Go, Bun, Rust and PHP it answered the most requests. Three applications with their own tests, [todos](examples/todos.pep), [a login](examples/login.pep) and [pictures](examples/pictures.pep), show how it fits together. The [guide](docs/guide.md) shows all that works today.
 
 ```sh
 bin/pep run examples/users.pep
