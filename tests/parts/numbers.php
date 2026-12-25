@@ -374,7 +374,8 @@ foreach ($functions as $name => $function) {
         $output = explode("\n", rtrim($output, "\n"));
         $wrong = [];
         foreach ($given as $index => $one) {
-            $right = $function(...$one);
+            // Pep reads `nan` as the quiet one. PHP's pow says nan for 1 to the power of a signalling one, and 1 for the quiet one.
+            $right = $function(...array_map(static fn(float $value): float => is_nan($value) ? NAN : $value, $one));
             $text = $output[$index] ?? '';
             $isSame = $text === shown($right);
             if (!$isSame && ($most === 0 || !is_numeric($text) || is_nan($right) || abs(place((float) $text) - place($right)) > $most || ((float) $text < 0) !== ($right < 0))) {
