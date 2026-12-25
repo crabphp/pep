@@ -368,12 +368,12 @@ fn @from_quarter(size: int): int {
 fn @bits_of_angle(from: int): int {
     let digits = @word("0a2f9836e4e441529fc2757d1f534ddc0db6295993c439041fe5163abdebbc561b7246e3a424dd2e006492eea09d1921cfe1deb1cb129a73ee88235f52ebb4484e99c7026b45f7e413991d639835339f49c845f8bbdf9283b1ff897ffde05980fef2f118b5a0a6d1f6d367ecf27cb09b74f463f669e5fea2d7527bac7ebe5f17b3d0739f78a5292ea6bfb5fb11f8d5d0856033046fc7b6babf0c") + 16 + (from >> 2)
     var bits = 0
-    for i in 0..16 { bits = (bits << 4) | @hex_digit(@load_byte(digits + i)) }
+    for i in 0..16 { bits = (bits << 4) | @angle_digit(@load_byte(digits + i)) }
     let more = from & 3
-    if more == 0 { bits } else { (bits << more) | (@hex_digit(@load_byte(digits + 16)) >> (4 - more)) }
+    if more == 0 { bits } else { (bits << more) | (@angle_digit(@load_byte(digits + 16)) >> (4 - more)) }
 }
 
-fn @hex_digit(byte: int): int { if byte < 58 { byte - 48 } else { byte - 87 } }
+fn @angle_digit(byte: int): int { if byte < 58 { byte - 48 } else { byte - 87 } }
 
 // The square of a wide number below 1, times 2^64.
 fn @square(number: int, exponent: int): int {

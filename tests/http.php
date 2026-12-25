@@ -127,6 +127,14 @@ same('two lengths that agree', 200, status("POST / HTTP/1.1\r\nHost: x\r\nConten
 
 $chunked = "POST /chunks HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: Chunked\r\n\r\n";
 
+// A body can be anything, whatever its type says, and a head only text.
+$bytes = implode('', array_map(chr(...), range(0, 255))) . random_bytes(100_000);
+foreach (['', "Content-Type: image/png\r\n", "Content-Type: application/json\r\n", "Content-Type: text/plain; charset=utf-8\r\n"] as $type) {
+    same("any bytes, {$type}", [200, true], [($r = ask("PUT /echo HTTP/1.1\r\nHost: x\r\n{$type}Content-Length: " . strlen($bytes) . "\r\n\r\n{$bytes}"))[0], $r[2] === $bytes]);
+}
+same('any bytes in chunks', [200, "\xC3("], [($r = ask("POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n\xC3\r\n1\r\n(\r\n0\r\n\r\n"))[0], $r[2]]);
+same('bytes that are no text in JSON end the request', 500, status("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n\xC3("));
+
 // Requests that are wrong, or that two programs could read differently.
 foreach ([
     'a line that ends in \n only' => [400, "GET / HTTP/1.1\nHost: x\n\n"],
@@ -168,7 +176,6 @@ foreach ([
     'a chunk that is too large' => [413, $chunked . "100001\r\n"],
     'a wrong line after the last chunk' => [400, $chunked . "0\r\nnonsense\r\n\r\n"],
     'much after the last chunk' => [431, $chunked . "0\r\n" . str_repeat('A: ' . str_repeat('b', 1000) . "\r\n", 70) . "\r\n"],
-    'chunks that are not UTF-8' => [400, $chunked . "1\r\n\xC3\r\n1\r\n(\r\n0\r\n\r\n"],
     'another version' => [505, "GET / HTTP/2.0\r\nHost: x\r\n\r\n"],
     'a version that is not there' => [400, "GET /\r\nHost: x\r\n\r\n"],
     'a version with more' => [400, "GET / HTTP/1.10\r\nHost: x\r\n\r\n"],
@@ -182,7 +189,6 @@ foreach ([
     'many headers' => [431, "GET / HTTP/1.1\r\nHost: x\r\n" . str_repeat('A: ' . str_repeat('b', 100) . "\r\n", 700) . "\r\n"],
     'a header without end' => [431, "GET / HTTP/1.1\r\nHost: x\r\nA: " . str_repeat('b', 70000)],
     'a head that is not UTF-8' => [400, "GET /\xFF HTTP/1.1\r\nHost: x\r\n\r\n"],
-    'a body that is not UTF-8' => [400, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n\xC3("],
     'something else to expect' => [417, "GET / HTTP/1.1\r\nHost: x\r\nExpect: gold\r\n\r\n"],
 ] as $name => [$expected, $bytes]) {
     same($name, $expected, status($bytes));

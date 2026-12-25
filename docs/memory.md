@@ -42,11 +42,11 @@ A scope can end by reaching its end, or by `return`, `?`, `fail`, `break` or `co
 
 ## When a value is copied
 
-Values behave like copies, but copying each time would be slow, so reading borrows where that cannot be noticed. A value *comes from* a `var` if it was read from it, from anything inside it, or returned by a function that was given it.
+Values behave like copies, but copying each time would be slow, so reading borrows where that cannot be noticed. A value *comes from* a `var` if it was read from it, from anything inside it, or returned by a function that was given it. A new list or map with the items of another, as `slice`, `reversed`, `unique`, `merged` and `a + b` make it, comes from all of those: only the list is new, and its items are still the old ones.
 
 The compiler copies when:
 
-1. a value is stored in a `var`, or in something inside one, as `push` does;
+1. a value is stored in a `var`, or in something inside one, as `push`, `insert` and `+=` do;
 2. a value leaves the call or loop round whose scratch it is in;
 3. a value that comes from a `var` is used after that `var` may have changed;
 4. a value that comes from a `var` outlives it.
@@ -61,7 +61,7 @@ A `for` loop uses its list until the last round, so changing that list in the lo
 
 ## Growing a value
 
-`s += "x"`, `s = s + "x"` and `xs.push(x)` add to the `var` in place. Its space at least doubles when it is full, so adding a million times does not copy everything a million times.
+`s += "x"`, `s = s + "x"` and `xs.push(x)` add to the `var` in place, and so do `xs += more` and `xs = xs + more`: the items that are added are owned first, all of them, so a list can be added to itself. Its space at least doubles when it is full, so adding a million times does not copy everything a million times.
 
 ## Known costs
 

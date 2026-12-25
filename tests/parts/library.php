@@ -169,29 +169,29 @@ foreach ($examples[2] as $index => $example) {
 preg_match_all('/```pep server\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);
 same('the servers in the guide', [array_fill(0, 5, []), []], [array_map(static fn(string $example): array => (new Compiler($example, 'guide.pep'))->check(), $examples[1]), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
 
-// Values in a query, against PHP.
-$source = $expected = '';
+// Values in a query, against PHP. They can be any bytes, so they are shown in hexadecimal.
+$source = "fn show(values: map<string, string>) {\nvar all = \"\"\nfor name, value in values { all += \"{name.hex()}={value.hex()} \" }\nprint(all) }\n";
+$expected = '';
 for ($i = 0; $i < 300; $i++) {
     $text = '';
     for ($j = mt_rand(0, 12); $j > 0; $j--) {
-        $text .= ['a', 'b', '=', '&', '+', '%20', '%C3%A9', '%c3%a9', '%', '%2', '%zz', '1', 'é', '%3D', '%26'][mt_rand(0, 14)];
+        $text .= ['a', 'b', '=', '&', '+', '%20', '%C3%A9', '%c3%a9', '%', '%2', '%zz', '1', 'é', '%3D', '%26', '%FF', '%00'][mt_rand(0, 16)];
     }
     $values = [];
     foreach (explode('&', $text) as $part) {
         if ($part !== '') {
             [$name, $value] = explode('=', $part, 2) + [1 => ''];
             [$name, $value] = [urldecode($name), urldecode($value)];
-            if (mb_check_encoding($name . ' ' . $value, 'UTF-8')) {
-                $values[$name] = $value;
-            }
+            $values[$name] = $value;
         }
     }
-    $source .= "print(json.write(http.values(\"{$text}\")))\n";
-    // PHP makes numbers of keys such as "1", which is the same in JSON.
-    $expected .= json_encode((object) $values, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+    $source .= "show(http.values(\"{$text}\"))\n";
+    foreach ($values as $name => $value) {
+        $expected .= bin2hex((string) $name) . '=' . bin2hex($value) . ' ';
+    }
+    $expected .= "\n";
 }
 same('values in a query', [$expected, '', 0], program($source));
-same('values that are no text', ["{\"b\":\"1\"}\n", '', 0], program('print(json.write(http.values("a=%FF&%C3=2&b=1")))'));
 
 // Forms and files without a server, in every mode of memory. tests/uploads.php has the rest.
 mkdir("{$directory}/public");

@@ -100,18 +100,38 @@ $program = (new Compiler(<<<'PEP'
     }
     print(total)
     PEP, 'test.pep'))->compile();
-file_put_contents("{$directory}/steady", $program);
-chmod("{$directory}/steady", 0o700);
-$process = proc_open(["{$directory}/steady"], [1 => ['pipe', 'w']], $pipes);
-$status = '/proc/' . proc_get_status($process)['pid'] . '/status';
-$most = 0;
-while (preg_match('/^VmHWM:\s+(\d+)/m', $now = (string) @file_get_contents($status), $found) === 1) {
-    // Until Linux has started the program, this is still a copy of PHP.
-    if (str_contains($now, "Name:\tsteady\n")) {
-        $most = (int) $found[1];
+// The same for lists and maps that change all the time, and strings out of other strings.
+$lists = (new Compiler(<<<'PEP'
+    var names: list<string> = []
+    var of: map<int, list<string>> = []
+    var total = 0
+    for i in 0..300000 {
+        names.insert(0, "a name that is long enough {i}")
+        names += names.slice(0, 3)
+        if names.len > 50 { names = names.unique().slice(-9).reversed() }
+        names.remove(i % 5)
+        let parts = "{i}:{names.len}".chars()
+        (of[i % 7] ?? []) += parts + ["x{i}"]
+        if (of[i % 7] ?? []) == parts || i % 90 == 0 { of = of.merged([i % 7: parts]) }
+        if i % 400 == 0 { of.clear() }
+        total += (names.first() ?? "").base64().len + "{i}".padLeft(9, "0").hex().len
     }
-    usleep(2_000);
+    print(total)
+    PEP, 'test.pep'))->compile();
+foreach (['' => $program, ' with lists' => $lists] as $which => $program) {
+    file_put_contents("{$directory}/steady", $program);
+    chmod("{$directory}/steady", 0o700);
+    $process = proc_open(["{$directory}/steady"], [1 => ['pipe', 'w']], $pipes);
+    $status = '/proc/' . proc_get_status($process)['pid'] . '/status';
+    $most = 0;
+    while (preg_match('/^VmHWM:\s+(\d+)/m', $now = (string) @file_get_contents($status), $found) === 1) {
+        // Until Linux has started the program, this is still a copy of PHP.
+        if (str_contains($now, "Name:\tsteady\n")) {
+            $most = (int) $found[1];
+        }
+        usleep(2_000);
+    }
+    stream_get_contents($pipes[1]);
+    proc_close($process);
+    same('memory stays flat' . $which, true, $most > 0 && $most < ($which === '' ? 256 : 512));
 }
-stream_get_contents($pipes[1]);
-proc_close($process);
-same('memory stays flat', true, $most > 0 && $most < 256);

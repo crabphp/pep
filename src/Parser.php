@@ -84,6 +84,9 @@ final class Parser
         'namespace' => ['A file has the names in it for itself. Remove this line.', null],
     ];
 
+    /** Methods that take a function in other languages, and that nothing in Pep has. */
+    private const array TAKE_FUNCTIONS = ['map', 'filter', 'reduce', 'fold', 'forEach', 'for_each', 'each', 'flatMap', 'flat_map', 'some', 'every', 'any', 'all', 'findIndex', 'find_index', 'findLast', 'groupBy', 'group_by', 'sortBy', 'sort_by', 'sorted_by', 'sortWith', 'usort'];
+
     /** @var list<Problem> */
     public array $problems = [];
 
@@ -817,6 +820,10 @@ final class Parser
                     throw new Problem($this->tokens[$this->index - 1]->position, 'Pep joins text with `+`, or puts values in it.', '"Hello {name}"');
                 }
                 $name = $this->name('a name after the dot');
+                if ($this->at(TokenKind::Open) && in_array($name->text, self::TAKE_FUNCTIONS, true)) {
+                    // Before what is in the brackets, which is nothing that Pep can read.
+                    throw new Problem($name->position, "There is no `{$name->text}(...)`. " . Habits::NO_FUNCTIONS, 'for item in items {');
+                }
                 $value = $this->at(TokenKind::Open)
                     ? new MethodCall($name->position, $value, $name->text, $this->arguments())
                     : new Field($name->position, $value, $name->text);

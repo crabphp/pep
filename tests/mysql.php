@@ -108,12 +108,38 @@ foreach ([
     ['float', 'a', 'The column `a` is not a number, and the field is.'],
     ['float', 'g', 'The column `g` is a time, and the field is not a string.'],
     ['float', 'q', 'The column `q` is null in a row. Let it be missing with a type like `string?`, or give it a value with `coalesce`.'],
-    ['string', 'm', 'The column `m` has bytes in it that are no text.'],
     ['string', 'cast(1 as signed) as n', 'The column `n` is a number, and the field is a text.'],
 ] as [$type, $column, $problem]) {
     $start = "let x: {$type} = ";
     same("{$column} as {$type}", ['', 'test.pep:2:' . (strlen($start) + 1) . "  {$problem}\n", 1], program("{$start}mysql.one(\"select {$column} from pep_types\")?"));
 }
+// Bytes that are no text come back as they went in. A text column takes only text, and there MySQL says so.
+$pdo->exec('drop table if exists pep_types');
+$pdo->exec('create table pep_types (id int primary key, a blob, b varbinary(300), c longblob, d binary(4), e text)');
+$source = <<<'PEP'
+    struct Row { id: int, a: string, b: string?, c: string, d: string }
+    var every: list<int> = []
+    for i in 0..256 { every.push(i) }
+    let bytes = every.fromBytes()
+    let long = bytes.reversed().repeat(4000)
+    mysql.run("insert into pep_types values (?, ?, ?, ?, ?, 'text')", 1, bytes, bytes, long, bytes.slice(-4))?
+    mysql.run("insert into pep_types values (?, ?, ?, ?, ?, 'text')", 2, "", none1(), [0].fromBytes(), "é")?
+    fn none1(): string? { none }
+    let rows: list<Row> = mysql.query("select id, a, b, c, d from pep_types order by id")
+    print(rows[0] == Row { id: 1, a: bytes, b: bytes, c: long, d: [252, 253, 254, 255].fromBytes() })
+    print(rows[1] == Row { id: 2, a: "", b: none, c: [0].fromBytes(), d: "é" + [0, 0].fromBytes() })
+    let found: int = mysql.one("select id from pep_types where b = ? and a = ?", bytes, bytes)?
+    print("{found} {rows[0].a.isUtf8()}")
+    PEP;
+foreach ([0, 1, 2] as $checking) {
+    $pdo->exec('truncate pep_types');
+    [$output, $errors, $status] = program($source, $checking);
+    same("any bytes in columns (checking {$checking})", ["true\ntrue\n1 false\n", true, 0], [$output, $checking === 0 ? $errors === '' : str_starts_with($errors, '0 '), $status]);
+}
+$every = implode('', array_map(chr(...), range(0, 255)));
+same('as PHP sees them', [$every, $every, str_repeat(strrev($every), 4000), "\xFC\xFD\xFE\xFF"], $pdo->query('select a, b, c, d from pep_types where id = 1')->fetch(PDO::FETCH_NUM));
+[, $errors, $status] = program('mysql.run("update pep_types set e = ?", [97, 255].fromBytes())?');
+same('and in a text column', [true, 1], [str_contains($errors, "Incorrect string value: '\\xFF' for column 'e'"), $status]);
 foreach ([
     'mysql.query("select nope from pep_types")' => "MySQL: Unknown column 'nope' in 'field list'",
     'mysql.query("selec 1")' => 'MySQL: You have an error in your SQL syntax',

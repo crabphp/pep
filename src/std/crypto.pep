@@ -70,32 +70,10 @@ fn @crypto_bytes(count: int): int {
     bytes
 }
 
-fn @crypto_hex(from: int, count: int): string {
-    let text = @scratch(16 + count * 2)
-    let digits = @word("0123456789abcdef") + 16
-    @store(text, 0)
-    @store(text + 8, count * 2)
-    for i in 0..count {
-        @store_byte(text + 16 + i * 2, @load_byte(digits + @load_byte(from + i) / 16))
-        @store_byte(text + 17 + i * 2, @load_byte(digits + @load_byte(from + i) % 16))
-    }
-    @value(text)
-}
+fn @crypto_hex(from: int, count: int): string { @value(@hex_text(from, count)) }
 
-// Six bits in each letter, from the front, and nothing to fill up the end.
-fn @crypto_letters(from: int, count: int, letters: int): string {
-    let length = (count * 8 + 5) / 6
-    let text = @scratch(16 + length)
-    @store(text, 0)
-    @store(text + 8, length)
-    for i in 0..length {
-        let bit = i * 6
-        let first = @load_byte(from + bit / 8) * 256
-        let second = if bit / 8 + 1 < count { @load_byte(from + bit / 8 + 1) } else { 0 }
-        @store_byte(text + 16 + i, @load_byte(letters + 16 + @and(@shift_right(first + second, 10 - bit % 8), 63)))
-    }
-    @value(text)
-}
+// Base64 with letters of its own, and nothing to fill up the end.
+fn @crypto_letters(from: int, count: int, letters: int): string { @value(@base64_letters(from, count, letters, 0)) }
 
 fn @crypto_cost(hash: string): int {
     let place = @word(hash) + 16

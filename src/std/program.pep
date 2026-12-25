@@ -10,7 +10,6 @@ fn program.args(): list<string> {
     for i in 1..@load(start) {
         let from = @load(start + 8 + i * 8)
         let length = @find_byte(from, 0, 1048576)
-        if !@is_utf8(from, length) { @stop(@word(""), @word("Argument {i} of the program is not UTF-8 text.")) }
         let argument: string = @value(@copied_text(from, length))
         all.push(argument)
     }
@@ -25,16 +24,14 @@ fn program.env(name: string): string? {
         let from = @load(at)
         let length = @find_byte(from, 0, 1048576)
         if length > name.len && @equal(from, wanted + 16, name.len + 1) == 1 {
-            let value = from + name.len + 1
-            if !@is_utf8(value, length - name.len - 1) { return none }
-            return @value(@copied_text(value, length - name.len - 1))
+            return @value(@copied_text(from + name.len + 1, length - name.len - 1))
         }
         at += 8
     }
     none
 }
 
-// All that comes in on standard input, up to its end.
+// All that comes in on standard input, up to its end, whatever bytes it has.
 fn program.input(): string {
     let text = @scratch(16)
     var length = 0
@@ -47,7 +44,6 @@ fn program.input(): string {
     }
     @store(text, 0)
     @store(text + 8, length)
-    if !@is_utf8(text + 16, length) { @stop(@word(""), @word("What came in is not UTF-8 text.")) }
     @value(text)
 }
 

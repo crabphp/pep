@@ -77,6 +77,17 @@ final class Lowering
     /** What the names of the tests start with, and then their number. */
     public const string TEST = 'test ';
 
+    /** The functions of the runtime for what a string can do. All of them make something new. */
+    private const array OF_TEXT = [
+        'startsWith' => '@starts_with', 'endsWith' => '@ends_with', 'toInt' => '@to_int', 'toFloat' => '@to_float', 'isUtf8' => '@is_text',
+        'indexOf' => '@index_of', 'lastIndexOf' => '@last_index_of', 'reversed' => '@reversed_text', 'trimLeft' => '@trim_left', 'trimRight' => '@trim_right',
+        'fromBase64' => '@from_base64', 'fromHex' => '@from_hex', 'urlEncode' => '@url_encode', 'urlDecode' => '@url_decode', 'escapeHtml' => '@escape_html',
+        'padLeft' => '@padded', 'padRight' => '@padded', 'byteAt' => '@byte_at',
+    ];
+
+    /** Those that can be used wrongly, and have to say where. */
+    private const array NEED_PLACE = ['byteAt', 'repeat', 'padLeft', 'padRight', 'fromBytes'];
+
     private Routine $routine;
 
     /** @var array<string, true> The functions that are called and not looked at yet. */
@@ -302,6 +313,13 @@ final class Lowering
             $this->propagate($node, $result);
         } elseif ($node instanceof MethodCall && $node->method === 'push') {
             $this->push($node);
+        } elseif ($node instanceof MethodCall && $node->method === 'insert') {
+            $this->insert($node);
+        } elseif ($node instanceof MethodCall && $node->method === 'clear') {
+            // The same as `= []`.
+            $type = $this->type($node->object);
+            [$variable, $path] = $this->path($node->object, []);
+            $this->replace($variable, $path, $this->nothingIn($type), $type);
         } elseif ($node instanceof Expression) {
             if ($result !== null && $this->type($node)->hasValue()) {
                 $this->into($result, $node);
@@ -338,7 +356,12 @@ final class Lowering
         $wrong = $this->newBlock();
         $value = $node->value;
         $texts = [$this->staticText('This is not so')];
-        if ($value instanceof Compare && !$value->right instanceof Nothing) {
+        if ($value instanceof Compare && !$value->right instanceof Nothing && self::isWhole($type = $this->type($value->left))) {
+            $sides = $this->operands([$value->left, $value->right]);
+            $this->end(new Branch($this->areSame($type, $sides, $value->comparison), $right, $wrong));
+            $this->start($wrong);
+            $texts = [$this->staticText('This is not so: '), $this->whole($sides[0], $type), $this->staticText(" {$value->comparison->value} "), $this->whole($sides[1], $type)];
+        } elseif ($value instanceof Compare && !$value->right instanceof Nothing) {
             $type = $this->comparedAs($value);
             $sides = $this->sides($value, $type);
             $this->compareTo($value->comparison, $sides, $type, $right, $wrong);
@@ -399,6 +422,11 @@ final class Lowering
             $this->add(new Ir\Call(null, '@append', [$this->address($variable, $path), $value], $variable));
             return;
         }
+        $more = $type->item === null ? null : ($node->operator !== null ? $node->value : $this->addedItems($node));
+        if ($more !== null) {
+            $this->addItems($variable, $path, $this->value($more), $type);
+            return;
+        }
         $value = $node->operator !== null ? $this->numberAs($type, $node->value) : $this->value($node->value);
         if (!$type->isInMemory()) {
             $address = $this->address($variable, $path);
@@ -432,6 +460,43 @@ final class Lowering
 
         // A block among the rest could change s, and what counts is s as it was before.
         return $first instanceof Name && $first->name === $node->target->name && !self::hasBlock($node->value) ? $parts : null;
+    }
+
+    /** The same for a list: in `all = all + more` what comes after the `+`. */
+    private function addedItems(Assignment $node): ?Expression
+    {
+        $value = $node->value;
+        $isIt = $node->target instanceof Name && $value instanceof Binary && $value->left instanceof Name && $value->left->name === $node->target->name;
+
+        return $isIt && !self::hasBlock($value->right) ? $value->right : null;
+    }
+
+    /**
+     * Adds the items of a list to one that grows where it is. Those in memory are owned first, all of
+     * them, so a list can also be added to itself, and one that is not used again gives its own.
+     *
+     * @param list<int|array{int, Position}|Inside> $path
+     */
+    private function addItems(int $variable, array $path, int $more, Type $type): void
+    {
+        $function = '@add_items';
+        if ($type->item?->isInMemory()) {
+            $kept = $this->allocate(Type::int());
+            $this->add(new Ir\Call($kept, Runtime::keep($type), [$more]));
+            [$more, $function] = [$kept, '@take_items'];
+        }
+        $this->add(new Ir\Call(null, $function, [$this->address($variable, $path), $more], $variable));
+    }
+
+    /** An empty list or map. */
+    private function nothingIn(Type $type): int
+    {
+        $empty = $this->allocate($type);
+        $this->add($type->key === null
+            ? new Build($empty, true, [])
+            : new Build($empty, false, array_fill(0, 4, $this->constant(0)), array_fill(0, 4, Type::int())));
+
+        return $empty;
     }
 
     /**
@@ -492,6 +557,19 @@ final class Lowering
             $value = $kept;
         }
         $this->add(new Ir\Call(null, '@push', [$this->address($variable, $path), $value], $variable));
+    }
+
+    private function insert(MethodCall $node): void
+    {
+        $type = $this->type($node->arguments[1]);
+        [$variable, $path] = $this->path($node->object, $node->arguments);
+        [$at, $value] = $this->operands($node->arguments);
+        if ($type->isInMemory()) {
+            $kept = $this->allocate(Type::int());
+            $this->add(new Ir\Call($kept, Runtime::keep($type), [$value]));
+            $value = $kept;
+        }
+        $this->add(new Ir\Call(null, '@insert', [$this->address($variable, $path), $at, $value, $this->placeText($node->position)], $variable));
     }
 
     /**
@@ -765,6 +843,10 @@ final class Lowering
             $this->condition($node->right, $then, $else);
             return;
         }
+        if ($node instanceof Compare && !$node->right instanceof Nothing && self::isWhole($type = $this->type($node->left))) {
+            $this->end(new Branch($this->areSame($type, $this->operands([$node->left, $node->right]), $node->comparison), $then, $else));
+            return;
+        }
         if ($node instanceof Compare && ($node->right instanceof Nothing || $this->type($node->left)->isEnum)) {
             [$left, $right] = $this->comparable($node);
             $this->end(new BranchCompare($node->comparison, $left, $right, $then, $else));
@@ -847,6 +929,10 @@ final class Lowering
         } elseif ($node instanceof ListOf && $this->program->types[$node]->key !== null) {
             // An empty map: no block of its own size, and no entries, used places or room.
             $this->add(new Build($result, false, array_fill(0, 4, $this->constant(0)), array_fill(0, 4, Type::int())));
+        } elseif ($node instanceof Binary && $this->program->types[$node]->item !== null) {
+            $type = $this->program->types[$node];
+            $lists = $this->operands([$node->left, $node->right]);
+            $this->add(new Ir\Call($result, '@join_lists', $lists, partOf: $type->item?->isInMemory() ? $lists : null));
         } elseif ($node instanceof MapOf) {
             $type = $this->program->types[$node];
             // The keys and values only pass by here, so it needs no type of its own.
@@ -857,6 +943,8 @@ final class Lowering
             $this->add(new Build($result, true, $this->operands($node->items)));
         } elseif ($node instanceof StructOf) {
             $this->structOf($result, $node);
+        } elseif ($node instanceof Field && $node->name === 'charLen' && $this->type($node->object) === Type::string()) {
+            $this->add(new Ir\Call($result, '@char_count', [$this->value($node->object)]));
         } elseif ($node instanceof Field) {
             $offset = $this->type($node->object)->isStruct ? 8 * $this->fieldNumber($node) : 8;
             $this->add(new Load($result, $this->value($node->object), $offset));
@@ -878,6 +966,8 @@ final class Lowering
             $value = $this->allocate($this->program->types[$node]);
             $this->orElse($value, $node);
             $this->add(new Copy($result, $value));
+        } elseif ($node instanceof Compare && !$node->right instanceof Nothing && self::isWhole($type = $this->type($node->left))) {
+            $this->add(new Copy($result, $this->areSame($type, $this->operands([$node->left, $node->right]), $node->comparison)));
         } elseif ($node instanceof Compare && ($node->right instanceof Nothing || $this->type($node->left)->isEnum)) {
             [$left, $right] = $this->comparable($node);
             $this->add(new Ir\Compare($result, $node->comparison, $left, $right));
@@ -935,6 +1025,36 @@ final class Lowering
         $right = $this->value($node->right);
 
         return [$this->variantIn($left), $this->variantIn($right)];
+    }
+
+    /** Whether comparing means going through all that is in it. */
+    private static function isWhole(Type $type): bool
+    {
+        return $type->isInMemory() && $type !== Type::string() && !$type->isPlainEnum();
+    }
+
+    /** @param list<int> $sides */
+    private function areSame(Type $type, array $sides, Comparison $comparison): int
+    {
+        $same = $this->allocate(Type::int());
+        $this->add(new Ir\Call($same, Runtime::same($type), $sides));
+        $result = $this->allocate(Type::bool());
+        $this->add(new Ir\Compare($result, Comparison::Equal, $same, $this->constant($comparison === Comparison::Equal ? 1 : 0)));
+
+        return $result;
+    }
+
+    /** A list, struct and so on as text, for the message of an `assert`. */
+    private function whole(int $value, Type $type): int
+    {
+        $at = $this->allocate(Type::int());
+        $this->add(new Ir\Call($at, '@begin_json', []));
+        $end = $this->allocate(Type::int());
+        $this->add(new Ir\Call($end, Runtime::show($type), [$at, $value]));
+        $text = $this->allocate(Type::string());
+        $this->add(new Ir\Call($text, '@end_json', [$end]));
+
+        return $text;
     }
 
     /** The type that both sides of a comparison have, or get. */
@@ -1131,7 +1251,11 @@ final class Lowering
             return;
         }
         if ($node->method === 'toInt' && count($values) === 2) {
-            $this->add(new Ir\Call($result, '@to_int_in_base', [...$values, $this->placeOf($node->position)]));
+            $this->add(new Ir\Call($result, '@to_int_in_base', [...$values, $this->placeText($node->position)]));
+            return;
+        }
+        if ($type->key !== null && $node->method === 'merged') {
+            $this->add(new Ir\Call($result, '@merged', [...$values, $this->kindOf($type)], partOf: $values));
             return;
         }
         if ($type->key !== null) {
@@ -1146,16 +1270,21 @@ final class Lowering
             $this->add(new Ir\Call($result, '@sorted', [...$values, $this->constant(match ($type->item) { Type::string() => 1, Type::float() => 2, default => 0 })], partOf: $values[0]));
             return;
         }
+        if (in_array($node->method, self::NEED_PLACE, true)) {
+            if ($node->method === 'padLeft' || $node->method === 'padRight') {
+                $values[] = $this->constant($node->method === 'padLeft' ? 1 : 0);
+            }
+            $values[] = $this->placeText($node->position);
+        }
+        if ($node->method === 'slice' && count($values) === 2) {
+            $values[] = $this->constant(PHP_INT_MAX);
+        }
+        if ($type->item !== null && $this->ofList($result, $node, $type, $values)) {
+            return;
+        }
         $isGet = $node->method === 'get' && $type->item !== null;
         // What `get` gives is still in the list. Everything else is new.
-        $function = $isGet ? ($type->item->isInMemory() ? '@get_item' : '@get_place') : '@' . match ($node->method) {
-            'startsWith' => 'starts_with',
-            'endsWith' => 'ends_with',
-            'toInt' => 'to_int',
-            'toFloat' => 'to_float',
-            'join' => 'join_list',
-            default => $node->method,
-        };
+        $function = $isGet ? ($type->item->isInMemory() ? '@get_item' : '@get_place') : ($node->method === 'join' ? '@join_list' : self::OF_TEXT[$node->method] ?? "@{$node->method}");
         $this->add(new Ir\Call($result, $function, $values, partOf: $isGet ? $values[0] : null));
     }
 
@@ -1176,7 +1305,7 @@ final class Lowering
             case 'toString':
             case 'int toString':
                 $this->add(count($values) === 2
-                    ? new Ir\Call($result, '@int_in_base', [...$values, $this->placeOf($node->position)])
+                    ? new Ir\Call($result, '@int_in_base', [...$values, $this->placeText($node->position)])
                     : new Copy($result, $this->shown($values[0], $type)));
                 break;
             case 'min':
@@ -1195,7 +1324,7 @@ final class Lowering
                 }, fn() => $values[0]);
                 break;
             case 'int pow':
-                $this->add(new Ir\Call($result, '@int_pow', [...$values, $this->placeOf($node->position)]));
+                $this->add(new Ir\Call($result, '@int_pow', [...$values, $this->placeText($node->position)]));
                 break;
             case 'isNan':
                 $this->add(new Ir\Compare($result, Comparison::NotEqual, $values[0], $values[0]));
@@ -1209,7 +1338,7 @@ final class Lowering
                 $this->add(new Ir\Compare($result, Comparison::LessOrEqual, $size, $largest));
                 break;
             case 'format':
-                $this->add(new Ir\Call($result, '@float_format', [...$values, $this->placeOf($node->position)]));
+                $this->add(new Ir\Call($result, '@float_format', [...$values, $this->placeText($node->position)]));
                 break;
             default:
                 $this->add(new Ir\Call($result, "@float_{$node->method}", $values));
@@ -1242,17 +1371,78 @@ final class Lowering
     private function calculate(int $result, Operator $operator, int $left, int $right, Position $position): void
     {
         $this->add($operator === Operator::Remainder && $this->routine->types[$result] === Type::float()
-            ? new Ir\Call($result, '@float_remainder', [$left, $right, $this->placeOf($position)])
+            ? new Ir\Call($result, '@float_remainder', [$left, $right, $this->placeText($position)])
             : new Calculate($result, $operator, $left, $right, $position));
     }
 
-    /** For a mistake that the runtime notices: a text that says where this is in the source. */
-    private function placeOf(Position $position): int
+    /**
+     * What a list can do besides `get`, `join` and `sorted`. Gives false for those.
+     *
+     * @param list<int> $values The list, and what stands in the brackets.
+     */
+    private function ofList(int $result, MethodCall $node, Type $type, array $values): bool
     {
-        $place = $this->allocate(Type::int());
-        $this->add(new Ir\PlaceText($place, $position));
+        $isInMemory = $type->item?->isInMemory() ?? false;
+        $kind = $this->constant(match ($type->item) { Type::string() => 1, Type::float() => 2, default => 0 });
+        // The same items in another list are still those of the first one.
+        $partOf = $isInMemory ? $values[0] : null;
+        switch ($node->method) {
+            case 'slice':
+                $this->add(new Ir\Call($result, '@slice_list', $values, partOf: $partOf));
+                return true;
+            case 'reversed':
+                $this->add(new Ir\Call($result, '@reversed_list', $values, partOf: $partOf));
+                return true;
+            case 'unique':
+                $this->add(new Ir\Call($result, '@unique', [...$values, $kind], partOf: $partOf));
+                return true;
+            case 'fromBytes':
+                $this->add(new Ir\Call($result, '@from_bytes', $values));
+                return true;
+            case 'contains':
+            case 'indexOf':
+                $at = $this->allocate(Type::int());
+                $this->add(new Ir\Call($at, Runtime::find($type), $values));
+                $this->add($node->method === 'indexOf'
+                    ? new Ir\Call($result, '@maybe_place', [$at])
+                    : new Ir\Compare($result, Comparison::GreaterOrEqual, $at, $this->constant(0)));
+                return true;
+            case 'first':
+            case 'last':
+            case 'min':
+            case 'max':
+                $at = $this->constant(0);
+                if ($node->method === 'last') {
+                    $length = $this->allocate(Type::int());
+                    $this->add(new Load($length, $values[0], 8));
+                    $this->add(new Calculate($at = $this->allocate(Type::int()), Operator::Subtract, $length, $this->constant(1), $node->position));
+                } elseif ($node->method !== 'first') {
+                    $this->add(new Ir\Call($at = $this->allocate(Type::int()), '@first_in_order', [$values[0], $kind, $this->constant($node->method === 'max' ? 1 : 0)]));
+                }
+                $this->add(new Ir\Call($result, $isInMemory ? '@get_item' : '@get_place', [$values[0], $at], partOf: $values[0]));
+                return true;
+            case 'sum':
+                $this->sum($result, $values[0], $type->item ?? throw new \LogicException(), $node->position);
+                return true;
+            default:
+                return false;
+        }
+    }
 
-        return $place;
+    /** As a loop in the program itself, where what does not fit in an int is noticed. */
+    private function sum(int $result, int $list, Type $item, Position $position): void
+    {
+        $sum = $this->allocate($item);
+        $this->add(new Constant($sum, 0));
+        $length = $this->allocate(Type::int());
+        $this->add(new Load($length, $list, 8));
+        $counter = $this->constant(0);
+        $value = $this->allocate($item);
+        $this->count($counter, $length, new Ast\Block($position, []), $position, function () use ($sum, $list, $counter, $value, $position): void {
+            $this->add(new LoadItem($value, $list, $counter, null));
+            $this->add(new Calculate($sum, Operator::Add, $sum, $value, $position));
+        });
+        $this->add(new Copy($result, $sum));
     }
 
     /**
@@ -1407,8 +1597,16 @@ final class Lowering
     /** For a mistake that only the standard library notices: which line asked for it. */
     private function sayPlace(Position $position): void
     {
-        $place = $this->placeOf($position);
-        $this->add(new Ir\Call(null, '@set', [$this->constant(60), $place]));
+        $this->add(new Ir\Call(null, '@set', [$this->constant(60), $this->placeText($position)]));
+    }
+
+    /** For a mistake that the runtime notices: a text that says where this is in the source. */
+    private function placeText(Position $position): int
+    {
+        $place = $this->allocate(Type::int());
+        $this->add(new Ir\PlaceText($place, $position));
+
+        return $place;
     }
 
     /**
@@ -1474,8 +1672,8 @@ final class Lowering
     private function writeJson(Ast\Call $node, ?int $result): void
     {
         $value = $this->value($node->arguments[0]);
-        if (Runtime::hasFloat($this->type($node->arguments[0]))) {
-            // Not every float can be written.
+        if (Runtime::mayNotBeJson($this->type($node->arguments[0]))) {
+            // Not every float and string can be written.
             $this->sayPlace($node->position);
         }
         $at = $this->allocate(Type::int());

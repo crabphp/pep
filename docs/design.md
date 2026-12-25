@@ -28,7 +28,7 @@ Types are inferred for variables, and may be written where there is nothing to i
 | `int` | whole number, 64-bit |
 | `float` | number with a fraction, 64-bit IEEE 754 |
 | `bool` | `true` or `false` |
-| `string` | text, UTF-8 |
+| `string` | text, UTF-8, or any other bytes |
 | `list<T>` | values in order |
 | `map<K, V>` | keys and values, in the order they were added |
 | `T?` | a `T`, or `none` |
@@ -43,11 +43,15 @@ What a number can do is a method on it: `x.min(y)`, not `min(x, y)`. So there is
 
 A `float` calculates as IEEE 754 says, with `inf` and `nan`, but for a division by zero: that is a mistake, as with an `int`. It is shown with the fewest digits that read back as the same float, as PHP does, and always with a point. Powers, logarithms and angles come from Pep's own code, as [exact as a float allows](architecture.md#the-runtime) and the same on every processor. `format` rounds a half of what people read and not of the bits, as PHP does: `1.005.format(2)` is `1.01`.
 
-Every value behaves like a copy, as PHP arrays do: after `let b = a`, changing one never changes the other.
+Every value behaves like a copy, as PHP arrays do: after `let b = a`, changing one never changes the other. So `==` compares what is in two values, however deep, and never whether they are the same place in memory. A map is the same as another with its entries in any order.
+
+What a value can do is a method of it. One that gives a new value is named after what that is, as `sorted()` and `merged(other)`; one that changes it is an order, as `push(x)` and `clear()`.
 
 ## Text
 
 `"Hello {user.name}"` puts a value in a string. `\{` writes a plain brace.
+
+A string holds any bytes, as in PHP, so there is no second type for them. Bytes pass through everywhere; only what demands text looks at them, such as JSON and the head of a request. Places in a string count bytes, and what is about characters says so by its name or in the guide.
 
 ## Structs and enums
 

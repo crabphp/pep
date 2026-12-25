@@ -54,6 +54,9 @@ same('types that end in >>', ["2 1 5\n", '', 0], program("let a: list<list<int>>
 same('a variable that changes in the middle', ["3 10 1 9 4\n", '', 0], program("var x = 3\nlet a = x.min(if true { x = 10\n x } else { 0 })\nlet b = x\nx = 1\nlet c = x & if true { x = 9\n 3 } else { 0 }\nlet d = x\nx = 2\nx = x.pow(x)\nprint(\"{a} {b} {c} {d} {x}\")"));
 same('names of your own', ["3 5 6 7\n", '', 0], program("fn abs(x: int): int { x + 1 }\nfn min(a: int, b: int): int { a + b }\nstruct P { pi: int, e: int }\nlet math = P { pi: 6, e: 7 }\nlet shape = math\nlet pi = 3\nprint(\"{abs(2)} {min(2, pi)} {shape.pi} {shape.e}\")"));
 
+same('next to lists, maps and texts', ["4 7 11 7 4 2 true true false 255 255 [ff,1f]\n", '', 0], program("var l = [4, 7]\nprint(\"{l.min() ?? 0} {l.max() ?? 0} {l.sum()} {(l.max() ?? int.min).min(int.max)} {(l.first() ?? 0) & 6} {(l + [1 << 3]).indexOf(8) ?? -1} {l + [6 & 3] == [4, 7, 2]} {[1.5.max(2)] == [2.0]} {[\"a\": 1 | 2] == [\"a\": 1]} {\"xff\".slice(1).toInt(16) ?? 0} {[\"f\", \"f\"].join(\"\").toInt(16) ?? 0} [{[255.toString(16), 31.toString(16)].join(\",\")}]\")"));
+same('what a list gets of numbers', ["9 27 10 3 1.50,2.00\n", '', 0], program("var l = [1]\nl += [2, 3 << 1]\nl.push(9.min(20))\nvar sizes: list<string> = []\nfor x in [1.5, 2] { sizes.push(x.format(2)) }\nprint(\"{l.max() ?? 0} {l.sum() + (l.last() ?? 0)} {l.sum() ^ 24} {l.sorted().slice(1, 4).len} {sizes.join(\",\")}\")"));
+
 // Mistakes while running.
 $overflow = 'This result does not fit in an int.';
 $shift = 'A shift goes from 0 to 63 places.';
@@ -134,6 +137,15 @@ foreach ([
     'print(is_infinite(1.5))' => [1, 7, 'Pep has no function `is_infinite`.', '!1.5.isFinite()'],
     'print(number_format(1.5, 2))' => [1, 7, $method('number_format'), '1.5.format(2)'],
     'print(round(1.555, 2))' => [1, 7, 'Pep has no function `round`. `format` gives a text with so many digits.', '1.555.format(2)'],
+    "let l = [1]\nprint(max(l))" => [2, 7, 'There is no function `max`.', 'l.max()'],
+    "let l = [1]\nprint(Math.min(l))" => [2, 7, 'There is no function `Math.min`.', 'l.min()'],
+    "let l = [1]\nprint(l | [2])" => [2, 7, '`|` needs an `int`, and this is a `list<int>`.', null],
+    "let l = [1]\nprint((l + [2] & 1).len)" => [2, 16, $both('+', '&'), '(a + b) & c'],
+    "let l = [1]\nprint(l.max() ?? 0 | 1)" => [2, 20, $both('??', '|'), 'a ?? (b | c)'],
+    "var l = [1]\nl |= [2]" => [2, 1, '`|=` works on `int`, and `l` is a `list<int>`.', null],
+    'print(strval(5))' => [1, 7, $method('strval'), '5.toString()'],
+    'print(floatval("1.5"))' => [1, 7, $method('floatval'), '"1.5".toFloat()'],
+    'print(strlen("ab"))' => [1, 7, 'There is no function `strlen`.', '"ab".len'],
     'print(intdiv(7, 2))' => [1, 7, 'Pep has no function `intdiv`. `/` of two `int`s gives an `int`.', '7 / 2'],
     'print(fmod(7.5, 2))' => [1, 7, 'Pep has no function `fmod`, but `%`.', '7.5 % 2'],
     'print(dechex(255))' => [1, 7, $method('dechex'), '255.toString(16)'],

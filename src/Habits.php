@@ -4,11 +4,84 @@ declare(strict_types=1);
 
 namespace Pep;
 
-/** How other languages calculate, and what Pep has for it. An unknown name is looked up here. */
+use Pep\Ast\Binary;
+use Pep\Ast\Decimal;
+use Pep\Ast\Expression;
+use Pep\Ast\Field;
+use Pep\Ast\Integer;
+use Pep\Ast\Item;
+use Pep\Ast\MethodCall;
+use Pep\Ast\Name;
+use Pep\Ast\Negate;
+use Pep\Ast\Text;
+
+/** What to write in Pep for functions and methods that other languages have for numbers, text, lists and maps. */
 final class Habits
 {
-    /** Functions of one number that are methods in Pep. */
-    private const array METHODS = [
+    public const string NO_FUNCTIONS = 'Functions as values are not there yet. Write a `for`.';
+
+    /** Functions of PHP and Python: `$1` is the first value they get, and one that starts the text is what the method is of. */
+    private const array CALLS = [
+        'strlen' => '$1.len', 'count' => '$1.len', 'sizeof' => '$1.len', 'len' => '$1.len', 'mb_strlen' => '$1.charLen', 'iconv_strlen' => '$1.charLen',
+        'mb_substr' => '$1.chars().slice($2).join("")',
+        'strpos' => '$1.indexOf($2)', 'mb_strpos' => '$1.indexOf($2)', 'stripos' => '$1.lower().indexOf($2)', 'strrpos' => '$1.lastIndexOf($2)',
+        'str_contains' => '$1.contains($2)', 'str_starts_with' => '$1.startsWith($2)', 'str_ends_with' => '$1.endsWith($2)',
+        'str_replace' => '$3.replace($1, $2)', 'explode' => '$2.split($1)', 'implode' => '$2.join($1)', 'join' => '$2.join($1)', 'str_split' => '$1.chars()', 'mb_str_split' => '$1.chars()',
+        'trim' => '$1.trim()', 'ltrim' => '$1.trimLeft()', 'rtrim' => '$1.trimRight()', 'chop' => '$1.trimRight()',
+        'strtolower' => '$1.lower()', 'mb_strtolower' => '$1.lower()', 'strtoupper' => '$1.upper()', 'mb_strtoupper' => '$1.upper()',
+        'str_repeat' => '$1.repeat($2)', 'str_pad' => '$1.padRight($2, $3)', 'mb_str_pad' => '$1.padRight($2, $3)', 'strrev' => '$1.reversed()', 'reversed' => '$1.reversed()',
+        'ord' => '$1.byteAt(0)', 'chr' => '[$1].fromBytes()', 'mb_check_encoding' => '$1.isUtf8()',
+        'htmlspecialchars' => '$1.escapeHtml()', 'htmlentities' => '$1.escapeHtml()',
+        'rawurlencode' => '$1.urlEncode()', 'urlencode' => '$1.urlEncode()', 'encodeURIComponent' => '$1.urlEncode()',
+        'rawurldecode' => '$1.urlDecode()', 'urldecode' => '$1.urlDecode()', 'decodeURIComponent' => '$1.urlDecode()',
+        'base64_encode' => '$1.base64()', 'btoa' => '$1.base64()', 'base64_decode' => '$1.fromBase64()', 'atob' => '$1.fromBase64()',
+        'bin2hex' => '$1.hex()', 'hex2bin' => '$1.fromHex()',
+        'sprintf' => '"Hello {name}"', 'printf' => 'print("Hello {name}")',
+        'strcmp' => '$1 == $2', 'empty' => '$1.len == 0', 'is_null' => '$1 == none', 'isset' => '$1 != none',
+        'array_push' => '$1.push($2)', 'append' => '$1.push($2)', 'array_pop' => '$1.pop()', 'array_shift' => '$1.remove(0)', 'array_unshift' => '$1.insert(0, $2)',
+        'in_array' => '$2.contains($1)', 'array_search' => '$2.indexOf($1)', 'array_keys' => '$1.keys()', 'array_values' => '$1.values()', 'array_key_exists' => '$2.has($1)',
+        'array_sum' => '$1.sum()', 'array_unique' => '$1.unique()', 'array_reverse' => '$1.reversed()', 'array_merge' => '$1 + $2', 'array_replace' => '$1.merged($2)',
+        'array_key_first' => '$1.keys().first()', 'array_key_last' => '$1.keys().last()', 'array_first' => '$1.first()', 'array_last' => '$1.last()',
+        'sort' => '$1 = $1.sorted()', 'rsort' => '$1 = $1.sorted().reversed()', 'sorted' => '$1.sorted()', 'range' => '0..10',
+        'json_encode' => 'json.write($1)', 'json_decode' => 'json.read($1)?',
+        'file_get_contents' => 'file.read($1)?', 'file_put_contents' => 'file.write($1, $2)?', 'file_exists' => 'file.exists($1)', 'is_file' => 'file.exists($1)', 'unlink' => 'file.delete($1)?',
+        'mkdir' => 'file.makeFolder($1)?', 'rename' => 'file.rename($1, $2)?', 'scandir' => 'file.list($1)?',
+        'time' => 'time.now()', 'var_dump' => 'print($1)', 'print_r' => 'print($1)', 'println' => 'print($1)', 'die' => 'program.exit(1)', 'exit' => 'program.exit(1)', 'getenv' => 'program.env($1)',
+    ];
+
+    /** Functions that take a function themselves. */
+    private const array CALLS_WITH_FUNCTIONS = ['array_map', 'array_filter', 'array_reduce', 'array_walk', 'array_any', 'array_all', 'array_find', 'usort', 'uasort', 'uksort', 'map', 'filter', 'reduce'];
+
+    /** Of a string: `$0` is what the method is of. */
+    private const array OF_STRING = [
+        'length' => '$0.len', 'size' => '$0.len', 'count' => '$0.len', 'substring' => '$0.slice($all)', 'sub' => '$0.slice($all)', 'includes' => '$0.contains($1)', 'include' => '$0.contains($1)', 'has' => '$0.contains($1)',
+        'find' => '$0.indexOf($1)', 'search' => '$0.indexOf($1)', 'position' => '$0.indexOf($1)', 'rfind' => '$0.lastIndexOf($1)', 'index' => '$0.indexOf($1)',
+        'toUpperCase' => '$0.upper()', 'toUpper' => '$0.upper()', 'to_uppercase' => '$0.upper()', 'uppercase' => '$0.upper()', 'toLowerCase' => '$0.lower()', 'toLower' => '$0.lower()', 'to_lowercase' => '$0.lower()', 'lowercase' => '$0.lower()',
+        'strip' => '$0.trim()', 'trimStart' => '$0.trimLeft()', 'trim_start' => '$0.trimLeft()', 'ltrim' => '$0.trimLeft()', 'lstrip' => '$0.trimLeft()', 'trimEnd' => '$0.trimRight()', 'trim_end' => '$0.trimRight()', 'rtrim' => '$0.trimRight()', 'rstrip' => '$0.trimRight()',
+        'padStart' => '$0.padLeft($1, $2)', 'rjust' => '$0.padLeft($1, $2)', 'padEnd' => '$0.padRight($1, $2)', 'ljust' => '$0.padRight($1, $2)', 'zfill' => '$0.padLeft($1, "0")',
+        'replaceAll' => '$0.replace($1, $2)', 'starts_with' => '$0.startsWith($1)', 'startswith' => '$0.startsWith($1)', 'ends_with' => '$0.endsWith($1)', 'endswith' => '$0.endsWith($1)',
+        'reverse' => '$0.reversed()', 'rev' => '$0.reversed()', 'charCodeAt' => '$0.byteAt($1)', 'codePointAt' => '$0.byteAt($1)', 'splitlines' => '$0.lines()', 'toArray' => '$0.chars()', 'characters' => '$0.chars()',
+        'concat' => '$0 + $1', 'append' => '$0 += $1', 'push' => '$0 += $1', 'push_str' => '$0 += $1', 'isEmpty' => '$0.len == 0', 'is_empty' => '$0.len == 0', 'empty' => '$0.len == 0', 'equals' => '$0 == $1',
+        'parseInt' => '$0.toInt()', 'toFloatOrNull' => '$0.toFloat()', 'toNumber' => '$0.toFloat()', 'parse' => '$0.toInt()', 'toBase64' => '$0.base64()', 'toHex' => '$0.hex()', 'encode' => '$0.urlEncode()', 'decode' => '$0.urlDecode()', 'toBytes' => '$0.bytes()', 'as_bytes' => '$0.bytes()', 'escape' => '$0.escapeHtml()',
+        'clear' => '$0 = ""',
+    ];
+
+    private const array OF_LIST = [
+        'length' => '$0.len', 'size' => '$0.len', 'count' => '$0.len', 'append' => '$0.push($1)', 'add' => '$0.push($1)', 'push_back' => '$0.push($1)', 'concat' => '$0 + $1', 'extend' => '$0 += $1', 'merge' => '$0 + $1', 'merged' => '$0 + $1', 'addAll' => '$0 += $1',
+        'includes' => '$0.contains($1)', 'include' => '$0.contains($1)', 'has' => '$0.contains($1)', 'find' => '$0.indexOf($1)', 'index' => '$0.indexOf($1)', 'position' => '$0.indexOf($1)', 'reverse' => '$0 = $0.reversed()', 'rev' => '$0.reversed()',
+        'shift' => '$0.remove(0)', 'unshift' => '$0.insert(0, $1)', 'prepend' => '$0.insert(0, $1)', 'delete' => '$0.remove($1)', 'removeAt' => '$0.remove($1)', 'remove_at' => '$0.remove($1)', 'del' => '$0.remove($1)', 'splice' => '$0.remove($1)', 'at' => '$0.get($1)',
+        'distinct' => '$0.unique()', 'uniq' => '$0.unique()', 'dedup' => '$0.unique()', 'isEmpty' => '$0.len == 0', 'is_empty' => '$0.len == 0', 'empty' => '$0.len == 0', 'subarray' => '$0.slice($all)', 'copy' => 'let other = $0', 'clone' => 'let other = $0',
+        'enumerate' => 'for i, item in $0 {', 'entries' => 'for i, item in $0 {', 'iter' => 'for item in $0 {', 'implode' => '$0.join($1)', 'toString' => '$0.join(", ")', 'toText' => '$0.join(", ")', 'set' => '$0[$1] = $2',
+    ];
+
+    private const array OF_MAP = [
+        'length' => '$0.len', 'size' => '$0.len', 'count' => '$0.len', 'merge' => '$0.merged($1)', 'update' => '$0 = $0.merged($1)', 'extend' => '$0 = $0.merged($1)', 'putAll' => '$0 = $0.merged($1)',
+        'items' => 'for key, value in $0 {', 'entries' => 'for key, value in $0 {', 'iter' => 'for key, value in $0 {', 'isEmpty' => '$0.len == 0', 'is_empty' => '$0.len == 0', 'empty' => '$0.len == 0', 'copy' => 'let other = $0', 'clone' => 'let other = $0',
+        'pop' => '$0.remove($1)', 'contains_key' => '$0.has($1)', 'hasKey' => '$0.has($1)', 'sorted' => '$0.keys().sorted()', 'first' => '$0.values().first()', 'last' => '$0.values().last()', 'sum' => '$0.values().sum()',
+    ];
+
+    /** Numbers: functions of one of them that are methods in Pep. In small letters, as the languages differ in that. */
+    private const array CALLS_OF_NUMBERS = [
         'abs' => 'abs', 'fabs' => 'abs', 'floor' => 'floor', 'ceil' => 'ceil', 'round' => 'round', 'sqrt' => 'sqrt', 'exp' => 'exp', 'log' => 'log', 'ln' => 'log',
         'log10' => 'log10', 'log2' => 'log2', 'sin' => 'sin', 'cos' => 'cos', 'tan' => 'tan', 'atan' => 'atan', 'arctan' => 'atan',
         'is_nan' => 'isNan', 'isnan' => 'isNan', 'is_finite' => 'isFinite', 'isfinite' => 'isFinite',
@@ -16,23 +89,182 @@ final class Habits
         'doubleval' => 'toFloat', 'parsefloat' => 'toFloat', 'strval' => 'toString', 'str' => 'toString', 'string' => 'toString',
     ];
 
-    /** What the types of other languages, as in `(int) x`, become. */
+    /** Numbers: what the types of other languages, as in `(int) x`, become. */
     public const array CASTS = [
         'int' => 'toInt()', 'integer' => 'toInt()', 'i32' => 'toInt()', 'i64' => 'toInt()', 'usize' => 'toInt()', 'u64' => 'toInt()',
         'float' => 'toFloat()', 'double' => 'toFloat()', 'f64' => 'toFloat()', 'f32' => 'toFloat()', 'number' => 'toFloat()', 'string' => 'toString()',
     ];
 
+    /** What is called and has no value after it, for who leaves out the brackets. */
+    private const array WITHOUT_VALUES = [
+        'string' => ['trim', 'trimLeft', 'trimRight', 'lower', 'upper', 'toInt', 'toFloat', 'chars', 'bytes', 'lines', 'reversed', 'base64', 'fromBase64', 'hex', 'fromHex', 'urlEncode', 'urlDecode', 'escapeHtml', 'isUtf8'],
+        'list' => ['first', 'last', 'pop', 'sorted', 'reversed', 'unique', 'sum', 'min', 'max', 'clear', 'fromBytes'],
+        'map' => ['keys', 'values', 'clear'],
+    ];
+
     /**
+     * For a function that Pep does not have.
+     *
+     * @param list<Expression> $arguments
+     */
+    public static function call(string $name, array $arguments, Position $position): ?Problem
+    {
+        if (in_array($name, self::CALLS_WITH_FUNCTIONS, true)) {
+            return new Problem($position, "There is no function `{$name}`. " . self::NO_FUNCTIONS, 'for item in items {');
+        }
+        // Of one value they are about a list: `max(l)`. With more, and for all else that calculates, about numbers.
+        $ofList = count($arguments) === 1 && preg_match('/^(?:math\.)?(min|max)$/i', $name, $found) === 1 ? strtolower($found[1]) : null;
+        $habit = $ofList === null ? self::ofNumbers($name, array_map(self::calculated(...), $arguments)) : null;
+        if ($habit !== null) {
+            return new Problem($position, ...$habit);
+        }
+        $given = array_map(self::text(...), $arguments);
+        $write = match (true) {
+            $name === 'substr' || $name === 'array_slice' => self::filled('$1.slice(' . self::fromAndLength($arguments, 1) . ')', '', $given),
+            $ofList !== null => self::filled("\$1.{$ofList}()", '', $given),
+            default => isset(self::CALLS[$name]) ? self::filled(self::CALLS[$name], '', $given) : null,
+        };
+
+        return $write === null ? null : new Problem($position, "There is no function `{$name}`.", $write);
+    }
+
+    /**
+     * For a method that this type does not have: what to write instead.
+     *
+     * @param list<Expression> $arguments
+     */
+    public static function method(Type $type, Expression $object, string $name, array $arguments): ?string
+    {
+        if ($type->isNumber()) {
+            return self::methodOfNumber($name, $type === Type::float(), implode(', ', array_map(self::calculated(...), $arguments)));
+        }
+        if ($type === Type::bool()) {
+            return $name === 'toInt' ? 'if ' . self::calculated($object) . ' { 1 } else { 0 }' : null;
+        }
+        $self = self::text($object);
+        $given = array_map(self::text(...), $arguments);
+        if ($name === 'substr' && $type === Type::string()) {
+            return self::filled('$0.slice(' . self::fromAndLength($arguments, 0) . ')', $self, $given);
+        }
+        if ($type === Type::string() && in_array($name, ['charAt', 'char_at', 'at', 'get'], true)) {
+            return self::character($object, $arguments[0] ?? null);
+        }
+        $write = (match (true) {
+            $type === Type::string() => self::OF_STRING,
+            $type->item !== null => self::OF_LIST,
+            $type->key !== null => self::OF_MAP,
+            default => [],
+        })[$name] ?? null;
+
+        return $write === null ? null : self::filled($write, $self, $given);
+    }
+
+    /** `s.trim` for `s.trim()`, and `s.length`. */
+    public static function field(Type $type, string $name): ?string
+    {
+        $kind = $type === Type::string() ? 'string' : ($type->item !== null ? 'list' : ($type->key !== null ? 'map' : ''));
+
+        return match (true) {
+            $kind === '' => null,
+            in_array($name, ['length', 'size', 'count'], true) => 'len',
+            in_array($name, self::WITHOUT_VALUES[$kind], true) => "{$name}()",
+            default => null,
+        };
+    }
+
+    /** `s[0]`: a character has no type of its own, so it is a short string. */
+    public static function character(Expression $string, ?Expression $at): string
+    {
+        $from = $at === null ? '...' : self::text($at);
+        $to = match (true) {
+            // The last one goes up to the end.
+            $from === '-1' => null,
+            $at instanceof Integer => (string) ($at->value + 1),
+            $from === '...' => '...',
+            default => "{$from} + 1",
+        };
+
+        return self::filled('$0.slice(' . $from . ($to === null ? ')' : ", {$to})"), self::text($string), []);
+    }
+
+    /**
+     * PHP says how long a part is, and Pep where it ends.
+     *
+     * @param list<Expression> $arguments
+     */
+    private static function fromAndLength(array $arguments, int $first): string
+    {
+        $from = $arguments[$first] ?? null;
+        $length = $arguments[$first + 1] ?? null;
+        if ($from === null || $length === null) {
+            return $from === null ? '...' : self::text($from);
+        }
+        [$a, $b] = [self::text($from), self::text($length)];
+
+        return match (true) {
+            // One below 0 counts from the end in both.
+            $a === '0', $b[0] === '-' => "{$a}, {$b}",
+            // One that ends at the end.
+            $from instanceof Integer && $length instanceof Integer && $from->value < 0 && $from->value + $length->value >= 0 => $a,
+            $from instanceof Integer && $length instanceof Integer => "{$a}, " . ($from->value + $length->value),
+            default => "{$a}, {$a} + {$b}",
+        };
+    }
+
+    /** @param list<string> $given */
+    private static function filled(string $write, string $self, array $given): string
+    {
+        $values = [$self, ...$given];
+
+        return (string) preg_replace_callback('/\$(\d|all)(\.?)/', static function (array $found) use ($values, $given): string {
+            $value = $found[1] === 'all' ? implode(', ', $given) : $values[(int) $found[1]] ?? '...';
+
+            // Before a dot, three more would be hard to read.
+            return ($found[2] !== '' && str_starts_with($value, '...') ? '(...)' . substr($value, 3) : $value) . $found[2];
+        }, $write);
+    }
+
+    /** An expression as it was written, if it is a short one. */
+    public static function text(Expression $node): string
+    {
+        return match (true) {
+            $node instanceof Name => $node->name,
+            $node instanceof Integer => (string) $node->value,
+            $node instanceof Field => self::text($node->object) . ".{$node->name}",
+            $node instanceof Item => self::text($node->list) . '[' . self::text($node->index) . ']',
+            $node instanceof Text && count($node->parts) < 2 && is_string($node->parts[0] ?? '') && strlen($node->parts[0] ?? '') < 30
+                => '"' . strtr($node->parts[0] ?? '', ['\\' => '\\\\', '"' => '\"', '{' => '\{', "\n" => '\n', "\t" => '\t', "\r" => '\r']) . '"',
+            default => '...',
+        };
+    }
+
+    /** Like text(), but with what is calculated: `(a - 1)` in place of three dots. */
+    public static function calculated(Expression $node): string
+    {
+        return match (true) {
+            $node instanceof Decimal => var_export($node->value, true),
+            $node instanceof Binary => '(' . self::calculated($node->left) . " {$node->operator->value} " . self::calculated($node->right) . ')',
+            $node instanceof Negate => '(-' . self::calculated($node->operand) . ')',
+            $node instanceof MethodCall => self::calculated($node->object) . ".{$node->method}(" . implode(', ', array_map(self::calculated(...), $node->arguments)) . ')',
+            default => ($text = self::text($node)) === '...' ? '(...)' : $text,
+        };
+    }
+
+    // Numbers
+
+    /**
+     * A function that calculates.
+     *
      * @param list<string> $values The arguments, as they can be written.
      * @return ?array{string, string} What is wrong, and what to write.
      */
-    public static function call(string $function, array $values): ?array
+    private static function ofNumbers(string $function, array $values): ?array
     {
         $name = strtolower((string) preg_replace('/^math\./i', '', $function));
         [$x, $y, $z] = [...$values, 'x', 'y', 'z'];
         // Without arguments, or with too few, it is only about the form.
         $y = count($values) === 1 ? 'y' : $y;
-        $method = self::METHODS[$name] ?? null;
+        $method = self::CALLS_OF_NUMBERS[$name] ?? null;
         $isMethod = "Pep has no function `{$function}`. It is a method of the value.";
         if ($name === 'round' && count($values) > 1) {
             return ["Pep has no function `{$function}`. `format` gives a text with so many digits.", "{$x}.format({$y})"];
@@ -92,7 +324,7 @@ final class Habits
     }
 
     /** The method that is meant by one of a number that Pep does not have. */
-    public static function method(string $name, bool $isFloat, string $values): ?string
+    private static function methodOfNumber(string $name, bool $isFloat, string $values): ?string
     {
         return match (strtolower($name)) {
             'tofixed', 'number_format', 'numberformat' => $isFloat ? 'format(' . ($values === '' ? '2' : $values) . ')' : null,
