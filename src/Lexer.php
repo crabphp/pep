@@ -101,7 +101,7 @@ final class Lexer
             $this->counted = $this->offset;
             return new Token(TokenKind::Newline, "\n", $position);
         }
-        if (preg_match('/\G[0-9][0-9A-Za-z_]*(\.[0-9]+)?/', $this->source, $match, 0, $this->offset) === 1) {
+        if (preg_match('/\G[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?[0-9A-Za-z_]*/', $this->source, $match, 0, $this->offset) === 1) {
             return $this->number($match[0], $position);
         }
         // Only the names that are there, so that `file.name` can be the field of a variable.
@@ -176,18 +176,25 @@ final class Lexer
 
     private function number(string $text, Position $position): Token
     {
-        if (str_contains($text, '.')) {
-            throw new Problem($position, 'Pep has only whole numbers for now.');
-        }
-        if (strspn($text, '0123456789') !== strlen($text)) {
+        if (preg_match('/^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$/D', $text) !== 1) {
             throw new Problem($position, "`{$text}` is not a number. Use only the digits 0 to 9.");
         }
-        if (strlen($text) > 1 && $text[0] === '0') {
-            $plain = ltrim($text, '0');
-            throw new Problem($position, 'A number does not start with 0.', $plain === '' ? '0' : $plain);
+        if (preg_match('/^0[0-9]/', $text) === 1) {
+            throw new Problem($position, 'A number does not start with 0.', preg_replace('/^0+(?=[0-9])/', '', $text));
+        }
+        $isWhole = strspn($text, '0123456789') === strlen($text);
+        // `1.toFloat()` and `1..5` are right.
+        if ($isWhole && preg_match('/\G\.(?![.A-Za-z_])/', $this->source, $match, 0, $this->offset + strlen($text)) === 1) {
+            throw new Problem($position, 'A float has a digit after its point.', "{$text}.0");
+        }
+        if ($isWhole) {
+            return $this->token(TokenKind::Integer, $text, $position);
+        }
+        if (is_infinite((float) $text)) {
+            throw new Problem($position, 'This number does not fit in a float. The largest one is 1.7976931348623157e308.');
         }
 
-        return $this->token(TokenKind::Integer, $text, $position);
+        return $this->token(TokenKind::Decimal, $text, $position);
     }
 
     private function refuseHabit(Position $position): void

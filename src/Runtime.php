@@ -43,6 +43,15 @@ final class Runtime
         '@double' => [2, true],
         '@get' => [1, true],
         '@set' => [2, false],
+        // The upper half of a product, both read without sign. The lower one is that of `*`.
+        '@high' => [2, true],
+        '@float_of' => [1, true],
+        '@float_negate' => [1, true],
+        '@float_abs' => [1, true],
+        '@float_sqrt' => [1, true],
+        '@float_round' => [1, true],
+        '@float_floor' => [1, true],
+        '@float_ceil' => [1, true],
         '@syscall' => [7, true],
         '@no_memory' => [0, false],
         '@stop' => [2, false],
@@ -159,6 +168,22 @@ final class Runtime
         return $row->isStruct ? array_any($row->fields, static fn(array $field): bool => self::isTextInColumn($field['type'])) : self::isTextInColumn($row);
     }
 
+    /** Whether there is a float in it, however deep. */
+    public static function hasFloat(Type $type): bool
+    {
+        $next = $seen = [$type];
+        while ($next !== []) {
+            $part = array_pop($next);
+            foreach ([...array_column($part->fields, 'type'), ...array_filter([$part->item, $part->inner, $part->value])] as $inside) {
+                if (!in_array($inside, $seen, true)) {
+                    $seen[] = $next[] = $inside;
+                }
+            }
+        }
+
+        return in_array(Type::float(), $seen, true);
+    }
+
     public static function toColumn(Type $type): string
     {
         return self::name('to_column', $type);
@@ -179,7 +204,7 @@ final class Runtime
     /** Whether a function of the runtime calls itself for values inside of others. */
     public static function goesDeep(string $function): bool
     {
-        return $function === '@json_skip' || preg_match('/^@(keep|copy|save|free|write_json|read_json)_(?!(?:text|int|bool|string)$)/', $function) === 1;
+        return $function === '@json_skip' || preg_match('/^@(keep|copy|save|free|write_json|read_json)_(?!(?:text|int|float|bool|string)$)/', $function) === 1;
     }
 
     public static function isKeep(string $function): bool

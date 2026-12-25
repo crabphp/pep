@@ -107,7 +107,7 @@ foreach ([
     'let a = [1, true]' => [[1, 13, 'This list has an `int` in it, and this is a `bool`.', null]],
     "let a = [1]\na.push(2)" => [[2, 1, '`a` cannot change. Only a `var` can.', 'var a = ...']],
     "let a = [1]\na[0] = 2" => [[2, 1, '`a` cannot change. Only a `var` can.', 'var a = ...']],
-    'print([1])' => [[1, 7, '`print` can show `string`, `int`, `bool` and an enum without data, and this is a `list<int>`.', null]],
+    'print([1])' => [[1, 7, '`print` can show `string`, `int`, `float`, `bool` and an enum without data, and this is a `list<int>`.', null]],
     'print("a".length)' => [[1, 11, 'A `string` has no `length`.', 'len']],
     'struct A { b: B }
 struct B { a: A }' => [[1, 8, '`A` contains itself, without end. Put it in a list, or let it be missing with `?`.', 'list<A>'], [2, 8, '`B` contains itself, without end. Put it in a list, or let it be missing with `?`.', 'list<B>']],
@@ -157,7 +157,6 @@ struct B { a: A }' => [[1, 8, '`A` contains itself, without end. Put it in a lis
     "if true {\n print(a)\n print(1 +)\n}\nprint(2 +)" => [[3, 11, 'Expected a value, found `)`.', null], [5, 10, 'Expected a value, found `)`.', null]],
     "if true { print(a) }\nprint(1)\nprint(b)" => [[1, 17, 'There is nothing called `a`.', null], [3, 7, 'There is nothing called `b`.', null]],
     "let while = 1" => [[1, 5, '`while` is a word of the language. Choose another name.', null]],
-    'print(1.5)' => [[1, 7, 'Pep has only whole numbers for now.', null]],
     'print(007)' => [[1, 7, 'A number does not start with 0.', '7']],
     'print(0x1F)' => [[1, 7, '`0x1F` is not a number. Use only the digits 0 to 9.', null]],
     'print(9223372036854775808)' => [[1, 7, 'This number does not fit in an int. An int goes from -9223372036854775808 to 9223372036854775807.', null]],

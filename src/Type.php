@@ -48,6 +48,11 @@ final class Type
         return self::$simple['int'] ??= new self('int');
     }
 
+    public static function float(): self
+    {
+        return self::$simple['float'] ??= new self('float');
+    }
+
     public static function bool(): self
     {
         return self::$simple['bool'] ??= new self('bool');
@@ -136,6 +141,12 @@ final class Type
     public function hasValue(): bool
     {
         return $this !== self::nothing() && $this !== self::never();
+    }
+
+    /** Whether it is something to calculate with. */
+    public function isNumber(): bool
+    {
+        return $this === self::int() || $this === self::float();
     }
 
     /** Whether it lives in memory, instead of being a number itself. */

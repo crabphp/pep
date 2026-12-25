@@ -10,6 +10,7 @@ use Pep\Ast\Binary;
 use Pep\Ast\Boolean;
 use Pep\Ast\CatchFailures;
 use Pep\Ast\Compare;
+use Pep\Ast\Decimal;
 use Pep\Ast\Declaration;
 use Pep\Ast\EnumDeclaration;
 use Pep\Ast\Expression;
@@ -337,8 +338,8 @@ final class Lowering
         $value = $node->value;
         $texts = [$this->staticText('This is not so')];
         if ($value instanceof Compare && !$value->right instanceof Nothing) {
-            $type = $this->program->types[$value->left];
-            $sides = $this->operands([$value->left, $value->right]);
+            $type = $this->comparedAs($value);
+            $sides = $this->sides($value, $type);
             $this->compareTo($value->comparison, $sides, $type, $right, $wrong);
             $this->start($wrong);
             $quote = $type === Type::string() ? '"' : '';
@@ -380,7 +381,7 @@ final class Lowering
                 return;
             }
             $before = $this->read($variable, [$node->value]);
-            $this->add(new Calculate($variable, $node->operator, $before, $this->value($node->value), $node->position));
+            $this->add(new Calculate($variable, $node->operator, $before, $this->numberAs($type, $node->value), $node->position));
             return;
         }
 
@@ -397,7 +398,7 @@ final class Lowering
             $this->add(new Ir\Call(null, '@append', [$this->address($variable, $path), $value], $variable));
             return;
         }
-        $value = $this->value($node->value);
+        $value = $node->operator !== null ? $this->numberAs($type, $node->value) : $this->value($node->value);
         if (!$type->isInMemory()) {
             $address = $this->address($variable, $path);
             if ($node->operator !== null) {
@@ -769,8 +770,8 @@ final class Lowering
             return;
         }
         if ($node instanceof Compare && $this->type($node->left) !== Type::string()) {
-            $left = $this->operand($node->left, [$node->right]);
-            $this->end(new BranchCompare($node->comparison, $left, $this->value($node->right), $then, $else));
+            [$left, $right] = $this->sides($node, $this->comparedAs($node));
+            $this->end(new BranchCompare($node->comparison, $left, $right, $then, $else));
             return;
         }
         $this->end(new Branch($this->value($node), $then, $else));
@@ -823,7 +824,9 @@ final class Lowering
 
     private function make(int $result, Expression $node): void
     {
-        if ($node instanceof Integer) {
+        if ($node instanceof Decimal || ($node instanceof Integer && $this->program->types[$node] === Type::float())) {
+            $this->add(new Constant($result, self::bits((float) $node->value)));
+        } elseif ($node instanceof Integer) {
             $this->add(new Constant($result, $node->value));
         } elseif ($node instanceof Boolean) {
             $this->add(new Constant($result, (int) $node->value));
@@ -834,7 +837,8 @@ final class Lowering
             $this->add(new Copy($result, $this->variables[$node->name]));
         } elseif ($node instanceof Negate) {
             $operand = $this->value($node->operand);
-            $this->add(new Calculate($result, Operator::Subtract, $this->constant(0), $operand, $node->position));
+            // 0.0 - 0.0 would not be -0.0.
+            $this->add($this->program->types[$node] === Type::float() ? new Ir\Call($result, '@float_negate', [$operand]) : new Calculate($result, Operator::Subtract, $this->constant(0), $operand, $node->position));
         } elseif ($node instanceof Text || ($node instanceof Binary && $this->program->types[$node] === Type::string())) {
             $this->join($result, $this->texts($node));
         } elseif ($node instanceof ListOf && $this->program->types[$node]->key !== null) {
@@ -885,11 +889,11 @@ final class Lowering
             $wanted = $this->constant($node->comparison === Comparison::Equal ? 1 : 0);
             $this->add(new Ir\Compare($result, Comparison::Equal, $same, $wanted));
         } elseif ($node instanceof Binary) {
-            $left = $this->operand($node->left, [$node->right]);
-            $this->add(new Calculate($result, $node->operator, $left, $this->value($node->right), $node->position));
+            [$left, $right] = $this->sides($node, $this->program->types[$node]);
+            $this->add(new Calculate($result, $node->operator, $left, $right, $node->position));
         } elseif ($node instanceof Compare) {
-            $left = $this->operand($node->left, [$node->right]);
-            $this->add(new Ir\Compare($result, $node->comparison, $left, $this->value($node->right)));
+            [$left, $right] = $this->sides($node, $this->comparedAs($node));
+            $this->add(new Ir\Compare($result, $node->comparison, $left, $right));
         } elseif ($node instanceof Not || $node instanceof Logic) {
             $this->truth($result, $node);
         } elseif ($node instanceof Ast\Call) {
@@ -928,6 +932,44 @@ final class Lowering
         $right = $this->value($node->right);
 
         return [$this->variantIn($left), $this->variantIn($right)];
+    }
+
+    /** The type that both sides of a comparison have, or get. */
+    private function comparedAs(Compare $node): Type
+    {
+        $left = $this->program->types[$node->left];
+
+        return $left->isNumber() && $this->program->types[$node->right] === Type::float() ? Type::float() : $left;
+    }
+
+    /** @return array{int, int} */
+    private function sides(Binary|Compare $node, Type $type): array
+    {
+        return [$this->numberAs($type, $node->left, [$node->right]), $this->numberAs($type, $node->right)];
+    }
+
+    /**
+     * An operand, where an int next to a float becomes one.
+     *
+     * @param list<Expression> $later What is worked out before this value is used.
+     */
+    private function numberAs(Type $type, Expression $node, array $later = []): int
+    {
+        if ($type !== Type::float() || $this->type($node) === $type) {
+            return $this->operand($node, $later);
+        }
+        $result = $this->allocate($type);
+        $this->add($node instanceof Integer
+            ? new Constant($result, self::bits((float) $node->value))
+            : new Ir\Call($result, '@float_of', [$this->value($node)]));
+
+        return $result;
+    }
+
+    /** The 64 bits of a float, read as an int. */
+    private static function bits(float $value): int
+    {
+        return unpack('q', pack('d', $value))[1];
     }
 
     /** The number of its variant is the first word of an enum. */
@@ -1081,6 +1123,14 @@ final class Lowering
             return;
         }
         $values = $this->operands([$node->object, ...$node->arguments]);
+        if ($type->isNumber()) {
+            $this->add(match ($node->method) {
+                'toInt' => new Ir\ToInt($result, $values[0], $node->position),
+                'toFloat' => new Ir\Call($result, '@float_of', $values),
+                default => new Ir\Call($result, "@float_{$node->method}", $values),
+            });
+            return;
+        }
         if ($type->key !== null) {
             // Keys and values are still those in the map.
             $this->add($node->method === 'has'
@@ -1090,7 +1140,7 @@ final class Lowering
         }
         if ($node->method === 'sorted') {
             // The same items in another list.
-            $this->add(new Ir\Call($result, '@sorted', [...$values, $this->constant($type->item === Type::string() ? 1 : 0)], partOf: $values[0]));
+            $this->add(new Ir\Call($result, '@sorted', [...$values, $this->constant(match ($type->item) { Type::string() => 1, Type::float() => 2, default => 0 })], partOf: $values[0]));
             return;
         }
         $isGet = $node->method === 'get' && $type->item !== null;
@@ -1099,6 +1149,7 @@ final class Lowering
             'startsWith' => 'starts_with',
             'endsWith' => 'ends_with',
             'toInt' => 'to_int',
+            'toFloat' => 'to_float',
             'join' => 'join_list',
             default => $node->method,
         };
@@ -1148,7 +1199,7 @@ final class Lowering
 
             return $text;
         }
-        $type === Type::int() ? $this->add(new Ir\Call($text, '@int_text', [$value])) : $this->boolText($text, $value);
+        $type->isNumber() ? $this->add(new Ir\Call($text, $type === Type::int() ? '@int_text' : '@float_text', [$value])) : $this->boolText($text, $value);
 
         return $text;
     }
@@ -1224,7 +1275,7 @@ final class Lowering
         if ($node->function === 'print') {
             $type = $this->type($node->arguments[0]);
             $value = $this->value($node->arguments[0]);
-            $this->add($type->isEnum ? new PrintValue($this->shown($value, $type), Type::string()) : new PrintValue($value, $type));
+            $this->add($type->isEnum || $type === Type::float() ? new PrintValue($this->shown($value, $type), Type::string()) : new PrintValue($value, $type));
             return;
         }
         if (in_array($node->function, ['@word', '@value', '@code'], true)) {
@@ -1276,12 +1327,14 @@ final class Lowering
             return match (true) {
                 $type->inner !== null => strtoupper($letter($type->inner)),
                 $type === Type::int() => 'i',
+                $type === Type::float() => 'f',
                 $type === Type::bool() => 'b',
                 default => 't',
             };
         };
         $given = $this->operands($node->arguments);
         $kinds = implode('', array_map(fn(Expression $value): string => $letter($this->type($value)), array_slice($node->arguments, 1)));
+        $this->sayPlace($node->position);
         foreach (array_slice($node->arguments, 1) as $index => $value) {
             $type = $this->type($value);
             if (Runtime::isTextInColumn($type)) {
@@ -1305,7 +1358,6 @@ final class Lowering
         if ($error !== null) {
             $arguments[] = $this->constant($this->program->errors[$error]->error);
         }
-        $this->sayPlace($node->position);
 
         return ['@' . strtr($node->function, '.', '_'), $arguments];
     }
@@ -1324,6 +1376,10 @@ final class Lowering
     private function writeJson(Ast\Call $node, ?int $result): void
     {
         $value = $this->value($node->arguments[0]);
+        if (Runtime::hasFloat($this->type($node->arguments[0]))) {
+            // Not every float can be written.
+            $this->sayPlace($node->position);
+        }
         $at = $this->allocate(Type::int());
         $this->add(new Ir\Call($at, '@begin_json', []));
         $end = $this->allocate(Type::int());

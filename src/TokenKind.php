@@ -7,6 +7,7 @@ namespace Pep;
 enum TokenKind: string
 {
     case Integer = 'a number';
+    case Decimal = 'a float';
     case Name = 'a name';
     case Keyword = 'a keyword';
     case Plus = '+';
