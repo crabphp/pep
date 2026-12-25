@@ -62,6 +62,14 @@ $folder = files(['a.pep' => $handle . <<<'PEP'
         assert http.get(one.address) fails http.Failed
         assert http.get(two.address)?.body == "two"
     }
+    test "what is shared" {
+        let count = fn(request: http.Request): http.Response { http.text("{shared.add("asked", 1, 60)}") }
+        let server = http.startWith(count, http.Settings {}, 3)
+        for i in 1..11 { assert http.get(server.address)?.body == "{i}" }
+        assert shared.count("asked") == 10
+        assert shared.add("asked", 1, 60) == 11
+        assert http.get(server.address)?.body == "12"
+    }
     test "many workers" {
         let server = http.startWith(handle, http.Settings {}, 3)
         assert server.processes.len == 3
@@ -70,7 +78,7 @@ $folder = files(['a.pep' => $handle . <<<'PEP'
         assert seen.len > 1
     }
     PEP]);
-same('a server in a test, whose words nobody needs', ["ok      what it answers itself\nok      two, and one that is stopped\nok      many workers\n3 of 3 tests passed\n", '', 0], execute([$pep, 'test', "{$folder}/a.pep"]));
+same('a server in a test, whose words nobody needs', ["ok      what it answers itself\nok      two, and one that is stopped\nok      what is shared\nok      many workers\n4 of 4 tests passed\n", '', 0], execute([$pep, 'test', "{$folder}/a.pep"]));
 
 // Nothing is left, however the test ends.
 
@@ -174,9 +182,9 @@ $files = [];
 foreach (range(0, 7) as $number) {
     // The first ones take longest.
     $wait = (8 - $number) * 40;
-    $files["{$number}.pep"] = "use \"lib/shared\"\ntest \"a {$number}\" {\n let server = http.start(shared.handle, http.Settings {})\n for i in 0..10 { assert http.post(server.address, \"{$number}\")?.body == \"{$number}\" }\n let end = time.milliseconds() + {$wait}\n while time.milliseconds() < end { }\n print(\"said {$number}\")\n program.warn(\"warned {$number}\")\n}\ntest \"b {$number}\" { assert {$number} != 5 }";
+    $files["{$number}.pep"] = "use \"lib/echo\"\ntest \"a {$number}\" {\n let server = http.start(echo.handle, http.Settings {})\n for i in 0..10 { assert http.post(server.address, \"{$number}\")?.body == \"{$number}\" }\n let end = time.milliseconds() + {$wait}\n while time.milliseconds() < end { }\n print(\"said {$number}\")\n program.warn(\"warned {$number}\")\n}\ntest \"b {$number}\" { assert {$number} != 5 }";
 }
-$folder = files($files + ['lib/shared.pep' => 'pub fn handle(request: http.Request): http.Response { http.text(request.body) }', 'lib/wrong.pep' => 'pub fn f(): int { "a" }', '8.pep' => "use \"lib/wrong\"\ntest \"a\" { }", '9.pep' => "use \"lib/wrong\"\ntest \"b\" { }"]);
+$folder = files($files + ['lib/echo.pep' => 'pub fn handle(request: http.Request): http.Response { http.text(request.body) }', 'lib/wrong.pep' => 'pub fn f(): int { "a" }', '8.pep' => "use \"lib/wrong\"\ntest \"a\" { }", '9.pep' => "use \"lib/wrong\"\ntest \"b\" { }"]);
 $expected = $together = '';
 foreach (range(0, 7) as $number) {
     $second = $number === 5 ? 'FAILED ' : 'ok     ';

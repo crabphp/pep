@@ -1096,7 +1096,7 @@ test "what the server answers itself" {
 - It is ready when `http.start` returns, and gone when the test ends, however it ends. `http.stop(server)` stops it earlier: what has started still gets its answer, for up to two seconds.
 - What it prints, with its log and the mistakes in the handler, is shown only when the test fails.
 - It has one worker. `http.startWith(handle, settings, 4)` starts four.
-- It is a process of its own, with a copy of what the test had when it started: so call `mysql.use` before it, and the test does not see what the handler changes in memory.
+- It is a process of its own, with a copy of what the test had when it started: so call `mysql.use` before it, and the test does not see what the handler changes in memory, but for what is in `shared`.
 - In a script it works too, until the end of the program. There it prints like the rest of the program.
 
 ### Settings
