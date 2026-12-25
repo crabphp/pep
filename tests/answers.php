@@ -177,7 +177,7 @@ foreach (['as it is' => 0, 'with junk in freed memory' => 2] as $kind => $checki
 }
 // No room for more tasks than a few. One is kept for the answer that says so. While that waits as well, the plain one has to do.
 $limit = 2 * 2 ** 36 + 2 ** 32 + 2 ** 27 + 3 * 2 ** 29 + 2 ** 28;
-[$answers, $port] = $start(str_replace('if status == 413', 'if status == 503 || status == 413', $source), 0, ['prlimit', "--as={$limit}"]);
+[$answers, $port] = $start(str_replace('if status == 413', "if status == 503 && http.header(http.asked(), \"Host\") != \"x\" { program.exit(1) }\n        if status == 503 || status == 413", $source), 0, ['prlimit', "--as={$limit}"]);
 for ($round = 0; $round < 3; $round++) {
     $all = [];
     for ($i = 0; $i < 6; $i++) {
@@ -192,3 +192,65 @@ for ($round = 0; $round < 3; $round++) {
     same("the others hear it from the program, or at least in short, round {$round}", [true, true], [in_array($given(503, 'Service Unavailable', 'turned'), $all, true), in_array($plain(503, 'Service Unavailable'), $all, true)]);
 }
 $stop($answers);
+
+// What the program can know of the request then.
+$source = <<<'PEP'
+    fn wrong(status: int, reason: string): http.Response {
+        // First others go on, and then it asks: the place where requests are read has others by then.
+        let turn = crypto.checkPassword("", "$2y$06$abcdefghijklmnopqrstuu5s2v8.iXieOjg/.AySBTTZIIVFJeBui")
+        let asked = http.asked()
+        http.json(json.write([asked.method, asked.path, asked.query, asked.head, "{asked.body.len}", http.header(asked, "Origin") ?? "none"]))
+    }
+    fn handle(request: http.Request): http.Response {
+        if request.path == "/mistake" { return http.text([""][request.body.len]) }
+        http.text("{http.asked() == request}")
+    }
+    print("before {http.asked() == http.Request { method: "", path: "" }}")
+    http.serveWith("ADDRESS", handle, http.Settings { bodyLimit: 1000, problem: wrong })?
+    PEP;
+$origin = "Origin: https://a.example\r\n";
+$head = "Host: x\r\nX: a\tb\r\n";
+$known = static fn(int $status, string ...$all): array => [$status, [...$all, ...array_slice(['', '', '', '', '0', 'none'], count($all))]];
+$cases = [
+    'a length that is too large, before the rest' => ["POST /a?b=1 HTTP/1.1\r\nContent-Length: 1001\r\n{$head}{$origin}\r\n", $known(413, 'POST', '/a', 'b=1', "Content-Length: 1001\r\n{$head}{$origin}", '0', 'https://a.example')],
+    'chunks that are too large' => ["POST /a HTTP/1.1\r\n{$head}Transfer-Encoding: chunked\r\n{$origin}\r\n3E9\r\n" . str_repeat('a', 1001) . "\r\n0\r\n\r\n", $known(413, 'POST', '/a', '', "{$head}Transfer-Encoding: chunked\r\n{$origin}", '0', 'https://a.example')],
+    'an expectation after chunks' => ["POST /a HTTP/1.1\r\n{$head}Transfer-Encoding: chunked\r\nExpect: gold\r\n{$origin}\r\n", $known(417, 'POST', '/a', '', "{$head}Transfer-Encoding: chunked\r\nExpect: gold\r\n{$origin}", '0', 'https://a.example')],
+    'another encoding' => ["PUT /? HTTP/1.1\r\nTransfer-Encoding: gzip\r\n{$head}\r\n", $known(501, 'PUT', '/', '', "Transfer-Encoding: gzip\r\n{$head}")],
+    'a head without its end' => ["POST /a HTTP/1.1\r\nContent-Length: 1001\r\n{$origin}", $known(413, 'POST', '/a')],
+    'a head that ends in a line' => ["POST /a HTTP/1.1\r\nContent-Length: 1001\r\nOrigin: https", $known(413, 'POST', '/a')],
+    'something wrong after the length' => ["POST /a HTTP/1.1\r\nContent-Length: 1001\r\n{$origin}a b: c\r\n\r\n", $known(413, 'POST', '/a')],
+    'two lengths' => ["POST /a HTTP/1.1\r\nContent-Length: 1001\r\n{$origin}Content-Length: 5\r\nContent-Length: 6\r\n\r\n", $known(413, 'POST', '/a')],
+    'a head that is no text' => ["POST /a HTTP/1.1\r\nContent-Length: 1001\r\n{$origin}X: \xFF\r\n\r\n", $known(413, 'POST', '/a')],
+    'a path that is no text' => ["POST /\xFF HTTP/1.1\r\nContent-Length: 1001\r\n{$origin}\r\n", $known(413)],
+    'a wrong line' => ["GET /a?b HTTP/1.1\r\n{$origin}a b: c\r\n\r\n", $known(400, 'GET', '/a', 'b')],
+    'no host' => ["GET /a HTTP/1.1\r\n{$origin}\r\n", $known(400, 'GET', '/a')],
+    'a head that is too large' => ["GET /a HTTP/1.1\r\n{$origin}" . str_repeat('A: ' . str_repeat('b', 100) . "\r\n", 700) . "\r\n", $known(431, 'GET', '/a')],
+    'a wrong first line' => ["nonsense\r\n{$origin}\r\n", $known(400)],
+    'another version' => ["GET /a HTTP/2.0\r\n{$origin}\r\n", $known(505)],
+    'a mistake of the handler' => ["POST /mistake?q HTTP/1.1\r\n{$head}{$origin}Content-Length: 3\r\n\r\nabc", $known(500, 'POST', '/mistake', 'q', "{$head}{$origin}Content-Length: 3\r\n", '3', 'https://a.example')],
+];
+foreach (['as it is' => 0, 'with junk in freed memory' => 2] as $kind => $checking) {
+    [$answers, $port] = $start($source, $checking);
+    foreach ($cases as $name => [$bytes, $expected]) {
+        $response = ask($bytes, $port);
+        same("what is known of a request with {$name}, {$kind}", $expected, [$response[0] ?? null, json_decode($response[2] ?? '', true)]);
+    }
+    // All at once, each after a right one on its connection and one of another kind on the next.
+    $wrong = [];
+    for ($round = 0; $round < 5; $round++) {
+        $all = [];
+        foreach ($cases as $name => [$bytes, $expected]) {
+            $all[] = [$socket = connect($port), $name, $expected];
+            fwrite($socket, "POST /b?c HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nok" . $bytes);
+        }
+        foreach ($all as [$socket, $name, $expected]) {
+            $first = response($socket);
+            $second = response($socket);
+            if (($first[2] ?? null) !== 'true' || [$second[0] ?? null, json_decode($second[2] ?? '', true)] !== $expected) {
+                $wrong[] = [$name, $first, $second];
+            }
+        }
+    }
+    same("what is known of many at once, {$kind}", [], array_slice($wrong, 0, 1));
+    same("nothing is known outside of a request, {$kind}", true, str_starts_with($stop($answers), "before true\n"));
+}

@@ -21,6 +21,9 @@ final class Type
     /** @var array<string, string> The names that the program has for types of functions, by what those are. Only for messages. */
     public static array $given = [];
 
+    /** @var array<string, string> What a type of a function fails with as it is written, by its name, where a set of errors is named there. Only for messages. */
+    public static array $failing = [];
+
     private ?self $list = null;
     private ?self $maybe = null;
 

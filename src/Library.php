@@ -20,13 +20,16 @@ final class Library
     /** What the compiler makes itself: see Checker and Runtime. */
     private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run']];
 
+    /** Parts without a file: all in them is a value that the lexer knows. */
+    private const array ONLY_VALUES = ['math'];
+
     /**
      * What only gives something, so that a line with nothing but a call of it is a mistake. The two about
      * passwords are not here: a login takes as long for a name that is not there when it calls one for nothing.
      */
     public const array ONLY_GIVE = [
         'crypto.random', 'crypto.same', 'crypto.sha256', 'crypto.sign', 'crypto.token', 'file.exists', 'file.isFolder', 'file.isLink',
-        'http.allValues', 'http.client', 'http.cookie', 'http.fields', 'http.header', 'http.headerOf', 'http.isOk', 'http.json', 'http.makeHead', 'http.redirect', 'http.redirectWith', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
+        'http.allValues', 'http.asked', 'http.client', 'http.cookie', 'http.fields', 'http.header', 'http.headerOf', 'http.isOk', 'http.json', 'http.makeHead', 'http.redirect', 'http.redirectWith', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
         'json.write', 'program.args', 'program.env', 'shared.count', 'shared.text', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text',
     ];
 
@@ -37,8 +40,7 @@ final class Library
     public static function names(string $module): array
     {
         if (!isset(self::$names[$module])) {
-            // `math` has only values, which the lexer knows.
-            $names = $module === 'math' ? [] : self::namesIn($module, $module);
+            $names = in_array($module, self::ONLY_VALUES, true) ? [] : self::namesIn($module, $module);
             $second = isset(self::SECOND[$module]) ? self::namesIn(self::SECOND[$module], $module) : [];
             self::$names[$module] = [...self::MADE[$module] ?? [], ...$names, ...$second];
         }
@@ -77,7 +79,10 @@ final class Library
         foreach ($tokens as $token) {
             if ($token->kind === TokenKind::Name && str_contains($token->text, '.')) {
                 [$module, $name] = explode('.', $token->text, 2);
-                $modules[$module] = true;
+                // `math.pi(1)` is a mistake, which the checker says.
+                if (!in_array($module, self::ONLY_VALUES, true)) {
+                    $modules[$module] = true;
+                }
                 $names[$module][] = $name;
             }
         }

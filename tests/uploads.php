@@ -199,12 +199,16 @@ for ($i = 0; $i < 300; $i++) {
     for ($j = 0, $count = mt_rand(0, 6); $j < $count; $j++) {
         $isFile = mt_rand(0, 1) === 1;
         $file = $pick(['a.txt', '', 'é \" b\\\\c.png', 'C:\\\\old\\\\x.doc', '/etc/passwd', '../../up', 'a;name=b.c', "it's", 'C:\\new\\y']);
-        $value = '';
-        for ($k = mt_rand(0, 8); $k > 0; $k--) {
-            $value .= $isFile
-                ? $pick(["\0", "\xFF\xFE", "\r", "\n", "\r\n", "\r\n--", '--', "\r\n-", random_bytes(mt_rand(1, 40)), "\r\n--" . substr($boundary, 0, -1) . '!'])
-                : $pick(['a', 'é', "\r\n", "\r\n--", '--', '&', '=', '"', "\n", "\0", str_repeat('long ', 50)]);
-        }
+        do {
+            $value = '';
+            for ($k = mt_rand(0, 8); $k > 0; $k--) {
+                $value .= $isFile
+                    ? $pick(["\0", "\xFF\xFE", "\r", "\n", "\r\n", "\r\n--", '--', "\r\n-", $boundary, random_bytes(mt_rand(1, 40)), "\r\n--" . substr($boundary, 0, -1) . '!'])
+                    : $pick(['a', 'é', "\r\n", "\r\n--", '--', '&', '=', '"', "\n", "\0", str_repeat('long ', 50)]);
+            }
+            // No line of a value may start with `--` and the boundary, says RFC 2046, whoever sends it. PHP ends the value
+            // there, also after a \n alone and whatever comes next, and Pep only where the whole line is the mark.
+        } while (str_contains("\n{$value}", "\n--{$boundary}"));
         $lines = [$pick(['Content-Disposition', 'content-disposition']) . ": form-data; name=\"f{$j}\"" . ($isFile ? "; filename=\"{$file}\"" : '')];
         if ($isFile && mt_rand(0, 3) > 0) {
             $lines[] = $pick(['Content-Type: image/png', 'content-type:text/plain; charset=utf-8', 'CONTENT-TYPE: a/b']);
@@ -257,6 +261,7 @@ foreach ([
     'a giant head without end' => [[], $multipart, "--B\r\nX: " . str_repeat("a\r\n", 700_000)],
     'a million quotes' => [[], $multipart, "--B\r\nContent-Disposition: form-data; a=\"" . str_repeat('\"', 1_000_000) . "\r\n\r\n2\r\n--B--"],
     'a million parameters' => [[], $multipart, "--B\r\nContent-Disposition: form-data" . str_repeat(';a=b', 1_000_000) . "\r\n\r\n2\r\n--B--"],
+    'a line that goes on after the boundary' => [['y' => "1\r\n--Bx\n--B\r\n--B-"], $multipart, $part('y', "1\r\n--Bx\n--B\r\n--B-") . '--B--'],
     'nearly the end, a million times' => [['y' => str_repeat("\r\n--A", 1_000_000)], $multipart, $part('y', str_repeat("\r\n--A", 1_000_000)) . '--B--'],
 ] as $name => [$fields, $type, $body]) {
     $from = microtime(true);

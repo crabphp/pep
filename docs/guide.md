@@ -974,7 +974,7 @@ let wrong: Todo = json.read("\{\"title\":5\}") catch {
 print(wrong.title)           // -> none
 ```
 
-`field` says where, such as `items[2].price`. These two are about the first problem. `problems` is a list of all of them, that one included, each a `json.Problem` with its `field` and its `problem`:
+`field` says where, such as `items[2].price`. These two are about the first problem. `problems` is a list of all of them, that one included, each a `json.Problem` with its `field` and its `problem`. A key of a map reads like a field, `notes.tea`, and one that is empty or has a space, `.`, `[`, `]` or `"` in it like a text in brackets, `notes["a.b"]`:
 
 ```pep
 struct Line { product: string, quantity: int }
@@ -1090,7 +1090,7 @@ fn handle(request: http.Request): http.Response { http.text("Hello") }
 http.serveWith("127.0.0.1:8080", handle, http.Settings { problem: wrong })?
 ```
 
-It gets the status and its name, such as 413 and `Content Too Large`. That is the case after a mistake in the handler (500), for a request that cannot be read or is too large (400, 413, 414, 417, 431, 501, 505), and when a worker has no room for one more (503). The status stays what it was, whatever the response says. It does not get the request, which may be broken, but `http.client()` works. It may ask a database. After a mistake in it the client gets the plain text that it would have got without it.
+It gets the status and its name, such as 413 and `Content Too Large`. That is the case after a mistake in the handler (500), for a request that cannot be read or is too large (400, 413, 414, 417, 431, 501, 505), and when a worker has no room for one more (503). The status stays what it was, whatever the response says. `http.client()` works in it, and `http.asked()` gives the request, as far as it is known, for example to look up the `Origin` in its `head`. After a mistake in the handler (500) that is all of it. Else `body` is always `""`, and so is everything that may be broken or has not arrived: `method`, `path` and `query` when the first line was wrong, and `head` when anything in it was (400, 431) or its end is not there yet. In a test all of it is `""`. It may ask a database. After a mistake in it the client gets the plain text that it would have got without it.
 
 ### Forms and uploads
 

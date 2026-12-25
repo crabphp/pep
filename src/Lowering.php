@@ -434,7 +434,7 @@ final class Lowering
             $sides = $this->operands([$value->left, $value->right]);
             $this->end(new Branch($this->areSame($type, $sides, $value->comparison), $right, $wrong));
             $this->start($wrong);
-            $texts = [$this->staticText('This is not so: '), $this->whole($sides[0], $type), $this->staticText(" {$value->comparison->value} "), $this->whole($sides[1], $type)];
+            $texts = [$this->staticText('This is not so: '), $this->whole($sides[0], $type, $node->position), $this->staticText(" {$value->comparison->value} "), $this->whole($sides[1], $type, $node->position)];
         } elseif ($value instanceof Compare && !$value->right instanceof Nothing && $type->function === null) {
             $type = $this->comparedAs($value);
             $sides = $this->sides($value, $type);
@@ -466,7 +466,7 @@ final class Lowering
             $value = $this->allocate($type);
             $this->add(new Copy($value, $given));
             $quote = $type === Type::string() ? '"' : '';
-            $texts = [$this->staticText("This did not fail, and gave {$quote}"), self::isWhole($type) ? $this->whole($value, $type) : $this->shown($value, $type), $this->staticText($quote)];
+            $texts = [$this->staticText("This did not fail, and gave {$quote}"), self::isWhole($type) ? $this->whole($value, $type, $node->position) : $this->shown($value, $type), $this->staticText($quote)];
         }
         $this->end(new Stop($this->joined($texts), $node->position));
         $this->start($failed);
@@ -1268,13 +1268,13 @@ final class Lowering
         return $result;
     }
 
-    /** A list, struct and so on as text, for the message of an `assert`. */
-    private function whole(int $value, Type $type): int
+    /** A list, struct and so on as text, for the message of an `assert` at this place. */
+    private function whole(int $value, Type $type, Position $position): int
     {
         $at = $this->allocate(Type::int());
         $this->add(new Ir\Call($at, '@begin_json', []));
         $end = $this->allocate(Type::int());
-        $this->add(new Ir\Call($end, Runtime::show($type), [$at, $value]));
+        $this->add(new Ir\Call($end, Runtime::show($type, $this->program->program?->numberAt($position) ?? 0), [$at, $value]));
         $text = $this->allocate(Type::string());
         $this->add(new Ir\Call($text, '@end_json', [$end]));
 
