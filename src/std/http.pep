@@ -689,6 +689,8 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
 // status of the last answer, and 376 when that was there, in microseconds, or 0
 // when other things came after it.
 //
+// 384 is how far the date is ahead of the clock of the time limits, in nanoseconds, and 392 when it has its next second.
+//
 // From 512 on is the date as text, from 560 the same for the log, from 1024 room for what Linux reads and
 // writes, and from 2048 on which bytes a name can have.
 //
@@ -801,29 +803,21 @@ fn @http_accepting(s: int, on: int) {
 
 fn @http_connection(s: int, socket: int): int { @load(s + 56) + socket * 128 }
 
-// Once a second: the date, and the connections whose time is over.
+// In every round: the date when it has a new second, and once a second the connections whose time is over.
 fn @http_tick(s: int) {
     let memory = s + 1024
-    // The coarse clocks, which are right to a few milliseconds: 6 only goes forward, 5 is the date.
-    @call(228, 6, memory, 0)
+    // The clock that only goes forward. The date changes its second at another moment than this one.
+    @call(228, 1, memory, 0)
     let now = @load(memory)
-    if now == @load(s + 72) { return }
+    let time = now * 1000000000 + @load(memory + 8)
+    if now == @load(s + 72) {
+        if time >= @load(s + 392) { @http_write_date(s, time) }
+        return
+    }
     @store(s + 72, now)
     @set(56, now)
-    @call(228, 5, memory, 0)
-    let month = @http_date(s + 512, @load(memory))
-    if @load(s + 120) != 0 {
-        // From `Fri, 25 Dec 2026 05:06:07 GMT` to `2026-12-25T05:06:07Z`.
-        let time = s + 560
-        @copy(time, s + 524, 4)
-        @store_byte(time + 4, 45)
-        @http_two(time + 5, month + 1)
-        @store_byte(time + 7, 45)
-        @copy(time + 8, s + 517, 2)
-        @store_byte(time + 10, 84)
-        @copy(time + 11, s + 529, 8)
-        @store_byte(time + 19, 90)
-    }
+    @store(s + 384, @http_from_clock_to_date(memory))
+    @http_write_date(s, time)
     for socket in 0..@load(s + 80) + 1 {
         let c = @http_connection(s, socket)
         if @load(c) == 1 && @load(c + 48) < now { @http_close(s, socket) }
@@ -834,6 +828,37 @@ fn @http_tick(s: int) {
     }
     @http_rest(s, now)
     if @load(s + 96) == 0 { @http_accepting(s, 1) }
+}
+
+// How many nanoseconds the date is ahead of the clock that only goes forward. That changes when somebody sets the date.
+// The coarse kinds of both, 5 and 6, stand still for a few milliseconds and then move together, so what is read of the
+// date between two equal times of the other one belongs to that.
+fn @http_from_clock_to_date(memory: int): int {
+    while true {
+        @call(228, 6, memory, 0)
+        @call(228, 5, memory + 16, 0)
+        @call(228, 6, memory + 32, 0)
+        if @load(memory) == @load(memory + 32) && @load(memory + 8) == @load(memory + 40) { break }
+    }
+    (@load(memory + 16) - @load(memory)) * 1000000000 + @load(memory + 24) - @load(memory + 8)
+}
+
+// The date at this time, and until when it is right.
+fn @http_write_date(s: int, time: int) {
+    let date = time + @load(s + 384)
+    @store(s + 392, time + 1000000000 - date % 1000000000)
+    let month = @http_date(s + 512, date / 1000000000)
+    if @load(s + 120) == 0 { return }
+    // From `Fri, 25 Dec 2026 05:06:07 GMT` to `2026-12-25T05:06:07Z`.
+    let text = s + 560
+    @copy(text, s + 524, 4)
+    @store_byte(text + 4, 45)
+    @http_two(text + 5, month + 1)
+    @store_byte(text + 7, 45)
+    @copy(text + 8, s + 517, 2)
+    @store_byte(text + 10, 84)
+    @copy(text + 11, s + 529, 8)
+    @store_byte(text + 19, 90)
 }
 
 // Gives back to Linux what nobody has used for 3 seconds. The task that was over last is the first to be used

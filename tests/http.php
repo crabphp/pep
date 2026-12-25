@@ -98,6 +98,17 @@ same('what the handler sees', ['method' => 'PUT', 'path' => '/a%20b', 'query' =>
 same('type', 'application/json', $headers['content-type']);
 same('date', true, abs(strtotime($headers['date']) - time()) <= 2 && gmdate('D, d M Y H:i:s', strtotime($headers['date'])) . ' GMT' === $headers['date']);
 same('stays open', false, isset($headers['connection']));
+// Under a steady load, whenever the second of the date begins, and not only when that of another clock does.
+$socket = connect();
+[$asked, $behind, $ahead] = [0, 0, 0];
+for ($end = microtime(true) + 2.5; microtime(true) < $end; $asked++) {
+    $before = (int) microtime(true);
+    fwrite($socket, $get('/'));
+    $sent = strtotime(response($socket)[1]['date'] ?? '');
+    $behind += $sent < $before ? 1 : 0;
+    $ahead += $sent > (int) microtime(true) ? 1 : 0;
+}
+same('the date is never that of another second', [true, 0, 0], [$asked > 100, $behind, $ahead]);
 
 $socket = connect();
 fwrite($socket, $get('/1') . $post('/2', 'two') . "HEAD /3 HTTP/1.1\r\nHost: x\r\n\r\n" . $get('/4', "Connection: foo , Close\r\n") . $get('/5'));
