@@ -2442,3 +2442,35 @@ Write: 1, "a"
 Write: ids[0], none
 13:64 This list has a `string` and an `int` in it. The values for several `?` need no list: write them one after the other. A list with several types is a `list<mysql.Value>`, which has to be written: `let values: list<mysql.Value> = [...]`.
 14:42 This list has an `int` in it, and this is a `string`.
+====
+# Values in a text as PHP writes them.
+let name = "a"
+print("Hello ${name}!")
+print("Hello {$name}!")
+print("{$user->name} and ${name}")
+print("{$row['name']}")
+print("{ $names[0] }")
+print("""
+    Hello ${name}
+    """)
+print("""
+    Hello {$name}
+    """)
+let price = 5.0
+print("${price.format(2)} $5 $")
+print('${name} {$name}')
+----
+2:15 A value in a text is only in `{ }`, and the `$` before it would be shown. For a plain `$` before a value join two texts: `"$" + "{name}"`.
+Write: "{name}"
+3:14 A value in a text stands in `{ }` without a `$`.
+Write: "{name}"
+4:8 A value in a text stands in `{ }` without a `$`.
+Write: "{user.name}"
+5:8 A value in a text stands in `{ }` without a `$`.
+Write: "{row["name"]}"
+6:8 A value in a text stands in `{ }` without a `$`.
+Write: "{names[0]}"
+8:12 A value in a text is only in `{ }`, and the `$` before it would be shown. For a plain `$` before a value join two texts: `"$" + "{name}"`.
+Write: {name}
+11:11 A value in a text stands in `{ }` without a `$`.
+Write: {name}

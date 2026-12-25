@@ -254,6 +254,7 @@ final class Lexer
 
     private function openValue(Position $position): Token
     {
+        $this->refuseDollar($position);
         $this->refuseBrace($position);
         $text = $this->texts[count($this->texts) - 1];
         $text->braces = 0;
@@ -477,6 +478,19 @@ final class Lexer
             $this->counted = 1 + (int) strrpos(substr($this->source, 0, $at), "\n");
         }
         $this->offset = $at;
+    }
+
+    /** `"${name}"` and `"{$name}"`, as PHP writes them. A price such as `"${price.format(2)}"` is right. */
+    private function refuseDollar(Position $position): void
+    {
+        $quote = $this->texts[count($this->texts) - 1]->isLong() ? '' : '"';
+        if ($this->source[$this->offset - 1] === '$' && preg_match('/\G\{([A-Za-z_]\w*)\}/', $this->source, $match, 0, $this->offset) === 1 && !in_array($match[1], self::KEYWORDS, true)) {
+            throw new Problem($position, "A value in a text is only in `{ }`, and the `$` before it would be shown. For a plain `$` before a value join two texts: `\"$\" + \"{{$match[1]}}\"`.", "{$quote}{{$match[1]}}{$quote}");
+        }
+        if (preg_match('/\G\{[ \t]*(\$[A-Za-z_][^{}"\n]*)\}/', $this->source, $match, 0, $this->offset) === 1) {
+            $value = rtrim(strtr($match[1], ['$' => '', '->' => '.', "'" => '"']));
+            throw new Problem($position, 'A value in a text stands in `{ }` without a `$`.', "{$quote}{{$value}}{$quote}");
+        }
     }
 
     /** What stands after a `{` in a text and is no value: the brace was meant as it is. */
