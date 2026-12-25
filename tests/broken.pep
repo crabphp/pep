@@ -78,7 +78,8 @@ fn answer(what: string, a: string, b: string, c: string): string {
         "upper" -> json.write(a.upper())
         "has" -> json.write([a.contains(b), a.startsWith(b), a.endsWith(b), a < b, a == b])
         "values" -> json.write(http.values(a))
-        "cookie" -> json.write(http.cookie(http.Request { head: "Host: x\r\ncookie:{a}\r\nX: y\r\n" }, b))
+        // It may be no text, which JSON cannot say.
+        "cookie" -> if let value = http.cookie(http.Request { head: "Host: x\r\ncookie:{a}\r\nX: y\r\n" }, b) { json.write(value.hex()) } else { "null" }
         "header" -> json.write(http.header(http.Request { head: a }, b))
         "time.read" -> json.write(time.read(a))
         "time" -> {

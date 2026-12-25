@@ -207,6 +207,28 @@ same('nothing is read after a refusal', [501, 'close', null], [($r = response($s
 same('a header of the response', ['a b', '2'], [($r = ask($post('/header', 'a b')))[1]['x-given'], $r[1]['x-two']]);
 same('a new line in a header', 500, status($post('/header', "a\r\nSet-Cookie: b=c")));
 same('a name that is none', 500, status($post('/name', 'a b')));
+foreach (["a\nSet-Cookie: b=c", "a\rSet-Cookie: b=c", "a\r\n\r\nb", "a\0b", "a\r\n"] as $value) {
+    foreach (['/header', '/name', '/type'] as $place) {
+        $socket = connect();
+        fwrite($socket, "POST {$place} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: " . strlen($value) . "\r\n\r\n{$value}");
+        $all = (string) stream_get_contents($socket);
+        same("no second line at {$place}: " . json_encode($value), [true, false, 1], [str_starts_with($all, 'HTTP/1.1 500 '), str_contains($all, 'Set-Cookie'), substr_count($all, "\r\n\r\n")]);
+    }
+}
+// A cookie comes back as it was given, whatever is in it, and adds nothing to its header.
+$round = static function (string $value) use ($post): array {
+    $given = ask($post('/cookie', $value))[1]['set-cookie'] ?? '';
+    $sent = strtok($given, ';');
+    return [preg_match('~^session=[!#-+\x2D-:<-[\]-\~]*; Max-Age=60; Path=/; HttpOnly; Secure; SameSite=Lax$~D', $given), ask("GET /cookie HTTP/1.1\r\nHost: x\r\nCookie: a=b; {$sent}; c=d\r\n\r\n")[2] ?? null];
+};
+foreach (['plain' => 'abc-_~!./+=', 'empty' => '', 'an attribute' => 'a; Domain=evil.example; Max-Age=1', 'a new line' => "a\r\nSet-Cookie: b=c", 'a comma, a space and quotes' => ' "a, b\\" ', 'a percent sign' => '100% %41 %', 'any bytes' => implode('', array_map(chr(...), range(0, 255)))] as $name => $value) {
+    same("a cookie with {$name}", [1, $value], $round($value));
+}
+same('a cookie that needs nothing is sent as it is', 'session=abc-_~!./+=; Max-Age=60; Path=/; HttpOnly; Secure; SameSite=Lax', ask($post('/cookie', 'abc-_~!./+='))[1]['set-cookie'] ?? null);
+same('a cookie of others', ['100%', 'a+b'], array_map(static fn(string $c): ?string => ask($get('/cookie', "Cookie: session={$c}\r\n"))[2] ?? null, ['100%', 'a+b']));
+foreach (['a;b', 'a b', 'a=b', "a\r\nb", ''] as $name) {
+    same('a cookie cannot have the name ' . json_encode($name), 500, status($get('/cookie?name=' . rawurlencode($name))));
+}
 same('a second length', 500, status($post('/name', 'Content-LENGTH')));
 same('a status that is none', [500, 500], [status($get('/status?99')), status($get('/status?600'))]);
 $socket = connect();
@@ -343,6 +365,7 @@ proc_terminate($single);
 proc_close($single);
 
 require __DIR__ . '/uploads.php';
+require __DIR__ . '/connections.php';
 
 if ($isSlow) {
     [$idle, $part] = [connect(), connect()];

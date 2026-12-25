@@ -246,9 +246,12 @@ final class Hostile
                     $part = trim($part, " \t\n\r\x0b\x0c");
                     if (str_starts_with($part, "{$b}=")) {
                         $right = substr($part, strlen($b) + 1);
+                        // Decoded, unless there is a `%` that says nothing.
+                        $right = preg_match('/%(?![0-9a-fA-F]{2})/', $right) === 1 ? $right : rawurldecode($right);
                         break;
                     }
                 }
+                $right = $right === null ? null : bin2hex($right);
                 return [[$what, $a, $b, ''], $right];
             case 'header':
                 // Any text at all, as a test can make a request by hand. No crash is all that is asked.
