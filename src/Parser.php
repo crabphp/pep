@@ -387,7 +387,7 @@ final class Parser
     {
         $kind = $this->take()->text;
         $isError = $kind === 'error';
-        $name = $this->name("a name for the {$kind}");
+        $name = $this->newName("a name for the {$kind}");
         if (!self::isCapital($name->text)) {
             throw new Problem($name->position, "The name of a {$kind} starts with a capital.", "{$kind} " . ucfirst($name->text) . ($isError ? '' : ' {'));
         }
@@ -422,13 +422,13 @@ final class Parser
     private function enum(): EnumDeclaration
     {
         $this->take();
-        $name = $this->name('a name for the enum');
+        $name = $this->newName('a name for the enum');
         if (!self::isCapital($name->text)) {
             throw new Problem($name->position, 'The name of an enum starts with a capital.', 'enum ' . ucfirst($name->text) . ' {');
         }
         $variants = [];
         $this->each(function () use (&$variants): void {
-            $variant = $this->name('a variant');
+            $variant = $this->newName('a variant');
             if (!self::isCapital($variant->text)) {
                 throw new Problem($variant->position, 'The name of a variant starts with a capital.', ucfirst($variant->text));
             }
@@ -596,10 +596,22 @@ final class Parser
         return $this->take();
     }
 
+    /** A name that something gets here, so not one of the library: `http.Request` is one name. */
+    private function newName(string $what): Token
+    {
+        $name = $this->name($what);
+        $module = strstr($name->text, '.', true);
+        if (!$name->position->isLibrary && in_array($module, Lexer::MODULES, true)) {
+            throw new Problem($name->position, "Names that start with `{$module}.` are those of the library. Choose another name.", substr($name->text, strlen($module) + 1));
+        }
+
+        return $name;
+    }
+
     /** A name for anything but a type. That is how `if a {` and `A { }` are told apart. */
     private function ownName(string $what): Token
     {
-        $name = $this->name($what);
+        $name = $this->newName($what);
         if (self::isCapital($name->text)) {
             throw new Problem($name->position, 'Only the names of your types start with a capital.', lcfirst($name->text));
         }
