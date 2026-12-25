@@ -1340,8 +1340,8 @@ let gone = http.get("https://api.example.com/users/7") catch {
 print("{gone.status} {gone.body}")                         // -> 404 no such user
 ```
 
-- `http.get(url)`, `http.post(url, body)`, which says that the body is JSON, and `http.postForm(url, ["name": "Dau"])` give an `http.Response`, the same struct as a server gives, also for a status like 404 or 500. `http.isOk(answer)` is true for 200 to 299. `type` is the Content-Type, and `http.headerOf(answer, name)` gives any other header, the first one with that name. All are in `answer.headers`. A handler can return the answer as it is.
-- They fail with `http.Failed` when there is no complete answer. `problem` says why, for people, and `reason` for programs: `Call` when it cannot be sent, `Host` when there is no such host, `Connection`, `Time`, `Certificate`, `Answer` when that is broken, and `Size`.
+- `http.get(url)`, `http.post(url, body)`, which says that the body is JSON, and `http.postForm(url, ["name": "Dau"])` give an `http.Response`, the same struct as a server gives, also for a status like 404 or 500. `http.isOk(answer)` is true for 200 to 299. `type` is the Content-Type, and `http.headerOf(answer, name)` gives any other header, the first one with that name. All are in `answer.headers`. `answer.tries` is how often it was asked for, which is more than 1 only with `retries`. A handler can return the answer as it is.
+- They fail with `http.Failed` when there is no complete answer. `problem` says why, for people, and `reason`, an `http.Reason`, for programs: `Call` when it cannot be sent, `Host` when there is no such host, `Connection`, `Time`, `Certificate`, `Answer` when that is broken, and `Size`. `tries` is as above, and 0 with `Call`.
 - In a server the request waits, as for a database, and others go on. Each call has a connection of its own.
 - Hosts are found with `/etc/hosts` and the DNS servers of `/etc/resolv.conf`. A `search` in there is ignored, so write whole names.
 
@@ -1371,7 +1371,7 @@ print(answer.body)                                         // -> [2]
 | `user`, `password` | | for `Authorization: Basic` |
 | `connectSeconds` | 10 | until the server is there, with its certificate |
 | `seconds` | 30 | for all of it |
-| `retries`, `pause` | 0, 1 | asks again so many times, with so many seconds in between, when the host cannot be found or reached, the time is over, or the status is 429 or from 500 on. Also a `POST`, so the service has to be fine with getting it twice |
+| `retries`, `pause` | 0, 1 | asks again so many times, with so many seconds in between, when the host cannot be found or reached, the time is over, or the status is 429 or from 500 on. Also a `POST`, so the service has to be fine with getting it twice. `tries` of the answer or the failure says how often it asked. To do something between two tries, write the loop yourself, with [`time.sleep`](#time) |
 | `follow` | `false` | goes where a redirect leads, up to 5 times. Never from `https` to `http`, and headers, token and password are not for another host |
 | `limit` | 10 MB | how large the body of the answer may be, up to 100 MB |
 | `trust` | | a file with certificates to trust besides those of the machine, such as one of your own |

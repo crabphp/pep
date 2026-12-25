@@ -15,7 +15,8 @@ struct http.Request { method: string = "GET", path: string = "/", query: string 
 
 struct http.Header { name: string, value: string }
 
-struct http.Response { status: int = 200, type: string = "text/plain; charset=utf-8", body: string = "", headers: list<http.Header> = [] }
+// `tries` is how often http.send asked for it, and 0 when nobody did.
+struct http.Response { status: int = 200, type: string = "text/plain; charset=utf-8", body: string = "", headers: list<http.Header> = [], tries: int = 0 }
 
 // `bodyLimit` is the most bytes that a body may have, up to 100 MB. With `log` there is a line for every answer.
 // `problem` gives the answer where the server has to make one itself: it gets the status, which stays as it is, and its

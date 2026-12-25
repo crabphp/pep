@@ -185,7 +185,7 @@ function told(array $asked): array
     }, array_filter(explode("\n", (string) stream_get_contents($output))));
     same('the program ends well', [$count, '', 0], [count($results), stream_get_contents($errors), $status]);
 
-    return $results + array_fill(0, $count, ['reason' => 'nothing', 'problem' => '', 'status' => 0, 'type' => '', 'headers' => [], 'body' => '', 'milliseconds' => 0]);
+    return $results + array_fill(0, $count, ['reason' => 'nothing', 'problem' => '', 'status' => 0, 'type' => '', 'headers' => [], 'body' => '', 'milliseconds' => 0, 'tries' => -1]);
 }
 
 /** What came of a call in one line. */
@@ -641,7 +641,7 @@ $wrong = [
     [['url' => $url, 'token' => 'a', 'headers' => [['name' => 'authorization', 'value' => 'b']]], 'A call has a `token`, a `user` or the header `Authorization`, and only one of them.'],
 ];
 foreach (call($program, array_column($wrong, 0)) as $i => $result) {
-    same("cannot be sent {$i}", "Call: {$wrong[$i][1]}", shown($result));
+    same("cannot be sent {$i}", ["Call: {$wrong[$i][1]}", 0], [shown($result), $result['tries']]);
 }
 
 // Answers.
@@ -748,6 +748,8 @@ foreach (array_keys($ways) as $i => $how) {
 }
 // Without looking at certificates all of this is still wrong.
 $still = ['the proof of another key', 'the proof of another connection', 'a wrong end', 'the same record twice', 'TLS 1.2', 'a key of zeros', 'a certificate of nothing'];
+    // Redirects are a part of one try.
+    same("{$name}: tries", ['trying again' => 3, 'no use to try again' => 3][$name] ?? 1, $results[$i]['tries']);
 foreach (call($program, array_map(static fn(string $how): array => $secure("way {$how}", ['verify' => false]), $still)) as $i => $result) {
     same("still looked at: {$still[$i]}", $ways[$still[$i]][0], shown($result));
 }

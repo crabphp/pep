@@ -465,7 +465,7 @@ same('requests and redirects', [<<<'TEXT'
     - - 
     {"a":"1","b":"c d"}
     {"method":"GET","path":"/","query":"","head":"","body":""}
-    {"status":303,"type":"text/plain; charset=utf-8","body":"","headers":[{"name":"Location","value":"/login"},{"name":"Set-Cookie","value":"a=b; Max-Age=5; Path=/; HttpOnly; Secure; SameSite=Lax"}]}
+    {"status":303,"type":"text/plain; charset=utf-8","body":"","headers":[{"name":"Location","value":"/login"},{"name":"Set-Cookie","value":"a=b; Max-Age=5; Path=/; HttpOnly; Secure; SameSite=Lax"}],"tries":0}
     301
     302
     303

@@ -34,7 +34,8 @@ struct http.Call {
 // answer that is not right, or one that is too large.
 enum http.Reason { Call, Host, Connection, Time, Certificate, Answer, Size }
 
-error http.Failed { reason: http.Reason, problem: string }
+// `tries` is how often it asked, and 0 for a call that cannot be sent.
+error http.Failed { reason: http.Reason, problem: string, tries: int = 0 }
 
 fn http.get(url: string): http.Response fails http.Failed { http.send(http.Call { url: url })? }
 
@@ -59,12 +60,15 @@ fn http.send(call: http.Call): http.Response fails http.Failed {
     @client_settings(call)
     let problem: string = @value(@client_problem(call))
     if problem != "" { fail http.Failed { reason: http.Reason.Call, problem: problem } }
-    var left = call.retries
+    var tries = 0
     while true {
-        let answer = @client_follow(call) catch {
+        tries += 1
+        let isLast = tries > call.retries
+        let answer = @client_follow(call, tries) catch {
             http.Failed { reason, problem: why } -> {
-                if left < 1 || !(reason == http.Reason.Host || reason == http.Reason.Connection || reason == http.Reason.Time) { fail http.Failed { reason: reason, problem: why } }
-                left -= 1
+                if isLast || !(reason == http.Reason.Host || reason == http.Reason.Connection || reason == http.Reason.Time) {
+                    fail http.Failed { reason: reason, problem: why, tries: if reason == http.Reason.Call { 0 } else { tries } }
+                }
                 @client_pause(call.pause)
                 continue
             }
@@ -76,7 +80,7 @@ fn http.send(call: http.Call): http.Response fails http.Failed {
 }
 
 // One try, and where the answer says that something is elsewhere, up to five more if that is wanted.
-fn @client_follow(call: http.Call): http.Response fails http.Failed {
+fn @client_follow(call: http.Call, tries: int): http.Response fails http.Failed {
     var address = call.url
     var method = call.method.upper()
     var hasBody = true
@@ -99,7 +103,7 @@ fn @client_follow(call: http.Call): http.Response fails http.Failed {
         if @load(c + 24) != 0 { fail http.Failed { reason: @client_reason(@load(c + 32)), problem: @value(@client_said(c, call)) } }
         let status = @load(c + 40)
         let to = if call.follow && (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) { @client_location(c) } else { 0 }
-        if to == 0 { return http.Response { status: status, type: @value(@client_type(c)), body: @value(@client_body(c)), headers: @client_headers(c) } }
+        if to == 0 { return http.Response { status: status, type: @value(@client_type(c)), body: @value(@client_body(c)), headers: @client_headers(c), tries: tries } }
         count += 1
         if count > 5 { fail http.Failed { reason: http.Reason.Answer, problem: "The server sent the call to another address more than 5 times." } }
         let joined = @client_joined(place, to)
