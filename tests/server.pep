@@ -40,5 +40,5 @@ fn handle(request: http.Request): http.Response {
 
 fn endless(n: int): int { endless(n + 1) + 1 }
 
-http.serve("127.0.0.1:18398", handle)?
+http.serve("ADDRESS", handle)?
 print("stopped")

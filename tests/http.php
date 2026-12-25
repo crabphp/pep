@@ -10,7 +10,8 @@ use Pep\Compiler;
 require __DIR__ . '/../src/autoload.php';
 ini_set('memory_limit', '1G');
 
-const PORT = 18398;
+require __DIR__ . '/ports.php';
+define('PORT', free_port());
 $checks = $failed = 0;
 
 function same(string $name, mixed $expected, mixed $actual): void
@@ -65,7 +66,7 @@ function status(string $bytes): ?int
 
 $directory = '/dev/shm/peptest-http-' . bin2hex(random_bytes(6));
 mkdir($directory, 0o700);
-$program = (new Compiler((string) file_get_contents(__DIR__ . '/server.pep'), 'server.pep'))->compile();
+$program = (new Compiler(str_replace('ADDRESS', '127.0.0.1:' . PORT, (string) file_get_contents(__DIR__ . '/server.pep')), 'server.pep'))->compile();
 if (is_array($program)) {
     exit("server.pep:{$program[0]->position->line}: {$program[0]->getMessage()}\n");
 }
@@ -282,9 +283,9 @@ same('a killed worker is replaced', [count($before), false], [count($workers()),
 same('and serves', 200, status($get('/')));
 // Hashing a password takes 0.4 seconds, in turns with everyone else. On one processor there is
 // one worker, so nobody else can answer in its place.
-$place = '127.0.0.1:' . (PORT + 1);
+$place = '127.0.0.1:' . free_port();
 $pinned = "{$directory}/pinned";
-file_put_contents($pinned, (new Pep\Compiler(str_replace('127.0.0.1:' . PORT, $place, (string) file_get_contents(__DIR__ . '/server.pep')), 'server.pep'))->compile());
+file_put_contents($pinned, (new Pep\Compiler(str_replace('ADDRESS', $place, (string) file_get_contents(__DIR__ . '/server.pep')), 'server.pep'))->compile());
 chmod($pinned, 0o700);
 $single = proc_open(['taskset', '-c', '0', $pinned], [1 => ['file', '/dev/null', 'w']], $pipes);
 for ($try = 0; $try < 100 && !($other = @stream_socket_client("tcp://{$place}")); $try++) {

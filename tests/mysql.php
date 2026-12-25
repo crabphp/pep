@@ -11,6 +11,9 @@ use Pep\Compiler;
 require __DIR__ . '/../src/autoload.php';
 ini_set('memory_limit', '1G');
 
+require __DIR__ . '/ports.php';
+define('PORT', free_port());
+
 $address = getenv('PEP_TEST_MYSQL') ?: exit("Say which database with PEP_TEST_MYSQL.\n");
 $seed = (int) ($argv[1] ?? random_int(1, 1_000_000));
 mt_srand($seed);
@@ -220,7 +223,8 @@ same('what run did', ["1 7\n2 0\nDuplicate entry '7' for key 'pep_types.PRIMARY'
 })());
 
 // The ways to log in, and what goes wrong with it.
-$users = ['pep_native' => ['mysql_native_password', "p@s:s/w%rd\u{e9}"], 'pep_sha' => ['caching_sha2_password', 'geheim @:/ ' . str_repeat('x', 40)], 'pep_empty' => ['caching_sha2_password', '']];
+// Named after the database, so that runs against other databases of the same server stay apart.
+$users = ["{$database}_native" => ['mysql_native_password', "p@s:s/w%rd\u{e9}"], "{$database}_sha" => ['caching_sha2_password', 'geheim @:/ ' . str_repeat('x', 40)], "{$database}_empty" => ['caching_sha2_password', '']];
 $log = static function (string $user, string $password, string $host = '', string $name = '') use ($url, $database): string {
     $host = $host === '' ? "{$url['host']}:{$url['port']}" : $host;
     $program = 'mysql.use("mysql://' . $user . ':' . rawurlencode($password) . "@{$host}/" . ($name ?: $database) . "\")\nlet who: string = mysql.one(\"select current_user()\")?\nprint(who)";
@@ -235,7 +239,7 @@ foreach ($users as $user => [$plugin, $password]) {
     same("log in as {$user}", ["{$user}@%", "{$user}@%"], [$log($user, $password), $log($user, $password)]);
     same("a wrong password for {$user}", true, str_starts_with($log($user, $password . 'x'), "test.pep:2:19  MySQL: Access denied for user '{$user}'@"));
 }
-same('a database that is not there', true, str_contains($log('pep_native', $users['pep_native'][1], '', 'nothing'), "'nothing'"));
+same('a database that is not there', true, str_contains($log("{$database}_native", $users["{$database}_native"][1], '', 'nothing'), "'nothing'"));
 same('nobody at the address', 'test.pep:2:19  The database cannot be reached. Does it run, and at this address?', $log('a', 'b', '127.0.0.1:1'));
 same('an address that is none', 'test.pep:1:1  mysql.use needs an address like mysql://user:password@127.0.0.1:3306/shop', $log('a', 'b', 'nowhere'));
 $other = stream_socket_server('tcp://127.0.0.1:0');
@@ -313,9 +317,9 @@ $pdo->exec('drop table if exists pep_rows');
 $pdo->exec('create table pep_rows (id int primary key, text varchar(200) not null)');
 $pdo->exec("insert into pep_rows with recursive n as (select 1 i union all select i + 1 from n where i < 1000) select i, concat('text ', i) from n");
 $serve = static function (int $checking) use ($address, &$server, $directory): int {
-    $file = build(str_replace('ADDRESS', $address, (string) file_get_contents(__DIR__ . '/database.pep')), $checking);
+    $file = build(strtr((string) file_get_contents(__DIR__ . '/database.pep'), ['ADDRESS' => $address, 'SERVER' => '127.0.0.1:' . PORT]), $checking);
     $server = proc_open([$file], [1 => ['file', "{$directory}/log", 'a'], 2 => ['file', "{$directory}/log", 'a']], $pipes);
-    for ($try = 0; $try < 200 && !@fsockopen('127.0.0.1', 18397); $try++) {
+    for ($try = 0; $try < 200 && !@fsockopen('127.0.0.1', PORT); $try++) {
         usleep(20_000);
     }
     return proc_get_status($server)['pid'];
@@ -325,7 +329,7 @@ $parent = $serve(0);
 /** @return resource */
 function connect()
 {
-    $socket = stream_socket_client('tcp://127.0.0.1:18397', $code, $message, 3) ?: throw new RuntimeException($message);
+    $socket = stream_socket_client('tcp://127.0.0.1:' . PORT, $code, $message, 3) ?: throw new RuntimeException($message);
     stream_set_timeout($socket, 20);
 
     return $socket;

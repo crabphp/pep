@@ -45,4 +45,4 @@ mysql.use("ADDRESS")
 // A connection of the script itself, which the workers must not share.
 let count: int = mysql.one("select count(*) from pep_rows")?
 print("{count} rows")
-http.serve("127.0.0.1:18397", handle)?
+http.serve("SERVER", handle)?
