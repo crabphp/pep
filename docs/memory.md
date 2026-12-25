@@ -96,6 +96,21 @@ Each request that runs next to others has memory of its own. What it had is free
 
 A worker looks for this once a second, and gives back one place in each round of its loop, so that nobody waits for more than one. Measured with one worker and 200 requests at the same time that each hold 1.9 MB of text: 204 KB before, 583 MB at the peak, 980 KB 7 seconds later. What stays is one page for each place, up to 4096 of them.
 
+## What workers share
+
+[`shared`](guide.md#what-all-workers-share) is the one memory that is not of a single process. It is one region of a fixed size, 16 MB if the program does not say another, and never grows. Nothing in it comes from scratch or owned memory or goes back there: `put` copies a text in, and `text` copies it out into the scratch memory of the call. No address into it leaves `src/std/shared.pep`.
+
+| Part | |
+| --- | --- |
+| A quarter: numbers | sets of 512 bytes, each a lock and 15 rows of `[hash][another hash][when it ends][number]` |
+| The rest: texts, in 8 parts | each a lock, how many bytes were ever put in and taken out, an index and a ring |
+
+A key belongs to one set. Its number is in any row there, so all others are only looked at when they are in the same one. Not the key is kept but two hashes of 64 bits, mixed with numbers that Linux gives to each start, so nobody can look for two keys that agree. A new number takes a row whose time is over, or else the one that ends first.
+
+An entry of a ring is `[size][when it ends][length of the key][length of the text][key][text]`, in one piece; what is left before the end of the ring becomes an entry that nobody knows. A new one is written after the last, once the oldest ones there are taken out. A row of the index is `[hash][where]`, and means nothing once that place is taken out, so taking out is one store. Here the key is compared, byte by byte.
+
+The order of the stores is what makes it safe to be killed. Everything new is written where nothing points to it, and one store makes it true: the end of its time for a number, and the row of the index for a text. Adding to a number is one store by itself. So after a `kill -9` there is what was before, what comes after, or, when it was about to be replaced, nothing.
+
 ## Growing a value
 
 `s += "x"`, `s = s + "x"` and `xs.push(x)` add to the `var` in place, and so do `xs += more` and `xs = xs + more`: the items that are added are owned first, all of them, so a list can be added to itself. Its space at least doubles when it is full, so adding a million times does not copy everything a million times.

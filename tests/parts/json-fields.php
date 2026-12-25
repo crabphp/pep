@@ -52,7 +52,7 @@ final class Fitting
             [$key, $of] = explode(' ', $of, 2);
             $map = new stdClass();
             for ($i = mt_rand(0, 3); $i > 0; $i--) {
-                $map->{$key === 'int' && mt_rand(0, 5) > 0 ? (string) mt_rand(-9, 9) : ['a', 'b c', 'é', '"'][mt_rand(0, 3)]} = self::random($of, $depth + 1);
+                $map->{$key === 'int' && mt_rand(0, 5) > 0 ? (string) mt_rand(-9, 9) : ['a', 'b c', 'é', '"', 'a.b', ''][mt_rand(0, 5)]} = self::random($of, $depth + 1);
             }
             return $map;
         }
@@ -119,7 +119,7 @@ final class Fitting
             [$key, $of] = explode(' ', $of, 2);
             $map = new stdClass();
             foreach ((array) $value as $name => $one) {
-                $inside = ltrim("{$at}.{$name}", '.');
+                $inside = preg_match('/^[^\x00-\x20".\[\]]+$/D', (string) $name) === 1 ? ltrim("{$at}.{$name}", '.') : $at . '[' . json_encode((string) $name, JSON_UNESCAPED_UNICODE) . ']';
                 if ($key === 'int' && preg_match('/^-?\d+$/D', (string) $name) !== 1) {
                     $this->note($inside, 'needs a whole number as its name');
                 } else {

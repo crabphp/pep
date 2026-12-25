@@ -136,7 +136,11 @@ foreach ([
 $start = "enum State { New, Done }\nstruct Line { quantity: int, name: string, tags: list<string> = [] }\nstruct Order { id: int, state: State, lines: list<Line>, prices: map<int, float> = [], notes: map<string, Line>, on: bool?, parent: Order? }\n"
     . "fn all(text: string) {\nlet order: Order = json.read(text) catch { json.Invalid { field, problem, problems } -> {\n"
     . "print(if problems[0] == json.Problem { field, problem } { problems.map(fn(p) { \"{p.field}|{p.problem}\" }).join(\";\").replace(\"\\n\", \" \") } else { \"another one first\" })\nreturn\n} }\nprint(json.write(order))\n}\n";
-$named = static fn(string $around, string|int $name): string => $around === '' || is_int($name) ? $around . (is_int($name) ? "[{$name}]" : $name) : "{$around}.{$name}";
+$named = static fn(string $around, string|int $name): string => match (true) {
+    is_int($name) => "{$around}[{$name}]",
+    preg_match('/^[^\x00-\x20".\[\]]+$/D', $name) !== 1 => "{$around}[" . json_encode($name, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ']',
+    default => $around === '' ? $name : "{$around}.{$name}",
+};
 /** What is wrong with a value for a type, in the order in which it is written: first what is there, and then what is missing. */
 $problems = static function (mixed $value, string $type, string $at) use (&$problems, $named): array {
     if ($type[-1] === '?') {
@@ -199,7 +203,7 @@ $random = static function (string $type, int $depth = 0) use (&$random): mixed {
         [, $key, $of] = explode(' ', $type, 3);
         $map = new stdClass();
         for ($i = mt_rand(0, 3); $i > 0; $i--) {
-            $map->{($key === 'int' && mt_rand(0, 5) > 0 ? (string) mt_rand(-9, 9) : ['a', 'b c', 'é', '"'][mt_rand(0, 3)])} = $random($of, $depth + 1);
+            $map->{($key === 'int' && mt_rand(0, 5) > 0 ? (string) mt_rand(-9, 9) : ['a', 'b c', 'é', '"', '', '[', 'a.b', '0]', "\n\\", 'a\\'][mt_rand(0, 9)])} = $random($of, $depth + 1);
         }
         return $map;
     }
@@ -253,6 +257,26 @@ foreach ([
 ] as $text => $line) {
     same('all problems of ' . substr($text, 0, 80), ["{$line}\n", '', 0], program($start . $written($text)));
 }
+// A key of a map can be anything, and two places never read the same.
+$keys = ['a', 'a.b', '[', '[0]', ']', '', '"', 'a b', "\t", '-3', 'a\\', '["a"]', "\u{e9}"];
+$text = json_encode(array_fill_keys($keys, ['a' => 1]), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+$source = "fn all(text: string) { let all: map<string, map<string, string>> = json.read(text) catch { json.Invalid { problems } -> {\nfor wrong in problems { print(wrong.field) }\nreturn\n} } }\n";
+same('keys in the place of a problem', [<<<'TEXT'
+    a.a
+    ["a.b"].a
+    ["["].a
+    ["[0]"].a
+    ["]"].a
+    [""].a
+    ["\""].a
+    ["a b"].a
+    ["\t"].a
+    -3.a
+    a\.a
+    ["[\"a\"]"].a
+    é.a
+
+    TEXT, '', 0], program($source . $written($text)));
 // A name can be as long as the text, and must not come back a hundred times.
 $source = "let name = \"n\".repeat(1000000)\nlet lines = \"\\{\\\"tags\\\":[\" + \"1,\".repeat(200) + \"1]\\}\"\n"
     . "all(\"\\{\\\"notes\\\":\\{\\\"{name}\\\":{lines}\\}\\}\")\n";
@@ -269,7 +293,7 @@ foreach ([
     "fn h(r: http.Request): string { \"\" }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[2, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is a `fn(http.Request): string`.', 'fn h(request: http.Request): http.Response {']],
     "error A\nfn h(r: http.Request): http.Response fails A { fail A }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[3, 27, 'This function can fail with `A`, and here it may not fail. Handle it in the function with `catch`.', 'A -> ...']],
     'http.serve("127.0.0.1:1", 5)?' => [[1, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is an `int`.', 'fn(request) { ... }']],
-    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `Client`, `CannotListen`, `text`, `json`, `redirect`, `redirectWith`, `makeHead`, `client`, `header`, `cookie`, `setCookie`, `values`, `allValues`, `fields`, `uploads`, `static`, `serve`, `serveWith`, `Call`, `Reason`, `Failed`, `get`, `post`, `postForm`, `isOk`, `headerOf` and `send`.', null]],
+    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `Client`, `CannotListen`, `text`, `json`, `redirect`, `redirectWith`, `makeHead`, `client`, `asked`, `header`, `cookie`, `setCookie`, `values`, `allValues`, `fields`, `uploads`, `static`, `serve`, `serveWith`, `Call`, `Reason`, `Failed`, `get`, `post`, `postForm`, `isOk`, `headerOf` and `send`.', null]],
     'let x = @word("a")' => [[1, 9, 'Pep does not know `@`.', null]],
 ] as $source => $expected) {
     same("refuse {$source}", $expected, array_map(
@@ -305,7 +329,7 @@ foreach ($examples[2] as $index => $example) {
 }
 
 preg_match_all('/```pep server\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);
-same('the servers in the guide', [array_fill(0, 9, []), []], [array_map(static fn(string $example): array => (new Compiler($example, 'guide.pep'))->check(), $examples[1]), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
+same('the servers in the guide', [array_fill(0, 10, []), []], [array_map(static fn(string $example): array => (new Compiler($example, 'guide.pep'))->check(), $examples[1]), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
 
 // Values in a query, against PHP. They can be any bytes, so they are shown in hexadecimal.
 $source = "fn show(values: map<string, string>) {\nvar all = \"\"\nfor name, value in values { all += \"{name.hex()}={value.hex()} \" }\nprint(all) }\n";

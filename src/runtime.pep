@@ -17,7 +17,7 @@
 // 45 the one that is the loop, 46 the one that runs, 47 how far down its stack
 // may go, 48 and 49 the end and the start of its scratch memory, 50 to 55 for
 // JSON, 56 the time in seconds,
-// 12 what mysql.pep does once a second or 0, 14 the roots that the client trusts or 0,
+// 12 what mysql.pep does once a second or 0, 13 the page of shared.pep or 0, 14 the roots that the client trusts or 0,
 // 7 and 8 what the hashes of this process are mixed with, 57 the first task that can go on, 60 where the program called
 // the library (a text), 62 the guard.
 //
@@ -1489,6 +1489,27 @@ fn @json_inside(name: int) {
         @store(note + 16, depth - 1)
         i -= 1
     }
+}
+
+// The same for a key of a map. That can be anything, so one that would not read like a field is a text in brackets.
+fn @json_inside_key(key: int) {
+    if !@json_is_wrong() { return }
+    let length = @load(key + 8)
+    var isPlain = length > 0
+    for i in 0..length {
+        let byte = @load_byte(key + 16 + i)
+        // A space and what is before it, a `"`, a `.`, a `[` and a `]`.
+        if byte < 33 || byte == 34 || byte == 46 || byte == 91 || byte == 93 { isPlain = false }
+    }
+    if isPlain {
+        @json_inside(key)
+        return
+    }
+    let start = @begin_json()
+    @store_byte(start, 91)
+    let end = @write_json_text(start + 1, key)
+    @store_byte(end, 93)
+    @json_inside(@end_json(end + 1))
 }
 
 fn @json_item(index: int) {
