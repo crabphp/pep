@@ -130,8 +130,136 @@ foreach ([
     '{"id":1,"items":[],"x":' . str_repeat('[', 200) . str_repeat(']', 200) . '}' => ['', 'is nested too deeply'],
 ] as $text => [$field, $problem]) {
     $program = "struct Item { name: string, on: bool = true, tags: list<string> = [] }\nstruct Order { id: int, items: list<Item> }\nlet order: Order = json.read(\"" . strtr((string) $text, ['"' => '\\"', '{' => '\\{']) . "\")?";
-    same("JSON {$text}", ['', 'test.pep:3:' . (strlen(explode("\n", $program)[2])) . "  json.Invalid { field: {$field}, problem: {$problem} }\n", 1], program($program));
+    same("JSON {$text}", ['', 'test.pep:3:' . (strlen(explode("\n", $program)[2])) . "  json.Invalid { field: {$field}, problem: {$problem}, problems: ... }\n", 1], program($program));
 }
+// All problems of a text, each with its field.
+$start = "enum State { New, Done }\nstruct Line { quantity: int, name: string, tags: list<string> = [] }\nstruct Order { id: int, state: State, lines: list<Line>, prices: map<int, float> = [], notes: map<string, Line>, on: bool?, parent: Order? }\n"
+    . "fn all(text: string) {\nlet order: Order = json.read(text) catch { json.Invalid { field, problem, problems } -> {\n"
+    . "print(if problems[0] == json.Problem { field, problem } { problems.map(fn(p) { \"{p.field}|{p.problem}\" }).join(\";\").replace(\"\\n\", \" \") } else { \"another one first\" })\nreturn\n} }\nprint(json.write(order))\n}\n";
+$named = static fn(string $around, string|int $name): string => $around === '' || is_int($name) ? $around . (is_int($name) ? "[{$name}]" : $name) : "{$around}.{$name}";
+/** What is wrong with a value for a type, in the order in which it is written: first what is there, and then what is missing. */
+$problems = static function (mixed $value, string $type, string $at) use (&$problems, $named): array {
+    if ($type[-1] === '?') {
+        return $value === null ? [] : $problems($value, substr($type, 0, -1), $at);
+    }
+    if (str_starts_with($type, 'list ')) {
+        return is_array($value) ? array_merge(...array_map(static fn(int $i): array => $problems($value[$i], substr($type, 5), $named($at, $i)), array_keys($value))) : ["{$at}|needs a list"];
+    }
+    if (str_starts_with($type, 'map ')) {
+        [, $key, $of] = explode(' ', $type, 3);
+        $found = [];
+        if (!$value instanceof stdClass) {
+            return ["{$at}|needs an object"];
+        }
+        foreach ((array) $value as $name => $item) {
+            array_push($found, ...$key === 'int' && preg_match('/^-?\d+$/D', (string) $name) !== 1 ? [$named($at, (string) $name) . '|needs a whole number as its name'] : $problems($item, $of, $named($at, (string) $name)));
+        }
+        return $found;
+    }
+    $fields = [
+        'Line' => ['quantity' => 'int', 'name' => 'string', 'tags' => 'list string'],
+        'Order' => ['id' => 'int', 'state' => 'State', 'lines' => 'list Line', 'prices' => 'map int float', 'notes' => 'map string Line', 'on' => 'bool?', 'parent' => 'Order?'],
+    ][$type] ?? null;
+    if ($fields !== null) {
+        if (!$value instanceof stdClass) {
+            return ["{$at}|needs an object"];
+        }
+        $found = [];
+        foreach ((array) $value as $name => $item) {
+            array_push($found, ...isset($fields[$name]) ? $problems($item, $fields[$name], $named($at, $name)) : []);
+        }
+        foreach ($fields as $name => $of) {
+            if (!property_exists($value, $name) && $of[-1] !== '?' && !in_array($name, ['tags', 'prices'], true)) {
+                $found[] = $named($at, $name) . '|is missing';
+            }
+        }
+        return $found;
+    }
+
+    return match ($type) {
+        'int' => is_int($value) ? [] : ["{$at}|needs a whole number"],
+        'float' => is_int($value) || is_float($value) ? [] : ["{$at}|needs a number"],
+        'bool' => is_bool($value) ? [] : ["{$at}|needs true or false"],
+        'string' => is_string($value) ? [] : ["{$at}|needs a text"],
+        'State' => !is_string($value) ? ["{$at}|needs a text"] : (in_array($value, ['New', 'Done'], true) ? [] : ["{$at}|is none of New, Done"]),
+    };
+};
+/** A value for a type, or now and then something else. */
+$random = static function (string $type, int $depth = 0) use (&$random): mixed {
+    if (mt_rand(0, 9) === 0) {
+        return [1, 1.5, 'x', true, null, [], [[1, 'a']], new stdClass(), (object) ['a' => (object) ['b' => ["\n"]]]][mt_rand(0, 8)];
+    }
+    if ($type[-1] === '?') {
+        return $depth > 2 || mt_rand(0, 2) === 0 ? null : $random(substr($type, 0, -1), $depth);
+    }
+    if (str_starts_with($type, 'list ')) {
+        return array_map(static fn(): mixed => $random(substr($type, 5), $depth + 1), array_fill(0, mt_rand(0, 3), 0));
+    }
+    if (str_starts_with($type, 'map ')) {
+        [, $key, $of] = explode(' ', $type, 3);
+        $map = new stdClass();
+        for ($i = mt_rand(0, 3); $i > 0; $i--) {
+            $map->{($key === 'int' && mt_rand(0, 5) > 0 ? (string) mt_rand(-9, 9) : ['a', 'b c', 'é', '"'][mt_rand(0, 3)])} = $random($of, $depth + 1);
+        }
+        return $map;
+    }
+    $fields = ['Line' => ['quantity' => 'int', 'name' => 'string', 'tags' => 'list string'], 'Order' => ['id' => 'int', 'state' => 'State', 'lines' => 'list Line', 'prices' => 'map int float', 'notes' => 'map string Line', 'on' => 'bool?', 'parent' => 'Order?', 'other' => 'list Line']][$type] ?? null;
+    if ($fields !== null) {
+        $value = new stdClass();
+        $names = array_keys($fields);
+        shuffle($names);
+        foreach ($names as $name) {
+            if (mt_rand(0, 9) > 0) {
+                $value->$name = $random($fields[$name], $depth + 1);
+            }
+        }
+        return $value;
+    }
+
+    return match ($type) { 'int' => mt_rand(-99, 99), 'float' => mt_rand(-99, 99) / 4, 'bool' => mt_rand(0, 1) === 1, 'string' => ['', 'a"b', 'é'][mt_rand(0, 2)], 'State' => ['New', 'Done', 'new'][mt_rand(0, 2)] };
+};
+$source = $start;
+$expected = $texts = [];
+while (count($texts) < 600) {
+    $value = $random('Order');
+    $found = $problems($value, 'Order', '');
+    if ($found === [] || count($found) > 99) {
+        continue;
+    }
+    $texts[] = $text = json_encode($value, (mt_rand(0, 1) * JSON_PRETTY_PRINT) | JSON_THROW_ON_ERROR);
+    $expected[] = strtr(implode(';', $found), "\n", ' ');
+    $source .= 'all("' . strtr($text, ['\\' => '\\\\', '"' => '\\"', '{' => '\\{', "\n" => '\\n']) . "\")\n";
+}
+foreach ([0, 2] as $checking) {
+    file_put_contents("{$directory}/program", (new Compiler($source, 'test.pep', $checking))->compile());
+    chmod("{$directory}/program", 0o700);
+    [$output] = execute(['timeout', '20', "{$directory}/program"]);
+    $output = explode("\n", rtrim($output, "\n"));
+    $wrong = array_keys(array_filter($expected, static fn(string $line, int $index): bool => $line !== ($output[$index] ?? null), ARRAY_FILTER_USE_BOTH));
+    same("all problems of random JSON (checking {$checking})", [], array_map(static fn(int $i): array => [$texts[$i], $expected[$i], $output[$i] ?? null], array_slice($wrong, 0, 1)));
+}
+same('some have many problems', true, max(array_map(static fn(string $line): int => substr_count($line, ';'), $expected)) > 8);
+$written = static fn(string $text): string => 'all("' . strtr($text, ['\\' => '\\\\', '"' => '\\"', '{' => '\\{']) . "\")\n";
+foreach ([
+    // What is no JSON ends it, after what was found before.
+    '{"id":"a","state":nope}' => 'id|needs a whole number;state|needs a text;state|has something in it that is not JSON',
+    '{"id":null,"lines":[{"quantity":"a"},{"quantity":1 "name":2}]}' => 'id|needs a whole number;lines[0].quantity|needs a whole number;lines[0].name|is missing;lines[1]|has something wrong in it, such as a missing comma',
+    '{"id":1.5} x' => 'id|needs a whole number;state|is missing;lines|is missing;notes|is missing;|has something after its end',
+    '{"id":true,"parent":{"parent":{"lines":[[' => 'id|needs a whole number;parent.parent.lines[0]|needs an object;parent.parent.lines[0]|ends too early',
+    '{"other":[[' => '|ends too early',
+    '{"id":"a","other":' . str_repeat('[', 200) . str_repeat(']', 200) . '}' => 'id|needs a whole number;|is nested too deeply',
+    // 100 are enough.
+    '{"lines":[' . str_repeat('1,', 500) . '1]}' => implode(';', array_map(static fn(int $i): string => "lines[{$i}]|needs an object", range(0, 99))),
+] as $text => $line) {
+    same('all problems of ' . substr($text, 0, 80), ["{$line}\n", '', 0], program($start . $written($text)));
+}
+// A name can be as long as the text, and must not come back a hundred times.
+$source = "let name = \"n\".repeat(1000000)\nlet lines = \"\\{\\\"tags\\\":[\" + \"1,\".repeat(200) + \"1]\\}\"\n"
+    . "all(\"\\{\\\"notes\\\":\\{\\\"{name}\\\":{lines}\\}\\}\")\n";
+[$output, $errors, $status] = program($start . $source);
+same('problems below a long name', ['notes.' . str_repeat('n', 1000000) . '.tags[0]|needs a text', '', 0], [rtrim($output), $errors, $status]);
+modes('all problems and memory', "struct P { t: string, l: list<int> = [] }\nvar kept: list<json.Problem> = []\nfor i in 0..60 { let p: P = json.read(\"\\{\\\"l\\\":[{i},\\\"a\\\",\\\"b\\\"]\\}\") catch { json.Invalid { problems } -> {\nkept += problems\nP { t: \"\" }\n} } }\n"
+    . "print(kept.len)\nprint(kept[178].field + kept[179].field + kept[179].problem)", "180\nl[2]tis missing\n");
 modes('JSON and memory', "struct P { t: string, l: list<string> = [\"d\"] }\nvar all: list<P> = []\nfor i in 0..50 { let p: P = json.read(\"\\{\\\"t\\\":\\\"a{i}\\\\n\\\"\\}\") catch { _ -> P { t: \"\" } }\n all.push(p) }\nvar text = json.write(all)\nall = []\nlet again: list<P> = json.read(text)?\ntext = \"\"\nprint(json.write(again[49]) + again[7].t)", "{\"t\":\"a49\\n\",\"l\":[\"d\"]}a7\n\n");
 same('names', ["1 ab\n", '', 0], program("let error = 1\nlet ok = error == 2\n    || error == 1\n    && true\nprint(\"{error} \" + if ok { \"ab\" } else { \"\" })"));
 foreach ([

@@ -829,7 +829,25 @@ let wrong: Todo = json.read("\{\"title\":5\}") catch {
 print(wrong.title)           // -> none
 ```
 
-`field` says where, such as `items[2].price`.
+`field` says where, such as `items[2].price`. These two are about the first problem. `problems` is a list of all of them, that one included, each a `json.Problem` with its `field` and its `problem`:
+
+```pep
+struct Line { product: string, quantity: int }
+struct Order { lines: list<Line>, note: string? = none }
+
+let sent = "\{\"lines\":[\{\"product\":\"crab\",\"quantity\":\"2\"\},\{\"quantity\":1\}],\"note\":5\}"
+let order: Order = json.read(sent) catch {
+    json.Invalid { problems } -> {
+        for wrong in problems { print("{wrong.field} {wrong.problem}") }
+        Order { lines: [] }
+    }
+}
+// -> lines[0].quantity needs a whole number
+// -> lines[1].product is missing
+// -> note needs a text
+```
+
+Where the text is no JSON at all, that is the last problem, as nobody knows how it goes on. After 100 it stops.
 
 A `float` is written as it is shown, `1.0`, and read from any number. JSON has no `nan` and no `inf`: writing one stops the program. So does a string that is not UTF-8: write it as `.base64()`.
 

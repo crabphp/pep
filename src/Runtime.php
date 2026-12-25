@@ -539,7 +539,7 @@ final class Runtime
                 . "for i in 0..@load(list + 8) {\nif i != 0 {\n@store_byte(to, 44)\nto += 1\n}\nto = {$write}(to, @item(list, i))\n}\n@store_byte(to, 93)\nto + 1\n}\n"
                 // How many there will be is not known, so the list doubles when it is full.
                 . "fn {$read}(): int {\nif @json_open(91, @word(\"needs a list\")) == 0 { return 0 }\nvar room = 8\nvar list = @scratch(80)\nvar count = 0\nvar more = @json_first(93)\n"
-                . "while more == 1 {\nlet value = {$readItem}()\nif @get(52) != 0 {\n@json_item(count)\nreturn 0\n}\n"
+                . "while more == 1 {\nlet value = {$readItem}()\nif @get(52) != 0 { @json_item(count) }\n"
                 . "if count == room {\nroom *= 2\nlet larger = @scratch(16 + room * 8)\n@copy(larger + 16, list + 16, count * 8)\nlist = larger\n}\n"
                 . "@set_item(list, count, value)\ncount += 1\nmore = @json_more(93)\n}\n@store(list, 0)\n@store(list + 8, count)\nlist\n}\n";
         }
@@ -559,17 +559,17 @@ final class Runtime
                 . ($isText ? 'to = @write_json_text(to, @load(entry + 8))' : "@store_byte(to, 34)\nto = @write_json_int(to + 1, @load(entry + 8))\n@store_byte(to, 34)\nto += 1")
                 . "\n@store_byte(to, 58)\nto = " . self::writeJson($type->value) . "(to + 1, @load(entry + 16))\n}\n}\n@store_byte(to, 125)\nto + 1\n}\n"
                 . "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\nvar map = @map_new(4)\nvar more = @json_first(125)\nwhile more == 1 {\n"
-                . "let name = @json_name()\nif @get(52) != 0 { return 0 }\n"
-                . ($isText ? "let key = name\n" : "let number = @to_int(name)\nif number == 0 {\n@json_fail(@word(\"needs a whole number as its name\"))\n@json_inside(name)\nreturn 0\n}\nlet key = @load(number)\n")
-                . 'let value = ' . self::name('read_json', $type->value) . "()\nif @get(52) != 0 {\n@json_inside(name)\nreturn 0\n}\nmap = @map_with(map, key, {$kind}, value)\nmore = @json_more(125)\n}\nif @get(52) != 0 { return 0 }\nmap\n}\n";
+                . "let name = @json_name()\nif name == 0 {\nmore = @json_more(125)\ncontinue\n}\n"
+                . ($isText ? "let key = name\n" : "let number = @to_int(name)\nif number == 0 {\n@json_wrong(@word(\"needs a whole number as its name\"))\n@json_inside(name)\nmore = @json_more(125)\ncontinue\n}\nlet key = @load(number)\n")
+                . 'let value = ' . self::name('read_json', $type->value) . "()\n@json_inside(name)\nmap = @map_with(map, key, {$kind}, value)\nmore = @json_more(125)\n}\nmap\n}\n";
         }
         if ($type->isPlainEnum()) {
             $this->source .= 'fn ' . self::writeJson($type) . "(at: int, value: int): int { @write_json_text(at, " . self::nameOf($type) . "(value)) }\n"
-                . "fn {$read}(): int {\nlet name = @read_json_text()\nif @get(52) != 0 { return 0 }\n";
+                . "fn {$read}(): int {\nlet name = @read_json_text()\nif name == 0 { return 0 }\n";
             foreach ($type->shownAs() as $number => $text) {
                 $this->source .= 'if @same_text(name, @word(' . self::written($text) . ")) == 1 { return " . self::variant($number) . " }\n";
             }
-            $this->source .= '@json_fail(@word(' . self::written('is none of ' . implode(', ', $type->shownAs())) . "))\n}\n";
+            $this->source .= '@json_note(0, @word(' . self::written('is none of ' . implode(', ', $type->shownAs())) . "))\n0\n}\n";
         }
         if ($type->isStruct) {
             $this->jsonOfStruct($type, $read);
@@ -729,7 +729,7 @@ final class Runtime
                 $field['default'] !== null => "f{$number} = " . self::default($type, $name) . '()',
                 // What may be missing in the struct may be missing in the text.
                 $field['type']->inner !== null => "f{$number} = 0",
-                default => "@json_missing(@word(\"{$name}\"))",
+                default => "@json_note(@word(\"{$name}\"), @word(\"is missing\"))",
             } . " }\n";
             $fill .= '@store(new + ' . 8 * $number . ", f{$number})\n";
             $number++;
@@ -737,7 +737,7 @@ final class Runtime
         $write .= $number === 0 ? "@store_byte(to, 123)\nto += 1\n" : '';
         $this->source .= "{$write}@store_byte(to, 125)\nto + 1\n}\n"
             . "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\n{$variables}var more = @json_first(125)\nwhile more == 1 {\nlet length = @json_key()\n"
-            . "{$keys}@json_skip()\nmore = @json_more(125)\n}\nif @get(52) != 0 { return 0 }\n{$missing}if @get(52) != 0 { return 0 }\n"
+            . "{$keys}@json_skip()\nmore = @json_more(125)\n}\nif @get(51) == 0 { return 0 }\n{$missing}"
             . 'let new = @scratch(' . 8 * max(1, $number) . ")\n{$fill}new\n}\n";
     }
 
