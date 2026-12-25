@@ -26,16 +26,18 @@ Types are inferred for variables, and may be written where there is nothing to i
 | Type | Meaning |
 | --- | --- |
 | `int` | whole number, 64-bit |
-| `float` | decimal number, 64-bit (after v0.1) |
+| `float` | number with a fraction, 64-bit IEEE 754 |
 | `bool` | `true` or `false` |
 | `string` | text, UTF-8 |
 | `list<T>` | values in order |
 | `map<K, V>` | keys and values, in the order they were added |
 | `T?` | a `T`, or `none` |
 
-Built-in types are lowercase; your own are capitalized. There are no implicit conversions between types, except that a `T` is accepted where a `T?` is expected.
+Built-in types are lowercase; your own are capitalized. There are no implicit conversions between types, except that a `T` is accepted where a `T?` is expected, and that an `int` next to a `float` in a calculation or a comparison becomes a `float`. A whole number that is written, such as `1`, is also accepted where a `float` is expected. An `int` in a variable is not: that takes `.toFloat()`, so that nobody loses a fraction, or the last digits of an id, without seeing it.
 
 Dividing two `int`s gives an `int`, rounded towards zero: `7 / 2` is `3`. `%` gives what is left.
+
+A `float` calculates as IEEE 754 says, with `inf` and `nan`, but for a division by zero: that is a mistake, as with an `int`. It is shown with the fewest digits that read back as the same float, as PHP does, and always with a point. Rounding, cutting, the absolute value and the square root are there. Powers, logarithms and angles are not: processors have no exact instruction for them, so each needs its own proof of how exact it is.
 
 Every value behaves like a copy, as PHP arrays do: after `let b = a`, changing one never changes the other.
 
@@ -136,7 +138,7 @@ let b = take(stock, "crab", 2) catch { // handle each one
 
 Every function lists what it `fails` with. A failure that reaches the top of the script is printed, and the program ends with status 1.
 
-A mistake in the program is not a failure and is never listed: a list index out of range, a number that overflows, a division by zero. It stops the program with a message and the line. When Pep gets servers, it will end only the request it happened in.
+A mistake in the program is not a failure and is never listed: a list index out of range, an `int` that overflows, a division by zero. It stops the program with a message and the line. When Pep gets servers, it will end only the request it happened in.
 
 ## Files
 

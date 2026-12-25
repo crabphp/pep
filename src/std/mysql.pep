@@ -711,8 +711,8 @@ fn @mysql_forget_statements(c: int) {
     @store(c + 72, 0)
 }
 
-// Asks, and gives the first packet of the answer. `kinds` has one letter for each value: i, t or b,
-// or I, T or B when it may be missing, as in a `string?`. In memory that is 0 or where it is.
+// Asks, and gives the first packet of the answer. `kinds` has one letter for each value: i, f, t or b,
+// or I, F, T or B when it may be missing, as in a `string?`. In memory that is 0 or where it is.
 fn @mysql_ask(c: int, sql: int, kinds: int, values: int): int {
     let statement = @mysql_statement(c, sql)
     let count = @load(kinds + 8)
@@ -743,7 +743,7 @@ fn @mysql_ask(c: int, sql: int, kinds: int, values: int): int {
         to += 1
         for i in 0..count {
             let kind = @load_byte(kinds + 16 + i)
-            @store_byte(to, if kind == 116 || kind == 84 { 253 } else { 8 })
+            @store_byte(to, if kind == 116 || kind == 84 { 253 } else if kind == 102 || kind == 70 { 5 } else { 8 })
             if kind < 97 && @item(values, i) == 0 {
                 let place = start + 10 + i / 8
                 @store_byte(place, @load_byte(place) + @double(1, i % 8))
@@ -761,13 +761,20 @@ fn @mysql_ask(c: int, sql: int, kinds: int, values: int): int {
                 to = @mysql_put_count(to, @load(value + 8))
                 to = @mysql_put(to, value)
             } else {
-                @store(to, if kind < 97 { @load(value) } else { value })
+                let number = if kind < 97 { @load(value) } else { value }
+                if (kind == 102 || kind == 70) && @and(number, 9223372036854775807) >= 9218868437227405312 { @mysql_nan(c) }
+                @store(to, number)
                 to += 8
             }
         }
     }
     @mysql_send(c, to)
     @mysql_packet(c)
+}
+
+fn @mysql_nan(c: int) {
+    @store(c + 8, 0)
+    @mysql_stop(@word("A database has no `nan` and no `inf`. Use a `float?` that is `none` for them."))
 }
 
 fn @mysql_run(sql: int, kinds: int, values: int, duplicate: int): int {
@@ -984,19 +991,24 @@ fn @mysql_value(c: int, column: int, at: int): int {
     if size > 0 {
         @set(61, at + size)
         if kind == 0 { return 0 }
-        if type == 4 || type == 5 { @mysql_wrong_column(c, column, @word("` is a float or double, which Pep does not have yet. Give it as text with `cast(... as char)`.")) }
         if kind == 116 { @mysql_wrong_column(c, column, @word("` is a number, and the field is a text.")) }
+        if type == 4 || type == 5 {
+            if kind != 102 { @mysql_wrong_column(c, column, @word("` is a float, and the field is not. Give the field the type `float`.")) }
+            return if type == 5 { @load(at) } else { @mysql_single(@and(@load(at), 4294967295), @load(column + 48)) }
+        }
         let isUnsigned = @load(column + 24) == 1
         var number = 0
         if size == 8 {
             number = @load(at)
+            // Half of it as a float, and then twice that.
+            if isUnsigned && number < 0 && kind == 102 { return @float_of(@or(@shift_right(number, 1), @and(number, 1))) + 4503599627370496 }
             if isUnsigned && number < 0 { @mysql_wrong_column(c, column, @word("` has a number that is too large for an int.")) }
         } else {
             for i in 0..size { number += @double(@load_byte(at + i), i * 8) }
             let half = @double(1, size * 8 - 1)
             if !isUnsigned && number >= half { number -= half * 2 }
         }
-        return if kind == 98 { if number == 0 { 0 } else { 1 } } else { number }
+        return if kind == 98 { if number == 0 { 0 } else { 1 } } else if kind == 102 { @float_of(number) } else { number }
     }
     if type == 7 || type == 10 || type == 12 || type == 11 {
         let length = @load_byte(at)
@@ -1014,6 +1026,7 @@ fn @mysql_value(c: int, column: int, at: int): int {
         if @load(column + 32) == 1 && type != 246 && type != 0 && !@is_utf8(from, length) { @mysql_wrong_column(c, column, @word("` has bytes in it that are no text.")) }
         return @copied_text(from, length)
     }
+    if kind == 102 && (type == 246 || type == 0) { return @read_float(from, from + length) }
     // A sum is a decimal, also of whole numbers.
     let isNegative = length > 0 && @load_byte(from) == 45
     let skip = if isNegative { 1 } else { 0 }
@@ -1021,6 +1034,44 @@ fn @mysql_value(c: int, column: int, at: int): int {
     @set(61, from + length)
     if number < 0 { @mysql_wrong_column(c, column, if type == 246 || type == 0 { @word("` is a decimal that is no whole number, or too large.") } else { @word("` is not a number, and the field is.") }) }
     if kind == 98 { if number == 0 { 0 } else { 1 } } else if isNegative { -number } else { number }
+}
+
+// A FLOAT, which has half the bits. What counts is what MySQL shows for it: 0.1 and not 0.10000000149011612.
+// So it is rounded to 6 digits, or to those after the point that the column has. 31 is for one that does not say.
+fn @mysql_single(bits: int, places: int): int {
+    let field = @and(@shift_right(bits, 23), 255)
+    let fraction = @and(bits, 8388607)
+    let sign = if bits >= 2147483648 { -9223372036854775808 } else { 0 }
+    if field == 0 && fraction == 0 { return sign }
+    let mark = @get(0)
+    let digits = if field == 0 { @exact_digits(fraction, -149) } else { @exact_digits(fraction + 8388608, field - 150) }
+    let power = @get(31)
+    let count = @load(digits + 8)
+    let wanted = if places > 30 { 6 } else { power + 1 + places }
+    if wanted < 0 { return sign }
+    let kept = if wanted < count { wanted } else { count }
+    // A zero before them, for when all are 9 and it is rounded up; and the exponent after them.
+    let text = @scratch(kept + 32)
+    @store_byte(text, 48)
+    @copy(text + 1, digits + 16, kept)
+    var isUp = false
+    if kept < count {
+        let next = @load_byte(digits + 16 + kept)
+        isUp = next > 53 || (next == 53 && @load_byte(text + kept) % 2 == 1)
+        if next == 53 {
+            for i in kept + 1..count { if @load_byte(digits + 16 + i) != 48 { isUp = true } }
+        }
+    }
+    var place = text + kept
+    while isUp {
+        isUp = @load_byte(place) == 57
+        @store_byte(place, if isUp { 48 } else { @load_byte(place) + 1 })
+        place -= 1
+    }
+    @store_byte(text + kept + 1, 101)
+    let size = @read_float(text, @write_json_int(text + kept + 2, power + 1 - kept))
+    @set(0, mark)
+    @or(sign, size)
 }
 
 // 2026-01-02 03:04:05

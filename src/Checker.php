@@ -12,6 +12,7 @@ use Pep\Ast\Boolean;
 use Pep\Ast\Call;
 use Pep\Ast\CatchFailures;
 use Pep\Ast\Compare;
+use Pep\Ast\Decimal;
 use Pep\Ast\Declaration;
 use Pep\Ast\EnumDeclaration;
 use Pep\Ast\Expression;
@@ -294,7 +295,7 @@ final class Checker
             }
             $key = $this->type($name->of[0]);
             if ($key !== Type::string() && $key !== Type::int()) {
-                throw new Problem($name->of[0]->position, "A key is a `string` or an `int`, and not {$key->described()}.");
+                throw new Problem($name->of[0]->position, "A key is a `string` or an `int`, and not {$key->described()}.", $key === Type::float() ? 'map<string, int>' : null);
             }
 
             return Type::map($key, $this->type($name->of[1]));
@@ -307,6 +308,7 @@ final class Checker
         }
         $type = match ($name->name) {
             'int' => Type::int(),
+            'float' => Type::float(),
             'bool' => Type::bool(),
             'string' => Type::string(),
             default => $this->structs[$name->name] ?? null,
@@ -319,6 +321,7 @@ final class Checker
         }
         $write = match (strtolower($name->name)) {
             'int', 'integer', 'i64' => 'int',
+            'float', 'double', 'real', 'decimal', 'number', 'f64' => 'float',
             'bool', 'boolean' => 'bool',
             'string', 'str' => 'string',
             'list', 'array', 'vec' => 'list<int>',
@@ -326,7 +329,6 @@ final class Checker
             default => $this->program?->elsewhere($name->name, $name->position),
         };
         $message = match (strtolower($name->name)) {
-            'float' => "This version of Pep does not have `{$name->name}` yet.",
             'list' => 'A list needs the type of its items.',
             'void' => 'A function that gives nothing back has no result type.',
             default => "There is no type `{$name->name}`.",
@@ -367,6 +369,7 @@ final class Checker
                 $type === Type::nothing()
                     ? "`{$declaration->name}` must give back {$signature->result->described()}, but it can end here without one."
                     : "`{$declaration->name}` gives back {$signature->result->described()}, not {$type->described()}.",
+                $last instanceof Expression ? self::convert($signature->result, $type, $last) : null,
             );
         }
     }
@@ -522,7 +525,7 @@ final class Checker
             $type = $given;
             $type = $this->value($node->value, $given);
             if ($given !== null && $given !== $type) {
-                throw new Problem($node->value->position, "`{$node->name}` is {$given->described()}, but this is {$type->described()}.");
+                throw new Problem($node->value->position, "`{$node->name}` is {$given->described()}, but this is {$type->described()}.", self::convert($given, $type, $node->value));
             }
         } finally {
             $this->declare($node->name, $node->position, $type, $node->changes);
@@ -558,13 +561,14 @@ final class Checker
             $wanted = $node->target instanceof Item ? $this->types[$node->target->list]->value ?? $wanted : $wanted;
         }
         if ($wanted->inner !== null && $node->operator !== null) {
-            throw new Problem($node->position, "`{$name}` may be missing. Say what it starts from.", "({$name} ?? " . ($wanted->inner === Type::int() ? '0' : '""') . ") {$node->operator->value}= ...");
+            throw new Problem($node->position, "`{$name}` may be missing. Say what it starts from.", "({$name} ?? " . match ($wanted->inner) { Type::int() => '0', Type::float() => '0.0', default => '""' } . ") {$node->operator->value}= ...");
         }
-        if ($node->operator !== null && $wanted !== Type::int() && !($wanted === Type::string() && $node->operator === Operator::Add)) {
-            throw new Problem($node->position, "`{$node->operator->value}=` works on `int`, and `{$name}` is {$wanted->described()}.");
+        if ($node->operator !== null && !($wanted->isNumber() && !($wanted === Type::float() && $node->operator === Operator::Remainder)) && !($wanted === Type::string() && $node->operator === Operator::Add)) {
+            throw new Problem($node->position, "`{$node->operator->value}=` works on " . ($node->operator === Operator::Remainder ? '`int`' : '`int` and `float`') . ", and `{$name}` is {$wanted->described()}.");
         }
         $type = $this->value($node->value, $wanted);
-        if ($type !== $wanted) {
+        // As in `x + 1` an int next to a float becomes one.
+        if ($type !== $wanted && !($node->operator !== null && $wanted === Type::float() && $type === Type::int())) {
             throw new Problem($node->value->position, "`{$name}` is {$wanted->described()}, but this is {$type->described()}.", self::insert($wanted, $type, $node->value));
         }
     }
@@ -630,7 +634,28 @@ final class Checker
     /** How to turn a number into text, for who tries to add the two. */
     private static function insert(Type $wanted, Type $actual, Expression $node): ?string
     {
-        return $wanted === Type::string() && $actual === Type::int() ? '"{' . self::text($node) . '}"' : null;
+        return $wanted === Type::string() && $actual->isNumber() ? '"{' . self::text($node) . '}"' : self::convert($wanted, $actual, $node);
+    }
+
+    /** How to make a float of an int, or the other way around. */
+    private static function convert(Type $wanted, Type $actual, Expression $node): ?string
+    {
+        if (!$wanted->isNumber() || !$actual->isNumber() || $wanted === $actual) {
+            return null;
+        }
+        if ($node instanceof Integer) {
+            return "{$node->value}.0";
+        }
+        if ($node instanceof Decimal) {
+            return $node->value === round($node->value) && abs($node->value) < 1e15 ? (string) (int) $node->value : var_export($node->value, true) . '.toInt()';
+        }
+        if ($node instanceof Binary && $wanted === Type::float()) {
+            // Not all of `1 / 3`, which is 0 by then.
+            return self::convert($wanted, $actual, $node->left) . " {$node->operator->value} ...";
+        }
+        $text = self::text($node);
+
+        return (str_starts_with($text, '...') ? '(...)' . substr($text, 3) : $text) . ($wanted === Type::float() ? '.toFloat()' : '.toInt()');
     }
 
     private function loop(Block $body): bool
@@ -658,7 +683,7 @@ final class Checker
             throw new Problem($node->value->position, 'This function has no result type.', "): {$type->name} {");
         }
         if ($type !== $result) {
-            throw new Problem($node->value->position, "This function gives back {$result->described()}, not {$type->described()}.");
+            throw new Problem($node->value->position, "This function gives back {$result->described()}, not {$type->described()}.", self::convert($result, $type, $node->value));
         }
     }
 
@@ -823,7 +848,8 @@ final class Checker
             return $type->inner;
         }
         if ($other !== $type) {
-            throw new Problem($node->other->position, "On the left of `??` is {$type->described()}, and this is {$other->described()}.");
+            $given = $node->other->statements[0];
+            throw new Problem($node->other->position, "On the left of `??` is {$type->described()}, and this is {$other->described()}.", $given instanceof Expression ? self::convert($type->inner, $other, $given) : null);
         }
 
         return $type;
@@ -834,6 +860,9 @@ final class Checker
         $subject = $this->value($node->subject);
         if ($subject->inner !== null) {
             throw new Problem($node->subject->position, "This is {$subject->described()}. For what may be missing use `if let` or `??`.", 'if let value = ... {');
+        }
+        if ($subject === Type::float()) {
+            throw new Problem($node->subject->position, '`match` does not look at a `float`, as two that look the same can differ a little. Compare it with an `if`.', 'if ' . self::text($node->subject) . ' < 1.5 {');
         }
         if ($subject->isStruct) {
             throw new Problem($node->subject->position, "`match` looks at a value of an enum, a list, an `int`, a `string` or a `bool`, and this is {$subject->described()}.");
@@ -891,6 +920,9 @@ final class Checker
                 throw new Problem($pattern->position, 'A pattern is a fixed text, without values in it.');
             }
             $type = $this->value($pattern->value);
+            if ($subject === Type::float()) {
+                throw new Problem($pattern->position, 'A `float` is not compared by a pattern. Give it a name here, and compare that with an `if`.', 'x');
+            }
             if ($type !== $subject) {
                 throw new Problem($pattern->position, "This looks for {$type->described()}, and the value is {$subject->described()}.");
             }
@@ -968,13 +1000,22 @@ final class Checker
         } elseif ($then === Type::nothing() || $else === Type::nothing()) {
             $type = Type::nothing();
         } else {
-            throw new Problem($position ?? $node->position, $node instanceof MatchOn
-                ? "This arm gives {$else->described()}, and those before it {$then->described()}."
-                : "One side of this `if` is `{$then->name}` and the other `{$else->name}`.");
+            if ($node instanceof MatchOn) {
+                throw new Problem($position ?? $node->position, "This arm gives {$else->described()}, and those before it {$then->described()}.", $then->isNumber() && $else->isNumber() ? 'let x: float = match ... {' : null);
+            }
+            throw new Problem($node->position, "One side of this `if` is `{$then->name}` and the other `{$else->name}`.", $this->floatOf($then === Type::int() ? $node->then : $node->else, $then, $else));
         }
         $this->types[$node] = $type;
 
         return $type;
+    }
+
+    /** What to write in the side of an `if` that is an int, when the other is a float. */
+    private function floatOf(?Block $side, Type $then, Type $else): ?string
+    {
+        $last = $side->statements[count($side->statements) - 1] ?? null;
+
+        return $last instanceof Expression && $then->isNumber() && $else->isNumber() ? self::convert(Type::float(), Type::int(), $last) : null;
     }
 
     /** The type of an expression that must have a value. */
@@ -982,10 +1023,12 @@ final class Checker
     {
         $before = count($this->problems);
         $type = match (true) {
-            $node instanceof Integer => Type::int(),
+            // Only a number that is written can be a float by itself.
+            $node instanceof Integer => ($expected?->inner ?? $expected) === Type::float() ? Type::float() : Type::int(),
+            $node instanceof Decimal => Type::float(),
             $node instanceof Boolean => Type::bool(),
             $node instanceof Name => $this->variable($node),
-            $node instanceof Negate => $this->expect($node->operand, Type::int(), '`-`'),
+            $node instanceof Negate => $this->number($node->operand, '`-`'),
             $node instanceof Not => $this->expect($node->operand, Type::bool(), '`!`'),
             $node instanceof Binary => $this->binary($node),
             $node instanceof Logic => $this->both($node->left, $node->right, Type::bool(), $node->and ? '`&&`' : '`||`'),
@@ -1061,7 +1104,14 @@ final class Checker
     {
         $sign = "`{$node->operator->value}`";
         if ($node->operator !== Operator::Add) {
-            return $this->both($node->left, $node->right, Type::int(), $sign);
+            $left = $this->number($node->left, $sign);
+            $right = $this->number($node->right, $sign);
+            if ($node->operator === Operator::Remainder && ($left === Type::float() || $right === Type::float())) {
+                $float = $left === Type::float() ? $node->left : $node->right;
+                throw new Problem($float->position, '`%` works on `int`, and this is a `float`.', self::convert(Type::int(), Type::float(), $float));
+            }
+
+            return $left === Type::float() ? $left : $right;
         }
         $left = $this->value($node->left);
         $right = $this->value($node->right);
@@ -1074,10 +1124,24 @@ final class Checker
             }
             return $left;
         }
-        $this->need($node->left, $left, Type::int(), $sign);
-        $this->need($node->right, $right, Type::int(), $sign);
+        foreach ([[$node->left, $left], [$node->right, $right]] as [$side, $type]) {
+            if (!$type->isNumber()) {
+                $this->need($side, $type, Type::int(), $sign);
+            }
+        }
 
-        return Type::int();
+        return $left === Type::float() ? $left : $right;
+    }
+
+    /** The type of a value to calculate with. An `int` next to a `float` becomes one: see Lowering. */
+    private function number(Expression $node, string $who): Type
+    {
+        $type = $this->value($node);
+        if (!$type->isNumber()) {
+            $this->need($node, $type, $type->inner === Type::float() ? $type->inner : Type::int(), $who);
+        }
+
+        return $type;
     }
 
     private function textOf(Text $node): Type
@@ -1098,23 +1162,28 @@ final class Checker
             throw new Problem($node->position, "This may be missing: it is {$type->described()}. Say what to show then.", self::text($node) . ' ?? ...');
         }
         if ($type->item !== null || $type->key !== null || $type->isStruct || ($type->isEnum && !$type->isPlainEnum())) {
-            throw new Problem($node->position, "{$who} can show `string`, `int`, `bool` and an enum without data, and this is {$type->described()}.");
+            throw new Problem($node->position, "{$who} can show `string`, `int`, `float`, `bool` and an enum without data, and this is {$type->described()}.");
         }
     }
 
     private function mapOf(MapOf $node, ?Type $expected): Type
     {
         [$key, $value] = [$expected?->key, $expected?->value];
+        $seen = [];
         foreach ($node->entries as [$name, $given]) {
             $type = $this->value($name);
             if ($type !== ($key ?? $type) || ($type !== Type::string() && $type !== Type::int())) {
-                throw new Problem($name->position, $key === null ? "A key is a `string` or an `int`, and not {$type->described()}." : "The keys of this map are each {$key->described()}, and this is {$type->described()}.");
+                throw new Problem($name->position, $key === null ? "A key is a `string` or an `int`, and not {$type->described()}." : "The keys of this map are each {$key->described()}, and this is {$type->described()}.", $type === Type::float() ? self::insert($key ?? Type::string(), $type, $name) : null);
             }
             $key = $type;
             $type = $this->value($given, $value);
             $value ??= $type;
+            if ($expected === null && $this->areFloats($seen, $value, $type)) {
+                $value = $type;
+            }
+            $seen[] = $given;
             if ($type !== $value) {
-                throw new Problem($given->position, "This map has {$value->described()} for a key, and this is {$type->described()}.");
+                throw new Problem($given->position, "This map has {$value->described()} for a key, and this is {$type->described()}.", self::convert($value, $type, $given));
             }
         }
 
@@ -1127,11 +1196,14 @@ final class Checker
             return $expected;
         }
         $item = $expected?->item;
-        foreach ($node->items as $value) {
+        foreach ($node->items as $index => $value) {
             $type = $this->value($value, $item);
             $item ??= $type;
+            if ($expected === null && $this->areFloats(array_slice($node->items, 0, $index), $item, $type)) {
+                $item = $type;
+            }
             if ($type !== $item) {
-                throw new Problem($value->position, "This list has {$item->described()} in it, and this is {$type->described()}.");
+                throw new Problem($value->position, "This list has {$item->described()} in it, and this is {$type->described()}.", self::convert($item, $type, $value));
             }
         }
         if ($item === null) {
@@ -1139,6 +1211,26 @@ final class Checker
         }
 
         return Type::list($item);
+    }
+
+    /**
+     * In `[1, 2.5]` the 1 is a float as well, which only shows at the 2.5.
+     *
+     * @param list<Expression> $before
+     */
+    private function areFloats(array $before, Type $so, Type $now): bool
+    {
+        if ($so !== Type::int() || $now !== Type::float()) {
+            return false;
+        }
+        foreach ($before as $value) {
+            if (!$value instanceof Integer) {
+                throw new Problem($value->position, 'This is an `int`, and further on is a `float`.', self::convert($now, $so, $value));
+            }
+            $this->value($value, $now);
+        }
+
+        return true;
     }
 
     private function structOf(StructOf $node): Type
@@ -1259,12 +1351,19 @@ final class Checker
             throw new Problem($node->position, 'A list is not sorted where it is. `sorted` gives a new one.', self::text($node->object) . '.sorted()');
         }
         [$wanted, $result] = match (true) {
+            $object === Type::int() => $node->method === 'toFloat' ? [[], Type::float()] : [null, null],
+            $object === Type::float() => match ($node->method) {
+                'toInt' => [[], Type::int()],
+                'round', 'floor', 'ceil', 'abs', 'sqrt' => [[], $object],
+                default => [null, null],
+            },
             $object === $string => match ($node->method) {
                 'split' => [[$string], Type::list($string)],
                 'contains', 'startsWith', 'endsWith' => [[$string], Type::bool()],
                 'replace' => [[$string, $string], $string],
                 'trim', 'lower', 'upper' => [[], $string],
                 'toInt' => [[], Type::maybe(Type::int())],
+                'toFloat' => [[], Type::maybe(Type::float())],
                 default => [null, null],
             },
             $object->item !== null => match (true) {
@@ -1272,7 +1371,7 @@ final class Checker
                 $node->method === 'pop' => [[], $this->maybeItem($object->item)],
                 $node->method === 'get' => [[Type::int()], $this->maybeItem($object->item)],
                 $node->method === 'join' && $object->item === $string => [[$string], $string],
-                $node->method === 'sorted' && ($object->item === $string || $object->item === Type::int()) => [[], $object],
+                $node->method === 'sorted' && ($object->item === $string || $object->item->isNumber()) => [[], $object],
                 default => [null, null],
             },
             $object->key !== null => match ($node->method) {
@@ -1290,11 +1389,13 @@ final class Checker
                 $object->key !== null && $node->method === 'get' => self::text($node->object) . '[...]',
                 $object->key !== null && in_array($node->method, ['contains', 'exists', 'containsKey'], true) => 'has',
                 $object->key !== null && $node->method === 'delete' => 'remove',
+                $object === Type::int() && in_array($node->method, ['round', 'floor', 'ceil', 'abs', 'sqrt'], true) => self::convert(Type::float(), $object, $node->object) . ".{$node->method}()",
+                $object->isNumber() && in_array($node->method, ['toString', 'toText', 'string', 'format'], true) => self::insert($string, $object, $node->object),
                 default => null,
             });
         }
         if (count($node->arguments) !== count($wanted)) {
-            throw new Problem($node->position, "`{$node->method}` takes " . count($wanted) . (count($wanted) === 1 ? ' value' : ' values') . ', and got ' . count($node->arguments) . '.');
+            throw new Problem($node->position, "`{$node->method}` takes " . count($wanted) . (count($wanted) === 1 ? ' value' : ' values') . ', and got ' . count($node->arguments) . '.', $node->method === 'round' ? '(x * 100).round() / 100' : null);
         }
         foreach ($node->arguments as $index => $argument) {
             $this->expect($argument, $wanted[$index], "`{$node->method}`");
@@ -1318,8 +1419,12 @@ final class Checker
         $sign = "`{$node->comparison->value}`";
         if ($node->comparison !== Comparison::Equal && $node->comparison !== Comparison::NotEqual) {
             // Texts go by their bytes, which is the order of the alphabet for plain letters.
-            $isText = $this->value($node->left) === Type::string();
-            $this->both($node->left, $node->right, $isText ? Type::string() : Type::int(), $sign);
+            if ($this->value($node->left) === Type::string()) {
+                $this->both($node->left, $node->right, Type::string(), $sign);
+            } else {
+                $this->number($node->left, $sign);
+                $this->number($node->right, $sign);
+            }
             return Type::bool();
         }
         $left = $this->value($node->left);
@@ -1334,7 +1439,7 @@ final class Checker
         if ($left->inner !== null || $right->inner !== null) {
             throw new Problem($node->position, "{$sign} compares two values, and one of these may be missing. Say what counts then with `??`, or compare with `none`.", '(... ?? "") ' . $node->comparison->value . ' ...');
         }
-        if ($left !== $right) {
+        if ($left !== $right && !($left->isNumber() && $right->isNumber())) {
             throw new Problem($node->position, "{$sign} compares two of the same type, not `{$left->name}` and `{$right->name}`.");
         }
         if ($left->item !== null || $left->key !== null || $left->isStruct || ($left->isEnum && !$left->isPlainEnum())) {
@@ -1410,7 +1515,7 @@ final class Checker
         if ($row === null) {
             throw new Problem($node->position, "`mysql.query` gives a list, and this is to be {$result->described()}.", "list<{$result->name}>");
         }
-        $simple = [Type::int(), Type::string(), Type::bool()];
+        $simple = [Type::int(), Type::float(), Type::string(), Type::bool()];
         if ($row->isStruct && $row->fields !== []) {
             foreach ($row->fields as $field) {
                 $this->needJson($field['type'], $node->position);

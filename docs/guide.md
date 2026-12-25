@@ -13,7 +13,7 @@ print(2 > 1)         // -> true
 
 ## Types
 
-`int` is a whole number, 64-bit. `bool` is `true` or `false`. Nothing is converted: `if 1 {` is refused, write `if x != 0 {`.
+`int` is a whole number, 64-bit, and `float` one with a fraction: see [floats](#floats). `bool` is `true` or `false`. Nothing is converted but an `int` next to a `float`: `if 1 {` is refused, write `if x != 0 {`.
 
 `string` is text, `list<int>` is a list of `int`, and `map<string, int>` has an `int` for each `string`. `string?` is a text or nothing: see [missing values](#missing-values). Your own types are structs and enums.
 
@@ -29,15 +29,43 @@ count = count * 2
 print(count)         // -> 10
 ```
 
-Also `-=`, `*=`, `/=` and `%=`. There is no `++`. A name cannot be used again while the first one can still be seen.
+Also `-=`, `*=`, `/=` and, for an `int`, `%=`. There is no `++`. A name cannot be used again while the first one can still be seen.
 
 ## Operators
 
 From the ones that bind tightest: `-x` `!x`, then `*` `/` `%`, then `+` `-`, then `==` `!=` `<` `<=` `>` `>=`, then `&&`, then `||`, then `??`. Comparisons do not chain: write `a < b && b < c`.
 
+## Floats
+
+A `float` has digits on both sides of its point, as `0.5`, or an exponent, as `1e9`. It is always shown with a point, and with the fewest digits that mean the same float.
+
+```pep
+let price = 19.99
+let count = 3
+print(price * count)                 // -> 59.97
+print(7 / 2.0)                       // -> 3.5
+print(0.1 + 0.2)                     // -> 0.30000000000000004
+print(1e25)                          // -> 1.0e+25
+var total: float = 0
+total += count
+print(total)                         // -> 3.0
+print(count.toFloat() / 2)           // -> 1.5
+print(2.7.toInt())                   // -> 2
+print("2.50".toFloat() ?? 0)         // -> 2.5
+print((price * 10).round() / 10)     // -> 20.0
+```
+
+An `int` next to a `float` becomes one, and so does a whole number that is written where a float is wanted. For any other `int` write `.toFloat()`. A `float` becomes an `int` only with `.toInt()`, which cuts off what is behind the point.
+
+- `round()`, `floor()`, `ceil()`, `abs()` and `sqrt()` give a `float`. `round` goes away from zero at a half: `2.5.round()` is `3.0`.
+- `/` of two `int`s is an `int`, also in `1 / 2 * price`. Write `price / 2` or `1.0 / 2`.
+- There is no `%`, and a float is no key of a map and nothing for `match`.
+- Many fractions have no exact float, so compare with a distance: `(a - b).abs() < 0.001`. For money count cents in an `int`.
+- What is too large becomes `inf`, and `inf - inf` is `nan`, which equals nothing, not even itself: `x != x` finds it.
+
 ## Text
 
-Text stands in `"`. A value in `{ }` is put in: `int`, `bool` and `string` can be. `+` joins two texts, and never a text and a number. Write `\{` for a brace, and `\n`, `\t`, `\"` and `\\`.
+Text stands in `"`. A value in `{ }` is put in: `int`, `float`, `bool` and `string` can be. `+` joins two texts, and never a text and a number. Write `\{` for a brace, and `\n`, `\t`, `\"` and `\\`.
 
 ```pep
 let name = "Dau"
@@ -67,7 +95,7 @@ print("42".toInt() ?? 0)             // -> 42
 print("4 2".toInt() ?? 0)            // -> 0
 ```
 
-`lower` and `upper` change only the letters `a` to `z`. `toInt` gives an `int?`: a number is digits with or without a `-` before them, and nothing else.
+`lower` and `upper` change only the letters `a` to `z`. `toInt` gives an `int?`: a number is digits with or without a `-` before them, and nothing else. `toFloat` gives a `float?` and also takes a point with digits after it and an exponent. What is too large is `none` for both.
 
 ## Lists
 
@@ -86,7 +114,7 @@ print(empty.len)                     // -> 0
 
 The first item is `[0]`. A place that is not there stops the program. An empty list needs its type written.
 
-`sorted()` gives a new list in order, for `int` and `string`: `[2, 1].sorted()`.
+`sorted()` gives a new list in order, for `int`, `float` and `string`: `[2, 1].sorted()`.
 
 When it is not sure that there is one, `get` gives an item and `pop` takes the last one out. Both may give nothing, so they give a `string?` here:
 
@@ -493,6 +521,8 @@ print(wrong.title)           // -> none
 
 `field` says where, such as `items[2].price`.
 
+A `float` is written as it is shown, `1.0`, and read from any number. JSON has no `nan` and no `inf`: writing one stops the program.
+
 ## A web server
 
 ```pep server
@@ -593,9 +623,9 @@ print(show(1).status)
 ```
 
 - `mysql.query` gives a list, `mysql.one` the first row or fails with `mysql.NoRow`, and `mysql.run` is for all that gives no rows: it gives `changed`, how many rows, and `id`, the number of a new one. It fails with `mysql.Duplicate` when something may be there only once.
-- A row becomes the struct that is written, by the names of its columns. Every field needs a column; other columns are ignored. For one column it can also be an `int`, `string`, `bool` or an enum.
+- A row becomes the struct that is written, by the names of its columns. Every field needs a column; other columns are ignored. For one column it can also be an `int`, `float`, `string`, `bool` or an enum.
 - A field that is an enum takes its text. A list, a map or a struct in a field is JSON in the column. Values after the statement go in the same way, so `mysql.run("update todos set tags = ?", ["home"])` is right.
-- Numbers become `int`, dates and decimals `string`: see `time.read`. A column that can be null needs a type like `string?`, and `none` as a value is written as null. There is no `float` yet: use `cast(... as char)`.
+- Whole numbers become `int`, or `float` when the field is one. `FLOAT` and `DOUBLE` become `float`, and a `DECIMAL` a `float` or, with every digit, a `string`. Dates are a `string`: see `time.read`. A column that can be null needs a type like `string?`, and `none` as a value is written as null.
 - A value inside the text of a statement, `"... where id = {id}"`, is refused. That is how strangers get to write statements of their own.
 - A wrong statement or a database that is gone is not a failure to handle. It ends the request with the status 500 and says why, with the line.
 - For a transaction, `mysql.run("start transaction")` and `mysql.run("commit")`. One that a request does not end is rolled back.
@@ -608,4 +638,4 @@ One process runs for each processor, and requests share nothing. There is no HTT
 
 ## Mistakes while running
 
-These are not failures, and cannot be caught. A result that does not fit in an `int`, a division by zero, a place that is not in a list, calls that go too deep, and values with hundreds of thousands of others inside each other stop the program with the line and exit status 1.
+These are not failures, and cannot be caught. A result that does not fit in an `int`, a division by zero, also by `0.0`, a place that is not in a list, calls that go too deep, and values with hundreds of thousands of others inside each other stop the program with the line and exit status 1.

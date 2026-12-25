@@ -33,6 +33,7 @@ use Pep\Ir\StaticWord;
 use Pep\Ir\Step;
 use Pep\Ir\Stop;
 use Pep\Ir\Store;
+use Pep\Ir\ToInt;
 use Pep\Operator;
 use Pep\Position;
 use Pep\Runtime;
@@ -325,7 +326,14 @@ final class Generator
             $a->jump('E9', 'stop.with');                    // jmp stop.with
             return;
         }
-        if ($ending instanceof BranchCompare) {
+        if ($ending instanceof BranchCompare && $this->isFloat($ending->left)) {
+            $condition = $this->testFloats($ending->comparison, $ending->left, $ending->right);
+            if ($ending->comparison === Comparison::Equal || $ending->comparison === Comparison::NotEqual) {
+                // With a nan on either side they are not equal.
+                $this->assembler->jump('0F 8A', $this->blockName($ending->comparison === Comparison::Equal ? $ending->else : $ending->then)); // jp
+            }
+            $ending = $this->branch($condition, $ending->then, $ending->else, $next);
+        } elseif ($ending instanceof BranchCompare) {
             $comparison = $this->test($ending->comparison, $ending->left, $ending->right);
             $ending = $this->branch(self::condition($comparison), $ending->then, $ending->else, $next);
         } elseif ($ending instanceof Branch) {
@@ -488,8 +496,9 @@ final class Generator
         match (true) {
             $step instanceof Constant => $this->constant($step),
             $step instanceof Copy => $this->copy($step),
-            $step instanceof Calculate => $this->calculate($step),
-            $step instanceof Compare => $this->compare($step),
+            $step instanceof Calculate => $this->isFloat($step->result) ? $this->calculateFloats($step) : $this->calculate($step),
+            $step instanceof Compare => $this->isFloat($step->left) ? $this->compareFloats($step) : $this->compare($step),
+            $step instanceof ToInt => $this->toInt($step),
             $step instanceof Call => $this->call($step),
             $step instanceof PrintValue => $this->print($step),
             $step instanceof StaticText => $this->staticText($step),
@@ -685,6 +694,143 @@ final class Generator
         $this->finish($step->result, self::RAX);
     }
 
+    // Floats. One is in a register or on the stack as its 64 bits, and in xmm0 or xmm1 only for a calculation.
+
+    private function isFloat(int $value): bool
+    {
+        return $this->routine->types[$value] === Type::float();
+    }
+
+    /** An instruction with an xmm register and a float. */
+    private function withFloat(string $opcode, int $register, int $value): void
+    {
+        $a = $this->assembler;
+        if (isset($this->constants[$value])) {
+            $a->text(sprintf('%s %02X', $opcode, 5 + 8 * $register), pack('P', $this->constants[$value]));
+        } elseif (isset($this->registers[$value])) {
+            $a->registers('66 0F 6E', 1, $this->registers[$value]); // movq xmm1, value
+            $a->registers($opcode, $register, 1, false);
+        } else {
+            $a->memory($opcode, $register, self::RBP, $this->at($value), false);
+        }
+    }
+
+    private function moveFloat(int $register, int $value): void
+    {
+        if (isset($this->registers[$value]) && !isset($this->constants[$value])) {
+            $this->assembler->registers('66 0F 6E', $register, $this->registers[$value]); // movq xmm, value
+        } else {
+            $this->withFloat('F2 0F 10', $register, $value); // movsd xmm, value
+        }
+    }
+
+    private function finishFloat(int $result): void
+    {
+        if (isset($this->registers[$result])) {
+            $this->assembler->registers('66 0F 7E', 0, $this->registers[$result]); // movq result, xmm0
+        } elseif (isset($this->places[$result])) {
+            $this->assembler->memory('F2 0F 11', 0, self::RBP, $this->at($result), false); // movsd [result], xmm0
+        }
+    }
+
+    private function calculateFloats(Calculate $step): void
+    {
+        if ($step->operator === Operator::Divide && (($this->constants[$step->right] ?? 0) & PHP_INT_MAX) === 0) {
+            $this->move(self::RCX, $step->right);
+            $this->assembler->emit('48 01 C9');             // add rcx, rcx: without its sign
+            $this->stopIf('0F 84', $step->position, 'Division by zero.'); // jz
+        }
+        $this->moveFloat(0, $step->left);
+        $this->withFloat(match ($step->operator) {
+            Operator::Add => 'F2 0F 58',                    // addsd xmm0, right
+            Operator::Subtract => 'F2 0F 5C',               // subsd xmm0, right
+            Operator::Multiply => 'F2 0F 59',               // mulsd xmm0, right
+            Operator::Divide => 'F2 0F 5E',                 // divsd xmm0, right
+            Operator::Remainder => throw new \LogicException('No code for % with floats.'),
+        }, 0, $step->right);
+        $this->finishFloat($step->result);
+    }
+
+    /**
+     * Compares, and gives the last digit of the instructions to ask with. For these a nan is never
+     * less or greater; whoever asks whether two are equal has to look at the parity as well.
+     */
+    private function testFloats(Comparison $comparison, int $left, int $right): int
+    {
+        if ($comparison === Comparison::Less || $comparison === Comparison::LessOrEqual) {
+            [$left, $right] = [$right, $left];
+        }
+        $this->moveFloat(0, $left);
+        $this->withFloat('66 0F 2E', 0, $right);            // ucomisd xmm0, right
+
+        return match ($comparison) {
+            Comparison::Equal => 0x4,
+            Comparison::NotEqual => 0x5,
+            Comparison::Less, Comparison::Greater => 0x7,
+            Comparison::LessOrEqual, Comparison::GreaterOrEqual => 0x3,
+        };
+    }
+
+    private function compareFloats(Compare $step): void
+    {
+        $a = $this->assembler;
+        $a->emit(sprintf('0F 9%X C0', $this->testFloats($step->comparison, $step->left, $step->right))); // set al if so
+        if ($step->comparison === Comparison::Equal) {
+            $a->emit('0F 9B C1');                           // setnp cl
+            $a->emit('20 C8');                              // and al, cl
+        } elseif ($step->comparison === Comparison::NotEqual) {
+            $a->emit('0F 9A C1');                           // setp cl
+            $a->emit('08 C8');                              // or al, cl
+        }
+        $a->emit('0F B6 C0');                               // movzx eax, al
+        $this->finish($step->result, self::RAX);
+    }
+
+    /** What does not fit becomes the smallest int, which only one float really is. */
+    private function toInt(ToInt $step): void
+    {
+        $a = $this->assembler;
+        $site = $this->sites++;
+        $this->moveFloat(0, $step->value);
+        $a->emit('F2 48 0F 2C C0');                         // cvttsd2si rax, xmm0
+        $a->emit('48 83 F8 01');                            // cmp rax, 1
+        $a->jump('0F 81', "fits{$site}");                   // jno
+        $a->text('66 0F 2E 05', pack('d', -(2.0 ** 63)));   // ucomisd xmm0, that one
+        $this->stopIf('0F 85', $step->position, 'This float does not fit in an int.'); // jne
+        $this->stopIf('0F 8A', $step->position, 'This float does not fit in an int.'); // jp
+        $a->label("fits{$site}");
+        $this->finish($step->result, self::RAX);
+    }
+
+    /** The raw operations on one float, without those that only need its sign. */
+    private function changeFloat(Call $step): void
+    {
+        $a = $this->assembler;
+        $value = $step->arguments[0];
+        if ($step->function === '@float_of') {
+            $a->emit('0F 57 C0');                           // xorps xmm0, xmm0: so that it does not wait for what was there
+            $a->registers('F2 0F 2A', 0, $this->inRegister($value, self::RAX)); // cvtsi2sd xmm0, value
+        } elseif ($step->function === '@float_sqrt') {
+            $this->moveFloat(0, $value);
+            $a->emit('F2 0F 51 C0');                        // sqrtsd xmm0, xmm0
+        } else {
+            $this->moveFloat(0, $value);
+            if ($step->function === '@float_round') {
+                // Just below a half away from zero, and then what is behind the point goes.
+                $this->move(self::RAX, $value);
+                $this->number(self::RCX, PHP_INT_MIN);
+                $a->emit('48 21 C8');                       // and rax, rcx: the sign
+                $this->number(self::RCX, 0x3FDFFFFFFFFFFFFF);
+                $a->emit('48 09 C8');                       // or rax, rcx: 0.49999999999999994
+                $a->registers('66 0F 6E', 1, self::RAX);    // movq xmm1, rax
+                $a->emit('F2 0F 58 C1');                    // addsd xmm0, xmm1
+            }
+            $mode = ['@float_floor' => 9, '@float_ceil' => 10, '@float_round' => 11][$step->function];
+            $a->emit(sprintf('66 0F 3A 0B C0 %02X', $mode)); // roundsd xmm0, xmm0: down, up or towards zero
+        }
+        $this->finishFloat($step->result ?? throw new \LogicException());
+    }
+
     private function call(Call $step): void
     {
         if (isset(Runtime::RAW[$step->function])) {
@@ -783,6 +929,25 @@ final class Generator
                 $a->emit('48 F7 E1');                       // mul rcx
                 $a->emit('48 31 D0');                       // xor rax, rdx
                 $this->finish($step->result ?? throw new \LogicException(), self::RAX);
+                break;
+            case '@high':
+                $this->move(self::RCX, $arguments[1]);
+                $this->move(self::RAX, $arguments[0]);
+                $a->emit('48 F7 E1');                       // mul rcx
+                $this->finish($step->result ?? throw new \LogicException(), self::RDX);
+                break;
+            case '@float_negate':
+            case '@float_abs':
+                $this->move(self::RAX, $arguments[0]);
+                $a->emit($step->function === '@float_abs' ? '48 0F BA F0 3F' : '48 0F BA F8 3F'); // btr or btc rax, 63: the sign
+                $this->finish($step->result ?? throw new \LogicException(), self::RAX);
+                break;
+            case '@float_of':
+            case '@float_sqrt':
+            case '@float_round':
+            case '@float_floor':
+            case '@float_ceil':
+                $this->changeFloat($step);
                 break;
             case '@shift_right':
                 $this->move(self::RCX, $arguments[1]);

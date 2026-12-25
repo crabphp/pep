@@ -95,6 +95,11 @@ final class Assembler
     /** The prefix that says which registers are among the upper eight, and that the operation has 64 bits. */
     private function prefix(string $opcode, int $register, int $index, int $base, bool $wide): void
     {
+        if (in_array(substr($opcode, 0, 3), ['66 ', 'F2 ', 'F3 '], true)) {
+            // In front of the other prefix, or the processor reads another instruction.
+            $this->emit(substr($opcode, 0, 2));
+            $opcode = substr($opcode, 3);
+        }
         $prefix = 0x40 + ($wide ? 8 : 0) + ($register > 7 ? 4 : 0) + ($index > 7 ? 2 : 0) + ($base > 7 ? 1 : 0);
         if ($prefix !== 0x40) {
             $this->code .= chr($prefix);

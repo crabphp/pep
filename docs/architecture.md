@@ -50,6 +50,8 @@ A function that can fail leaves the number of the error in a fixed word of memor
 
 `Registers` decides which values live in a register, by linear scan: every value has one stretch of the code from its first use to its last, the ones used most in loops go first, and what does not fit lives on the stack. A fixed number has no place at all; it becomes a part of the instructions. Dividing by one becomes a multiplication.
 
+A float is an ordinary word with the 64 bits of its number, so memory, lists and calls know nothing about it. It goes to one of two SSE registers for a calculation and comes back after it. That costs a few moves that a compiler with registers for floats would not need.
+
 There is nothing beyond that yet: no inlining of functions, no moving of work out of loops, and every calculation checks for overflow.
 
 ## The compiler is written in PHP 8.4, at first
@@ -69,6 +71,8 @@ A language needs another language to start with. Once Pep can express its own co
 The runtime is the code every program carries: memory, strings, lists, maps, printing and files. It calls the Linux kernel directly.
 
 The part that manages memory, text and lists is written in Pep, in `src/runtime.pep`. It uses a few raw operations, such as system calls and reading memory, whose names start with `@`. Only that file can write such a name; anywhere else the compiler refuses it. The code that copies and frees each struct and list is written by the compiler, also in Pep. Such a function is named after its type, as in `@copy:list<User>`, and no name in a program can have a `:`. Printing and stopping are still machine code by hand.
+
+Floats become text, and texts floats, in Pep too, with whole numbers only. Writing finds the shortest text with the Schubfach method. Reading multiplies the first 19 digits with a power of ten of 128 bits, and knows how far that can be off: only when that does not decide, which is close to the middle between two floats, it compares digit by digit. The 667 powers are worked out when a program needs the first one. The tests compare both directions with PHP.
 
 This is the only unsafe code in the system, so it stays small. A bug in the compiler can still break a safe program; see how [memory](memory.md) is tested.
 
@@ -110,3 +114,4 @@ Measured on 2026-12-25 on the development machine, which was busy with other wor
 | `requests`: many small texts, structs and lists | 244 ms | 248 ms | the same |
 | `split`: splitting long texts | 143 ms | 137 ms | the same |
 | `words`: 600,000 changes in maps, and one of 500,000 numbers | 132 ms | 144 ms | 0.9 times as fast |
+| `float`: the Mandelbrot set, and planets that pull at each other | 620 ms | 156 ms | 4.0 times as fast |
