@@ -1002,18 +1002,19 @@ final class RandomMemory
             return [
                 ["boxed({$a}, {$c})", "boxed({$b}, {$d})"],
                 ["Box { one: {$a} }", "box({$b})"],
-                ["Box { all: [{$c}, {$a}], one: {$a}, how: itself }", "box({$b}, [{$d}, {$b}])"],
+                ["Box { all: [{$c}, {$a}], one: {$a}, how: itself }", "['all' => [{$d}, {$b}], 'one' => {$b}, 'more' => [], 'o' => null]"],
                 ["through(boxed({$a}, {$c}))", "boxed({$b}, {$d})"],
                 // With the other fields of one that is made for it.
                 ["Box { ...boxed({$a}, {$c}), one: {$c} }", "[...boxed({$b}, {$d}), 'one' => {$d}]"],
             ][mt_rand(0, 4)];
         }
+        // In PHP the values stand in the same order, as working one out may print something.
         [$w, $x] = $depth > 0 ? $this->value($type, $scope, $depth - 1, $functions) : ['Way.Gone', '[0]'];
 
         return [
             ['Way.Gone', '[0]'],
             ["Way.Straight { x: {$a} }", "[1, {$b}]"],
-            ["Way.Round { t: {$t}, b: boxed({$a}, {$c}) }", "[2, boxed({$b}, {$d}), {$u}]"],
+            ["Way.Round { t: {$t}, b: boxed({$a}, {$c}) }", "[0 => 2, 2 => {$u}, 1 => boxed({$b}, {$d})]"],
             ["wayOf({$a}, {$t})", "wayOf({$b}, {$u})"],
             // Not deeper and deeper.
             ["Way.Many { of: levels({$w}) }", "[3, levels({$x})]"],

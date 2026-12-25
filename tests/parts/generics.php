@@ -274,6 +274,58 @@ modes('over several files', $files['main.pep'], <<<'TEXT'
 
     TEXT, file: files($files) . '/main.pep');
 
+// From a file that is looked for upwards, with a set of errors in the type of a function, and JSON with several problems,
+// which a struct with a `T` tells like any other.
+$above = [
+    'crab/db.pep' => <<<'PEP'
+        pub struct Page<T> { items: list<T>, total: int = 0 }
+        pub error Gone
+        pub error Late { days: int }
+        pub type Problems = Gone | Late
+        pub type Finder<T> = fn(int): T fails Problems
+        pub fn found<T>(find: Finder<T>, id: int): Page<T> fails Problems { Page { items: [find(id)?] } }
+        PEP,
+    'app/deep/main.pep' => <<<'PEP'
+        use "/crab/db"
+        struct Link { url: string, n: int }
+        struct Plain { items: list<Link>, total: int = 0 }
+        fn read<T>(text: string): T fails json.Invalid { json.read(text)? }
+        fn one(id: int): Link fails db.Problems {
+            if id == 0 { fail db.Gone }
+            if id < 0 { fail db.Late { days: -id } }
+            Link { url: "/{id}", n: id }
+        }
+        let page: db.Page<Link> = db.found(one, 5)?
+        print(json.write(db.Page { ...page, total: 9 }))
+        for id in [0, -3] {
+            let none1 = db.found(one, id) catch { db.Gone -> db.Page { ...page, items: [] }, db.Late { days } -> db.Page { ...page, total: days } }
+            print("{none1.items.len} {none1.total}")
+        }
+        let bad = "\{\"items\": [\{\"url\": 5, \"n\": \"x\"}, \{\"n\": 1}], \"total\": \"a\"}"
+        var said: list<string> = []
+        let a: db.Page<Link> = read(bad) catch { json.Invalid { field, problem, problems } -> {
+            said.push("{field} {problem} {json.write(problems)}")
+            page
+        } }
+        let b: Plain = json.read(bad) catch { json.Invalid { field, problem, problems } -> {
+            said.push("{field} {problem} {json.write(problems)}")
+            Plain { items: [] }
+        } }
+        print(said[0])
+        print(said[0] == said[1])
+        print(a == page && b.total == 0)
+        PEP,
+];
+modes('from a file further up', $above['app/deep/main.pep'], <<<'TEXT'
+    {"items":[{"url":"/5","n":5}],"total":9}
+    0 0
+    1 3
+    items[0].url needs a text [{"field":"items[0].url","problem":"needs a text"},{"field":"items[0].n","problem":"needs a whole number"},{"field":"items[1].url","problem":"is missing"},{"field":"total","problem":"needs a whole number"}]
+    true
+    true
+
+    TEXT, file: files($above) . '/app/deep/main.pep');
+
 // A mistake names the line in the other file as well.
 $bad = <<<'PEP'
     use "db"
