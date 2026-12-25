@@ -1,4 +1,4 @@
-// A server beside the script or a test, for as long as that runs.
+// A server beside the script or a test, for as long as that runs, and who asks in a test.
 //
 // Its workers are processes that this one starts, without one that watches over them. Linux ends each with the process
 // that started it, however that ends. The socket listens before the first worker is there, so a call that comes at once waits.
@@ -52,6 +52,19 @@ fn http.startWith(handle: fn(http.Request): http.Response, settings: http.Settin
 
 // What has started still gets its answer, for up to two seconds. After it nothing listens on the port any more.
 fn http.stop(server: http.Server) { for id in server.processes { @end_process(id) } }
+
+// Who http.client gives for the rest of the test, also in its servers.
+fn http.setClient(client: http.Client) {
+    let page = @get(29)
+    if page == 0 { @stop(@place(@word("")), @word("`http.setClient` works only in a test. Elsewhere `http.client` says who really asks.")) }
+    if client.address == "localhost" || @http_address(@word("{client.address}:{client.port}")) < 0 {
+        @stop(@place(@word("")), @word("`{client.address}` with the port {client.port} is nobody who could ask. Write it like http.Client \{ address: \"203.0.113.9\" \}."))
+    }
+    @store(page + 8, client.port)
+    @store(page + 16, client.address.len)
+    @copy(page + 24, @word(client.address) + 16, client.address.len)
+    @store(page, 1)
+}
 
 fn @http_beside(listener: int, handle: int, settings: http.Settings, counts: int, number: int, workers: int, parent: int): int {
     let id = @call(57, 0, 0, 0)

@@ -1015,7 +1015,7 @@ http.serve("127.0.0.1:8080", handle)?
 `http.serve` calls the function for each request, until Ctrl+C or a TERM signal. It fails with `http.CannotListen`, which has the `address` and the `problem`, when it cannot start, such as when something else uses the port. A function around it lists that: `fn start() fails http.CannotListen`. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
 
 - `http.Request` has `method`, `path`, `query` (what comes after the `?`), `head` (all headers, as they were sent) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, and `http.cookie(request, "session")` a cookie.
-- `http.client()` says who sent the request that is being answered: an `http.Client` with `address`, such as `192.0.2.5`, and `port`. Behind a proxy that is the proxy. What a proxy says about the client is in a header such as `X-Forwarded-For`, which anybody can send, so read it only when the address is that of your own proxy. In a test and in the script it is `127.0.0.1` with the port 0.
+- `http.client()` says who sent the request that is being answered: an `http.Client` with `address`, such as `192.0.2.5`, and `port`. Behind a proxy that is the proxy. What a proxy says about the client is in a header such as `X-Forwarded-For`, which anybody can send, so read it only when the address is that of your own proxy. In the script it is `127.0.0.1` with the port 0, and in a test as well until [http.setClient](#testing-a-handler) says otherwise.
 - `http.setCookie("session", token, 86400)` makes the header that gives a client a cookie for a day, and 0 seconds take it away. It adds `Path=/; HttpOnly; Secure; SameSite=Lax`: the cookie is for the whole site, no script can read it, and browsers send it only over HTTPS or to `localhost`. The value can be any text: what a cookie cannot have, such as `;`, a space or a new line, is sent as `%3B`, and `http.cookie` gives back the original. The name can have letters, digits and signs such as `-` and `_`; any other is a mistake.
 - `http.Response` has `status` (200), `type` (`text/plain; charset=utf-8`), `body` (empty) and `headers`, a `list<http.Header>` with `name` and `value`. `http.text(body)` and `http.json(body)` make one. `http.redirect("/login")` sends the client elsewhere with the status 303, and `http.redirectWith("/new", 301)` with another one. To add a header, put the response in a `var`: `response.headers.push(http.setCookie(...))`. With a new line in a header or in the type the client gets the status 500 instead, so what a stranger wrote cannot add a header.
 - `path` and `query` are as they were sent, with `%20` for a space. `http.values(request.query)` makes a `map<string, string>` of `page=2&search=red+crab`. Of a name that is there twice the last counts, and `http.allValues(request.query, "tag")` gives both of `tag=a&tag=b` as a `list<string>`. HTML forms send their body in the same form.
@@ -1063,6 +1063,20 @@ test "who has no cookie has to log in" {
 test "a form" {
     let head = http.makeHead(["Cookie": "name=Dau", "Content-Type": "application/x-www-form-urlencoded"])
     assert handle(http.Request { method: "POST", head, body: "text=a+b" }).body == "Hello Dau, a b"
+}
+```
+
+`http.setClient` says who `http.client()` gives for the rest of the test, also in the servers below. It works only in a test:
+
+```pep
+fn handle(request: http.Request): http.Response {
+    if http.client().address == "203.0.113.9" { http.Response { status: 403 } } else { http.text("Hello") }
+}
+
+test "one address is blocked" {
+    assert handle(http.Request {}).status == 200
+    http.setClient(http.Client { address: "203.0.113.9" })
+    assert handle(http.Request {}).status == 403
 }
 ```
 

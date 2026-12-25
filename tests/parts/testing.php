@@ -126,10 +126,33 @@ same('and with a mistake it is gone too', [1, [], false], [$status, $with($word)
 foreach ([
     'http.startWith(handle, http.Settings {}, 0)' => 'A server beside a program can have 1 to 64 workers. This one has 0.',
     'http.start(handle, http.Settings { bodyLimit: -1 })' => 'The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is -1.',
+    'http.setClient(http.Client { address: "203.0.113.9" })' => '`http.setClient` works only in a test. Elsewhere `http.client` says who really asks.',
     'crypto.hashPasswordWith("a", 9)' => 'The cost of a password hash can be 10 to 20, and this one is 9. Less is too easy to guess, and `pep test` uses the lowest cost by itself.',
 ] as $source => $message) {
     same($source, ['', "test.pep:10:1  {$message}\n", 1], program("{$handle}\n{$source}"));
 }
+
+// Who asks.
+
+$folder = files(['a.pep' => $handle . <<<'PEP'
+    test "somebody else" {
+        let server = http.start(handle, http.Settings {})
+        let ask = http.Request { path: "/who" }
+        assert handle(ask).body == "127.0.0.1 false"
+        assert http.get(server.address + "/who")?.body == "127.0.0.1 true"
+        http.setClient(http.Client { address: "203.0.113.9" })
+        assert handle(ask).body == "203.0.113.9 false"
+        assert http.get(server.address + "/who")?.body == "203.0.113.9 false"
+        http.setClient(http.Client { address: "198.51.100.200", port: 5 })
+        assert handle(ask).body == "198.51.100.200 true"
+        assert http.get(http.start(handle, http.Settings {}).address + "/who")?.body == "198.51.100.200 true"
+    }
+    test "the next one is new" { assert handle(http.Request { path: "/who" }).body == "127.0.0.1 false" }
+    test "wrong" { http.setClient(http.Client { address: "localhost" }) }
+    PEP]);
+[$output, $errors] = execute([$pep, 'test', "{$folder}/a.pep"]);
+same('who asks', true, str_contains($output, "ok      somebody else\n") && str_contains($output, "ok      the next one is new\n") && str_contains($output, "FAILED  wrong\n2 of 3"));
+same('nobody', true, str_contains($errors, '`localhost` with the port 0 is nobody who could ask. Write it like http.Client { address: "203.0.113.9" }.'));
 
 // Hashes.
 
