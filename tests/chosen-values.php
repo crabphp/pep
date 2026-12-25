@@ -118,7 +118,7 @@ same('as PDO sees them', [null, 'Not yet', '[1, 2]'], $pdo->query('select t, e, 
 
 foreach ([
     ["let v: list<mysql.Value> = [1]\nlet x: int = mysql.one(\"select ? + ?\", v)?", "3:14  This statement takes 2 values, and got 1: select ? + ?\n"],
-    ["let v: list<mysql.Value> = []\nlet x: int = mysql.one(\"select ?\", v)?", "3:14  This statement takes 1 values, and got 0: select ?\n"],
+    ["let v: list<mysql.Value> = []\nlet x: int = mysql.one(\"select ?\", v)?", "3:14  This statement takes 1 value, and got 0: select ?\n"],
     ["let v: list<mysql.Value> = [1, [2]]\nlet x: int = mysql.one(\"select 1 where 1 in (?, ?)\", v)?", "3:14  A list in `in (...)` has to be alone there. Write `in (?)`, and put the other values into the list.\n"],
     ["let v: mysql.Value = 1.0e308 * 10.0\nlet x: int = mysql.one(\"select ?\", v)?", "3:14  A database has no `nan` and no `inf`. Use a `float?` that is `none` for them.\n"],
 ] as [$source, $problem]) {
@@ -178,6 +178,6 @@ foreach ([0, 2] as $checking) {
 }
 // A message about the number of values shows the start of the statement, on one line and with whole characters.
 $long = 'select 1 from pep_chosen where t <> ' . "'" . str_repeat('a', 62) . 'é' . "' and id = ?";
-same('the start of a long statement', "test.pep:3:20  This statement takes 1 values, and got 0: " . substr($long, 0, 99) . "...\n", program("let sql: mysql.Sql = \"\" + " . text($long) . "\nlet x: list<int> = mysql.query(sql)")[1]);
-same('one of several lines', "test.pep:7:1  This statement takes 1 values, and got 2: delete from pep_chosen where id = ?\n", program("let sql: mysql.Sql = \"\"\"\n    delete from pep_chosen\n    where id = ?\n    \"\"\"\n\nmysql.run(sql, 1, 2)?")[1]);
+same('the start of a long statement', "test.pep:3:20  This statement takes 1 value, and got 0: " . substr($long, 0, 99) . "...\n", program("let sql: mysql.Sql = \"\" + " . text($long) . "\nlet x: list<int> = mysql.query(sql)")[1]);
+same('one of several lines', "test.pep:7:1  This statement takes 1 value, and got 2: delete from pep_chosen where id = ?\n", program("let sql: mysql.Sql = \"\"\"\n    delete from pep_chosen\n    where id = ?\n    \"\"\"\n\nmysql.run(sql, 1, 2)?")[1]);
 $pdo->exec('drop table pep_chosen');
