@@ -117,3 +117,55 @@ while (preg_match('/^VmHWM:\s+(\d+)/m', $now = (string) @file_get_contents($stat
 stream_get_contents($pipes[1]);
 proc_close($process);
 same('memory stays flat', true, $most > 0 && $most < 256);
+
+// A failure in the middle of every kind of expression, after other parts of it are made.
+modes('a failure in the middle', <<<'PEP'
+    error Bad { t: string, l: list<string> }
+    struct S { t: string, l: list<string> = [], o: string? = none }
+    enum E { None, Two { a: string, b: list<string> } }
+    fn t(n: int): string fails Bad { if n == 0 { fail Bad { t: "bad{n}", l: ["x{n}"] } }
+        "t{n}" }
+    fn l(n: int): list<string> fails Bad { ["l{n}", t(n)?] }
+    fn join(a: list<string>, b: string, c: S): string { a.join(b) + c.t }
+    fn try(k: int, a: string): string fails Bad {
+        var s = S { t: a + "s", l: [a, "{k}"] }
+        var all = [s]
+        var m: map<string, list<string>> = ["a": [a]]
+        var deep: map<int, map<string, S>> = []
+        var v = [a, a + "v"]
+        var o: list<string>? = none
+        var e = E.Two { a: a, b: v }
+        match k {
+            0 -> { v.push(a + t(0)?) }
+            1 -> { s = S { t: a + "1", l: [a + "2", t(0)?] } }
+            2 -> { v = [a + "1", a + "2", t(0)?] }
+            3 -> { print(join([a + "1"], a + "2", S { t: t(0)? })) }
+            4 -> { m = [a + "1": [a + "2"], a + "3": l(0)?] }
+            5 -> { m[a + "new"] = [a, t(0)?] }
+            6 -> { m[t(0)?] = [a + "x"] }
+            7 -> { (m[a + "k"] ?? l(0)?).push(a + "p") }
+            8 -> { (m[t(0)?] ?? [a]).push(a + "p") }
+            9 -> { (deep[1] ?? [a: S { t: t(0)? }])["q"] = S { t: a + "q", l: v } }
+            10 -> { ((deep[1] ?? [])[a + "z"] ?? S { t: a, l: l(0)? }).l.push(a + "deep") }
+            11 -> { ((deep[1] ?? [])[a + "z"] ?? S { t: a, l: l(0)? }).l = [a + "deep", a] }
+            12 -> { (o ?? l(0)?).push(a + "o") }
+            13 -> { all[0].l[l(0)?.len] = a + "i" }
+            14 -> { all.push(S { t: a + "p", l: v, o: t(0)? }) }
+            15 -> { e = E.Two { a: a + "e", b: l(0)? } }
+            16 -> { print((a + "x,y").split(t(0)?).len) }
+            17 -> { print("{a}{a + "1"}{t(0)?}") }
+            18 -> { s.t += a + t(0)? }
+            19 -> { ((deep[1] ?? [])[a + "z"] ?? S { t: a, l: l(0)? }).t += a + "more" }
+            20 -> { v[0] = if a.len > 0 { a + t(0)? } else { a } }
+            21 -> { return join(l(1)?, a + "r", S { t: t(0)?, l: v }) }
+            22 -> { v = l(0) catch { Bad { l } -> [l[0], t(0)?] } }
+            23 -> { for x in [a + "f", t(0)?] { print(x) } }
+            24 -> { fail Bad { t: a + "1", l: [a, t(0)?] } }
+            25 -> { (m["g"] ?? [t(0)?]).push(s.t) }
+            26 -> { (m["g"] ?? [t(0)?]).push(v[0]) }
+            _ -> { v.push("fine") }
+        }
+        match e { Two { a: x } -> x + v[0] + s.t, _ -> "" }
+    }
+    for k in 0..28 { print("{k} " + try(k, "a{k}") catch { Bad { t, l } -> t + l[0] }) }
+    PEP, implode('', array_map(static fn(int $i): string => "{$i} bad0x0\n", range(0, 26))) . "27 a27a27a27s\n");
