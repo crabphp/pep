@@ -304,7 +304,7 @@ fn @moved(text: int, first: int, by: int): int {
     new
 }
 
-fn @replace(text: int, old: int, by: int): int { if @load(old + 8) == 0 { text } else { @join_list(@split(text, old), by) } }
+fn @replace(text: int, old: int, by: int): int { if @load(old + 8) == 0 { @part(text, 0, @load(text + 8)) } else { @join_list(@split(text, old), by) } }
 
 fn @join_list(list: int, between: int): int {
     let count = @load(list + 8)
@@ -344,6 +344,390 @@ fn @to_int(text: int): int {
     let place = @scratch(8)
     @store(place, if isNegative { value } else { -value })
     place
+}
+
+// What a place in a text or list means: below 0 it counts from the end, and what is outside is cut to its ends.
+fn @place_in(at: int, length: int): int {
+    let place = if at < 0 { at + length } else { at }
+    if place < 0 { 0 } else if place > length { length } else { place }
+}
+
+fn @slice(text: int, from: int, to: int): int {
+    let start = @place_in(from, @load(text + 8))
+    let end = @place_in(to, @load(text + 8))
+    @part(text, start, if end < start { start } else { end })
+}
+
+// A number where it may be missing has a place of its own.
+fn @maybe_number(number: int): int {
+    let place = @scratch(8)
+    @store(place, number)
+    place
+}
+
+// The same for a place in a text or list, which is missing when it is below 0.
+fn @maybe_place(at: int): int { if at < 0 { 0 } else { @maybe_number(at) } }
+
+fn @index_of(text: int, wanted: int): int {
+    if @load(wanted + 8) == 0 { return @maybe_place(0) }
+    let at = @find(text, wanted, 0)
+    @maybe_place(if at == @load(text + 8) { -1 } else { at })
+}
+
+fn @last_index_of(text: int, wanted: int): int {
+    let size = @load(wanted + 8)
+    var at = @load(text + 8) - size
+    if size == 0 { return @maybe_place(at) }
+    let first = @load_byte(wanted + 16)
+    while at >= 0 && (@load_byte(text + 16 + at) != first || @equal(text + 16 + at, wanted + 16, size) == 0) { at -= 1 }
+    @maybe_place(at)
+}
+
+// How many bytes the character at this place has. A byte that is no part of a right one counts as one by itself.
+fn @char_size(at: int, end: int): int {
+    if @load_byte(at) < 128 { return 1 }
+    let size = @utf8_size(at, end)
+    if size == 0 { 1 } else { size }
+}
+
+fn @char_count(text: int): int {
+    let end = text + 16 + @load(text + 8)
+    var at = text + 16
+    var count = 0
+    while at < end {
+        if at + 8 <= end && @and(@load(at), -9187201950435737472) == 0 {
+            at += 8
+            count += 8
+        } else {
+            at += @char_size(at, end)
+            count += 1
+        }
+    }
+    count
+}
+
+fn @chars(text: int): int {
+    let count = @char_count(text)
+    let end = text + 16 + @load(text + 8)
+    let list = @scratch(16 + count * 8)
+    @store(list, 0)
+    @store(list + 8, count)
+    var at = text + 16
+    for i in 0..count {
+        let size = @char_size(at, end)
+        @set_item(list, i, @copied_text(at, size))
+        at += size
+    }
+    list
+}
+
+fn @reversed_text(text: int): int {
+    let length = @load(text + 8)
+    let end = text + 16 + length
+    let new = @new_text(length)
+    var at = text + 16
+    var to = new + 16 + length
+    while at < end {
+        let size = @char_size(at, end)
+        to -= size
+        for i in 0..size { @store_byte(to + i, @load_byte(at + i)) }
+        at += size
+    }
+    new
+}
+
+fn @new_text(length: int): int {
+    let text = @scratch(16 + length)
+    @store(text, 0)
+    @store(text + 8, length)
+    text
+}
+
+// `where` is the line that asked, for a mistake in it.
+fn @byte_at(text: int, at: int, where: int): int {
+    if at < 0 || at >= @load(text + 8) { @stop(where, @word("There is no such place in this string.")) }
+    @load_byte(text + 16 + at)
+}
+
+fn @bytes(text: int): int {
+    let length = @load(text + 8)
+    let list = @scratch(16 + length * 8)
+    @store(list, 0)
+    @store(list + 8, length)
+    for i in 0..length { @set_item(list, i, @load_byte(text + 16 + i)) }
+    list
+}
+
+fn @from_bytes(list: int, where: int): int {
+    let length = @load(list + 8)
+    let new = @new_text(length)
+    for i in 0..length {
+        let byte = @item(list, i)
+        if byte < 0 || byte > 255 { @stop(where, @join(@int_text(byte), @word(" is not a byte. Those go from 0 to 255."))) }
+        @store_byte(new + 16 + i, byte)
+    }
+    new
+}
+
+fn @repeat(text: int, count: int, where: int): int {
+    if count < 0 { @stop(where, @join(@word("A string cannot be repeated "), @join(@int_text(count), @word(" times.")))) }
+    let length = @load(text + 8)
+    if length != 0 && count > 68719476736 / length { @no_memory() }
+    let size = length * count
+    let new = @new_text(size)
+    // The first one, and then all there is so far, again and again.
+    var done = if size == 0 { 0 } else { length }
+    @copy(new + 16, text + 16, done)
+    while done < size {
+        let more = if done < size - done { done } else { size - done }
+        @copy(new + 16 + done, new + 16, more)
+        done += more
+    }
+    new
+}
+
+// At least as many characters as `width`, with others before or after them.
+fn @padded(text: int, width: int, with: int, isLeft: int, where: int): int {
+    let size = @char_count(with)
+    if size == 0 { @stop(where, @word("There has to be something to fill up with, such as \" \".")) }
+    let count = @char_count(text)
+    if width <= count { return @part(text, 0, @load(text + 8)) }
+    let whole = @repeat(with, (width - count) / size, where)
+    var end = with + 16
+    for i in 0..(width - count) % size { end += @char_size(end, with + 16 + @load(with + 8)) }
+    let fill = @join(whole, @part(with, 0, end - with - 16))
+    if isLeft == 1 { @join(fill, text) } else { @join(text, fill) }
+}
+
+fn @trim_left(text: int): int {
+    let length = @load(text + 8)
+    var from = 0
+    while from < length && @is_blank(@load_byte(text + 16 + from)) { from += 1 }
+    @part(text, from, length)
+}
+
+fn @trim_right(text: int): int {
+    var to = @load(text + 8)
+    while to > 0 && @is_blank(@load_byte(text + 15 + to)) { to -= 1 }
+    @part(text, 0, to)
+}
+
+// Each ends with \n or \r\n, which the last one may leave out.
+fn @lines(text: int): int {
+    let from = text + 16
+    let length = @load(text + 8)
+    var count = 0
+    var at = 0
+    while at < length {
+        at += @find_byte(from + at, 10, length - at) + 1
+        count += 1
+    }
+    let list = @scratch(16 + count * 8)
+    @store(list, 0)
+    @store(list + 8, count)
+    at = 0
+    for i in 0..count {
+        let end = at + @find_byte(from + at, 10, length - at)
+        let isBoth = end < length && end > at && @load_byte(from + end - 1) == 13
+        @set_item(list, i, @part(text, at, if isBoth { end - 1 } else { end }))
+        at = end + 1
+    }
+    list
+}
+
+// Bytes as text, for the web
+
+fn @hex_text(from: int, count: int): int {
+    let text = @new_text(count * 2)
+    @write_hex(text + 16, from, count)
+    text
+}
+
+fn @write_hex(to: int, from: int, count: int): int {
+    let digits = @word("0123456789abcdef") + 16
+    for i in 0..count {
+        @store_byte(to + i * 2, @load_byte(digits + @load_byte(from + i) / 16))
+        @store_byte(to + 1 + i * 2, @load_byte(digits + @load_byte(from + i) % 16))
+    }
+    to + count * 2
+}
+
+fn @hex(text: int): int { @hex_text(text + 16, @load(text + 8)) }
+
+// 0 to 15, or -1.
+fn @hex_digit(byte: int): int {
+    if byte >= 48 && byte <= 57 { byte - 48 } else if byte >= 65 && byte <= 70 { byte - 55 } else if byte >= 97 && byte <= 102 { byte - 87 } else { -1 }
+}
+
+// The byte that two digits at this place are, or -1.
+fn @hex_byte(at: int): int {
+    let high = @hex_digit(@load_byte(at))
+    if high < 0 { return -1 }
+    let low = @hex_digit(@load_byte(at + 1))
+    if low < 0 { -1 } else { high * 16 + low }
+}
+
+fn @from_hex(text: int): int {
+    let length = @load(text + 8)
+    if length % 2 != 0 { return 0 }
+    let new = @new_text(length / 2)
+    for i in 0..length / 2 {
+        let byte = @hex_byte(text + 16 + i * 2)
+        if byte < 0 { return 0 }
+        @store_byte(new + 16 + i, byte)
+    }
+    new
+}
+
+// Six bits in each letter, from the front. The end is filled up with `=` to four letters, or left as it is.
+fn @base64_letters(from: int, count: int, letters: int, isFilled: int): int {
+    let whole = count / 3
+    let left = count % 3
+    let text = @new_text(if isFilled == 1 { (count + 2) / 3 * 4 } else { (count * 8 + 5) / 6 })
+    var to = text + 16
+    var at = from
+    for i in 0..whole {
+        let bits = @load_byte(at) * 65536 + @load_byte(at + 1) * 256 + @load_byte(at + 2)
+        @store_byte(to, @load_byte(letters + 16 + bits / 262144))
+        @store_byte(to + 1, @load_byte(letters + 16 + bits / 4096 % 64))
+        @store_byte(to + 2, @load_byte(letters + 16 + bits / 64 % 64))
+        @store_byte(to + 3, @load_byte(letters + 16 + bits % 64))
+        at += 3
+        to += 4
+    }
+    if left == 0 { return text }
+    let bits = @load_byte(at) * 65536 + if left == 2 { @load_byte(at + 1) * 256 } else { 0 }
+    @store_byte(to, @load_byte(letters + 16 + bits / 262144))
+    @store_byte(to + 1, @load_byte(letters + 16 + bits / 4096 % 64))
+    if left == 2 { @store_byte(to + 2, @load_byte(letters + 16 + bits / 64 % 64)) }
+    if isFilled == 1 {
+        @store_byte(to + 3, 61)
+        if left == 1 { @store_byte(to + 2, 61) }
+    }
+    text
+}
+
+fn @base64(text: int): int { @base64_letters(text + 16, @load(text + 8), @word("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"), 1) }
+
+// 0 to 63, or -1.
+fn @base64_value(byte: int): int {
+    if byte >= 97 && byte <= 122 { byte - 71 } else if byte >= 65 && byte <= 90 { byte - 65 } else if byte >= 48 && byte <= 57 { byte + 4 } else if byte == 43 { 62 } else if byte == 47 { 63 } else { -1 }
+}
+
+// The same rules as base64_decode of PHP when it is strict: new lines and spaces may be in between, and the `=` may be missing.
+fn @from_base64(text: int): int {
+    let length = @load(text + 8)
+    let new = @scratch(16 + length)
+    var to = new + 16
+    var bits = 0
+    var count = 0
+    var filled = 0
+    for i in 0..length {
+        let byte = @load_byte(text + 16 + i)
+        if byte == 61 {
+            filled += 1
+            continue
+        }
+        if byte == 32 || byte == 10 || byte == 13 || byte == 9 { continue }
+        let value = @base64_value(byte)
+        if value < 0 || filled > 0 { return 0 }
+        bits = bits * 64 + value
+        count += 1
+        if count % 4 == 0 {
+            @store_byte(to, bits / 65536)
+            @store_byte(to + 1, bits / 256)
+            @store_byte(to + 2, bits)
+            to += 3
+            bits = 0
+        }
+    }
+    let left = count % 4
+    if left == 1 || (filled > 0 && (filled > 2 || (left + filled) % 4 != 0)) { return 0 }
+    if left > 1 {
+        bits *= if left == 2 { 4096 } else { 64 }
+        @store_byte(to, bits / 65536)
+        @store_byte(to + 1, bits / 256)
+        to += left - 1
+    }
+    // What it did not need goes back.
+    @set(0, new)
+    @new_text(to - new - 16)
+}
+
+fn @is_url_safe(byte: int): bool {
+    (byte >= 97 && byte <= 122) || (byte >= 65 && byte <= 90) || (byte >= 48 && byte <= 57) || byte == 45 || byte == 46 || byte == 95 || byte == 126
+}
+
+fn @url_encode(text: int): int {
+    let length = @load(text + 8)
+    var size = length
+    for i in 0..length { if !@is_url_safe(@load_byte(text + 16 + i)) { size += 2 } }
+    let new = @new_text(size)
+    let digits = @word("0123456789ABCDEF") + 16
+    var to = new + 16
+    for i in 0..length {
+        let byte = @load_byte(text + 16 + i)
+        if @is_url_safe(byte) {
+            @store_byte(to, byte)
+            to += 1
+        } else {
+            @store_byte(to, 37)
+            @store_byte(to + 1, @load_byte(digits + byte / 16))
+            @store_byte(to + 2, @load_byte(digits + byte % 16))
+            to += 3
+        }
+    }
+    new
+}
+
+fn @url_decode(text: int): int { @url_decoded(text + 16, @load(text + 8), 0) }
+
+// `%C3%A9` is two bytes. In a form a `+` is a space, and a `%` without two digits stays; anywhere else that gives 0.
+fn @url_decoded(from: int, length: int, isForm: int): int {
+    let text = @scratch(16 + length)
+    let end = from + length
+    var to = text + 16
+    var at = from
+    while at < end {
+        let byte = @load_byte(at)
+        let code = if byte == 37 && at + 2 < end { @hex_byte(at + 1) } else { -1 }
+        if code < 0 && byte == 37 && isForm == 0 { return 0 }
+        @store_byte(to, if code >= 0 { code } else if byte == 43 && isForm == 1 { 32 } else { byte })
+        at += if code >= 0 { 3 } else { 1 }
+        to += 1
+    }
+    @set(0, text)
+    @new_text(to - text - 16)
+}
+
+// What stands in HTML for a character that means something there, or 0.
+fn @html_name(byte: int): int {
+    if byte == 60 { @word("&lt;") } else if byte == 62 { @word("&gt;") } else if byte == 38 { @word("&amp;") } else if byte == 34 { @word("&quot;") } else if byte == 39 { @word("&#039;") } else { 0 }
+}
+
+fn @escape_html(text: int): int {
+    let length = @load(text + 8)
+    var size = length
+    for i in 0..length {
+        let byte = @load_byte(text + 16 + i)
+        if byte <= 62 {
+            let name = @html_name(byte)
+            if name != 0 { size += @load(name + 8) - 1 }
+        }
+    }
+    let new = @new_text(size)
+    var to = new + 16
+    for i in 0..length {
+        let byte = @load_byte(text + 16 + i)
+        let name = if byte <= 62 { @html_name(byte) } else { 0 }
+        if name == 0 {
+            @store_byte(to, byte)
+            to += 1
+        } else {
+            to = @write_bytes(to, name)
+        }
+    }
+    new
 }
 
 // Lists
@@ -387,6 +771,117 @@ fn @sorted(list: int, kind: int): int {
 }
 
 fn @comes_first(a: int, b: int, kind: int): bool { if kind == 0 { a < b } else if kind == 1 { @text_order(a, b) < 0 } else { @float_order(a) < @float_order(b) } }
+
+fn @slice_list(list: int, from: int, to: int): int {
+    let start = @place_in(from, @load(list + 8))
+    let end = @place_in(to, @load(list + 8))
+    @some_items(list, start, if end < start { start } else { end })
+}
+
+fn @some_items(list: int, from: int, to: int): int {
+    let new = @scratch(16 + (to - from) * 8)
+    @store(new, 0)
+    @store(new + 8, to - from)
+    @copy_bytes(new + 16, list + 16 + from * 8, (to - from) * 8)
+    new
+}
+
+fn @reversed_list(list: int): int {
+    let length = @load(list + 8)
+    let new = @some_items(list, 0, length)
+    for i in 0..length { @set_item(new, length - 1 - i, @item(list, i)) }
+    new
+}
+
+fn @join_lists(a: int, b: int): int {
+    let first = @load(a + 8)
+    let second = @load(b + 8)
+    let new = @scratch(16 + (first + second) * 8)
+    @store(new, 0)
+    @store(new + 8, first + second)
+    @copy_bytes(new + 16, a + 16, first * 8)
+    @copy_bytes(new + 16 + first * 8, b + 16, second * 8)
+    new
+}
+
+// Which item comes first or last, as `sorted` has it, or -1 without any. The first of those that are the same.
+fn @first_in_order(list: int, kind: int, isLast: int): int {
+    var best = if @load(list + 8) == 0 { -1 } else { 0 }
+    for i in 1..@load(list + 8) {
+        let isBetter = if isLast == 1 { @comes_first(@item(list, best), @item(list, i), kind) } else { @comes_first(@item(list, i), @item(list, best), kind) }
+        if isBetter { best = i }
+    }
+    best
+}
+
+// Without those that came before. The keys of a map say which did.
+fn @unique(list: int, kind: int): int {
+    let length = @load(list + 8)
+    let new = @scratch(16 + length * 8)
+    let seen = @map_new(@map_room(length))
+    let isText = if kind == 1 { 1 } else { 0 }
+    var count = 0
+    for i in 0..length {
+        let item = @item(list, i)
+        // As with `==`, both zeros are the same float, and nan is not even the same as itself.
+        let key = if kind == 2 && item == -9223372036854775808 { 0 } else { item }
+        let isNan = kind == 2 && @and(item, 9223372036854775807) > 9218868437227405312
+        let hash = if isNan { 0 } else { @map_hash(key, isText) }
+        if isNan || @map_entry(seen, hash, key, isText) == 0 {
+            if !isNan { @map_add(seen, hash, key, 0) }
+            @set_item(new, count, item)
+            count += 1
+        }
+    }
+    @set(0, new)
+    @scratch(16 + count * 8)
+    @store(new, 0)
+    @store(new + 8, count)
+    new
+}
+
+// Adds what is in another list as it is. That may be the list itself.
+fn @add_items(place: int, more: int) {
+    let list = @load(place)
+    let length = @load(list + 8)
+    let added = @load(more + 8)
+    let size = 16 + (length + added) * 8
+    var target = list
+    if size > @load(list) {
+        target = @own_growing(size)
+        @copy_bytes(target + 16, list + 16, length * 8)
+        @store(place, target)
+    }
+    @copy_bytes(target + 16 + length * 8, more + 16, added * 8)
+    @store(target + 8, length + added)
+    if target != list { @disown(list, @load(list)) }
+}
+
+// The same with owned items out of an owned list, which is gone then.
+fn @take_items(place: int, more: int) {
+    @add_items(place, more)
+    @disown(more, @load(more))
+}
+
+fn @insert(place: int, at: int, value: int, where: int) {
+    let length = @load(@load(place) + 8)
+    if at < 0 || at > length { @stop(where, @word("There is no such place in this list.")) }
+    @push(place, value)
+    let list = @load(place)
+    var i = length
+    while i > at {
+        @set_item(list, i, @item(list, i - 1))
+        i -= 1
+    }
+    @set_item(list, at, value)
+}
+
+// Takes one item out of its list. Its memory is the caller's.
+fn @close_gap(list: int, at: int) {
+    let length = @load(list + 8) - 1
+    @store(list + 8, length)
+    @copy(list + 16 + at * 8, list + 24 + at * 8, (length - at) * 8)
+}
 
 fn @push(place: int, value: int) {
     let list = @load(place)
@@ -598,6 +1093,42 @@ fn @map_list(map: int, word: int): int {
     list
 }
 
+// All that is in the first, and then all that is in the second, whose values count.
+fn @merged(map: int, other: int, kind: int): int {
+    let new = @map_new(@map_room(@load(map + 8) + @load(other + 8)))
+    @map_move(map, new)
+    for i in 0..@load(other + 16) {
+        let entry = other + 32 + i * 32
+        if @load(entry) < 0 { continue }
+        let old = @map_entry(new, @load(entry), @load(entry + 8), kind)
+        if old != 0 { @store(old + 16, @load(entry + 16)) } else { @map_add(new, @load(entry), @load(entry + 8), @load(entry + 16)) }
+    }
+    new
+}
+
+// Two values of a program, for `==` in lists and structs. Runtime.php has the rest.
+
+fn @same_float(a: int, b: int): int {
+    if a == b { return if @and(a, 9223372036854775807) > 9218868437227405312 { 0 } else { 1 } }
+    // Both zeros.
+    if @and(@or(a, b), 9223372036854775807) == 0 { 1 } else { 0 }
+}
+
+// A value as it could stand in a program, for messages. It is written like JSON.
+
+fn @show_int(at: int, number: int): int { @write_json_int(at, number) }
+
+fn @show_bool(at: int, value: int): int { @write_json_bool(at, value) }
+
+fn @show_float(at: int, bits: int): int { @write_float(at, bits) }
+
+// Bytes that are no text would only make a mess.
+fn @show_text(at: int, text: int): int {
+    if @is_text(text) { return @write_json_text(at, text) }
+    @store_byte(at, 34)
+    @write_bytes(@write_hex(at + 1, text + 16, @load(text + 8)), @word("\".fromHex()"))
+}
+
 // JSON
 //
 // It is written straight to the end of scratch memory: @begin_json gives where,
@@ -648,6 +1179,13 @@ fn @write_json_bool(at: int, value: int): int {
 
 fn @write_json_text(at: int, text: int): int {
     let length = @load(text + 8)
+    if text >= 17592186044416 {
+        // JSON is text, and only what is written in the program always is. Most have no byte above 127, which is
+        // quick to see: the last 8 bytes, without those before a short text, and then all others.
+        var bytes = if length >= 8 { @load(text + 8 + length) } else if length == 0 { 0 } else { @shift_right(@load(text + 8 + length), 64 - length * 8) }
+        for i in 0..length / 8 { bytes = @or(bytes, @load(text + 16 + i * 8)) }
+        if @and(bytes, -9187201950435737472) != 0 && !@is_text(text) { @stop(@get(60), @word("JSON is UTF-8 text, and this string has other bytes in it. Write it as `.base64()`.")) }
+    }
     // At worst every byte becomes six.
     if at + length * 6 > @get(48) { @no_memory() }
     @store_byte(at, 34)
@@ -933,7 +1471,7 @@ fn @json_hex(at: int, end: int): int {
     var value = 0
     for i in 0..4 {
         let byte = @load_byte(at + i)
-        let digit = if byte >= 48 && byte <= 57 { byte - 48 } else if byte >= 97 && byte <= 102 { byte - 87 } else if byte >= 65 && byte <= 70 { byte - 55 } else { -1 }
+        let digit = @hex_digit(byte)
         if digit < 0 { return -1 }
         value = value * 16 + digit
     }
@@ -963,6 +1501,8 @@ fn @write_utf8(at: int, code: int): int {
     at + 4
 }
 
+fn @is_text(text: int): bool { @is_utf8(text + 16, @load(text + 8)) }
+
 fn @is_utf8(from: int, length: int): bool {
     let end = from + length
     var at = from
@@ -977,17 +1517,30 @@ fn @is_utf8(from: int, length: int): bool {
             at += 1
             continue
         }
-        let more = if byte >= 194 && byte < 224 { 1 } else if byte >= 224 && byte < 240 { 2 } else if byte >= 240 && byte < 245 { 3 } else { 0 }
-        if more == 0 || at + more >= end { return false }
-        let second = @load_byte(at + 1)
-        // Not longer than it has to be, no half of a pair, and not above the last character.
-        if (byte == 224 && second < 160) || (byte == 237 && second > 159) || (byte == 240 && second < 144) || (byte == 244 && second > 143) { return false }
-        for i in 1..more + 1 {
-            if @load_byte(at + i) / 64 != 2 { return false }
+        if byte >= 225 && byte < 237 && at + 2 < end && @load_byte(at + 1) / 64 == 2 && @load_byte(at + 2) / 64 == 2 {
+            // Most of those with three bytes, for which nothing else can be wrong.
+            at += 3
+            continue
         }
-        at += more + 1
+        let size = @utf8_size(at, end)
+        if size == 0 { return false }
+        at += size
     }
     true
+}
+
+// How many bytes the character has that starts here with one above 127, or 0 when that is not UTF-8.
+fn @utf8_size(at: int, end: int): int {
+    let byte = @load_byte(at)
+    let more = if byte >= 194 && byte < 224 { 1 } else if byte >= 224 && byte < 240 { 2 } else if byte >= 240 && byte < 245 { 3 } else { 0 }
+    if more == 0 || at + more >= end { return 0 }
+    let second = @load_byte(at + 1)
+    // Not longer than it has to be, no half of a pair, and not above the last character.
+    if (byte == 224 && second < 160) || (byte == 237 && second > 159) || (byte == 240 && second < 144) || (byte == 244 && second > 143) { return 0 }
+    for i in 1..more + 1 {
+        if @load_byte(at + i) / 64 != 2 { return 0 }
+    }
+    more + 1
 }
 
 // A value of any kind that nobody asked for. It has to be right all the same.

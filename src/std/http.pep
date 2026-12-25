@@ -51,7 +51,7 @@ fn http.setCookie(name: string, value: string, seconds: int): http.Header {
 
 // What comes after the `?`, by name: `page=2&q=a+b` is `["page": "2", "q": "a b"]`. The same
 // form is in the body of a request that an HTML form sends. Of a name that is there twice
-// the last counts, and what is no text after decoding is left out.
+// the last counts.
 fn http.values(text: string): map<string, string> {
     var values: map<string, string> = []
     for part in text.split("&") {
@@ -60,43 +60,17 @@ fn http.values(text: string): map<string, string> {
         let length = @find_byte(from, 61, part.len)
         let name = @http_decode(from, length)
         let value = if length == part.len { @word("") } else { @http_decode(from + length + 1, part.len - length - 1) }
-        if name == 0 || value == 0 { continue }
         let key: string = @value(name)
         values[key] = @value(value)
     }
     values
 }
 
-// A `+` is a space, and `%C3%A9` two bytes. Gives 0 when that makes no text.
-fn @http_decode(from: int, length: int): int {
-    let text = @scratch(16 + length)
-    var to = text + 16
-    var at = from
-    let end = from + length
-    while at < end {
-        let byte = @load_byte(at)
-        let high = if byte == 37 && at + 2 < end { @http_hex(@load_byte(at + 1)) } else { -1 }
-        let low = if high >= 0 { @http_hex(@load_byte(at + 2)) } else { -1 }
-        if low >= 0 {
-            @store_byte(to, high * 16 + low)
-            at += 3
-        } else {
-            @store_byte(to, if byte == 43 { 32 } else { byte })
-            at += 1
-        }
-        to += 1
-    }
-    @store(text, 0)
-    @store(text + 8, to - text - 16)
-    if @is_utf8(text + 16, to - text - 16) { text } else { 0 }
-}
-
-fn @http_hex(byte: int): int {
-    if byte >= 48 && byte <= 57 { byte - 48 } else if byte >= 65 && byte <= 70 { byte - 55 } else if byte >= 97 && byte <= 102 { byte - 87 } else { -1 }
-}
+// A `+` is a space, and `%C3%A9` two bytes.
+fn @http_decode(from: int, length: int): int { @url_decoded(from, length, 1) }
 
 // The text fields of a form, in both of the ways that HTML has to send one. Of a name that is there twice
-// the last counts. What is no text, and a part that is broken or never ends, is left out.
+// the last counts. A part that is broken or never ends is left out.
 fn http.fields(request: http.Request): map<string, string> {
     var fields: map<string, string> = []
     let type = @word(http.header(request, "Content-Type") ?? "application/x-www-form-urlencoded")
@@ -113,10 +87,8 @@ fn http.fields(request: http.Request): map<string, string> {
         let part = @http_part(body + 16 + at, end - at)
         if part != 0 && @load(part + 8) == 0 {
             let start = at + @load(part + 24)
-            if @is_utf8(body + 16 + start, end - start) {
-                let name: string = @value(@load(part))
-                fields[name] = @value(@copied_text(body + 16 + start, end - start))
-            }
+            let name: string = @value(@load(part))
+            fields[name] = @value(@copied_text(body + 16 + start, end - start))
         }
         @release(scratch)
         // A few milliseconds: then others have their turn.
@@ -243,12 +215,10 @@ fn @http_part(from: int, length: int): int {
         }
         at += size + 2
     }
-    if name == 0 || !@is_utf8(name + 16, @load(name + 8)) { return 0 }
-    if file != 0 {
-        if !@is_utf8(file + 16, @load(file + 8)) { return 0 }
-        file = @http_last_name(file)
-    }
-    if type == 0 || @load(type + 8) == 0 || !@is_utf8(type + 16, @load(type + 8)) { type = @word("application/octet-stream") }
+    if name == 0 { return 0 }
+    if file != 0 { file = @http_last_name(file) }
+    // A type is a header, and those are text.
+    if type == 0 || @load(type + 8) == 0 || !@is_text(type) { type = @word("application/octet-stream") }
     let part = @scratch(32)
     @store(part, name)
     @store(part + 8, file)
@@ -383,8 +353,8 @@ fn @http_file_path(text: int): int {
         var byte = @load_byte(from + at)
         at += 1
         if byte == 37 {
-            let high = if at + 1 < length { @http_hex(@load_byte(from + at)) } else { -1 }
-            let low = if high >= 0 { @http_hex(@load_byte(from + at + 1)) } else { -1 }
+            let high = if at + 1 < length { @hex_digit(@load_byte(from + at)) } else { -1 }
+            let low = if high >= 0 { @hex_digit(@load_byte(from + at + 1)) } else { -1 }
             if low < 0 { return 0 }
             byte = high * 16 + low
             at += 2
@@ -645,10 +615,10 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
 // target is and 216 how long, 224 the length up to the body, 232 of the body,
 // 240 whether the connection stays, 248 whether the client waits for a go, 256
 // the minor version, 264 how many hosts, 272 whether the length was given, 280
-// the length of all when that is known, 288 where it starts, 296 whether its body
-// is a form in parts, 360 whether it is in chunks, and from 304 on how far those
-// are: see @http_chunks. 368 is the status of the last answer, and 376 when that was
-// there, in microseconds, or 0 when other things came after it.
+// the length of all when that is known, 288 where it starts, 360 whether its body
+// is in chunks, and from 304 on how far those are: see @http_chunks. 368 is the
+// status of the last answer, and 376 when that was there, in microseconds, or 0
+// when other things came after it.
 //
 // From 512 on is the date as text, from 560 the same for the log, from 1024 room for what Linux reads and
 // writes, and from 2048 on which bytes a name can have.
@@ -1119,7 +1089,6 @@ fn @http_parse(s: int, data: int, total: int): int {
     @store(s + 272, 0)
     @store(s + 280, 0)
     @store(s + 216, 0)
-    @store(s + 296, 0)
     @store(s + 360, 0)
     let line = @find_control(data, total)
     if line > 8192 { return -414 }
@@ -1188,8 +1157,6 @@ fn @http_parse(s: int, data: int, total: int): int {
         @store(s + 280, all)
         return 0
     }
-    // The files in a form can have any bytes.
-    if @load(s + 296) == 0 && !@is_utf8(data + at, end - at) { return -400 }
     all
 }
 
@@ -1276,7 +1243,7 @@ fn @http_chunk_size(from: int, length: int): int {
     if digits < 1 || digits > 15 { return -1 }
     var size = 0
     for i in 0..digits {
-        let digit = @http_hex(@load_byte(from + i))
+        let digit = @hex_digit(@load_byte(from + i))
         if digit < 0 { return -1 }
         size = size * 16 + digit
     }
@@ -1291,7 +1258,7 @@ fn @http_move_down(to: int, from: int, length: int) {
 fn @http_field(s: int, from: int, length: int): int {
     let name = @find_byte(from, 58, length)
     if name == 0 || name == length || !@http_is_name(s, from, name) { return 400 }
-    if name != 4 && name != 6 && name != 10 && name != 12 && name != 14 && name != 17 { return 0 }
+    if name != 4 && name != 6 && name != 10 && name != 14 && name != 17 { return 0 }
     var value = from + name + 1
     var size = length - name - 1
     while size > 0 && @http_is_space(@load_byte(value)) {
@@ -1312,8 +1279,6 @@ fn @http_field(s: int, from: int, length: int): int {
         if size != 7 || !@http_same(value, @word("chunked"), 7) { return 501 }
         if @load(s + 360) == 1 { return 400 }
         @store(s + 360, 1)
-    } else if name == 12 && @http_same(from, @word("content-type"), 12) {
-        if @http_starts_type(value, size, @word("multipart/form-data")) { @store(s + 296, 1) }
     } else if name == 6 && @http_same(from, @word("expect"), 6) {
         if size != 12 || !@http_same(value, @word("100-continue"), 12) { return 417 }
         // A client with HTTP/1.0 would not know what to do with the go.

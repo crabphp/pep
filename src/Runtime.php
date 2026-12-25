@@ -73,6 +73,12 @@ final class Runtime
 
     private bool $usesMysql = false;
 
+    /** Whether it compares or shows whole values, for which most programs need no code. */
+    private bool $compares = false;
+
+    /** @var array<string, true> What the program calls. */
+    private array $calls = [];
+
     /** The number of the error `json.Invalid`. */
     private int $invalid = 0;
 
@@ -149,10 +155,28 @@ final class Runtime
         return self::name('pop', $list);
     }
 
-    /** Takes a key and its value out of a map. */
-    public static function remove(Type $map): string
+    /** Takes a key and its value out of a map, or an item out of a list. */
+    public static function remove(Type $from): string
     {
-        return self::name('remove', $map);
+        return self::name('remove', $from);
+    }
+
+    /** Whether two values are the same, however deep. */
+    public static function same(Type $type): string
+    {
+        return self::name('same', $type);
+    }
+
+    /** The place of the first item of a list that is the same as this, or -1. */
+    public static function find(Type $list): string
+    {
+        return self::name('find_item', $list);
+    }
+
+    /** Writes a value as it could stand in a program, for messages. */
+    public static function show(Type $type): string
+    {
+        return self::name('show', $type);
     }
 
     /** Whether a value is in a database as a text that stands for it: the name of an enum, or JSON. */
@@ -168,20 +192,20 @@ final class Runtime
         return $row->isStruct ? array_any($row->fields, static fn(array $field): bool => self::isTextInColumn($field['type'])) : self::isTextInColumn($row);
     }
 
-    /** Whether there is a float in it, however deep. */
-    public static function hasFloat(Type $type): bool
+    /** Whether some values of this type cannot be JSON: a float may be no number, and a string no text. */
+    public static function mayNotBeJson(Type $type): bool
     {
         $next = $seen = [$type];
         while ($next !== []) {
             $part = array_pop($next);
-            foreach ([...array_column($part->fields, 'type'), ...array_filter([$part->item, $part->inner, $part->value])] as $inside) {
+            foreach ([...array_column($part->fields, 'type'), ...array_filter([$part->item, $part->inner, $part->key, $part->value])] as $inside) {
                 if (!in_array($inside, $seen, true)) {
                     $seen[] = $next[] = $inside;
                 }
             }
         }
 
-        return in_array(Type::float(), $seen, true);
+        return in_array(Type::float(), $seen, true) || in_array(Type::string(), $seen, true);
     }
 
     public static function toColumn(Type $type): string
@@ -204,7 +228,7 @@ final class Runtime
     /** Whether a function of the runtime calls itself for values inside of others. */
     public static function goesDeep(string $function): bool
     {
-        return $function === '@json_skip' || preg_match('/^@(?:keep|copy|save|free|write_json|read_json):/', $function) === 1;
+        return $function === '@json_skip' || preg_match('/^@(?:keep|copy|save|free|write_json|read_json|same|show):/', $function) === 1;
     }
 
     public static function isKeep(string $function): bool
@@ -250,10 +274,14 @@ final class Runtime
         $runtime->usesMysql = isset($checked->errors['mysql.NoRow']);
         $calls = [];
         foreach ($routines as $routine) {
+            $calls += self::calls($routine);
+        }
+        $runtime->calls = $calls;
+        $runtime->compares = array_any(array_keys($calls), static fn(string $name): bool => preg_match('/^@(?:same|find_item|show):/', $name) === 1);
+        foreach ($routines as $routine) {
             foreach ($routine->types as $type) {
                 $runtime->write($type);
             }
-            $calls += self::calls($routine);
         }
         // Making something in scratch memory needs no function, but the memory itself.
         if ($calls === [] && !array_any($routines, self::usesMemory(...))) {
@@ -413,6 +441,9 @@ final class Runtime
         if ($this->usesMysql) {
             $this->columns($type);
         }
+        if ($this->compares) {
+            $this->whole($type);
+        }
         if ($type === Type::string() || !$type->isInMemory()) {
             return;
         }
@@ -548,6 +579,89 @@ final class Runtime
         }
     }
 
+    /** Compares two values, and writes one for a message. Both go through all that is in them. */
+    private function whole(Type $type): void
+    {
+        if (!$type->isInMemory() || $type === Type::string()) {
+            // Those are in runtime.pep.
+            return;
+        }
+        $same = 'fn ' . self::same($type) . "(a: int, b: int): int {\n";
+        $show = 'fn ' . self::show($type) . "(at: int, value: int): int {\nvar to = at\n";
+        if ($type->item !== null) {
+            $isPlain = $type->item === Type::int() || $type->item === Type::bool();
+            $same .= "let length = @load(a + 8)\nif length != @load(b + 8) { return 0 }\n" . ($isPlain
+                ? "@equal(a + 16, b + 16, length * 8)\n"
+                : 'for i in 0..length { if !(' . self::areSame($type->item, '@item(a, i)', '@item(b, i)') . ") { return 0 } }\n1\n");
+            $show .= "for i in 0..@load(value + 8) {\nto = @write_bytes(to, @word(if i == 0 { \"[\" } else { \", \" }))\nto = " . self::show($type->item) . "(to, @item(value, i))\n}\n"
+                . "@write_bytes(to, @word(if to == at { \"[]\" } else { \"]\" }))\n";
+            $this->source .= 'fn ' . self::find($type) . "(list: int, item: int): int {\n"
+                . 'for i in 0..@load(list + 8) { if ' . self::areSame($type->item, '@item(list, i)', 'item') . " { return i } }\n-1\n}\n";
+        } elseif ($type->value !== null) {
+            $kind = $type->key === Type::string() ? 1 : 0;
+            $same .= "if @load(a + 8) != @load(b + 8) { return 0 }\nfor i in 0..@load(a + 16) {\nlet entry = a + 32 + i * 32\nif @load(entry) < 0 { continue }\n"
+                . "let other = @map_entry(b, @load(entry), @load(entry + 8), {$kind})\nif other == 0 { return 0 }\n"
+                . 'if !(' . self::areSame($type->value, '@load(entry + 16)', '@load(other + 16)') . ") { return 0 }\n}\n1\n";
+            $show .= "for i in 0..@load(value + 16) {\nlet entry = value + 32 + i * 32\nif @load(entry) < 0 { continue }\nto = @write_bytes(to, @word(if to == at { \"[\" } else { \", \" }))\n"
+                . 'to = ' . self::show($type->key ?? $type) . "(to, @load(entry + 8))\nto = @write_bytes(to, @word(\": \"))\nto = " . self::show($type->value) . "(to, @load(entry + 16))\n}\n"
+                . "@write_bytes(to, @word(if to == at { \"[]\" } else { \"]\" }))\n";
+        } elseif ($type->inner !== null) {
+            $isInMemory = $type->inner->isInMemory();
+            $same .= "if a == 0 || b == 0 { return if a == b { 1 } else { 0 } }\nif " . ($isInMemory ? self::areSame($type->inner, 'a', 'b') : self::areSame($type->inner, '@load(a)', '@load(b)')) . " { 1 } else { 0 }\n";
+            $show .= "if value == 0 { return @write_bytes(to, @word(\"none\")) }\n" . self::show($type->inner) . '(to, ' . ($isInMemory ? 'value' : '@load(value)') . ")\n";
+        } elseif ($type->isEnum) {
+            $same .= "let number = @load(a)\nif number != @load(b) { return 0 }\n";
+            $show .= "let number = @load(value)\n";
+            foreach (array_keys($type->variants) as $number => $variant) {
+                $fields = $type->variants[$variant];
+                $show .= "if number == {$number} {\n" . self::showFields(self::plainName($type) . ".{$variant}", $fields, 8) . "return to\n}\n";
+                $same .= $fields === [] ? '' : "if number == {$number} {\n" . self::sameFields($fields, 8) . "}\n";
+            }
+            $same .= "1\n";
+            $show .= "to\n";
+        } else {
+            $same .= self::sameFields($type->fields, 0) . "1\n";
+            $show .= self::showFields(self::plainName($type), $type->fields, 0) . "to\n";
+        }
+        $this->source .= "{$same}}\n{$show}}\n";
+    }
+
+    private static function areSame(Type $type, string $a, string $b): string
+    {
+        return $type === Type::int() || $type === Type::bool() ? "{$a} == {$b}" : self::same($type) . "({$a}, {$b}) == 1";
+    }
+
+    /** @param array<string, array{type: Type, default: ?Ast\Expression}> $fields */
+    private static function sameFields(array $fields, int $first): string
+    {
+        $source = '';
+        foreach (array_values($fields) as $index => $field) {
+            $at = $first + 8 * $index;
+            $source .= 'if !(' . self::areSame($field['type'], "@load(a + {$at})", "@load(b + {$at})") . ") { return 0 }\n";
+        }
+
+        return $source;
+    }
+
+    /** @param array<string, array{type: Type, default: ?Ast\Expression}> $fields */
+    private static function showFields(string $name, array $fields, int $first): string
+    {
+        $source = '';
+        $before = $name . ' { ';
+        foreach (array_keys($fields) as $index => $field) {
+            $source .= 'to = @write_bytes(to, @word(' . self::written("{$before}{$field}: ") . "))\nto = " . self::show($fields[$field]['type']) . '(to, @load(value + ' . $first + 8 * $index . "))\n";
+            $before = ', ';
+        }
+
+        return $source . 'to = @write_bytes(to, @word(' . self::written($fields === [] ? $name : ' }') . "))\n";
+    }
+
+    /** As the program calls it: one of another file has the number of that file before it. */
+    private static function plainName(Type $type): string
+    {
+        return (string) preg_replace('/^\d+\./', '', $type->name);
+    }
+
     private function jsonOfStruct(Type $type, string $read): void
     {
         $write = 'fn ' . self::writeJson($type) . "(at: int, value: int): int {\nvar to = at\n";
@@ -598,6 +712,11 @@ final class Runtime
             . ($item->isInMemory()
                 ? "let last = {$last}\nlet new = " . self::copy($item) . "(last)\n" . self::free($item) . "(last)\nnew\n}\n"
                 : "let new = @scratch(8)\n@store(new, {$last})\nnew\n}\n");
+        if (isset($this->calls[self::remove($type)])) {
+            $this->source .= 'fn ' . self::remove($type) . "(place: int, at: int): int {\nlet list = @load(place)\nif at < 0 || at >= @load(list + 8) { return 0 }\nlet item = @item(list, at)\n"
+                . ($item->isInMemory() ? 'let new = ' . self::copy($item) . "(item)\n" . self::free($item) . "(item)\n" : "let new = @maybe_number(item)\n")
+                . "@close_gap(list, at)\nnew\n}\n";
+        }
         $this->source .= 'fn ' . self::free($type) . "(list: int) {\nif list == 0 { return }\n"
             . ($item->isInMemory() ? 'for i in 0..@load(list + 8) { ' . self::free($item) . "(@item(list, i)) }\n" : '')
             . "@disown(list, @load(list))\n}\n";

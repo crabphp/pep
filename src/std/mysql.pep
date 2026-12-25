@@ -513,8 +513,11 @@ fn @mysql_mixed(a: int, b: int, length: int): int {
 // it is, so the network up to the database has to be trusted.
 fn @mysql_lock(password: int, salt: int, key: int, keyLength: int): int {
     // The key is text: lines of base64 between two others.
-    let bytes = @scratch(keyLength)
-    let size = @base64(bytes, key, keyLength)
+    let first = @find_byte(key, 10, keyLength)
+    let read = @from_base64(@copied_text(key + first, @find_byte(key + first, 45, keyLength - first)))
+    if read == 0 { return 0 }
+    let bytes = read + 16
+    let size = @load(read + 8)
     // In it are the number, of 2048 bits after a zero, and 65537.
     var start = 0
     for i in 0..size - 262 {
@@ -606,44 +609,6 @@ fn @add_modulo(a: int, b: int, n: int) {
         less = if rest < 0 { 1 } else { 0 }
         @store(a + i * 8, rest + less * 4294967296)
     }
-}
-
-// The bytes of the lines that do not start with `-`.
-fn @base64(to: int, from: int, length: int): int {
-    var size = 0
-    var bits = 0
-    var count = 0
-    var isMarked = false
-    for i in 0..length {
-        let byte = @load_byte(from + i)
-        if byte == 10 {
-            isMarked = false
-        } else if byte == 45 {
-            isMarked = true
-        }
-        let value = if byte >= 65 && byte <= 90 { byte - 65 } else if byte >= 97 && byte <= 122 { byte - 71 } else if byte >= 48 && byte <= 57 { byte + 4 } else if byte == 43 { 62 } else if byte == 47 { 63 } else { -1 }
-        if value >= 0 && !isMarked {
-            bits = bits * 64 + value
-            count += 1
-            if count == 4 {
-                @store_byte(to + size, bits / 65536)
-                @store_byte(to + size + 1, bits / 256 % 256)
-                @store_byte(to + size + 2, bits % 256)
-                size += 3
-                bits = 0
-                count = 0
-            }
-        }
-    }
-    if count == 3 {
-        @store_byte(to + size, bits / 1024)
-        @store_byte(to + size + 1, bits / 4 % 256)
-        size += 2
-    } else if count == 2 {
-        @store_byte(to + size, bits / 16)
-        size += 1
-    }
-    size
 }
 
 // Statements
@@ -898,7 +863,6 @@ fn @mysql_column(c: int, column: int, fields: int, isFirst: bool, isPlain: bool)
     @store(column + 56, 0)
     @store(column + 16, @load_byte(at + 7))
     @store(column + 24, @load_byte(at + 8) / 32 % 2)
-    @store(column + 32, if @load_byte(at + 1) == 63 { 1 } else { 0 })
     @store(column + 40, name)
     @store(column + 48, @load_byte(at + 10))
     if isPlain {
@@ -1022,10 +986,8 @@ fn @mysql_value(c: int, column: int, at: int): int {
     let from = @get(61)
     @set(61, from + length)
     if kind == 0 { return 0 }
-    if kind == 116 {
-        if @load(column + 32) == 1 && type != 246 && type != 0 && !@is_utf8(from, length) { @mysql_wrong_column(c, column, @word("` has bytes in it that are no text.")) }
-        return @copied_text(from, length)
-    }
+    // Those of a BLOB can be any bytes.
+    if kind == 116 { return @copied_text(from, length) }
     if kind == 102 && (type == 246 || type == 0) { return @read_float(from, from + length) }
     // A sum is a decimal, also of whole numbers.
     let isNegative = length > 0 && @load_byte(from) == 45

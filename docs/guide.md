@@ -15,7 +15,7 @@ print(2 > 1)         // -> true
 
 `int` is a whole number, 64-bit, and `float` one with a fraction: see [floats](#floats). `bool` is `true` or `false`. Nothing is converted but an `int` next to a `float`: `if 1 {` is refused, write `if x != 0 {`.
 
-`string` is text, `list<int>` is a list of `int`, and `map<string, int>` has an `int` for each `string`. `string?` is a text or nothing: see [missing values](#missing-values). Your own types are structs and enums.
+`string` is text or any other bytes, `list<int>` is a list of `int`, and `map<string, int>` has an `int` for each `string`. `string?` is a text or nothing: see [missing values](#missing-values). Your own types are structs and enums.
 
 ## Variables
 
@@ -80,7 +80,7 @@ for word in "a b c".split(" ") {
 }
 ```
 
-`.len` counts bytes, so `"é".len` is 2.
+`.len` counts bytes, so `"é".len` is 2. `.charLen` counts characters.
 
 ```pep
 let line = " Buy milk, Buy bread "
@@ -96,6 +96,46 @@ print("4 2".toInt() ?? 0)            // -> 0
 ```
 
 `lower` and `upper` change only the letters `a` to `z`. `toInt` gives an `int?`: a number is digits with or without a `-` before them, and nothing else. `toFloat` gives a `float?` and also takes a point with digits after it and an exponent. What is too large is `none` for both.
+
+```pep
+let path = "photos/crab.jpg"
+print(path.slice(7))                 // -> crab.jpg
+print(path.slice(7, 11))             // -> crab
+print(path.slice(-3))                // -> jpg
+print(path.indexOf("/") ?? -1)       // -> 6
+print(path.lastIndexOf("x") ?? -1)   // -> -1
+print("é1".chars().join(" "))        // -> é 1
+print("é1".reversed())               // -> 1é
+print("7".padLeft(3, "0"))           // -> 007
+print("crab".padRight(6, ".") + "5") // -> crab..5
+print("-".repeat(5))                 // -> -----
+for line in "one\r\ntwo\n".lines() {
+    print(line)                      // -> one two
+}
+```
+
+`slice(from, to)` takes the bytes from one place up to, and without, another. The first is 0, one below 0 counts from the end, and one that is outside is cut to the ends. `indexOf` and `lastIndexOf` count bytes as well, so they fit together. `chars`, `reversed`, `padLeft` and `padRight` go by characters. There are also `trimLeft` and `trimRight`.
+
+### Bytes and the web
+
+A string can hold any bytes, such as those of a picture. Nothing looks at them but JSON, which is text, and `isUtf8()`, which says whether they are.
+
+```pep
+let bytes = "é".bytes()
+print("{bytes[0]} {bytes.len}")               // -> 195 2
+print([72, 105].fromBytes())                  // -> Hi
+print("Hi".byteAt(0))                         // -> 72
+print([255].fromBytes().isUtf8())             // -> false
+print("Hi!".base64())                         // -> SGkh
+print("SGkh".fromBase64() ?? "wrong")         // -> Hi!
+print("Hi".hex())                             // -> 4869
+print("4869".fromHex() ?? "wrong")            // -> Hi
+print("a b&c".urlEncode())                    // -> a%20b%26c
+print("a%20b%26c".urlDecode() ?? "wrong")     // -> a b&c
+print("<b>\"Dau\"</b>".escapeHtml())          // -> &lt;b&gt;&quot;Dau&quot;&lt;/b&gt;
+```
+
+What reads can find something wrong, and is `none` then. `escapeHtml` makes any text safe to put into HTML, also into an attribute in quotes. `urlEncode` is for one value in an address. For all that comes after a `?` there is [`http.values`](#a-web-server), where a `+` is a space.
 
 ## Lists
 
@@ -114,13 +154,29 @@ print(empty.len)                     // -> 0
 
 The first item is `[0]`. A place that is not there stops the program. An empty list needs its type written.
 
-`sorted()` gives a new list in order, for `int`, `float` and `string`: `[2, 1].sorted()`.
+```pep
+var prices = [5, 3, 9, 3]
+prices += [7]
+prices.insert(0, 1)
+print(prices.remove(1) ?? 0)         // -> 5
+print(json.write(prices))            // -> [1,3,9,3,7]
+print(json.write(prices.sorted()))   // -> [1,3,3,7,9]
+print(json.write(prices.unique() + prices.slice(-2))) // -> [1,3,9,7,3,7]
+print("{prices.sum()} {prices.min() ?? 0} {prices.max() ?? 0}") // -> 23 1 9
+print(prices.contains(9))            // -> true
+print(prices.indexOf(3) ?? -1)       // -> 1
+```
 
-When it is not sure that there is one, `get` gives an item and `pop` takes the last one out. Both may give nothing, so they give a `string?` here:
+- `push`, `insert(at, item)`, `pop`, `remove(at)`, `clear` and `+=` change the list. All others leave it as it is and give something new.
+- `+`, `slice` (as for a string), `reversed`, `contains` and `indexOf` work on lists of anything. `sorted`, `unique`, `min` and `max` are for `int`, `float` and `string`, and `sum` is for numbers.
+- `insert` can also put an item right after the last one: `insert(list.len, item)`. Any other place that is not there stops the program.
+
+When it is not sure that there is one, `get`, `first`, `last`, `min` and `max` give an item, and `pop` and `remove` take one out. All may give nothing, so they give a `string?` here:
 
 ```pep
 var names = ["Dau", "Bang"]
 print(names.get(5) ?? "nobody")      // -> nobody
+print(names.first() ?? "nobody")     // -> Dau
 print(names.pop() ?? "nobody")       // -> Bang
 print(names.len)                     // -> 1
 ```
@@ -145,7 +201,7 @@ let empty: map<int, string> = []
 print(empty.len)                     // -> 0
 ```
 
-Any key may not be there, so `stock["crab"]` is an `int?`: see [missing values](#missing-values). `remove` gives what was there, and `keys()` and `values()` give lists.
+Any key may not be there, so `stock["crab"]` is an `int?`: see [missing values](#missing-values). `remove` gives what was there, `clear()` takes out everything, and `keys()` and `values()` give lists. `a.merged(b)` is a new map with all of both, in which the values of `b` count.
 
 To change something in a map, say with `??` what it starts from. That is also how to count and to group:
 
@@ -187,7 +243,20 @@ print(before.name)                   // -> Dau
 print(before.tags[0])                // -> admin
 ```
 
-Every value is a copy of its own: changing `user` does not change `before`. Only a `var`, or something in one, can change. Lists, maps and structs cannot be compared or printed as a whole.
+Every value is a copy of its own: changing `user` does not change `before`. Only a `var`, or something in one, can change. Lists, maps and structs cannot be printed as a whole; `json.write` makes a text of them.
+
+`==` compares values, and all that is in them. It works on two of any type:
+
+```pep
+struct User { name: string, tags: list<string> = [] }
+let users = [User { name: "Dau", tags: ["admin"] }, User { name: "Bang" }]
+print(users[1] == User { name: "Bang" })               // -> true
+print(users.contains(User { name: "Dau" }))            // -> false
+print(users.indexOf(User { name: "Bang" }) ?? -1)      // -> 1
+print(["a": 1, "b": 2] == ["b": 2, "a": 1])            // -> true
+```
+
+Two maps are the same when they have the same keys with the same values, in any order.
 
 ## Missing values
 
@@ -217,7 +286,7 @@ print(find(todos, "tea") == none)    // -> true
 
 - `a ?? b` is `a` when it is there, and else `b`. In place of `b` can stand `return`, `break`, `continue` or `fail`, and only then `b` is worked out.
 - `if let name = a { ... } else { ... }` gives it a name where it is there.
-- `== none` and `!= none` ask only whether it is there.
+- `== none` and `!= none` ask only whether it is there. `todo.note == "two"` is false when there is no note.
 
 `??` is not for failures: "not there" and "could not look" are different things.
 
@@ -398,7 +467,7 @@ test "adds" {
 }
 ```
 
-An `assert` that is not so ends its test and shows both sides, as in `This is not so: 4 == 3`. A failure that a `?` passes on ends it too. Each test is a process of its own, so nothing is left for the next one. A test sees functions and types, but not the variables of the script.
+An `assert` that is not so ends its test and shows both sides, as in `This is not so: 4 == 3`, also of lists and structs. A failure that a `?` passes on ends it too. Each test is a process of its own, so nothing is left for the next one. A test sees functions and types, but not the variables of the script.
 
 `pep test` alone runs the tests of every `.pep` file below this folder, and `pep test shop` of those below `shop`. It ends with one line for all of them, and with status 1 when anything failed.
 
@@ -463,7 +532,7 @@ let text = file.read(path) catch {
 print(text)                                       // -> there is no such file
 ```
 
-All of these but `file.exists` can fail with `file.Problem`, which has the `path` and the `problem`. `file.write` replaces what was there. `file.list(path)` gives the names in a directory, in order. Files are UTF-8 text.
+All of these but `file.exists` can fail with `file.Problem`, which has the `path` and the `problem`. `file.write` replaces what was there. `file.list(path)` gives the names in a directory, in order. `file.makeFolder(path)` makes a folder with those above it, and is fine with one that is there. `file.rename(from, to)` also moves, and replaces a file that has the name already. What is read and written can be any bytes.
 
 ## Time
 
@@ -521,7 +590,7 @@ print(wrong.title)           // -> none
 
 `field` says where, such as `items[2].price`.
 
-A `float` is written as it is shown, `1.0`, and read from any number. JSON has no `nan` and no `inf`: writing one stops the program.
+A `float` is written as it is shown, `1.0`, and read from any number. JSON has no `nan` and no `inf`: writing one stops the program. So does a string that is not UTF-8: write it as `.base64()`.
 
 ## A web server
 
@@ -542,7 +611,7 @@ http.serve("127.0.0.1:8080", handle)?
 - `http.Request` has `method`, `path`, `query` (what comes after the `?`) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, and `http.cookie(request, "session")` a cookie. `http.setCookie("session", token, 86400)` makes the header that gives a client one for a day.
 - `http.Response` has `status` (200), `type` (plain text), `body` and `headers`, a `list<http.Header>` with `name` and `value`.
 - `path` and `query` are as they were sent, with `%20` for a space. `http.values(request.query)` makes a `map<string, string>` of `page=2&search=red+crab`. HTML forms send their body in the same form.
-- A request can have 64 KB of headers and 1 MB of body, and has to be complete within 30 seconds. Text that is not UTF-8 is refused.
+- A request can have 64 KB of headers and 1 MB of body, and has to be complete within 30 seconds. The body can be any bytes. A head that is not UTF-8 is refused.
 
 ### Settings
 
@@ -575,7 +644,7 @@ http.serve("127.0.0.1:8080", handle)?
 - `http.fields(request)` is a `map<string, string>` of the text fields of a form, whichever way it was sent. Of a name that is there twice the last counts.
 - `http.uploads(request)` is a `list<http.Upload>` of the files in a form with `enctype="multipart/form-data"`. `name` is the field, `file` the name of the file without folders, `type` what the client says it is, and `body` its bytes, exactly as they were sent. A field in which nobody chose a file is not there.
 - Do not use `file` as the name to store it under: a stranger chose it.
-- The `body` of a file may be no text. `file.write` and a response take it as it is, but `file.read` and JSON are only for UTF-8.
+- The `body` of a file may be no text, and neither may what else a form or a query has in it. `isUtf8()` says so, before JSON stops the request.
 - A part of a form that is broken or cut off is left out.
 
 ### Files
@@ -625,7 +694,7 @@ print(show(1).status)
 - `mysql.query` gives a list, `mysql.one` the first row or fails with `mysql.NoRow`, and `mysql.run` is for all that gives no rows: it gives `changed`, how many rows, and `id`, the number of a new one. It fails with `mysql.Duplicate` when something may be there only once.
 - A row becomes the struct that is written, by the names of its columns. Every field needs a column; other columns are ignored. For one column it can also be an `int`, `float`, `string`, `bool` or an enum.
 - A field that is an enum takes its text. A list, a map or a struct in a field is JSON in the column. Values after the statement go in the same way, so `mysql.run("update todos set tags = ?", ["home"])` is right.
-- Whole numbers become `int`, or `float` when the field is one. `FLOAT` and `DOUBLE` become `float`, and a `DECIMAL` a `float` or, with every digit, a `string`. Dates are a `string`: see `time.read`. A column that can be null needs a type like `string?`, and `none` as a value is written as null.
+- Whole numbers become `int`, or `float` when the field is one. `FLOAT` and `DOUBLE` become `float`, and a `DECIMAL` a `float` or, with every digit, a `string`. Dates are a `string`: see `time.read`. So is a `BLOB`, with its bytes as they are. A column that can be null needs a type like `string?`, and `none` as a value is written as null.
 - A value inside the text of a statement, `"... where id = {id}"`, is refused. That is how strangers get to write statements of their own.
 - A wrong statement or a database that is gone is not a failure to handle. It ends the request with the status 500 and says why, with the line.
 - For a transaction, `mysql.run("start transaction")` and `mysql.run("commit")`. One that a request does not end is rolled back.

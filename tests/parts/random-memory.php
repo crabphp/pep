@@ -206,7 +206,7 @@ final class RandomMemory
             $id = 'v' . $this->names++;
             [$x, $y] = $this->value($type, $scope, 2, $functions);
             $variables = array_values(array_filter($scope, static fn(array $v): bool => $v[2]));
-            $kind = mt_rand(0, $depth > 0 ? 14 : 8);
+            $kind = mt_rand(0, $depth > 0 ? 15 : 8);
             if ($kind <= 2 || $variables === []) {
                 $changes = mt_rand(0, 2) > 0;
                 $pep .= ($changes ? 'var' : 'let') . " {$id}: {$this->type($type)} = {$x}\n";
@@ -220,6 +220,11 @@ final class RandomMemory
                 [$c, $p] = $this->show($scope[array_rand($scope)]);
                 $pep .= $c;
                 $php .= $p;
+            } elseif ($kind === 15) {
+                [$c, $p] = $this->compared($scope[array_rand($scope)], $scope, $functions);
+                [$a, $b] = $this->block($scope, $depth - 1, $functions);
+                $pep .= "if {$c} {\n{$a}} else { print(\"other\") }\n";
+                $php .= "if ({$p}) {\n{$b}} else p('other');\n";
             } elseif ($kind === 9) {
                 [$a, $b] = $this->block($scope, $depth - 1, $functions);
                 [$c, $d] = $this->block($scope, $depth - 1, $functions);
@@ -282,6 +287,27 @@ final class RandomMemory
         return [$pep, $php];
     }
 
+    /** Whether a variable is the same as another value, or a list has that in it. */
+    private function compared(array $variable, array $scope, int $functions): array
+    {
+        [$v, $type] = $variable;
+        if ($type === 'N') {
+            return ["{$v} == 3", "\${$v} === 3"];
+        }
+        $item = ['L' => 'T', 'M' => 'S', 'F' => 'R', 'Q' => 'P'][$type] ?? null;
+        if ($item !== null && mt_rand(0, 1)) {
+            [$x, $y] = $this->value($item, $scope, 1, $functions);
+
+            return mt_rand(0, 1)
+                ? ["{$v}.contains({$x})", "place(\${$v}, {$y}) !== null"]
+                : ["({$v}.indexOf({$x}) ?? -1) > 0", "place(\${$v}, {$y}) > 0"];
+        }
+        [$x, $y] = $this->value($type, $scope, 1, $functions);
+        $isEqual = mt_rand(0, 2) > 0;
+
+        return ["{$v} " . ($isEqual ? '==' : '!=') . " ({$x})", ($isEqual ? '' : '!') . "same(\${$v}, {$y})"];
+    }
+
     /** What to write for each variant of E, the names it takes, and how PHP takes them. */
     private function variants(string $id): array
     {
@@ -331,6 +357,30 @@ final class RandomMemory
             $t = "({$t})";
         }
         $popped = 'v' . $this->names++;
+        [$from, $to] = [mt_rand(-4, 4), mt_rand(-4, 6)];
+        // What all lists can do, with an item out of the list itself as well.
+        $more = match ($type) {
+            'L' => [$t, $u, '"none"', "'none'"],
+            'M' => [$s, $o, null, null],
+            'F' => [$r, $z, '0.0', '0.0'],
+            default => null,
+        };
+        $ofLists = $more === null ? [] : [
+            ["{$v}.insert({$v}.len / 2, {$more[0]})\n", "\$u = {$more[1]}; array_splice(\${$v}, intdiv(count(\${$v}), 2), 0, [\$u]);\n"],
+            ["if {$v}.len > 0 { {$v}.insert(0, {$v}[{$v}.len - 1]) }\n", "if (count(\${$v}) > 0) array_unshift(\${$v}, \${$v}[count(\${$v}) - 1]);\n"],
+            ["let {$popped} = {$v}.remove({$from})\n{$v} += {$x}\nif let q = {$popped} { {$v}.push(q) }\n", "\${$popped} = \${$v}[{$from}] ?? null; if (\${$popped} !== null) array_splice(\${$v}, {$from}, 1);\n\$u = {$y}; array_push(\${$v}, ...\$u);\nif (\${$popped} !== null) \${$v}[] = \${$popped};\n"],
+            ["{$v} += {$v}\n", "array_push(\${$v}, ...\${$v});\n"],
+            ["{$v} = {$v} + {$x}\n", "\${$v} = array_merge(\${$v}, {$y});\n"],
+            ["let {$popped} = {$v}.slice({$from}, {$to})\n{$v}.insert(0, {$more[0]})\n{$v} = {$popped} + {$v}.reversed()\n", "\${$popped} = slice(\${$v}, {$from}, {$to});\n\$u = {$more[1]}; array_unshift(\${$v}, \$u);\n\${$v} = array_merge(\${$popped}, array_reverse(\${$v}));\n"],
+            ["for q in {$v}.slice(0, 2) { {$v}.push(q)\n{$v}.remove(0) }\n", "foreach (array_slice(\${$v}, 0, 2) as \$q) { \${$v}[] = \$q; array_shift(\${$v}); }\n"],
+            ...($type === 'M' ? [] : [["{$v} = {$v}.unique()\n", "\${$v} = unique(\${$v});\n"], ["print({$v}.max() ?? {$more[2]})\n", "p(\${$v} === [] ? {$more[3]} : most(\${$v}));\n"]]),
+            ...(mt_rand(0, 3) === 0 ? [["{$v}.clear()\n", "\${$v} = [];\n"]] : []),
+        ];
+        if ($type === 'D' || $type === 'G') {
+            $ofLists = [["{$v} = {$v}.merged({$x})\n", "\${$v} = array_replace(\${$v}, {$y});\n"], ["let {$popped} = {$x}.merged({$v})\n{$v}.clear()\n{$v} = {$popped}\n", "\${$v} = array_replace({$y}, \${$v});\n"]];
+            // Only of a value that says what it is.
+            $ofLists = $x[0] === '[' && $x[1] === ']' || str_starts_with($x, 'if') ? [$ofLists[0]] : $ofLists;
+        }
         $choices = match ($type) {
             'O', 'X', 'I', 'E', 'P' => [],
             // Not larger and larger, as JSON has no inf.
@@ -366,6 +416,7 @@ final class RandomMemory
                 ["({$v}[({$t}).len % 7] ?? {$l}).push({$t3})\n", "\$k = strlen({$u}) % 7; \$u = {$u3}; if (!isset(\${$v}[\$k])) { \$m = {$m}; \${$v}[\$k] = \$m; } \${$v}[\$k][] = \$u;\n"],
                 ["{$v}[{$t}.len % 7] = {$l}\n", "\$k = strlen({$u}) % 7; \$u = {$m}; \${$v}[\$k] = \$u;\n"],
                 ["let {$popped} = {$v}.remove(3) ?? []\nprint({$popped}.len)\n", "\${$popped} = \${$v}[3] ?? []; unset(\${$v}[3]);\np(count(\${$popped}));\n"],
+                ["({$v}[({$t}).len % 5] ?? {$l}) += {$l}\n", "\$k = strlen({$u}) % 5; \$n = {$m}; if (!isset(\${$v}[\$k])) { \${$v}[\$k] = {$m}; } array_push(\${$v}[\$k], ...\$n);\n"],
                 ["{$v}[4] = {$v}[2] ?? {$l}\n", "\$u = \${$v}[2] ?? {$m}; \${$v}[4] = \$u;\n"],
             ],
             // Text is cut now and then, or it would double its way out of memory.
@@ -399,6 +450,7 @@ final class RandomMemory
             $if = "if (!isset(\${$v}[\$k])) { if (strlen({$u4}) > 2) throw new Plain(); \$m = {$m}; \${$v}[\$k] = \$m; }";
             $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}).push({$t3})\n", "\$k = strlen({$u}) % 7; \$u = {$u3}; {$if} \${$v}[\$k][] = \$u;\n"];
         }
+        $choices = $ofLists !== [] && mt_rand(0, 1) ? $ofLists : $choices;
         [$c, $p] = $choices[array_rand($choices)];
         // Lists stay short, for the same reason.
         return in_array($type, ['L', 'M', 'D', 'G', 'Q', 'F', 'H'], true)
@@ -442,6 +494,9 @@ final class RandomMemory
             }
         }
         $n = mt_rand(0, 99);
+        if ($depth > 0 && in_array($type, ['T', 'L', 'M', 'F'], true) && mt_rand(0, 4) === 0) {
+            return $this->part($type, $scope, $depth, $functions);
+        }
         if ($type === 'O' || $type === 'X' || $type === 'I' || $type === 'J') {
             return $this->maybe($type, $scope, $depth, $functions);
         }
@@ -536,6 +591,35 @@ final class RandomMemory
         return ['[' . implode(', ', $pep) . ']', '[' . implode(', ', $php) . ']'];
     }
 
+    /** A part of something, two together, or the same in another order. Never longer and longer. */
+    private function part(string $type, array $scope, int $depth, int $functions): array
+    {
+        [$a, $b] = $this->value($type, $scope, $depth - 1, $functions);
+        [$c, $d] = $this->value($type, $scope, $depth - 1, $functions);
+        [$from, $to] = [mt_rand(-5, 5), mt_rand(-5, 9)];
+        if ($type === 'T') {
+            return [
+                ["({$a}).slice({$from})", "cut({$b}, {$from}, PHP_INT_MAX)"],
+                ["({$a}).slice({$from}, {$to})", "cut({$b}, {$from}, {$to})"],
+                ["({$a}).reversed()", "strrev({$b})"],
+                ["({$a}).chars().reversed().slice(0, 9).join(\"\")", "substr(strrev({$b}), 0, 9)"],
+                ["({$a}).padLeft(6, \"ab\")", "str_pad({$b}, 6, 'ab', STR_PAD_LEFT)"],
+                ["(({$a}).chars().first() ?? {$c})", "(({$b})[0] ?? {$d})"],
+                ["({$a}).repeat(2).slice(0, 40)", "substr(str_repeat({$b}, 2), 0, 40)"],
+            ][mt_rand(0, 6)];
+        }
+        // On its own an `if` of two lists cannot be on both sides of a `+`.
+        $choices = [
+            ["({$a}).slice({$from})", "slice({$b}, {$from}, PHP_INT_MAX)"],
+            ["({$a}).slice({$from}, {$to})", "slice({$b}, {$from}, {$to})"],
+            ["({$a}).reversed()", "array_reverse({$b})"],
+            ["(({$a}) + ({$c})).slice(0, 9)", "array_slice(array_merge({$b}, {$d}), 0, 9)"],
+            ["({$a}).unique()", "unique({$b})"],
+        ];
+
+        return $choices[mt_rand(0, $type === 'M' ? 3 : 4)];
+    }
+
     /** One that may be missing: missing, there, or out of something else. */
     private function maybe(string $type, array $scope, int $depth, int $functions): array
     {
@@ -545,6 +629,14 @@ final class RandomMemory
         if ($kind === 0 && $from !== []) {
             $v = $from[array_rand($from)][0];
             $at = mt_rand(-1, 2);
+            if (mt_rand(0, 2) === 0) {
+                return [
+                    ["{$v}.first()", "(\${$v}[0] ?? null)"],
+                    ["{$v}.last()", "(\${$v}[count(\${$v}) - 1] ?? null)"],
+                    ["{$v}.min()", "(\${$v} === [] ? null : least(\${$v}))"],
+                    ["{$v}.max()", "(\${$v} === [] ? null : most(\${$v}))"],
+                ][mt_rand(0, $type === 'X' ? 1 : 3)];
+            }
             return ["{$v}.get({$at})", "(\${$v}[{$at}] ?? null)"];
         }
         $maps = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === (['O' => 'D', 'J' => 'H'][$type] ?? '-')));
@@ -648,6 +740,14 @@ for ($i = 0; $i < 10; $i++) {
         . "function flat(\$e) { return \$e[0] === 3 ? \$e[1] : [\$e, [0]]; }\n"
         . "function showE(\$e) { return match (\$e[0]) { 0 => 'empty', 1 => \$e[1] . '|' . implode(',', \$e[2]), 2 => 'one ' . \$e[1]['t'] . count(\$e[1]['l']) . (\$e[1]['o'] ?? '-'), 3 => '(' . implode('', array_map(showE(...), \$e[1])) . (\$e[2] ?? 'none') . ')' }; }\n"
         . "function f(\$v) { return json_encode(\$v, JSON_PRESERVE_ZERO_FRACTION); }\nfunction sorted(\$l) { sort(\$l); return \$l; }\n"
+        . "function at(\$i, \$n) { return max(0, min(\$n, \$i < 0 ? \$i + \$n : \$i)); }\n"
+        . "function slice(\$l, \$a, \$b) { \$n = count(\$l); return array_slice(\$l, at(\$a, \$n), max(0, at(\$b, \$n) - at(\$a, \$n))); }\n"
+        . "function cut(\$t, \$a, \$b) { \$n = strlen(\$t); return substr(\$t, at(\$a, \$n), max(0, at(\$b, \$n) - at(\$a, \$n))); }\n"
+        . "function unique(\$l) { return array_values(array_unique(\$l, is_string(\$l[0] ?? '') ? SORT_STRING : SORT_REGULAR)); }\n"
+        // As texts also where they look like numbers.
+        . "function least(\$l) { sort(\$l, is_string(\$l[0]) ? SORT_STRING : SORT_REGULAR); return \$l[0]; }\nfunction most(\$l) { sort(\$l, is_string(\$l[0]) ? SORT_STRING : SORT_REGULAR); return \$l[count(\$l) - 1]; }\n"
+        . "function same(\$a, \$b) { if (!is_array(\$a) || !is_array(\$b)) return is_float(\$a) && is_float(\$b) ? \$a == \$b : \$a === \$b;\nif (count(\$a) !== count(\$b)) return false;\nforeach (\$a as \$k => \$v) if (!array_key_exists(\$k, \$b) || !same(\$v, \$b[\$k])) return false;\nreturn true; }\n"
+        . "function place(\$l, \$x) { foreach (\$l as \$k => \$v) if (same(\$v, \$x)) return \$k; return null; }\n"
         . "function p(\$v) { echo is_bool(\$v) ? (\$v ? 'true' : 'false') : (is_float(\$v) ? f(\$v) : \$v), \"\\n\"; }\n{$php}";
     eval("namespace Memory{$i};\n{$twin}");
     if (!modes("random memory {$i}", $files['main.pep'], ob_get_clean() . $more, file: files($files) . '/main.pep')) {
