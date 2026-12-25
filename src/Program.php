@@ -119,10 +119,21 @@ final class Program
     /** `2.User` as it is called in the file of this position: `User`, `users.User`, or what comes after its `as`. */
     public function inWordsOf(Position $position, string $text): string
     {
-        $file = $this->at($position);
-        if ($file === null || count($this->files) === 1) {
+        return $position->isLibrary ? $text : $this->inWordsOfFile($this->numberAt($position), $text);
+    }
+
+    /** The number of the file that this position is in, for inWordsOfFile(). */
+    public function numberAt(Position $position): int
+    {
+        return $this->at($position)->number ?? 0;
+    }
+
+    public function inWordsOfFile(int $number, string $text): string
+    {
+        if (count($this->files) === 1) {
             return $text;
         }
+        $file = $this->files[$number];
 
         return (string) preg_replace_callback('/' . self::MARK . '(\d+)\.(\w+)/', function (array $found) use ($file): string {
             $number = (int) $found[1];

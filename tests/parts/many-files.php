@@ -315,6 +315,56 @@ same('examples/shop', ["2 tea: 9.63 EUR\n9 cup: only 3 left\n1 whale: we do not 
 [$output, $errors, $status] = execute([$pep, 'test', $shop]);
 same('the tests of examples/shop', ["5 of 5 tests passed in 3 files\n", '', 0], [strrchr(rtrim($output), "\n") === false ? '' : substr((string) strrchr(rtrim($output), "\n"), 1) . "\n", $errors, $status]);
 
+// Names in messages while running are those of the file that the message is about.
+$named = [
+    'u.pep' => <<<'PEP'
+        pub struct U { a: int }
+        pub enum L { High = "high", Low }
+        pub enum S { Dot, Square { by: U } }
+        pub struct Page<T> { items: list<T> }
+        pub error Bad { u: U, level: L, n: int }
+        pub fn own(page: Page<U>) { assert page == Page { items: [] } }
+        pub fn bad(): U fails Bad { fail Bad { u: U { a: 1 }, level: L.High, n: 3 } }
+        PEP,
+    'deep/v.pep' => <<<'PEP'
+        use "../u" as other
+        pub struct V { u: other.U?, all: map<string, other.S>, page: other.Page<other.U> }
+        pub fn same(v: V) { assert v == V { ...v, u: none } }
+        pub struct W { u: other.U?, level: other.L }
+        pub fn read(text: string): other.Page<W> fails json.Invalid { json.read(text)? }
+        PEP,
+];
+$start = "use \"u\"\nuse \"deep/v\"\nlet page = u.Page { items: [u.U { a: 1 }] }\nlet one = v.V { u: u.U { a: 1 }, all: [\"k\": u.S.Square { by: u.U { a: 5 } }, \"d\": u.S.Dot], page }\n";
+foreach ([
+    'assert u.U { a: 1 } == u.U { a: 2 }' => 'main.pep:5:1  This is not so: u.U { a: 1 } == u.U { a: 2 }',
+    'assert one != one' => 'main.pep:5:1  This is not so: ' . implode(' != ', array_fill(0, 2, 'v.V { u: u.U { a: 1 }, all: ["k": u.S.Square { by: u.U { a: 5 } }, "d": u.S.Dot], page: u.Page { items: [u.U { a: 1 }] } }')),
+    "assert one == one\nu.own(page)" => 'u.pep:6:29  This is not so: Page { items: [U { a: 1 }] } == Page { items: [] }',
+    'v.same(one)' => 'deep/v.pep:3:21  This is not so: V { u: other.U { a: 1 }, all: ["k": other.S.Square { by: other.U { a: 5 } }, "d": other.S.Dot], page: other.Page { items: [other.U { a: 1 }] } }'
+        . ' == V { u: none, all: ["k": other.S.Square { by: other.U { a: 5 } }, "d": other.S.Dot], page: other.Page { items: [other.U { a: 1 }] } }',
+    'u.bad()?' => 'main.pep:5:8  u.Bad { u: ..., level: high, n: 3 }',
+    "fn fine(): u.U fails u.Bad { u.U { a: 4 } }\nassert fine() fails u.Bad" => 'main.pep:6:1  This did not fail, and gave u.U { a: 4 }',
+    'let read = v.read("\{\"items\":[\{\"u\":\{\"a\":\"x\"\}\}]\}")?' => 'main.pep:5:63  json.Invalid { field: items[0].u.a, problem: needs a whole number, problems: ... }',
+] as $code => $said) {
+    $folder = files(['main.pep' => $start . $code] + $named);
+    same("names in a message of {$code}", ['', "{$said}\n", 1], execute("cd {$folder} && {$pep} run main.pep"));
+}
+// No program has one of the names in it that only the compiler knows, whatever it does with the types.
+$folder = files(['main.pep' => $start . <<<'PEP'
+    fn work(): list<u.L> fails json.Invalid, u.Bad, mysql.NoRow {
+        let rows: list<v.W> = mysql.query("select 1")
+        let level: u.L = mysql.one("select 'high'")?
+        print("{level} {json.write(rows)} {u.bad()?.a}")
+        let all: list<u.L> = json.read("[]")?
+        all
+    }
+    assert work()?.contains(u.L.Low)
+    assert [one] == [one]
+    assert v.read("")?.items == []
+    assert work() fails u.Bad
+    PEP] + $named);
+$built = (new Compiler((string) file_get_contents("{$folder}/main.pep"), "{$folder}/main.pep"))->compile();
+same('no name of the compiler is in a program', [true, 0], [is_string($built), is_string($built) ? preg_match('/\x01\d+\.[A-Za-z]/', $built) : $built[0]->getMessage()]);
+
 // Tests: those of one file, and those of a folder.
 $folder = files([
     'main.pep' => "use \"shop/users\"\nprint(\"the script\")\nprint(users.two())",
