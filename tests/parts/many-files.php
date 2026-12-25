@@ -176,7 +176,7 @@ foreach ([
     'no use, for a type' => [['main.pep' => "fn f(u: users.User) { }"], ['main.pep:1:9 There is no file `users` here. Name it at the top. Write: use "users"']],
     'no use, for a value' => [['main.pep' => "let a = users.User { name: \"a\" }"], ['main.pep:1:9 There is no file `users` here. Name it at the top. Write: use "users"']],
     'no use, for a failure' => [['main.pep' => "fn f() { }\nf() catch { users.Gone -> 1 }"], ['main.pep:2:13 There is no file `users` here. Name it at the top. Write: use "users"']],
-    'not in the library' => [['main.pep' => 'fn f(u: json.Wrong) { }'], ['main.pep:1:9 There is no such thing in `json`. It has `read`, `write`, `Problem`, `Invalid`, `Read`, `readAll`, `Field`, `changed`, `isThere`, `valueOf`.']],
+    'not in the library' => [['main.pep' => 'fn f(u: json.Wrong) { }'], ['main.pep:1:9 There is no such thing in `json`. It has `read`, `write`, `Problem`, `Invalid`, `valid`, `Read`, `readAll`, `Field`, `changed`, `isThere`, `valueOf`.']],
     'without the name of the file' => [['main.pep' => "use \"users\"\nlet a = find()"], ['main.pep:2:9 There is no function `find`. Write: users.find']],
     'a type without the name of the file' => [['main.pep' => "use \"users\" as people\nfn f(u: User) { }\nlet a = User { name: \"a\" }\nlet b = Level.High\nfn g() fails Gone { }"], [
         'main.pep:2:9 There is no type `User`. Write: people.User',
