@@ -4,37 +4,7 @@ declare(strict_types=1);
 
 // The raw operations, which only the runtime and the standard library can use.
 
-use Pep\Checker;
-use Pep\Lexer;
-use Pep\Lowering;
-use Pep\Memory;
-use Pep\Parser;
-use Pep\Runtime;
-use Pep\X86\Elf;
-use Pep\X86\Generator;
-
 require __DIR__ . '/../support.php';
-
-/** Runs a program that may use the raw operations. */
-function raw(string $source): array
-{
-    global $directory;
-    $script = (new Parser((new Lexer($source, true))->tokens()))->script();
-    $checker = new Checker(Runtime::signatures());
-    $checked = $checker->check($script);
-    if ($checker->problems !== []) {
-        return ['', $checker->problems[0]->getMessage(), -1];
-    }
-    $routines = (new Lowering($checked))->lower();
-    foreach ($routines as $routine) {
-        Memory::manage($routine, false);
-    }
-    array_push($routines, ...Runtime::routines($routines, $checked, 0));
-    file_put_contents("{$directory}/program", Elf::build((new Generator('raw.pep'))->generate($routines)));
-    chmod("{$directory}/program", 0o700);
-
-    return execute(['timeout', '10', "{$directory}/program"]);
-}
 
 // Every length by every distance, inside one place. Up over itself is the one thing that @copy cannot do.
 same('copy bytes over themselves', ["wrong: 0\n", '', 0], raw(<<<'PEP'
