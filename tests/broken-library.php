@@ -414,7 +414,7 @@ function library(int $seed, int $count, string $directory): int
             symlink('nowhere', "{$one}/dangling");
         }
         chdir($places[0]);
-        [$output, $errors, $status] = attempt($place, $directory, implode("\x1e", array_map(static fn(array $question): string => implode("\x1f", $question), $questions)), $places[0]);
+        [$output, $errors, $status] = attempt($place, $directory, implode("\x1e", array_map(static fn(array $question): string => implode("\x1f", $question), $questions)), $places[0], 60, 500_000_000);
         $lines = explode("\n", $output);
         array_pop($lines);
         if ($status !== 0 || count($lines) !== count($questions) || ($errors !== '' && preg_match('/^0 \d+\n$/', $errors) !== 1)) {

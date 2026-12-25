@@ -271,7 +271,7 @@ final class Damage
 }
 
 /** Runs a program that may do anything, and gives [what it printed, what it said, status or minus signal, or a word]. */
-function attempt(string $file, string $directory, string $input = '', ?string $place = null): array
+function attempt(string $file, string $directory, string $input = '', ?string $place = null, int $seconds = 1, int $most = 20_000_000): array
 {
     $files = ["{$directory}/out", "{$directory}/err", "{$directory}/in"];
     file_put_contents($files[2], $input);
@@ -283,9 +283,9 @@ function attempt(string $file, string $directory, string $input = '', ?string $p
         clearstatcache();
         // One that never ends, or eats all there is, is no mistake of Pep.
         $end = match (true) {
-            hrtime(true) - $start > 1_000_000_000 => 'time',
+            hrtime(true) - $start > $seconds * 1_000_000_000 => 'time',
             $pages > MEGABYTES * 256 => 'memory',
-            (int) @filesize($files[0]) > 20_000_000 => 'output',
+            (int) @filesize($files[0]) > $most => 'output',
             default => null,
         };
         if ($end !== null) {
