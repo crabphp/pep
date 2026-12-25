@@ -77,7 +77,7 @@ let shape = Shape.Square { side: 3 }
 
 A field may be left out only if it has a default. `Todo { title }` takes the variable of that name, as a pattern does. After a condition, where a `{` starts a block, a variant with fields stands in parentheses.
 
-`Todo { ...todo, done: true }` is `todo` with another `done`. The `...` stands first and once, takes the same type, and must be a struct: an enum may be another variant, and an error is no value. The name of the struct is always there, as everywhere else. It means the same as writing all other fields, and costs the same, but a field that is added later is not forgotten.
+`Todo { ...todo, done: true }` is `todo` with another `done`. The `...` stands first and once, takes the same type, and must be a struct or an error: an enum may be another variant. The name of the struct is always there, as everywhere else. It means the same as writing all other fields, and costs the same, but a field that is added later is not forgotten.
 
 There are no classes and no inheritance.
 
@@ -208,6 +208,12 @@ let b = take(stock, "crab", 2) catch { // handle each one
 `catch` must cover every failure; `_ -> 0` covers the rest, and a `?` after the closing `}` passes the rest on. `??` does not catch failures, because "not there" and "could not look" are different things. A call that has both reads `find(1)? ?? "none"`.
 
 Errors can have a name together, `type Problems = NotFound | OutOfStock`, that stands only after `fails`. The compiler puts the errors in its place, so it is no type, no value and nothing in the running program. In a `catch` each error still has its own arm. Two sets may share an error. For values a `|` is refused, as an `enum` does that.
+
+An error is a value as well, and then the same as a struct with its fields, in memory too. `fail` takes any expression that is one error, so a framework can give its users `fail app.notFound("link")`:
+
+- Its type is the name of the error. The name alone makes one without fields to give, `fail NotFound`, and so it does everywhere. For a struct the `{ }` stay, as a name alone is more likely a mistake there.
+- Which error a `fail` raises follows from the type, so the `fails` of a function is checked as before. A set of errors is still no type: a value that is one of several would need a `match` for errors next to `catch`.
+- After a condition a `{` starts the block, as in `if problem == NotFound { ... }`, unless what is in it can only be fields.
 
 Every function lists what it `fails` with. A failure that reaches the top of the script is printed, and the program ends with status 1.
 

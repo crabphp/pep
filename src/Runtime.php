@@ -594,7 +594,7 @@ final class Runtime
     /** What stands in a column for a value that is neither a number nor a text, and back. */
     private function columns(Type $type): void
     {
-        if (self::isTextInColumn($type) && $type->error === 0) {
+        if (self::isTextInColumn($type)) {
             $inner = $type->inner ?? $type;
             $this->source .= 'fn ' . self::toColumn($type) . "(value: int): int {\nif value == 0 { return 0 }\n"
                 . ($inner->isPlainEnum() ? self::nameOf($inner) . '(value)' : '@end_json(' . self::writeJson($inner) . '(@begin_json(), value))') . "\n}\n";

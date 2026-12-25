@@ -282,7 +282,7 @@ final class Habits
             $node instanceof Item => self::owner($node->list) . '[' . self::text($node->index) . ']',
             $node instanceof Call => ($node->name ?? $node->function) . ($node->arguments === [] ? '()' : '(...)'),
             $node instanceof MethodCall => self::owner($node->object) . ".{$node->method}" . ($node->arguments === [] ? '()' : '(...)'),
-            $node instanceof StructOf => $node->struct . ($node->fields === [] && $node->from === null ? ' { }' : ' { ... }'),
+            $node instanceof StructOf => $node->struct . ($node->isBare ? '' : ($node->fields === [] && $node->from === null ? ' { }' : ' { ... }')),
             $node instanceof VariantOf => "{$node->enum}.{$node->variant}" . ($node->fields === [] ? '' : ' { ... }'),
             $node instanceof Propagate => self::text($node->call) . '?',
             $node instanceof FunctionOf => 'fn(' . implode(', ', array_map(static fn(Parameter $parameter): string => $parameter->name, $node->parameters)) . ') { ... }',

@@ -827,6 +827,33 @@ It stands only after `fails`, also in the type of a function, in another such `t
 
 An arm names the fields it uses, `TooFew { left }`, and can give one another name, `TooFew { left: rest }`. There are no exceptions, no `try` and no `throw`.
 
+### Errors as values
+
+An error is a value too, like a struct with the same fields: in a variable, a parameter, a result, a field or a list. It is made as after `fail`, and one without fields to give is only its name. So `fail` takes any value that is an error, and a function can make the ones that come again and again:
+
+```pep
+error Stop { status: int = 500, message: string = "" }
+
+fn notFound(what: string): Stop { Stop { status: 404, message: "There is no {what}" } }
+
+fn find(id: int): string fails Stop {
+    if id == 0 { fail notFound("link") }
+    let broken = Stop
+    if id > 100 { fail Stop { ...broken, message: "Too far" } }
+    "link {id}"
+}
+
+for id in [5, 0, 101] {
+    print(find(id) catch { Stop { status, message } -> "{status} {message}" })
+}
+// -> link 5
+// -> 404 There is no link
+// -> 500 Too far
+print(notFound("a") == notFound("b"))    // -> false
+```
+
+Making one does nothing else: only `fail` leaves the function, which still lists the error after its `fails`. The value of a `fail` is always one error, as no value can be one of several: for that there is an `enum`.
+
 ## Tests
 
 `pep test <file>` runs the tests in a file and not the script, and `pep run` leaves them out.
@@ -1273,7 +1300,7 @@ What people reach for who know other languages, and what to write instead:
 - **Two values from one function.** Give a struct, or a list.
 - **`null`, exceptions, `try` and `throw`.** See [missing values](#missing-values) and [failures](#failures).
 - **`? :`, `++`, `;`, `/* */`, `while let` and `0..=3`.** Write an `if` with a value, `i += 1`, nothing, `//`, `?? break` and `0..4`.
-- **`...` anywhere but in a struct.** Lists are joined with `+` and maps with `merged`. An enum or an error is not made from another one.
+- **`...` anywhere but in a struct.** Lists are joined with `+` and maps with `merged`. An enum is not made from another one.
 - **`async` and threads.** Each request of a server is on its own, and others go on while it waits.
 - **Regular expressions.** Use `split`, `indexOf`, `slice` and `match` on a list.
 - **Transactions as a block, an ORM and migrations.** Write the SQL.

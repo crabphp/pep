@@ -16,6 +16,8 @@ final readonly class StructOf extends Expression
         public array $fields,
         /** What the other fields come from, behind a `...`. */
         public ?Expression $from = null,
+        /** Whether there is no `{ }`, which only an error can leave out: `fail NotFound`. */
+        public bool $isBare = false,
     ) {
         parent::__construct($position);
     }

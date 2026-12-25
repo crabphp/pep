@@ -567,10 +567,8 @@ class Checker
             default => $this->structs[$name->name] ?? (isset($this->given[$name->name]) ? $this->given($name->name, $name->position) : null),
         };
         if ($type !== null) {
-            if ($type->error > 0) {
-                throw new Problem($name->position, "`{$name->name}` is an error, and those are only for `fail`, `fails` and `catch`.");
-            }
             return $type;
+
         }
         $write = match (strtolower($name->name)) {
             'int', 'integer', 'i64' => 'int',
@@ -695,7 +693,7 @@ class Checker
                 $type === Type::nothing()
                     ? "{$who} must give back {$result->described()}, but it can end here without one."
                     : "{$who} gives back {$result->described()}, not {$type->described()}.",
-                $last instanceof Expression ? self::convert($result, $type, $last) : null,
+                $last instanceof Expression ? self::failOr($type, $last, self::convert($result, $type, $last)) : null,
             );
         }
     }
@@ -939,6 +937,8 @@ class Checker
         }
         if (!$isCall) {
             throw match (true) {
+                $node instanceof StructOf && $type->error > 0
+                    => new Problem($node->position, 'An error does nothing by itself. To leave with it, write `fail` before it.', 'fail ' . Habits::text($node)),
                 $node instanceof Compare && $node->comparison === Comparison::Equal && $this->canChange($node->left)
                     => new Problem($node->position, 'This only compares, and nothing uses the answer. To give a variable a value write `=`.', Habits::text($node->left) . ' = ...'),
                 $this->function !== null && $this->function->result === Type::nothing()
@@ -1121,6 +1121,12 @@ class Checker
         return $type;
     }
 
+    /** An error that a function gives back, and is meant to fail with. */
+    private static function failOr(Type $type, Expression $node, ?string $write): ?string
+    {
+        return $type->error > 0 ? 'fail ' . Habits::text($node) : $write;
+    }
+
     /** How to turn a number into text, for who tries to add the two. */
     private static function insert(Type $wanted, Type $actual, Expression $node): ?string
     {
@@ -1187,15 +1193,23 @@ class Checker
             throw new Problem($node->value->position, 'This function has no result type.', "): {$type->name} {");
         }
         if ($type !== $result) {
-            throw new Problem($node->value->position, "This function gives back {$result->described()}, not {$type->described()}.", self::convert($result, $type, $node->value));
+            throw new Problem($node->value->position, "This function gives back {$result->described()}, not {$type->described()}.", self::failOr($type, $node->value, self::convert($result, $type, $node->value)));
         }
     }
 
     private function fail(Fail $node): Type
     {
-        $error = $this->error($node->error->struct, $node->error->position);
-        $this->fields($node->error->fields, $error->fields, $error->name, $node->error->position);
-        $this->types[$node->error] = $error;
+        if ($node->error instanceof StructOf) {
+            // It says best what is wrong with the name.
+            $this->error($node->error->struct, $node->error->position);
+        }
+        $error = $this->value($node->error);
+        if (($error->inner->error ?? 0) > 0) {
+            throw new Problem($node->error->position, "`fail` needs an error, and this may be missing: it is {$error->described()}. Say with `??` which one counts then.", 'fail ' . Habits::text($node->error) . ' ?? ...');
+        }
+        if ($error->error === 0) {
+            throw new Problem($node->error->position, "`fail` needs an error, and this is {$error->described()}.", $error->isStruct || $error->isParameter ? null : "error Wrong { problem: string }");
+        }
         $this->needListed([$error->name => $error], $node->position);
 
         return Type::never();
@@ -1977,6 +1991,9 @@ class Checker
         if ($this->isSet($node->struct)) {
             throw new Problem($node->position, "`{$node->struct}` is a set of errors, and stands only after `fails`.", "fails {$node->struct}");
         }
+        if ($node->isBare && ($type->error ?? 0) === 0) {
+            return $this->variable(new Name($node->position, $node->struct), $expected);
+        }
         if ($type === null && isset($this->given[$node->struct])) {
             $type = $this->given($node->struct, $node->position);
             if (!$type->isStruct) {
@@ -1984,9 +2001,6 @@ class Checker
             }
         }
         $type ?? throw new Problem($node->position, "There is no struct `{$node->struct}`.", $this->program?->elsewhere($node->struct, $node->position));
-        if ($type->error > 0) {
-            throw new Problem($node->position, "`{$node->struct}` is an error.", "fail {$node->struct}");
-        }
         if ($node->from !== null) {
             $from = $this->value($node->from, $type);
             if ($from->inner === $type) {
@@ -2543,7 +2557,7 @@ class Checker
 
     private function needJson(Type $type, Position $position): void
     {
-        if ($type->error > 0 || !$type->hasValue()) {
+        if (!$type->hasValue()) {
             throw new Problem($position, "{$type->described()} cannot be JSON.");
         }
         $next = [$type];

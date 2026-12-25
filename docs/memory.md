@@ -30,7 +30,7 @@ The two never mix. A scratch value never holds owned memory that it would have t
 
 ## Results
 
-The caller says where a result goes, and that place is outside the function's own scratch. A failure's data goes there too. A result is stored there first, and only then is the function's memory released. That is one copy, and the same one whether a function ends in `return all`, in `all`, or in an `if` or `match` with `all` in an arm.
+The caller says where a result goes, and that place is outside the function's own scratch. A failure's data goes there too, and is stored like a result: `fail problem` does with a variable what `return problem` does. An error that is a value is a struct in all of this. A result is stored there first, and only then is the function's memory released. That is one copy, and the same one whether a function ends in `return all`, in `all`, or in an `if` or `match` with `all` in an arm.
 
 When the caller stores the result in a `var`, or in something inside one, that place is owned memory: `var l = make()`, `l = make()?`, `all.push(make())`. The compiler then makes a second form of the function, whose result is owned from the start, or only that one when nobody calls the other. If the function ends in a `var` of its own, the memory changes hands and nothing is copied. A failure's data goes into scratch memory as always.
 

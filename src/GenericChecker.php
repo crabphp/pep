@@ -252,7 +252,7 @@ final class GenericChecker extends Checker
 
     protected function structOf(StructOf $node, ?Type $expected): Type
     {
-        if (!isset($this->generics->types()[$node->struct])) {
+        if ($node->isBare || !isset($this->generics->types()[$node->struct])) {
             return parent::structOf($node, $expected);
         }
         $open = $this->openType($node->struct, $node->position);

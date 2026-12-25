@@ -84,8 +84,6 @@ foreach ([
     "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f() catch { _ { n } -> 1 }" => [[4, 25, '`_` is for any failure, so it has no fields.', null]],
     "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfail B" => [[4, 6, '`B` needs its field `n`.', 'n: ...']],
     "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfail C" => [[4, 6, 'There is no error `C`.', 'error C']],
-    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = A { }" => [[4, 9, '`A` is an error.', 'fail A']],
-    "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nfn g(a: A) { }" => [[4, 9, '`A` is an error, and those are only for `fail`, `fails` and `catch`.', null]],
     "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nstruct S { }\nfn g() fails S { }" => [[5, 14, '`S` is a struct, not an error.', 'error S']],
     "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = 1?" => [[4, 10, '`?` goes right after a call, and passes its failure on. For what may be missing there are `??` and `if let`.', 'find(1)?']],
     "error A\nerror B { n: int }\nfn f(): int fails A, B { fail A }\nlet x = f()? catch { A -> 1 }" => [[4, 14, '`catch` goes right after a call, without a `?` before it.', 'find(1) catch {']],

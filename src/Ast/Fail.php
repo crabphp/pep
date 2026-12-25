@@ -6,12 +6,12 @@ namespace Pep\Ast;
 
 use Pep\Position;
 
-/** `fail OutOfStock { left: 1 }`. It leaves the function, so it never has a value itself. */
+/** `fail OutOfStock { left: 1 }`, or `fail notFound("link")`. It leaves the function, so it never has a value itself. */
 final readonly class Fail extends Expression
 {
     public function __construct(
         Position $position,
-        public StructOf $error,
+        public Expression $error,
     ) {
         parent::__construct($position);
     }

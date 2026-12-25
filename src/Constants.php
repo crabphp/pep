@@ -319,7 +319,7 @@ final class Constants
 
             return;
         }
-        if ($node instanceof Integer || $node instanceof Decimal || $node instanceof Boolean) {
+        if ($node instanceof Integer || $node instanceof Decimal || $node instanceof Boolean || ($node instanceof StructOf && $node->isBare && !isset($this->larger[$node->struct]))) {
             return;
         }
         $parts = match (true) {

@@ -1350,8 +1350,102 @@ Write: N
 ====
 error E
 type F = list<E>
+type G = E
+let f: F = [E]
+let g: G = E
 ----
-2:15 `E` is an error, and those are only for `fail`, `fails` and `catch`.
+5:8 `G` is a set of errors, and stands only after `fails`.
+Write: fails G
+====
+fail "x"
+struct U { a: int }
+fail U { a: 1 }
+fail U
+fail 5 + 1
+fail
+----
+6:5 Expected the name of an error, found the end of the file.
+====
+fail "x"
+struct U { a: int }
+fail U { a: 1 }
+fail U
+fail notThere("x")
+fail notThere
+fail NotThere
+----
+1:6 `fail` needs an error, and this is a `string`.
+Write: error Wrong { problem: string }
+3:6 `U` is a struct, not an error.
+Write: error U
+4:6 `U` is a struct, not an error.
+Write: error U
+5:6 There is no function `notThere`.
+6:6 There is nothing called `notThere`.
+7:6 There is no error `NotThere`.
+Write: error NotThere
+====
+error A
+error B
+type P = A | B
+fail P
+let y = P
+let z = if y { A } else { B }
+----
+4:6 `P` is a set of errors, and here stands the name of one.
+Write: A
+5:9 `P` is a set of errors, and stands only after `fails`.
+Write: fails P
+====
+error A
+error B
+fail if 1 == 1 { A } else { B }
+----
+3:6 One side of this `if` is `A` and the other `B`.
+====
+error A { n: int = 1 }
+fn f(e: A): int { fail e }
+fn g(e: A?): int fails A { fail e }
+fn h(): int fails A {
+    A { n: 1 }
+}
+fn i(): int fails A { return A }
+fn j() {
+    A
+    fail A { ...5, n: 2 }
+}
+fn k<T>(x: T): int fails A { fail x }
+----
+2:19 This function has to say that it can fail with `A`.
+Write: fails A
+3:33 `fail` needs an error, and this may be missing: it is `A?`. Say with `??` which one counts then.
+Write: fail e ?? ...
+5:5 `h` gives back an `int`, not `A`.
+Write: fail A { ... }
+7:30 This function gives back an `int`, not `A`.
+Write: fail A
+9:5 An error does nothing by itself. To leave with it, write `fail` before it.
+Write: fail A
+10:17 The other fields of a `A` come from another `A`, and this is an `int`.
+12:35 `fail` needs an error, and this is a `T`.
+====
+error A { a: A }
+error B { n: int }
+let b = B
+print(b)
+let c = B { n: 1 }
+print(c)
+match c { _ -> 1 }
+struct U { n: int }
+let u = U
+----
+1:7 `A` contains itself, without end. Put it in a list, or let it be missing with `?`.
+Write: list<A>
+3:9 `B` needs its field `n`.
+Write: n: ...
+6:7 `print` can show `string`, `int`, `float`, `bool` and an enum without data, and this is `B`.
+7:7 `match` looks at a value of an enum, a list, an `int`, a `string` or a `bool`, and this is `B`.
+9:9 There is nothing called `U`.
 ====
 if true { type G = int }
 ----
@@ -1515,8 +1609,6 @@ let side = match shape { Square { side, ... } -> side, Empty -> 0 }
 Write: Square { ... } -> Shape.Square { ... }
 5:31 Only a struct is made from another one, as an enum may be another variant. Take the fields out with `match`.
 Write: Square { ... } -> Shape.Square { ... }
-6:43 An error is no value, so none can be made from another. Name its fields.
-Write: fail Gone { ... }
 7:33 Only the fields that are used have to be named. Without any there are no braces.
 Write: Square -> ...
 ====

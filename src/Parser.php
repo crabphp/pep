@@ -1615,13 +1615,11 @@ final class Parser
     private function fail(): Fail
     {
         $fail = $this->take();
-        $name = $this->name('the name of an error');
-        $error = $this->at(TokenKind::OpenBlock) ? $this->structOf($name) : new StructOf($name->position, $this->own($name->text), []);
-        if ($error->from !== null) {
-            throw new Problem($error->from->position, 'An error is no value, so none can be made from another. Name its fields.', "fail {$name->text} { ... }");
+        if (in_array($this->current()->kind, [TokenKind::Newline, TokenKind::End, TokenKind::CloseBlock, TokenKind::Comma, TokenKind::Close], true)) {
+            throw new Problem($this->current()->position, "Expected the name of an error, found {$this->current()->describe()}.");
         }
 
-        return new Fail($fail->position, $error);
+        return new Fail($fail->position, $this->expression());
     }
 
     private function text(Token $quote): Text
@@ -1874,9 +1872,35 @@ final class Parser
             return new VariantOf($name->position, $this->own($name->text), $variant->text, $fields);
         }
 
-        return self::isCapital($name->text) && $this->at(TokenKind::OpenBlock)
-            ? $this->structOf($name)
-            : new Name($name->position, $name->text, $this->own[$name->text] ?? null);
+        if (self::isCapital($name->text)) {
+            return $this->at(TokenKind::OpenBlock) && !$this->startsBlock() ? $this->structOf($name) : new StructOf($name->position, $this->own($name->text), [], isBare: true);
+        }
+
+        return new Name($name->position, $name->text, $this->own[$name->text] ?? null);
+    }
+
+    /** Whether the `{` after `if problem == NotFound` is that of the block, and not of a struct. */
+    private function startsBlock(): bool
+    {
+        if ($this->condition !== $this->open) {
+            return false;
+        }
+        for ($next = $this->index + 1; $this->tokens[$next]->kind === TokenKind::Newline; $next++);
+        $isField = $this->tokens[$next]->kind === TokenKind::Name && in_array($this->tokens[$next + 1]->kind, [TokenKind::Colon, TokenKind::Comma], true);
+        if ($isField || $this->tokens[$next]->kind === TokenKind::Spread) {
+            return false;
+        }
+        // Behind `User { name }` the condition goes on, or its block comes.
+        for ($next = $this->index, $depth = 0; $this->tokens[$next]->kind !== TokenKind::End; $next++) {
+            $depth += match ($this->tokens[$next]->kind) { TokenKind::OpenBlock => 1, TokenKind::CloseBlock => -1, default => 0 };
+            if ($depth === 0) {
+                $after = $this->tokens[$next + 1];
+
+                return $after->text === 'else' || in_array($after->kind, [TokenKind::Newline, TokenKind::End, TokenKind::CloseBlock, TokenKind::Comma, TokenKind::Close, TokenKind::CloseList, TokenKind::CloseValue], true);
+            }
+        }
+
+        return true;
     }
 
     /** Whether a block comes after the brackets that start here, inside of others or after a `=`: `map(function(x) { ... })`. */

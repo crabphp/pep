@@ -2177,6 +2177,12 @@ final class Lowering
     private function fail(Fail $node): void
     {
         $type = $this->type($node->error);
+        if (!$node->error instanceof StructOf) {
+            // One that is there already, or that is made elsewhere. Without fields only its number counts.
+            $value = $this->value($node->error);
+            $this->leaveWith($type, $type->fields === [] ? $this->constant(0) : $value, $node->position);
+            return;
+        }
         $data = $this->allocate($type->fields === [] ? Type::int() : $type);
         $type->fields === [] ? $this->add(new Constant($data, 0)) : $this->structOf($data, $node->error);
         $this->leaveWith($type, $data, $node->position);
