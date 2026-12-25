@@ -8,6 +8,7 @@
 - An error message says what to write instead.
 - Run `php tests/run.php` before every commit. It starts the files in `tests/parts` side by side. It prints its seed; pass it back to repeat a failure, with the name of a part to run only that one.
 - After a change to `src/std/http.pep` or to machine code also run `php tests/http.php`, and with `slow` when it is about time limits.
+- After a change to `client.pep`, `tls.pep`, `certificate.pep`, `keys.pep` or `cipher.pep` in `src/std` run `php tests/client.php`, and with the internet `php tests/online.php`.
 - After a change to tasks or to `src/std/mysql.pep` also run `tests/mysql.php`, with a database that may be written to. Its first lines say how.
 - Between two places where a task may wait, others run. Never leave something half done in memory that tasks share.
 - A new feature of the language also goes into the random programs in `tests/parts/random-memory.php`, in the same commit.

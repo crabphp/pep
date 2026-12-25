@@ -869,6 +869,7 @@ print("{gone.status} {gone.body}")                         // -> 404 no such use
 - `http.get(url)`, `http.post(url, body)`, which says that the body is JSON, and `http.postForm(url, ["name": "Dau"])` give an `http.Response`, the same struct as a server gives, also for a status like 404 or 500. `http.isOk(answer)` is true for 200 to 299. `type` is the Content-Type, and `http.headerOf(answer, name)` gives any other header. A handler can return the answer as it is.
 - They fail with `http.Failed` when there is no complete answer. `problem` says why, for people, and `reason` for programs: `Call` when it cannot be sent, `Host` when there is no such host, `Connection`, `Time`, `Certificate`, `Answer` when that is broken, and `Size`.
 - In a server the request waits, as for a database, and others go on. Each call has a connection of its own.
+- Hosts are found with `/etc/hosts` and the DNS servers of `/etc/resolv.conf`. A `search` in there is ignored, so write whole names.
 
 `http.send` takes an `http.Call` with everything else there is to say:
 
@@ -904,7 +905,7 @@ print(answer.body)                                         // -> [2]
 
 An address from a stranger can lead to services inside of your own network. Check its host first.
 
-**HTTPS.** Pep speaks TLS 1.3 only: a server that knows nothing newer than 1.2 is refused, and says so. The certificate has to lead to a root that this machine trusts, count today and be for this host. TLS is written in Pep itself, is new, and nobody else has checked it. It keeps secrets from those who read or change what goes over the network. It does not look at whether a certificate was revoked, and does not protect against programs on the same machine that measure its time and memory, although its ciphers and keys take the same steps for every secret. For a lot of money, put a proxy that you trust in between.
+**HTTPS.** Pep speaks TLS 1.3 only: a server that knows nothing newer than 1.2 is refused, and says so. The certificate has to lead to a root that this machine trusts, count today and be for this host. TLS is written in Pep itself, is new, and nobody else has checked it. It keeps secrets from those who read or change what goes over the network. It does not look at whether a certificate was revoked, and does not protect against programs on the same machine that measure its time and memory, although its ciphers and keys take the same steps for every secret. Where much depends on it, call through a proxy with a TLS that others have checked.
 
 [examples/prices.pep](../examples/prices.pep) puts these together.
 

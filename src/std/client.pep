@@ -327,14 +327,12 @@ fn @client_request(call: http.Call, place: int, method: string, hasBody: bool, i
     let host: string = @value(@load(place + 32))
     var text = "{method} {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n"
     var hasAgent = false
-    var hasAccept = false
     var hasType = false
     // Those are for the host that was asked for, and for no other that it leads to.
     if isSame {
         for header in call.headers {
             let small = header.name.lower()
             if small == "user-agent" { hasAgent = true }
-            if small == "accept" { hasAccept = true }
             if small == "content-type" {
                 hasType = true
                 if !hasBody { continue }
@@ -345,7 +343,6 @@ fn @client_request(call: http.Call, place: int, method: string, hasBody: bool, i
         if call.user != "" { text += "Authorization: Basic " + (call.user + ":" + call.password).base64() + "\r\n" }
     }
     if !hasAgent { text += "User-Agent: Pep\r\n" }
-    if !hasAccept { text += "Accept: */*\r\n" }
     let body = if !hasBody { "" } else if call.form.len > 0 { @client_values(call.form) } else { call.body }
     if body != "" || method == "POST" || method == "PUT" || method == "PATCH" { text += "Content-Length: {body.len}\r\n" }
     if body != "" && !hasType { text += "Content-Type: " + (if call.form.len > 0 { "application/x-www-form-urlencoded" } else { call.type }) + "\r\n" }

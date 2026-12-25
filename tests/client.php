@@ -587,25 +587,24 @@ start();
 // Requests, as they come to the server.
 $url = "http://localhost:{$port}";
 $agent = "User-Agent: Pep\r\n";
-$accept = "Accept: */*\r\n";
 $host = "Host: localhost:{$port}\r\nConnection: close\r\n";
 $requests = [
-    'the plainest' => [['url' => "{$url}/echo"], "GET /echo HTTP/1.1\r\n{$host}{$agent}{$accept}\r\n"],
-    'no path' => [['url' => $url], "GET / HTTP/1.1\r\n{$host}{$agent}{$accept}\r\n"],
-    'only a query' => [['url' => "{$url}?a=b/c"], "GET /?a=b/c HTTP/1.1\r\n{$host}{$agent}{$accept}\r\n"],
-    'what the server never sees' => [['url' => "HTTP://LocalHost:{$port}/a#b"], "GET /a HTTP/1.1\r\n{$host}{$agent}{$accept}\r\n"],
-    'signs that are not allowed' => [['url' => "{$url}/a b/é\n\x7f?q=\"x y\""], "GET /a%20b/%C3%A9%0A%7F?q=\"x%20y\" HTTP/1.1\r\n{$host}{$agent}{$accept}\r\n"],
-    'a query' => [['url' => "{$url}/a", 'query' => ['q' => 'a b&c', 'é' => '+']], "GET /a?q=a%20b%26c&%C3%A9=%2B HTTP/1.1\r\n{$host}{$agent}{$accept}\r\n"],
-    'more query' => [['url' => "{$url}/a?x=1#y", 'query' => ['q' => '2']], "GET /a?x=1&q=2 HTTP/1.1\r\n{$host}{$agent}{$accept}\r\n"],
+    'the plainest' => [['url' => "{$url}/echo"], "GET /echo HTTP/1.1\r\n{$host}{$agent}\r\n"],
+    'no path' => [['url' => $url], "GET / HTTP/1.1\r\n{$host}{$agent}\r\n"],
+    'only a query' => [['url' => "{$url}?a=b/c"], "GET /?a=b/c HTTP/1.1\r\n{$host}{$agent}\r\n"],
+    'what the server never sees' => [['url' => "HTTP://LocalHost:{$port}/a#b"], "GET /a HTTP/1.1\r\n{$host}{$agent}\r\n"],
+    'signs that are not allowed' => [['url' => "{$url}/a b/é\n\x7f?q=\"x y\""], "GET /a%20b/%C3%A9%0A%7F?q=\"x%20y\" HTTP/1.1\r\n{$host}{$agent}\r\n"],
+    'a query' => [['url' => "{$url}/a", 'query' => ['q' => 'a b&c', 'é' => '+']], "GET /a?q=a%20b%26c&%C3%A9=%2B HTTP/1.1\r\n{$host}{$agent}\r\n"],
+    'more query' => [['url' => "{$url}/a?x=1#y", 'query' => ['q' => '2']], "GET /a?x=1&q=2 HTTP/1.1\r\n{$host}{$agent}\r\n"],
     'headers' => [['url' => "{$url}/a", 'headers' => [['name' => 'X-A', 'value' => 'b'], ['name' => 'user-agent', 'value' => 'Me'], ['name' => 'Accept', 'value' => 'text/html']]], "GET /a HTTP/1.1\r\n{$host}X-A: b\r\nuser-agent: Me\r\nAccept: text/html\r\n\r\n"],
-    'a body' => [['url' => "{$url}/a", 'method' => 'POST', 'body' => '{"a":1}'], "POST /a HTTP/1.1\r\n{$host}{$agent}{$accept}Content-Length: 7\r\nContent-Type: application/json\r\n\r\n{\"a\":1}"],
-    'another type' => [['url' => "{$url}/a", 'method' => 'put', 'body' => 'a', 'type' => 'text/plain'], "PUT /a HTTP/1.1\r\n{$host}{$agent}{$accept}Content-Length: 1\r\nContent-Type: text/plain\r\n\r\na"],
-    'a type as a header' => [['url' => "{$url}/a", 'method' => 'POST', 'body' => 'a', 'headers' => [['name' => 'Content-Type', 'value' => 'text/x']]], "POST /a HTTP/1.1\r\n{$host}Content-Type: text/x\r\n{$agent}{$accept}Content-Length: 1\r\n\r\na"],
-    'an empty body' => [['url' => "{$url}/a", 'method' => 'POST'], "POST /a HTTP/1.1\r\n{$host}{$agent}{$accept}Content-Length: 0\r\n\r\n"],
-    'a form' => [['url' => "{$url}/a", 'method' => 'POST', 'form' => ['name' => 'Dau & é', 'x' => '1=2']], "POST /a HTTP/1.1\r\n{$host}{$agent}{$accept}Content-Length: 32\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\nname=Dau%20%26%20%C3%A9&x=1%3D2"],
-    'a token' => [['url' => "{$url}/a", 'token' => 'abc'], "GET /a HTTP/1.1\r\n{$host}Authorization: Bearer abc\r\n{$agent}{$accept}\r\n"],
-    'a user' => [['url' => "{$url}/a", 'user' => 'me', 'password' => 'a:b'], "GET /a HTTP/1.1\r\n{$host}Authorization: Basic " . base64_encode('me:a:b') . "\r\n{$agent}{$accept}\r\n"],
-    'DELETE' => [['url' => "{$url}/a", 'method' => 'DELETE'], "DELETE /a HTTP/1.1\r\n{$host}{$agent}{$accept}\r\n"],
+    'a body' => [['url' => "{$url}/a", 'method' => 'POST', 'body' => '{"a":1}'], "POST /a HTTP/1.1\r\n{$host}{$agent}Content-Length: 7\r\nContent-Type: application/json\r\n\r\n{\"a\":1}"],
+    'another type' => [['url' => "{$url}/a", 'method' => 'put', 'body' => 'a', 'type' => 'text/plain'], "PUT /a HTTP/1.1\r\n{$host}{$agent}Content-Length: 1\r\nContent-Type: text/plain\r\n\r\na"],
+    'a type as a header' => [['url' => "{$url}/a", 'method' => 'POST', 'body' => 'a', 'headers' => [['name' => 'Content-Type', 'value' => 'text/x']]], "POST /a HTTP/1.1\r\n{$host}Content-Type: text/x\r\n{$agent}Content-Length: 1\r\n\r\na"],
+    'an empty body' => [['url' => "{$url}/a", 'method' => 'POST'], "POST /a HTTP/1.1\r\n{$host}{$agent}Content-Length: 0\r\n\r\n"],
+    'a form' => [['url' => "{$url}/a", 'method' => 'POST', 'form' => ['name' => 'Dau & é', 'x' => '1=2']], "POST /a HTTP/1.1\r\n{$host}{$agent}Content-Length: 32\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\nname=Dau%20%26%20%C3%A9&x=1%3D2"],
+    'a token' => [['url' => "{$url}/a", 'token' => 'abc'], "GET /a HTTP/1.1\r\n{$host}Authorization: Bearer abc\r\n{$agent}\r\n"],
+    'a user' => [['url' => "{$url}/a", 'user' => 'me', 'password' => 'a:b'], "GET /a HTTP/1.1\r\n{$host}Authorization: Basic " . base64_encode('me:a:b') . "\r\n{$agent}\r\n"],
+    'DELETE' => [['url' => "{$url}/a", 'method' => 'DELETE'], "DELETE /a HTTP/1.1\r\n{$host}{$agent}\r\n"],
 ];
 $requests['a form'][1] = str_replace('Content-Length: 32', 'Content-Length: ' . strlen('name=Dau%20%26%20%C3%A9&x=1%3D2'), $requests['a form'][1]);
 foreach (call($program, array_column($requests, 0)) as $i => $result) {
@@ -676,11 +675,11 @@ $cases = [
     'to a name next to it' => [['url' => $to(301, 'echo/../x y/./z'), 'follow' => true], "GET /to/x%20y/z HTTP/1.1\r\n"],
     'to a query' => [['url' => $to(307, '?a=b'), 'follow' => true], "GET /to/a=b HTTP/1.1\r\n"],
     'to all of an address' => [['url' => $to(308, "HTTP://localhost:{$port}/echo")] + $secret, "GET /echo HTTP/1.1\r\n{$host}X-Key: secret\r\nAuthorization: Bearer secret\r\n"],
-    'to another host' => [['url' => $to(302, "{$otherHost}/echo")] + $secret, "GET /echo HTTP/1.1\r\nHost: localhost:{$other}\r\nConnection: close\r\n{$agent}{$accept}\r\n"],
-    'to another host without a scheme' => [['url' => $to(302, "//localhost:{$other}/echo")] + $secret, "GET /echo HTTP/1.1\r\nHost: localhost:{$other}\r\nConnection: close\r\n{$agent}{$accept}\r\n"],
-    'POST becomes GET' => [['url' => $to(303, '/echo'), 'method' => 'POST', 'body' => 'abc', 'follow' => true], "GET /echo HTTP/1.1\r\n{$host}{$agent}{$accept}\r\n"],
-    'POST becomes GET with 302' => [['url' => $to(302, '/echo'), 'method' => 'POST', 'body' => 'abc', 'follow' => true], "GET /echo HTTP/1.1\r\n{$host}{$agent}{$accept}\r\n"],
-    'POST stays' => [['url' => $to(307, '/echo'), 'method' => 'POST', 'body' => 'abc', 'follow' => true], "POST /echo HTTP/1.1\r\n{$host}{$agent}{$accept}Content-Length: 3\r\nContent-Type: application/json\r\n\r\nabc"],
+    'to another host' => [['url' => $to(302, "{$otherHost}/echo")] + $secret, "GET /echo HTTP/1.1\r\nHost: localhost:{$other}\r\nConnection: close\r\n{$agent}\r\n"],
+    'to another host without a scheme' => [['url' => $to(302, "//localhost:{$other}/echo")] + $secret, "GET /echo HTTP/1.1\r\nHost: localhost:{$other}\r\nConnection: close\r\n{$agent}\r\n"],
+    'POST becomes GET' => [['url' => $to(303, '/echo'), 'method' => 'POST', 'body' => 'abc', 'follow' => true], "GET /echo HTTP/1.1\r\n{$host}{$agent}\r\n"],
+    'POST becomes GET with 302' => [['url' => $to(302, '/echo'), 'method' => 'POST', 'body' => 'abc', 'follow' => true], "GET /echo HTTP/1.1\r\n{$host}{$agent}\r\n"],
+    'POST stays' => [['url' => $to(307, '/echo'), 'method' => 'POST', 'body' => 'abc', 'follow' => true], "POST /echo HTTP/1.1\r\n{$host}{$agent}Content-Length: 3\r\nContent-Type: application/json\r\n\r\nabc"],
     'POST to another host' => [['url' => $to(307, "{$otherHost}/echo"), 'method' => 'POST', 'body' => 'abc', 'follow' => true], 'Answer: The server sent the call with its body to another host. Ask that one yourself if you trust it.'],
     'to something else' => [['url' => $to(302, 'file:///etc/passwd'), 'follow' => true], "GET /to/file:///etc/passwd HTTP/1.1\r\n"],
     'to nowhere' => [['url' => $to(302, 'http://a b/'), 'follow' => true], 'Answer: The server sent the call to an address that is not right.'],
