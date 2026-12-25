@@ -942,6 +942,8 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 ## Passwords and tokens
 
 - `crypto.hashPassword(password)` gives the hash to keep, and `crypto.checkPassword(password, hash)` says whether a password is right. The hashes are bcrypt, so those of PHP's `password_hash` work and the other way around. Only the first 72 bytes of a password count. Each takes about 0.4 seconds on purpose, in which a server goes on with other requests.
+- `crypto.hashPasswordWith(password, 13)` has a cost of your own, from 10 to 20. `hashPassword` has 12, and each one more takes twice as long. `checkPassword` reads the cost from the hash.
+- Under `pep test` both make hashes with the cost 4, the lowest there is, so that a login in a test takes almost no time. That is decided when a program is compiled: one that `pep run` or `pep build` makes has no such code in it. A hash that stands in the source, or that the application stored, takes as long to check as ever. A cheap one that a test leaves in a database stays cheap, so give tests a database of their own.
 - `crypto.token()` is a text that nobody can guess, for a session or a link in a mail. Keep only its `crypto.sha256(token)` in the database.
 - `crypto.random(1, 6)` is any of these numbers.
 - `crypto.sign(text, key)` is an HMAC with SHA-256, for example of a webhook. Compare it with `crypto.same(a, b)`.

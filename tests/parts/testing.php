@@ -126,9 +126,24 @@ same('and with a mistake it is gone too', [1, [], false], [$status, $with($word)
 foreach ([
     'http.startWith(handle, http.Settings {}, 0)' => 'A server beside a program can have 1 to 64 workers. This one has 0.',
     'http.start(handle, http.Settings { bodyLimit: -1 })' => 'The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is -1.',
+    'crypto.hashPasswordWith("a", 9)' => 'The cost of a password hash can be 10 to 20, and this one is 9. Less is too easy to guess, and `pep test` uses the lowest cost by itself.',
 ] as $source => $message) {
     same($source, ['', "test.pep:10:1  {$message}\n", 1], program("{$handle}\n{$source}"));
 }
+
+// Hashes.
+
+$source = <<<'PEP'
+    fn costs(): list<string> { [crypto.hashPassword("a"), crypto.hashPasswordWith("a", 10)].map(fn(hash) { "{hash.slice(0, 7)} {crypto.checkPassword("a", hash)}" }) }
+    print(costs())
+    test "cheap" { assert costs() == ["$2y$04$ true", "$2y$04$ true"] }
+    PEP;
+$source = str_replace('print(costs())', 'print(costs().join(", "))', $source);
+$folder = files(['a.pep' => $source]);
+same('a test has cheap hashes', ["ok      cheap\n1 of 1 tests passed\n", '', 0], execute([$pep, 'test', "{$folder}/a.pep"]));
+same('run has not', ['$2y$12$ true, $2y$10$ true' . "\n", '', 0], execute([$pep, 'run', "{$folder}/a.pep"]));
+execute([$pep, 'build', "{$folder}/a.pep"]);
+same('nor has build', ['$2y$12$ true, $2y$10$ true' . "\n", '', 0], execute(["{$folder}/a"]));
 
 // Many files. Each server has a port of its own, and what a file prints stays together.
 
