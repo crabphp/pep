@@ -374,6 +374,7 @@ final class Habits
             'hexdec' => [$isMethod, "{$x}.toInt(16)"],
             'bindec' => [$isMethod, "{$x}.toInt(2)"],
             'pi' => ['Pi is a value.', 'math.pi'],
+            'e' => $name === $function ? null : ["`{$function}` is a value.", 'math.e'],
             'hypot' => ["Pep has no function `{$function}`.", "({$x} * {$x} + {$y} * {$y}).sqrt()"],
             'deg2rad', 'radians' => ["Pep has no function `{$function}`.", "{$x} * math.pi / 180"],
             'rad2deg', 'degrees' => ["Pep has no function `{$function}`.", "{$x} * 180 / math.pi"],

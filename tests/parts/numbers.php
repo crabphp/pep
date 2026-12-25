@@ -187,6 +187,11 @@ foreach ([
     $problem = (new Compiler($source, 'test.pep'))->check()[0] ?? null;
     same("refuse {$source}", $expected, $problem === null ? null : [$problem->position->line, $problem->position->column, $problem->getMessage(), $problem->write]);
 }
+// As a program of its own, which shows warnings of PHP as well.
+foreach (['math.pi("x")' => "Pi is a value.\nWrite: math.pi", 'math.e(1)' => "`math.e` is a value.\nWrite: math.e", 'int.max(1)' => "There is nothing called `int`.\nWrite: int.max", 'math.tau(1)' => 'There is no such thing in `math`. It has `pi` and `e`.'] as $source => $said) {
+    $folder = files(['main.pep' => "print({$source})"]);
+    same("only the message for {$source}", ["main.pep:1:7  {$said}\n", ''], array_slice(execute("cd {$folder} && " . realpath(__DIR__ . '/../../bin/pep') . ' check main.pep 2>&1'), 0, 2));
+}
 $folder = files(['main.pep' => "use \"math\"\nprint(math.pi)", 'math.pep' => 'pub fn pi(): int { 3 }']);
 same('a file with the name `math`', ['`math` is a part of Pep. Give the file another name with `as`.', 'use "math" as otherMath'], array_map(static fn(Pep\Problem $problem): array => [$problem->getMessage(), $problem->write], (new Compiler((string) file_get_contents("{$folder}/main.pep"), "{$folder}/main.pep"))->check())[0]);
 
