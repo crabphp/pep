@@ -2515,7 +2515,7 @@ final class Checker
         $count = count($node->arguments) - 1;
         if ($sql instanceof Text) {
             // Not those in quotes or comments.
-            $outside = (string) preg_replace('/\'(?:[^\'\\\\]++|\\\\.|\'\')*+\'|"(?:[^"\\\\]++|\\\\.|"")*+"|`[^`]*`|--\s[^\n]*|#[^\n]*|\/\*.*?\*\//s', '', implode('', $sql->parts));
+            $outside = (string) preg_replace('/\'(?:[^\'\\\\]++|\\\\.|\'\')*+\'|"(?:[^"\\\\]++|\\\\.|"")*+"|`[^`]*`|--(?=\s)[^\n]*|#[^\n]*|\/\*.*?\*\//s', '', implode('', $sql->parts));
             $marks = substr_count($outside, '?');
             if ($marks !== $count) {
                 throw new Problem($node->position, "This statement has {$marks} `?`, and gets {$count} " . ($count === 1 ? 'value.' : 'values.'));

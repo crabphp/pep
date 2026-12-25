@@ -49,6 +49,7 @@ same('what is too much goes on', ["2026-02-28\n2027-01-31\n2025-12-01\n2026-03-0
     print(day(time.Date { year: 2026, month: 2, day: 28, hour: 24 }))
     PEP));
 $before = time();
+same('microseconds', ["true\n", '', 0], program("let a = time.microseconds()\nlet b = time.milliseconds()\nlet c = time.microseconds()\nprint(a <= c && a / 1000 <= b && b <= c / 1000 && c - a < 1_000_000)"));
 [$output] = program("let a = time.milliseconds()\nprint(time.now())\nprint(time.milliseconds() - a < 1000 && time.milliseconds() >= a)");
 [$now, $isShort] = explode("\n", $output);
 same('now', [true, 'true'], [$before <= (int) $now && (int) $now <= time(), $isShort]);
@@ -143,7 +144,7 @@ same('names of modules', ["3 a 5 {\"file\":\"x\"}\n", '', 0], program(<<<'PEP'
     print("{length(" a ", 2)} {crypto[0]} {time} {json}")
     PEP));
 foreach ([
-    'file.raed("x")' => '1:1 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size` and `list`.',
+    'file.raed("x")' => '1:1 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size` and `list`.',
     'enum E { A = "x", B = "x" }' => '1:19 Two variants would be the same text: `x`.',
     'enum E { A = "B", B }' => '1:19 Two variants would be the same text: `B`.',
     'enum E { A = "x", B { n: int } }' => '1:10 Only an enum without data is a text.',

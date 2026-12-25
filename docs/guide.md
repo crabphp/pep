@@ -832,7 +832,7 @@ let text = file.read(path) catch {
 print(text)                                       // -> there is no such file
 ```
 
-These can fail with `file.Problem`, which has the `path` and the `problem`. Only `file.exists`, `file.isFolder` and `file.isLink` cannot. `file.write` replaces what was there. `file.list(path)` gives the names in a directory, in order. `file.makeFolder(path)` makes a folder with those above it, and is fine with one that is there. `file.rename(from, to)` also moves, and replaces a file that has the name already. `file.size(path)` is how many bytes a file has. What is read and written can be any bytes.
+These can fail with `file.Problem`, which has the `path` and the `problem`. Only `file.exists`, `file.isFolder` and `file.isLink` cannot. `file.write` replaces what was there. `file.list(path)` gives the names in a directory, in order. `file.makeFolder(path)` makes a folder with those above it, and is fine with one that is there. `file.deleteFolder(path)` deletes one with nothing in it. `file.rename(from, to)` also moves, and replaces a file that has the name already. `file.size(path)` is how many bytes a file has. What is read and written can be any bytes.
 
 `file.isFolder(path)` is also true for a link to a folder. Such a link can lead back up, so a program that goes through all folders below one leaves out what `file.isLink(path)` says is a link.
 
@@ -851,7 +851,7 @@ let next = time.from(time.Date { year: date.year, month: date.month + 1 })
 print(time.text(next))                            // -> 2027-01-01 00:00:00
 ```
 
-- `time.now()` is this moment. `time.milliseconds()` is only for how long something took.
+- `time.now()` is this moment. `time.milliseconds()` and `time.microseconds()` are only for how long something took.
 - `time.read` takes what `time.text` and `time.iso` give, also without a time of day or with a zone, and gives an `int?`.
 - `weekday` is 1 for Monday to 7 for Sunday.
 - To show the time of a zone, add its seconds: `time.text(time.now() + 7 * 3600)`.
@@ -871,7 +871,7 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 - `program.env("DATABASE_URL")` is a variable of the environment, as a `string?`. Passwords belong there and not in the source.
 - `program.input()` is all that comes in on standard input.
 - `program.warn(text)` writes a line to standard error, for messages that are not part of the result. `print` writes to standard output.
-- `program.exit(1)` ends the program with this status. Without it the status is 0, and 1 after a mistake. It counts as leaving, so it can stand in an arm of a `catch`, after a `??` and at the end of a function that gives something.
+- `program.exit(1)` ends the program with this status. Without it the status is 0, and 1 after a mistake. It counts as leaving, so it can stand in an arm of a `catch`, after a `??` and at the end of a function that gives something. In a request of a [server](#a-web-server) it is a mistake: that request gets the status 500 and the server goes on.
 
 ## JSON
 
@@ -891,7 +891,25 @@ let wrong: Todo = json.read("\{\"title\":5\}") catch {
 print(wrong.title)           // -> none
 ```
 
-`field` says where, such as `items[2].price`.
+`field` says where, such as `items[2].price`. These two are about the first problem. `problems` is a list of all of them, that one included, each a `json.Problem` with its `field` and its `problem`:
+
+```pep
+struct Line { product: string, quantity: int }
+struct Order { lines: list<Line>, note: string? = none }
+
+let sent = '{"lines":[{"product":"crab","quantity":"2"},{"quantity":1}],"note":5}'
+let order: Order = json.read(sent) catch {
+    json.Invalid { problems } -> {
+        for wrong in problems { print("{wrong.field} {wrong.problem}") }
+        Order { lines: [] }
+    }
+}
+// -> lines[0].quantity needs a whole number
+// -> lines[1].product is missing
+// -> note needs a text
+```
+
+Where the text is no JSON at all, that is the last problem, as nobody knows how it goes on. After 100 it stops.
 
 A `float` is written as it is shown, `1.0`, and read from any number. JSON has no `nan` and no `inf`: writing one stops the program. So does a string that is not UTF-8: write it as `.base64()`.
 
@@ -909,12 +927,13 @@ fn handle(request: http.Request): http.Response {
 http.serve("127.0.0.1:8080", handle)?
 ```
 
-`http.serve` calls the function for each request, until Ctrl+C. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
+`http.serve` calls the function for each request, until Ctrl+C or a TERM signal. It fails with `http.CannotListen`, which has the `address` and the `problem`, when it cannot start, such as when something else uses the port. A function around it lists that: `fn start() fails http.CannotListen`. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
 
 - `http.Request` has `method`, `path`, `query` (what comes after the `?`), `head` (all headers, as they were sent) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, and `http.cookie(request, "session")` a cookie.
+- `http.client()` says who sent the request that is being answered: an `http.Client` with `address`, such as `192.0.2.5`, and `port`. Behind a proxy that is the proxy. What a proxy says about the client is in a header such as `X-Forwarded-For`, which anybody can send, so read it only when the address is that of your own proxy. In a test and in the script it is `127.0.0.1` with the port 0.
 - `http.setCookie("session", token, 86400)` makes the header that gives a client a cookie for a day, and 0 seconds take it away. It adds `Path=/; HttpOnly; Secure; SameSite=Lax`: the cookie is for the whole site, no script can read it, and browsers send it only over HTTPS or to `localhost`. The value can be any text: what a cookie cannot have, such as `;`, a space or a new line, is sent as `%3B`, and `http.cookie` gives back the original. The name can have letters, digits and signs such as `-` and `_`; any other is a mistake.
 - `http.Response` has `status` (200), `type` (`text/plain; charset=utf-8`), `body` (empty) and `headers`, a `list<http.Header>` with `name` and `value`. `http.text(body)` and `http.json(body)` make one. `http.redirect("/login")` sends the client elsewhere with the status 303, and `http.redirectWith("/new", 301)` with another one. To add a header, put the response in a `var`: `response.headers.push(http.setCookie(...))`. With a new line in a header or in the type the client gets the status 500 instead, so what a stranger wrote cannot add a header.
-- `path` and `query` are as they were sent, with `%20` for a space. `http.values(request.query)` makes a `map<string, string>` of `page=2&search=red+crab`. HTML forms send their body in the same form.
+- `path` and `query` are as they were sent, with `%20` for a space. `http.values(request.query)` makes a `map<string, string>` of `page=2&search=red+crab`. Of a name that is there twice the last counts, and `http.allValues(request.query, "tag")` gives both of `tag=a&tag=b` as a `list<string>`. HTML forms send their body in the same form.
 - A request can have 64 KB of headers and 1 MB of body, and has to be complete within 30 seconds. The body can be any bytes. A head that is not UTF-8 is refused.
 
 The function can [remember](#functions-that-remember) what it needs, such as a list of routes that the script made:
@@ -972,6 +991,23 @@ http.serveWith("127.0.0.1:8080", handle, http.Settings { bodyLimit: 20 * 1048576
 
 - `bodyLimit` is how many bytes a body may have, up to 100 MB. A larger one is refused with the status 413. All of a body is in memory while its request is answered.
 - `log: true` prints a line for each answer: the time in UTC, the method, the path, the status, the bytes sent and the milliseconds it took, as in `2026-12-25T05:06:07Z GET /todos 200 312 0.42`. The query is left out, as it may have secrets. A request that could not be read has `-` for what is not known.
+- `problem` is a function that gives the answer where the server has to make one itself:
+
+```pep server
+struct Wrong { status: int, message: string }
+
+fn wrong(status: int, reason: string): http.Response {
+    var response = http.json(json.write(Wrong { status, message: reason }))
+    response.headers.push(http.Header { name: "Access-Control-Allow-Origin", value: "https://shop.example" })
+    response
+}
+
+fn handle(request: http.Request): http.Response { http.text("Hello") }
+
+http.serveWith("127.0.0.1:8080", handle, http.Settings { problem: wrong })?
+```
+
+It gets the status and its name, such as 413 and `Content Too Large`. That is the case after a mistake in the handler (500), for a request that cannot be read or is too large (400, 413, 414, 417, 431, 501, 505), and when a worker has no room for one more (503). The status stays what it was, whatever the response says. It does not get the request, which may be broken, but `http.client()` works. It may ask a database. After a mistake in it the client gets the plain text that it would have got without it.
 
 ### Forms and uploads
 
@@ -1033,7 +1069,7 @@ let gone = http.get("https://api.example.com/users/7") catch {
 print("{gone.status} {gone.body}")                         // -> 404 no such user
 ```
 
-- `http.get(url)`, `http.post(url, body)`, which says that the body is JSON, and `http.postForm(url, ["name": "Dau"])` give an `http.Response`, the same struct as a server gives, also for a status like 404 or 500. `http.isOk(answer)` is true for 200 to 299. `type` is the Content-Type, and `http.headerOf(answer, name)` gives any other header. A handler can return the answer as it is.
+- `http.get(url)`, `http.post(url, body)`, which says that the body is JSON, and `http.postForm(url, ["name": "Dau"])` give an `http.Response`, the same struct as a server gives, also for a status like 404 or 500. `http.isOk(answer)` is true for 200 to 299. `type` is the Content-Type, and `http.headerOf(answer, name)` gives any other header, the first one with that name. All are in `answer.headers`. A handler can return the answer as it is.
 - They fail with `http.Failed` when there is no complete answer. `problem` says why, for people, and `reason` for programs: `Call` when it cannot be sent, `Host` when there is no such host, `Connection`, `Time`, `Certificate`, `Answer` when that is broken, and `Size`.
 - In a server the request waits, as for a database, and others go on. Each call has a connection of its own.
 - Hosts are found with `/etc/hosts` and the DNS servers of `/etc/resolv.conf`. A `search` in there is ignored, so write whole names.
@@ -1108,7 +1144,9 @@ print(show(1).status)
 - `mysql.query` gives a list, `mysql.one` the first row or fails with `mysql.NoRow`, and `mysql.run` is for all that gives no rows: it gives `changed`, how many rows it changed, and `id`, the number of a new one. An `update` to what a row has already does not count, so `changed` is no way to ask whether there is such a row. It fails with `mysql.Duplicate` when something may be there only once. For a statement that never can, write `catch { mysql.Duplicate -> {} }`.
 - A row becomes the struct that is written, by the names of its columns. Every field needs a column; other columns are ignored. For one column it can also be an `int`, `float`, `string`, `bool` or an enum.
 - A field that is an enum takes its text. A list, a map or a struct in a field is JSON in the column. Values after the statement go in the same way, so `mysql.run("update todos set tags = ?", ["home"])` is right.
+- In `in (?)` and `not in (?)` a list is its items: `mysql.query("select * from products where id in (?)", [1, 5])`. It can be a list of `int`, `float`, `string`, `bool` or an enum. With an empty list `in` finds nothing and `not in` everything. The `?` has to be alone in there: `in (?, ?)` with a list is a mistake, as is a list that is `none`. MySQL takes at most 65,535 values in one statement.
 - Whole numbers become `int`, or `float` when the field is one. `FLOAT` and `DOUBLE` become `float`, and a `DECIMAL` a `float` or, with every digit, a `string`. Dates are a `string`: see `time.read`. So is a `BLOB`, with its bytes as they are. A column that can be null needs a type like `string?`, and `none` as a value is written as null.
+- The statement can also come from a variable, such as one that is put together while running or read from a file. Then the number of `?` is only checked when it runs.
 - A value inside the text of a statement, `"... where id = {id}"`, is refused. That is how strangers get to write statements of their own.
 - A wrong statement or a database that is gone is not a failure to handle. It ends the request with the status 500 and says why, with the line.
 - For a transaction, `mysql.run("start transaction")` and `mysql.run("commit")`. One that a request does not end is rolled back.
@@ -1117,7 +1155,7 @@ While a request waits for the database, others go on. Each worker opens up to 10
 
 ## Processes
 
-One process runs for each processor, and requests share nothing. The server has no HTTPS: put a proxy such as Caddy in front.
+One process runs for each processor that the program may use, and requests share nothing. There is no setting for how many: `taskset -c 0,1 ./shop` starts it with two processors and so with two of them. The server has no HTTPS: put a proxy such as Caddy in front.
 
 ## Mistakes while running
 
@@ -1136,7 +1174,7 @@ What people reach for who know other languages, and what to write instead:
 - **Two values from one function.** Give a struct, or a list.
 - **`null`, exceptions, `try` and `throw`.** See [missing values](#missing-values) and [failures](#failures).
 - **`? :`, `++`, `;`, `/* */`, `while let` and `0..=3`.** Write an `if` with a value, `i += 1`, nothing, `//`, `?? break` and `0..4`.
-- **A copy with other fields**, such as `{ ...user, name }`. Write `var other = user` and change it.
+- **A copy with other fields**, such as `{ ...user, name }`. Write `var other = user` and change it. That copies all of it. When it holds something large, such as the body of a request, build a new one from its fields, which copies nothing: `Request { body: old.body, user }`.
 - **Generics, `async` and threads.** Each request of a server is on its own, and others go on while it waits.
 - **Regular expressions.** Use `split`, `indexOf`, `slice` and `match` on a list.
 - **Transactions as a block, an ORM and migrations.** Write the SQL.

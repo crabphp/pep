@@ -42,7 +42,9 @@ Answers leave whole and in the order of their requests, whatever the client send
 
 What tasks share must not be touched while one waits. The answer goes into a place that all share, so everything that may wait, such as giving up a transaction, happens before the first byte of it is written.
 
-**MySQL.** The compiler turns a query into a call with the types of the values and the fields of the row as text, so one function reads rows for every struct. Each worker has up to 10 connections. A task keeps the one of its first query until it is over; when all are busy, others wait in a row. Statements are prepared once for each connection. Passwords are hashed with SHA-1 or SHA-256, and for a server that has not seen one yet it is locked with RSA: these are written in Pep and used for nothing else.
+**MySQL.** The compiler turns a query into a call with the types of the values and the fields of the row as text, so one function reads rows for every struct. Each worker has up to 10 connections. A task keeps the one of its first query until it is over; when all are busy, others wait in a row. Statements are prepared once for each connection. A list for `in (?)` becomes as many `?` as it has items, or a few more with the last one again, so that lists of up to 400 items need about 60 statements and not 400. Whether a `?` stands in an `in` is found out while running, in the statement as it is then. Passwords are hashed with SHA-1 or SHA-256, and for a server that has not seen one yet it is locked with RSA: these are written in Pep and used for nothing else.
+
+An answer that the server makes itself, for a request that it refuses or after a mistake in the handler, can come from a function of the program. That may wait and may make a mistake, so it runs in a task like a handler. One task is kept back for it, for when the answer is that there are no others.
 
 What two programs could read differently in a request is refused: two lengths, a length with chunks, wrong ends of lines, spaces before a colon. `tests/http.php` has the list.
 

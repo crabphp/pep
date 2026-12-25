@@ -9,11 +9,16 @@ fn time.now(): int { @time_of(0) / 1000 }
 // For how long something took: it only goes forward, and starts anywhere.
 fn time.milliseconds(): int { @time_of(1) }
 
-fn @time_of(clock: int): int {
+// The same in thousandths of that, for what is over in less.
+fn time.microseconds(): int { @time_nanoseconds(1) / 1000 }
+
+fn @time_of(clock: int): int { @time_nanoseconds(clock) / 1000000 }
+
+fn @time_nanoseconds(clock: int): int {
     let place = @scratch(16)
     // clock_gettime
     @syscall(228, clock, place, 0, 0, 0, 0)
-    @load(place) * 1000 + @load(place + 8) / 1000000
+    @load(place) * 1000000000 + @load(place + 8)
 }
 
 fn time.date(seconds: int): time.Date {

@@ -1325,13 +1325,53 @@ fn @write_escape(at: int, byte: int): int {
     at + 6
 }
 
-// Reading. Word 50 is where it is and 51 the end, 52 what is wrong or 0, 53
-// the field that it is wrong in or 0, 54 how deep it is, 55 where a key is.
-// After a mistake it goes to the end at once, where everything else stops too.
+// Reading. Word 50 is where it is and 51 the end, 52 what is wrong so far or 0, 53 how
+// long the names in there are together, 54 how deep it is, 55 where a key is.
+//
+// What is wrong is a number and, for each up to 100, 24 bytes: 0 its field or 0, 8 what
+// it is, and 16 how many lists and objects are around it whose place is not in the
+// field yet. Each adds that when it goes on after what was wrong in it, so only the last ones can
+// have some left.
+//
+// A value of another type than its field is written down and passed over. When the text
+// is no JSON nobody knows how it goes on: then the end is 0, and everything else stops too.
 
+fn @json_note(field: int, problem: int) {
+    var all = @get(52)
+    if all == 0 {
+        all = @scratch(2408)
+        @store(all, 0)
+        @set(52, all)
+    }
+    let count = @load(all)
+    let note = all + 8 + count * 24
+    @store(note, field)
+    @store(note + 8, problem)
+    @store(note + 16, @get(54))
+    @store(all, count + 1)
+    if count == 99 { @json_stop() }
+}
+
+fn @json_stop() {
+    @set(50, 1)
+    @set(51, 0)
+}
+
+// It is no JSON.
 fn @json_fail(problem: int): int {
-    if @get(52) == 0 { @set(52, problem) }
-    @set(50, @get(51))
+    if @get(51) != 0 {
+        @json_note(0, problem)
+        @json_stop()
+    }
+    0
+}
+
+// The value that starts here is JSON, but not what is needed.
+fn @json_wrong(problem: int): int {
+    if @get(51) != 0 {
+        @json_note(0, problem)
+        @json_skip()
+    }
     0
 }
 
@@ -1352,18 +1392,16 @@ fn @json_next(): int {
 }
 
 fn @json_open(bracket: int, problem: int): int {
-    if @json_next() != bracket { return @json_fail(problem) }
+    if @json_next() != bracket { return @json_wrong(problem) }
+    if @get(54) == 100 { return @json_fail(@word("is nested too deeply")) }
     @set(50, @get(50) + 1)
-    let depth = @get(54) + 1
-    @set(54, depth)
-    if depth > 100 { return @json_fail(@word("is nested too deeply")) }
+    @set(54, @get(54) + 1)
     1
 }
 
 // Whether there is something before the closing bracket.
 fn @json_first(bracket: int): int {
-    if @json_next() != bracket { return if @get(52) == 0 { 1 } else { 0 } }
-    @json_close()
+    if @json_next() == bracket { @json_close() } else { 1 }
 }
 
 fn @json_close(): int {
@@ -1376,7 +1414,12 @@ fn @json_close(): int {
 fn @json_more(bracket: int): int {
     let next = @json_next()
     if next == bracket { return @json_close() }
-    if next != 44 { return @json_fail(@word(if next == -1 { "ends too early" } else { "has something wrong in it, such as a missing comma" })) }
+    if next != 44 {
+        @json_fail(@word(if next == -1 { "ends too early" } else { "has something wrong in it, such as a missing comma" }))
+        // Out of this one all the same.
+        @set(54, @get(54) - 1)
+        return 0
+    }
     @set(50, @get(50) + 1)
     1
 }
@@ -1402,48 +1445,76 @@ fn @json_key(): int {
     found
 }
 
-// The same for a map, where any name will do and is kept.
+// The same for a map, where any name will do and is kept. 0 when there is none.
 fn @json_name(): int {
     if @json_next() != 34 { return @json_fail(@word("needs a name in quotes for each field")) }
     let name = @read_json_text()
-    if @get(52) != 0 { return 0 }
+    if name == 0 { return 0 }
     if @json_next() != 58 { return @json_fail(@word("needs a `:` after the name of a field")) }
     @set(50, @get(50) + 1)
     name
 }
 
-// After a field was read: if it was wrong, says where.
+// Whether something was wrong in the value that was just read.
+fn @json_is_wrong(): bool {
+    let all = @get(52)
+    all != 0 && @load(all + @load(all) * 24) >= @get(54)
+}
+
+// After a field was read: if something was wrong in it, says where.
 fn @json_inside(name: int) {
-    if @get(52) == 0 { return }
-    let inner = @get(53)
-    if inner == 0 {
-        @set(53, name)
-        return
+    let all = @get(52)
+    if all == 0 { return }
+    let depth = @get(54)
+    var i = @load(all) - 1
+    while i >= 0 {
+        let note = all + 8 + i * 24
+        if @load(note + 16) < depth { return }
+        if i > 0 && @get(53) > 1048576 {
+            // A stranger chose the names in a map. Many problems below a long one would need much memory, so
+            // here the first has to do.
+            @store(all, 1)
+            @json_stop()
+            i = 0
+            continue
+        }
+        let inner = @load(note)
+        var field = name
+        if inner != 0 {
+            field = @join(name, @word(if @load_byte(inner + 16) == 91 { "" } else { "." }))
+            @extend(field, inner)
+            @set(53, @get(53) + @load(field + 8))
+        }
+        @store(note, field)
+        @store(note + 16, depth - 1)
+        i -= 1
     }
-    let path = @join(name, @word(if @load_byte(inner + 16) == 91 { "" } else { "." }))
-    @extend(path, inner)
-    @set(53, path)
 }
 
 fn @json_item(index: int) {
+    if !@json_is_wrong() { return }
     let place = @join(@word("["), @int_text(index))
     let whole = @join(place, @word("]"))
     @json_inside(whole)
 }
 
-fn @json_missing(name: int): int {
-    if @get(52) == 0 {
-        @set(53, name)
-        @json_fail(@word("is missing"))
-    }
-    0
-}
-
-// What is known about it, as the fields of the error `json.Invalid`.
+// What is known about it, as the fields of the error `json.Invalid`: the first problem, and a list of all.
 fn @json_error(): int {
-    let error = @scratch(16)
-    @store(error, if @get(53) == 0 { @word("") } else { @get(53) })
-    @store(error + 8, @get(52))
+    let all = @get(52)
+    let count = @load(all)
+    let list = @scratch(16 + count * 8)
+    @store(list, 0)
+    @store(list + 8, count)
+    for i in 0..count {
+        // Its first two words are a `json.Problem`.
+        let note = all + 8 + i * 24
+        if @load(note) == 0 { @store(note, @word("")) }
+        @set_item(list, i, note)
+    }
+    let error = @scratch(24)
+    @store(error, @load(all + 8))
+    @store(error + 8, @load(all + 16))
+    @store(error + 16, list)
     error
 }
 
@@ -1480,16 +1551,16 @@ fn @read_json_int(): int {
     while at < end {
         let digit = @load_byte(at) - 48
         if digit < 0 || digit > 9 { break }
-        if value < -922337203685477580 || (value == -922337203685477580 && digit > 8) { return @json_fail(@word("is too large a number")) }
+        if value < -922337203685477580 || (value == -922337203685477580 && digit > 8) { return @json_wrong(@word("is too large a number")) }
         value = value * 10 - digit
         at += 1
     }
-    if at == start || (at > start + 1 && @load_byte(start) == 48) { return @json_fail(@word("needs a whole number")) }
+    if at == start || (at > start + 1 && @load_byte(start) == 48) { return @json_wrong(@word("needs a whole number")) }
     if at < end {
         let after = @load_byte(at)
-        if after == 46 || after == 101 || after == 69 { return @json_fail(@word("needs a whole number")) }
+        if after == 46 || after == 101 || after == 69 { return @json_wrong(@word("needs a whole number")) }
     }
-    if first != 45 && value == -9223372036854775808 { return @json_fail(@word("is too large a number")) }
+    if first != 45 && value == -9223372036854775808 { return @json_wrong(@word("is too large a number")) }
     @set(50, at)
     if first == 45 { value } else { -value }
 }
@@ -1505,11 +1576,11 @@ fn @read_json_bool(): int {
     let first = @json_next()
     if first == 116 && @json_word(@word("true"), 4) == 1 { return 1 }
     if first == 102 && @json_word(@word("false"), 5) == 1 { return 0 }
-    @json_fail(@word("needs true or false"))
+    @json_wrong(@word("needs true or false"))
 }
 
 fn @read_json_text(): int {
-    if @json_next() != 34 { return @json_fail(@word("needs a text")) }
+    if @json_next() != 34 { return @json_wrong(@word("needs a text")) }
     let start = @get(50) + 1
     let left = @get(51) - start
     let length = @find_escape(start, left)
@@ -2089,12 +2160,15 @@ fn @float_order(bits: int): int {
 
 fn @read_json_float(): int {
     let first = @json_next()
-    if first != 45 && (first < 48 || first > 57) { return @json_fail(@word("needs a number")) }
+    if first != 45 && (first < 48 || first > 57) { return @json_wrong(@word("needs a number")) }
     let start = @get(50)
     @json_skip_number()
-    if @get(52) != 0 { return 0 }
+    if @get(51) == 0 { return 0 }
     let bits = @read_float(start, @get(50))
-    if @and(bits, 9223372036854775807) == 9218868437227405312 { return @json_fail(@word("is too large a number")) }
+    if @and(bits, 9223372036854775807) == 9218868437227405312 {
+        @json_note(0, @word("is too large a number"))
+        return 0
+    }
     bits
 }
 

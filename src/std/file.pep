@@ -52,6 +52,12 @@ fn file.delete(path: string) fails file.Problem {
     if problem < 0 { fail file.Problem { path: path, problem: @file_problem(problem) } }
 }
 
+// One with nothing in it.
+fn file.deleteFolder(path: string) fails file.Problem {
+    let problem = @file_call(84, path, 0, 0)
+    if problem < 0 { fail file.Problem { path: path, problem: @file_problem(problem) } }
+}
+
 // With the folders above it. One that is there already is fine.
 fn file.makeFolder(path: string) fails file.Problem {
     var problem = if path == "" { -2 } else { 0 }
