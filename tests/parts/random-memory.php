@@ -17,7 +17,7 @@ final class RandomMemory
     /** @return array{string, string} */
     public function make(): array
     {
-        $ceb = "struct S { t: string, l: list<string> = [], n: int = 7, o: string? = none }\nenum E { Empty, Two { t: string, l: list<string> }, One { s: S }, More { of: list<E>, o: string? } }\nerror Plain\nerror Bad { t: string, l: list<string>, s: S }\n";
+        $ceb = "enum P { P0, P1 = \"one\", P2 }\nfn readP(n: int): P { json.read([\"\\\"P0\\\"\", \"\\\"one\\\"\", \"\\\"P2\\\"\"][n % 3]) catch { _ -> P.P0 } }\nstruct S { t: string, l: list<string> = [], n: int = 7, o: string? = none }\nenum E { Empty, Two { t: string, l: list<string> }, One { s: S }, More { of: list<E>, o: string? } }\nerror Plain\nerror Bad { t: string, l: list<string>, s: S }\n";
         $ceb .= "fn flat(e: E): list<E> { match e { More { of } -> of, _ -> [e, E.Empty] } }\n"
             . "fn showE(e: E): string { match e { Empty -> \"empty\", Two { t, l } -> t + \"|\" + l.join(\",\"), One { s } -> \"one {s.t}{s.l.len}{s.o ?? \"-\"}\", More { of, o } -> { var out = \"(\"\nfor x in of { out += showE(x) }\nout + (o ?? \"none\") + \")\" } } }\n";
         $php = '';
@@ -96,7 +96,7 @@ final class RandomMemory
 
     private function type(string $type): string
     {
-        return ['T' => 'string', 'L' => 'list<string>', 'S' => 'S', 'M' => 'list<S>', 'O' => 'string?', 'X' => 'S?', 'I' => 'int?', 'E' => 'E', 'D' => 'map<string, string>', 'G' => 'map<int, list<string>>'][$type];
+        return ['T' => 'string', 'L' => 'list<string>', 'S' => 'S', 'M' => 'list<S>', 'O' => 'string?', 'X' => 'S?', 'I' => 'int?', 'E' => 'E', 'D' => 'map<string, string>', 'G' => 'map<int, list<string>>', 'P' => 'P', 'Q' => 'list<P>'][$type];
     }
 
     private function block(array $scope, int $depth, int $functions): array
@@ -131,7 +131,7 @@ final class RandomMemory
                     }
                 }
             }
-            $type = 'TLSMOXIETLSMDGDG'[mt_rand(0, 15)];
+            $type = 'TLSMOXIETLSMDGDGPQ'[mt_rand(0, 17)];
             $id = 'v' . $this->names++;
             [$x, $y] = $this->value($type, $scope, 2, $functions);
             $variables = array_values(array_filter($scope, static fn(array $v): bool => $v[2]));
@@ -233,6 +233,8 @@ final class RandomMemory
             'O' => ["print({$v} ?? \"none\")\n", "p(\${$v} ?? 'none');\n"],
             'I' => ["print({$v} ?? -5)\nprint({$v} == none)\n", "p(\${$v} ?? -5);\np(\${$v} === null);\n"],
             'X' => ["if let q = {$v} { print(\"{q.t} {q.n} {q.l.len} {q.o ?? \"-\"}\") } else { print(\"none\") }\n", "p(\${$v} === null ? 'none' : \${$v}['t'] . ' ' . \${$v}['n'] . ' ' . count(\${$v}['l']) . ' ' . (\${$v}['o'] ?? '-'));\n"],
+            'P' => ["print({$v})\n", "p(\${$v});\n"],
+            'Q' => ["for q in {$v} { print(q) }\n", "foreach (\${$v} as \$q) p(\$q);\n"],
             'D' => ["print({$v}.len)\nfor q, r in {$v} { print(q + \"=\" + r) }\n", "p(count(\${$v}));\nforeach (\${$v} as \$q => \$r) p(\$q . '=' . \$r);\n"],
             'G' => ["for q, r in {$v} { print(\"{q} {r.len}\")\nfor s in r { print(s) } }\nprint({$v}.has(3))\n", "foreach (\${$v} as \$q => \$r) { p(\$q . ' ' . count(\$r)); foreach (\$r as \$s) p(\$s); }\np(isset(\${$v}[3]));\n"],
             'E' => ["print(showE({$v}))\n", "p(showE(\${$v}));\n"],
@@ -248,13 +250,15 @@ final class RandomMemory
         [$l, $m] = $this->value('L', $scope, 2, $functions);
         [$s, $o] = $this->value('S', $scope, 2, $functions);
         [$x2, $y2] = $this->value('O', $scope, 2, $functions);
+        [$pc, $pp] = $this->value('P', $scope, 1, $functions);
         [$t3, $u3] = $this->value('T', $scope, 1, $functions);
         if ($type === 'G' && preg_match('/^\w+$/', $t) !== 1) {
             $t = "({$t})";
         }
         $popped = 'v' . $this->names++;
         $choices = match ($type) {
-            'O', 'X', 'I', 'E' => [],
+            'O', 'X', 'I', 'E', 'P' => [],
+            'Q' => [["{$v}.push({$pc})\n", "\$u = {$pp}; \${$v}[] = \$u;\n"], ["if {$v}.len > 0 { {$v}[0] = {$pc} }\n", "if (count(\${$v}) > 0) { \$u = {$pp}; \${$v}[0] = \$u; }\n"]],
             'D' => [
                 ["{$v}[{$t}] = {$t3}\n", "\$k = {$u}; \$u = {$u3}; \${$v}[\$k] = \$u;\n"],
                 ["{$v}[{$t}] = {$t3}\n", "\$k = {$u}; \$u = {$u3}; \${$v}[\$k] = \$u;\n"],
@@ -295,7 +299,7 @@ final class RandomMemory
         $choices[] = ["{$v} = {$x}\n", "\${$v} = {$y};\n"];
         [$c, $p] = $choices[array_rand($choices)];
         // Lists stay short, for the same reason.
-        return in_array($type, ['L', 'M', 'D', 'G'], true)
+        return in_array($type, ['L', 'M', 'D', 'G', 'Q'], true)
             ? ["{$c}if {$v}.len > 12 { {$v} = [] }\n", "{$p}if (count(\${$v}) > 12) \${$v} = [];\n"]
             : [$c, $p];
     }
@@ -338,6 +342,19 @@ final class RandomMemory
         $n = mt_rand(0, 99);
         if ($type === 'O' || $type === 'X' || $type === 'I') {
             return $this->maybe($type, $scope, $depth, $functions);
+        }
+        if ($type === 'P') {
+            if (mt_rand(0, 2) === 0) {
+                return [['P.P0', "'P0'"], ['P.P1', "'one'"], ['P.P2', "'P2'"]][mt_rand(0, 2)];
+            }
+            // One that only the running program knows.
+            [$a, $b] = $this->value('T', $scope, max(0, $depth - 1), $functions);
+            return ["readP(({$a}).len)", "['P0', 'one', 'P2'][strlen({$b}) % 3]"];
+        }
+        if ($type === 'Q') {
+            [$a, $b] = $this->value('P', $scope, max(0, $depth - 1), $functions);
+            [$c, $d] = $this->value('P', $scope, max(0, $depth - 1), $functions);
+            return ["[{$a}, {$c}]", "[{$b}, {$d}]"];
         }
         if ($type === 'D' || $type === 'G') {
             $ceb = $php = [];

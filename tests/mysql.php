@@ -101,7 +101,7 @@ foreach ([
     ['int', 'q', 'The column `q` is null in a row. Let it be missing with a type like `string?`, or give it a value with `coalesce`.'],
     ['string', 'l + 0e0 as o', 'The column `o` is a float or double, which Ceb does not have yet. Give it as text with `cast(... as char)`.'],
     ['string', 'm', 'The column `m` has bytes in it that are no text.'],
-    ['string', 'cast(1 as signed) as n', 'The column `n` is a number, and the field is a string.'],
+    ['string', 'cast(1 as signed) as n', 'The column `n` is a number, and the field is a text.'],
 ] as [$type, $column, $problem]) {
     $start = "let x: {$type} = ";
     same("{$column} as {$type}", ['', 'test.ceb:2:' . (strlen($start) + 1) . "  {$problem}\n", 1], program("{$start}mysql.one(\"select {$column} from ceb_types\")?"));
@@ -126,12 +126,12 @@ $refusals = [
 let x: list<int> = mysql.query("select id from t where id = {id}")' => [2, 32, 'Values do not go into the text of a statement. Write `?` for each, and give them after it.', 'mysql.query("... where id = ?", id)'],
     'let x: list<int> = mysql.query("select ?, \'?\', `?` -- ?")' => [1, 20, 'This statement has 1 `?`, and gets 0 values.', null],
     'let x: list<int> = mysql.query("select 1", 2)' => [1, 20, 'This statement has 0 `?`, and gets 1 value.', null],
-    'let x: list<int> = mysql.query("select ?", [1])' => [1, 44, 'A statement takes `int`, `string` and `bool`, and this is a `list<int>`.', null],
+    'enum E { A, B { n: int } }
+let x: list<int> = mysql.query("select ?", E.A)' => [2, 44, '`E` is an enum with data, which has no usual form in JSON. Put it into a struct of your own.', null],
+    'let x: list<list<int>> = mysql.query("select 1")' => [1, 26, 'A row cannot become a `list<int>`. It can be a struct with a field for each column.', null],
     'let x: int = mysql.query("select 1")' => [1, 14, '`mysql.query` gives a list, and this is to be an `int`.', 'list<int>'],
     'let x = mysql.query("select 1")' => [1, 9, '`mysql.query` has to know what to give. Write the type.', 'let value: User = mysql.query(...)'],
     'let x: int = mysql.one("select 1")' => [1, 14, '`mysql.one` can fail with `mysql.NoRow`. Pass that on with `?`, or handle it with `catch`.', 'mysql.one(...)?'],
-    'struct R { a: list<int> }
-let x: list<R> = mysql.query("select 1")' => [2, 18, 'A column gives an `int`, a `string` or a `bool`, and `a` is a `list<int>`.', null],
 ];
 foreach ($refusals as $source => $expected) {
     $problem = (new Compiler($source, 'test.ceb'))->check()[0];
@@ -248,10 +248,64 @@ foreach (array_keys($users) as $user) {
     $pdo->exec("drop user {$user}");
 }
 
-// The example application, with the tests that are in its file.
-$process = proc_open([PHP_BINARY, '-n', __DIR__ . '/../bin/ceb', 'test', __DIR__ . '/../examples/todos.ceb'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['DATABASE_URL' => $address] + getenv());
-same('the example application', ["ok      make, change and delete a todo\nok      what is wrong is said\nok      pages, search and tags\n3 of 3 tests passed\n", ''], [stream_get_contents($pipes[1]), stream_get_contents($pipes[2])]);
-proc_close($process);
+// An enum is its text in a column, and lists, maps and structs are JSON.
+$source = <<<'CEB'
+    enum Status { Open = "open", Done = "done" }
+    struct Item { name: string, count: int = 1, status: Status = Status.Open }
+    struct Row { id: int, status: Status, was: Status?, tags: list<string>, items: list<Item>?, counts: map<string, int>, item: Item? }
+    fn put(row: Row) { mysql.run("insert into ceb_kinds values (?, ?, ?, ?, ?, ?, ?)", row.id, row.status, row.was, row.tags, row.items, row.counts, row.item) catch { _ -> {} } }
+    fn get(id: int): Row { mysql.one("select * from ceb_kinds where id = ?", id) catch { _ -> Row { id: 0, status: Status.Open, was: none, tags: [], items: none, counts: [], item: none } } }
+    var kept: list<Row> = []
+    for i in 0..40 {
+        var tags: list<string> = []
+        for j in 0..i % 5 { tags.push("tag \"{j}\" é") }
+        put(Row { id: i, status: if i % 2 == 0 { Status.Open } else { Status.Done }, was: if i % 3 == 0 { none } else { Status.Done },
+            tags: tags, items: if i % 4 == 0 { none } else { [Item { name: "n{i}" }] }, counts: ["a": i], item: if i % 5 == 0 { Item { name: "x", status: Status.Done } } else { none } })
+        kept.push(get(i))
+    }
+    let all: list<Row> = mysql.query("select * from ceb_kinds order by id")
+    print(json.write(all) == json.write(kept))
+    print(json.write([all[0], all[7]]))
+    print(get(99).id)
+    let some: list<Status> = mysql.query("select status from ceb_kinds where id < 2 order by id")
+    print(some[1])
+    let none1: Status? = mysql.one("select was from ceb_kinds where id = 0")?
+    print(none1 == none)
+    CEB;
+foreach ([0, 1, 2] as $checking) {
+    $pdo->exec('drop table if exists ceb_kinds');
+    $pdo->exec("create table ceb_kinds (id int primary key, status enum('open', 'done', 'late'), was varchar(9), tags json, items json, counts text, item json)");
+    [$output, $errors, $status] = program($source, $checking);
+    same("enums and JSON in columns (checking {$checking})", ['true
+[{"id":0,"status":"open","was":null,"tags":[],"items":null,"counts":{"a":0},"item":{"name":"x","count":1,"status":"done"}},{"id":7,"status":"done","was":"done","tags":["tag \"0\" é","tag \"1\" é"],"items":[{"name":"n7","count":1,"status":"open"}],"counts":{"a":7},"item":null}]
+0
+done
+true
+', true, 0], [$output, $checking === 0 ? $errors === '' : str_starts_with($errors, '0 '), $status]);
+}
+same('as MySQL sees them', ['done', '["tag \"0\" é", "tag \"1\" é"]', '7'], $pdo->query('select status, tags, json_extract(counts, "$.a") from ceb_kinds where id = 7')->fetch(PDO::FETCH_NUM));
+$pdo->exec("update ceb_kinds set status = 'late' where id = 1");
+$pdo->exec('update ceb_kinds set tags = \'["a", 5]\' where id = 2');
+$pdo->exec('update ceb_kinds set counts = "" where id = 3');
+$struct = "enum Status { Open = \"open\", Done = \"done\" }\n";
+foreach ([
+    ['status: Status', 1, 'The column `status` has `late`, which is none of open, done.'],
+    ['tags: list<string>', 2, 'The column `tags` has JSON that does not fit: `[1]` needs a text'],
+    ['counts: map<string, int>', 3, 'The column `counts` has JSON that does not fit: it needs an object'],
+    ['id: Status', 3, 'The column `id` is a number, and the field is a text.'],
+] as [$field, $id, $problem]) {
+    same("a column that does not fit: {$field}", ['', "test.ceb:4:12  {$problem}\n", 1], program("{$struct}struct R { {$field} }\nlet r: R = mysql.one(\"select * from ceb_kinds where id = {$id}\")?"));
+}
+$pdo->exec('drop table ceb_kinds');
+
+// The example applications, with the tests that are in their files.
+$example = static function (string $name) use ($address): string {
+    $process = proc_open([PHP_BINARY, '-n', __DIR__ . '/../bin/ceb', 'test', __DIR__ . "/../examples/{$name}.ceb"], [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, null, ['DATABASE_URL' => $address] + getenv());
+    return (string) stream_get_contents($pipes[1]);
+};
+same('the example with a login', "ok      register, log in, write notes and log out\nok      a wrong login\n2 of 2 tests passed\n", $example('login'));
+$pdo->exec('drop table users, sessions, notes');
+same('the example with todos', "ok      make, change and delete a todo\nok      what is wrong is said\nok      pages, search and tags\n3 of 3 tests passed\n", $example('todos'));
 $pdo->exec('drop table todos');
 
 // The server: many requests that wait at the same time.

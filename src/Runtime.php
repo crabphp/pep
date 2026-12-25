@@ -62,6 +62,8 @@ final class Runtime
     /** @var array<string, true> The routines that there are already. */
     private array $given = [];
 
+    private bool $usesMysql = false;
+
     /** The number of the error `json.Invalid`. */
     private int $invalid = 0;
 
@@ -144,6 +146,30 @@ final class Runtime
         return self::name('remove', $map);
     }
 
+    /** Whether a value is in a database as a text that stands for it: the name of an enum, or JSON. */
+    public static function isTextInColumn(Type $type): bool
+    {
+        $type = $type->inner ?? $type;
+
+        return $type->isInMemory() && $type !== Type::string();
+    }
+
+    public static function hasTextInColumn(Type $row): bool
+    {
+        return $row->isStruct ? array_any($row->fields, static fn(array $field): bool => self::isTextInColumn($field['type'])) : self::isTextInColumn($row);
+    }
+
+    public static function toColumn(Type $type): string
+    {
+        return self::name('to_column', $type);
+    }
+
+    /** @param Type $type A row, or a list of them. */
+    public static function fromColumns(Type $type): string
+    {
+        return self::name('rows', $type);
+    }
+
     /** The name of the variant of an enum without data. */
     public static function nameOf(Type $enum): string
     {
@@ -200,6 +226,7 @@ final class Runtime
     {
         $runtime = new self();
         $runtime->invalid = $checked->errors['json.Invalid']->error ?? 0;
+        $runtime->usesMysql = isset($checked->errors['mysql.NoRow']);
         $calls = [];
         foreach ($routines as $routine) {
             foreach ($routine->types as $type) {
@@ -361,6 +388,9 @@ final class Runtime
         if ($this->invalid > 0) {
             $this->json($type);
         }
+        if ($this->usesMysql) {
+            $this->columns($type);
+        }
         if ($type === Type::string() || !$type->isInMemory()) {
             return;
         }
@@ -433,13 +463,66 @@ final class Runtime
         if ($type->isPlainEnum()) {
             $this->source .= 'fn ' . self::writeJson($type) . "(at: int, value: int): int { @write_json_text(at, " . self::nameOf($type) . "(value)) }\n"
                 . "fn {$read}(): int {\nlet name = @read_json_text()\nif @get(52) != 0 { return 0 }\n";
-            foreach (array_keys($type->variants) as $number => $variant) {
-                $this->source .= "if @same_text(name, @word(\"{$variant}\")) == 1 { return @variant({$number}) }\n";
+            foreach ($type->shownAs() as $number => $text) {
+                $this->source .= 'if @same_text(name, @word(' . self::written($text) . ")) == 1 { return " . self::variant($number) . " }\n";
             }
-            $this->source .= '@json_fail(@word("is none of ' . implode(', ', array_keys($type->variants)) . "\"))\n}\n";
+            $this->source .= '@json_fail(@word(' . self::written('is none of ' . implode(', ', $type->shownAs())) . "))\n}\n";
         }
         if ($type->isStruct) {
             $this->jsonOfStruct($type, $read);
+        }
+    }
+
+    /**
+     * The address of a variant without data. It has to be part of the program, where nothing copies
+     * or frees it, and hold the number of the variant. The length of a fixed text is such a word.
+     */
+    private static function variant(int $number): string
+    {
+        return '@word("' . str_repeat('.', $number) . '") + 8';
+    }
+
+    /** A text as it stands in a program. */
+    private static function written(string $text): string
+    {
+        return '"' . strtr($text, ['\\' => '\\\\', '"' => '\"', '{' => '\{', "\n" => '\n', "\t" => '\t', "\r" => '\r']) . '"';
+    }
+
+    /** What stands in a column for a value that is neither a number nor a text, and back. */
+    private function columns(Type $type): void
+    {
+        if (self::isTextInColumn($type) && $type->error === 0) {
+            $inner = $type->inner ?? $type;
+            $this->source .= 'fn ' . self::toColumn($type) . "(value: int): int {\nif value == 0 { return 0 }\n"
+                . ($inner->isPlainEnum() ? self::nameOf($inner) . '(value)' : '@end_json(' . self::writeJson($inner) . '(@begin_json(), value))') . "\n}\n";
+            $this->source .= 'fn ' . self::name('column', $type) . "(text: int, name: int): int {\nif text == 0 { return 0 }\n";
+            if ($inner->isPlainEnum()) {
+                foreach ($inner->shownAs() as $number => $text) {
+                    $this->source .= 'if @same_text(text, @word(' . self::written($text) . ")) == 1 { return " . self::variant($number) . " }\n";
+                }
+                $this->source .= '@column_stop(name, @join(@join(@word("` has `"), text), @word(' . self::written('`, which is none of ' . implode(', ', $inner->shownAs()) . '.') . ")))\n0\n}\n";
+            } else {
+                $this->source .= 'let value = ' . self::readJson($inner) . "(text)\nif @get(" . self::ERROR . ") != 0 { @column_stop(name, @column_problem(value)) }\nvalue\n}\n";
+            }
+        }
+        $row = $type->item ?? $type;
+        if (!self::hasTextInColumn($row)) {
+            return;
+        }
+        if ($type->item !== null) {
+            $this->source .= 'fn ' . self::fromColumns($type) . "(rows: int): int {\nfor i in 0..@load(rows + 8) { @set_item(rows, i, " . self::fromColumns($row) . "(@item(rows, i))) }\nrows\n}\n";
+        } elseif (!$type->isStruct) {
+            $this->source .= 'fn ' . self::fromColumns($type) . '(text: int): int { ' . self::name('column', $type) . "(text, @word(\"\")) }\n";
+        } else {
+            // 0 when there was no row, and then the number of that error has to stay.
+            $this->source .= 'fn ' . self::fromColumns($type) . "(row: int): int {\nif row == 0 { return 0 }\n";
+            foreach (array_keys($type->fields) as $index => $name) {
+                $field = $type->fields[$name]['type'];
+                if (self::isTextInColumn($field)) {
+                    $this->source .= '@store(row + ' . 8 * $index . ', ' . self::name('column', $field) . '(@load(row + ' . 8 * $index . "), @word(\"{$name}\")))\n";
+                }
+            }
+            $this->source .= "row\n}\n";
         }
     }
 
@@ -549,8 +632,8 @@ final class Runtime
     {
         if ($type->isPlainEnum()) {
             $this->source .= 'fn ' . self::nameOf($type) . "(value: int): int {\nlet number = @load(value)\n";
-            foreach (array_keys($type->variants) as $number => $variant) {
-                $this->source .= "if number == {$number} { return @word(\"{$variant}\") }\n";
+            foreach ($type->shownAs() as $number => $text) {
+                $this->source .= "if number == {$number} { return @word(" . self::written($text) . ") }\n";
             }
             $this->source .= "@word(\"\")\n}\n";
         }

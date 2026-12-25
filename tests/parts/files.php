@@ -184,7 +184,7 @@ same('order of texts', [$expected, '', 0], program($source));
 
 foreach ([
     'file.read("x")' => '1:1 `file.read` can fail with `file.Problem`. Pass that on with `?`, or handle it with `catch`. Write: file.read(...)?',
-    'let file = 1' => '1:5 `file` is a part of the standard library. Choose another name.',
+    'let file = 1' => '',
     "let a = 1\ntest \"x\" { assert a == 1 }" => '2:19 A test does not see `a`: it runs without the script. Make what it needs in the test.',
     'if true { test "x" { } }' => '1:16 A test cannot be inside another block. Move it to the top level.',
     'test "a{1}" { }' => '1:6 The name of a test is a plain text. Write: test "adds two numbers" {',

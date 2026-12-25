@@ -280,6 +280,39 @@ posix_kill($before[0], SIGKILL);
 usleep(400_000);
 same('a killed worker is replaced', [count($before), false], [count($workers()), in_array($before[0], $workers(), true)]);
 same('and serves', 200, status($get('/')));
+// Hashing a password takes 0.4 seconds, in turns with everyone else. On one processor there is
+// one worker, so nobody else can answer in its place.
+$place = '127.0.0.1:' . (PORT + 1);
+$pinned = "{$directory}/pinned";
+file_put_contents($pinned, (new Ceb\Compiler(str_replace('127.0.0.1:' . PORT, $place, (string) file_get_contents(__DIR__ . '/server.ceb')), 'server.ceb'))->compile());
+chmod($pinned, 0o700);
+$single = proc_open(['taskset', '-c', '0', $pinned], [1 => ['file', '/dev/null', 'w']], $pipes);
+for ($try = 0; $try < 100 && !($other = @stream_socket_client("tcp://{$place}")); $try++) {
+    usleep(20_000);
+}
+$hashing = [];
+for ($i = 0; $i < 3; $i++) {
+    $hashing[] = $socket = stream_socket_client("tcp://{$place}");
+    fwrite($socket, $get("/hash?{$i}"));
+}
+usleep(30_000);
+$times = [];
+for ($i = 0; $i < 25; $i++) {
+    $start = microtime(true);
+    fwrite($other, $get('/x'));
+    response($other);
+    $times[] = microtime(true) - $start;
+}
+sort($times);
+same('others are answered while passwords are hashed', true, $times[12] < 0.1);
+$right = 0;
+foreach ($hashing as $i => $socket) {
+    $right += password_verify((string) $i, response($socket)[2] ?? '') ? 1 : 0;
+}
+same('and each gets its own hash', 3, $right);
+proc_terminate($single);
+proc_close($single);
+
 if (($argv[1] ?? '') === 'slow') {
     [$idle, $part] = [connect(), connect()];
     fwrite($idle, $get('/'));

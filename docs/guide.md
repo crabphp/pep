@@ -221,7 +221,14 @@ print(status)                                  // -> Open
 print(status == Status.Done)                   // -> false
 ```
 
-An enum without any data can be printed and compared, and is its name in JSON.
+An enum without any data can be printed and compared, and is its name in JSON and in a database. A variant can have a text of its own for all of that:
+
+```ceb
+enum Status { Open = "open", InProgress = "in-progress" }
+print(Status.InProgress)             // -> in-progress
+let read: Status = json.read("\"open\"")?
+print(read == Status.Open)           // -> true
+```
 
 ## Match
 
@@ -382,6 +389,35 @@ print(text)                                       // -> there is no such file
 
 All of these but `file.exists` can fail with `file.Problem`, which has the `path` and the `problem`. `file.write` replaces what was there. `file.list(path)` gives the names in a directory, in order. Files are UTF-8 text.
 
+## Time
+
+A moment is an `int`: the seconds since the start of 1970, in UTC. So a difference is a plain `-`, and tomorrow is `+ 86400`.
+
+```ceb
+let start = time.read("2026-12-25T05:06:07+07:00") ?? 0
+print(start)                                      // -> 1798149967
+print(time.text(start))                           // -> 2026-12-24 22:06:07
+print(time.iso(start + 86400))                    // -> 2026-12-25T22:06:07Z
+let date = time.date(start)
+print("{date.year} {date.month} {date.weekday}")  // -> 2026 12 4
+let next = time.from(time.Date { year: date.year, month: date.month + 1 })
+print(time.text(next))                            // -> 2027-01-01 00:00:00
+```
+
+- `time.now()` is this moment. `time.milliseconds()` is only for how long something took.
+- `time.read` takes what `time.text` and `time.iso` give, also without a time of day or with a zone, and gives an `int?`.
+- `weekday` is 1 for Monday to 7 for Sunday.
+- To show the time of a zone, add its seconds: `time.text(time.now() + 7 * 3600)`.
+
+## Passwords and tokens
+
+- `crypto.hashPassword(password)` gives the hash to keep, and `crypto.checkPassword(password, hash)` says whether a password is right. The hashes are bcrypt, so those of PHP's `password_hash` work and the other way around. Only the first 72 bytes of a password count. Each takes about 0.4 seconds on purpose, in which a server goes on with other requests.
+- `crypto.token()` is a text that nobody can guess, for a session or a link in a mail. Keep only its `crypto.sha256(token)` in the database.
+- `crypto.random(1, 6)` is any of these numbers.
+- `crypto.sign(text, key)` is an HMAC with SHA-256, for example of a webhook. Compare it with `crypto.same(a, b)`.
+
+[examples/login.ceb](../examples/login.ceb) puts these together.
+
 ## The program itself
 
 - `program.args()` is a list of what stands after the file: `ceb run hello.ceb Dau`.
@@ -425,7 +461,7 @@ http.serve("127.0.0.1:8080", handle)?
 
 `http.serve` calls the function for each request, until Ctrl+C. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
 
-- `http.Request` has `method`, `path`, `query` (what comes after the `?`) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`.
+- `http.Request` has `method`, `path`, `query` (what comes after the `?`) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, and `http.cookie(request, "session")` a cookie. `http.setCookie("session", token, 86400)` makes the header that gives a client one for a day.
 - `http.Response` has `status` (200), `type` (plain text), `body` and `headers`, a `list<http.Header>` with `name` and `value`.
 - `path` and `query` are as they were sent, with `%20` for a space. `http.values(request.query)` makes a `map<string, string>` of `page=2&search=red+crab`. HTML forms send their body in the same form.
 - A request can have 64 KB of headers and 1 MB of body. Text that is not UTF-8 is refused.
@@ -460,8 +496,9 @@ print(show(1).status)
 ```
 
 - `mysql.query` gives a list, `mysql.one` the first row or fails with `mysql.NoRow`, and `mysql.run` is for all that gives no rows: it gives `changed`, how many rows, and `id`, the number of a new one. It fails with `mysql.Duplicate` when something may be there only once.
-- A row becomes the struct that is written, by the names of its columns. Every field needs a column; other columns are ignored. For one column it can also be an `int`, `string` or `bool`.
-- Numbers become `int`, dates and decimals `string`. A column that can be null needs a type like `string?`, and `none` as a value is written as null. There is no `float` yet: use `cast(... as char)`.
+- A row becomes the struct that is written, by the names of its columns. Every field needs a column; other columns are ignored. For one column it can also be an `int`, `string`, `bool` or an enum.
+- A field that is an enum takes its text. A list, a map or a struct in a field is JSON in the column. Values after the statement go in the same way, so `mysql.run("update todos set tags = ?", ["home"])` is right.
+- Numbers become `int`, dates and decimals `string`: see `time.read`. A column that can be null needs a type like `string?`, and `none` as a value is written as null. There is no `float` yet: use `cast(... as char)`.
 - A value inside the text of a statement, `"... where id = {id}"`, is refused. That is how strangers get to write statements of their own.
 - A wrong statement or a database that is gone is not a failure to handle. It ends the request with the status 500 and says why, with the line.
 - For a transaction, `mysql.run("start transaction")` and `mysql.run("commit")`. One that a request does not end is rolled back.

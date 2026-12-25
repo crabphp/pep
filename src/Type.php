@@ -21,6 +21,9 @@ final class Type
     /** @var array<string, array<string, array{type: self, default: ?Expression}>> The fields of each variant of an enum, in order. */
     public array $variants = [];
 
+    /** @var array<string, string> What a variant is as text, where that is not its name. */
+    public array $texts = [];
+
     /** For an error its number in the program, from 1 on; 0 for all other types. */
     public int $error = 0;
 
@@ -116,6 +119,12 @@ final class Type
     public function isPlainEnum(): bool
     {
         return $this->isEnum && !array_any($this->variants, static fn(array $fields): bool => $fields !== []);
+    }
+
+    /** @return list<string> What each variant is when it is shown, in JSON and in a database. */
+    public function shownAs(): array
+    {
+        return array_map(fn(string $variant): string => $this->texts[$variant] ?? $variant, array_keys($this->variants));
     }
 
     /** A new type each time: two programs may both have a `User`. */

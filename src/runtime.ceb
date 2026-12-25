@@ -803,11 +803,18 @@ fn @json_error(): int {
     error
 }
 
-// A variant without data, for the few that are read and not written in the program.
-fn @variant(number: int): int {
-    let place = @scratch(8)
-    @store(place, number)
-    place
+// A value in a row that is not what its field can be. Ends the request, with the place of the statement.
+fn @column_stop(name: int, problem: int) {
+    let place = @load(@get(46) + 192)
+    let column = if @load(name + 8) == 0 { @word("The column") } else { @join(@word("The column `"), name) }
+    @stop(if place == 0 { @word("") } else { place }, @join(column, if @load(name + 8) == 0 { @part(problem, 1, @load(problem + 8)) } else { problem }))
+}
+
+// From the error `json.Invalid`: "items[2].price" and "needs a text".
+fn @column_problem(error: int): int {
+    let field = @load(error)
+    let where = if @load(field + 8) == 0 { @word("it ") } else { @join(@join(@word("`"), field), @word("` ")) }
+    @join(@word("` has JSON that does not fit: "), @join(where, @load(error + 8)))
 }
 
 fn @json_start(text: int) {
@@ -1157,8 +1164,18 @@ fn @task_wait(seconds: int): int {
 
 // The loop goes on with it, soon.
 fn @task_ready(task: int) {
+    // It has what it waited for, so its time cannot run out any more.
+    @store(task + 96, @get(56) + 86400)
     @store(task + 128, @get(57))
     @set(57, task)
+}
+
+// In the middle of long work: lets the others go on first. The script itself has no others.
+fn @task_turn() {
+    let task = @get(46)
+    if task == @get(45) { return }
+    @task_ready(task)
+    @task_wait(3600)
 }
 
 // Files that tasks wait for. Each has 128 bytes at its number: 0 what it is, 2

@@ -24,13 +24,10 @@ v0.1 is done when:
 
 Simple code, written by a normal developer or an agent, answers requests faster than the same simple code in other languages. To know early whether that can work, a web server, JSON, tasks that wait and MySQL came before the rest of v0.1. **The [comparison](../bench/web/README.md) says it can**, also with a query in each request.
 
-The language has caught up with its server. A first [application](../examples/todos.ceb), a todo API with its tests, showed what comes next:
+The language has caught up with its server. Two applications with their tests, [todos](../examples/todos.ceb) and one with a [login](../examples/login.ceb), showed what was missing. Enums and JSON in MySQL rows, time, password hashes, tokens and cookies are done. What comes next:
 
-1. An `enum`, or a value that is JSON in its column, as a field of a MySQL row
-2. Dates and the time
-3. What a login needs: password hashes and random tokens
-4. More than one file for a program
-5. `float`
+1. More than one file for a program
+2. `float`
 
 ## Later
 

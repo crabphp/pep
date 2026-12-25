@@ -29,7 +29,7 @@ final class Lexer
     private array $texts = [];
 
     /** The parts of the standard library. `http.serve` is one name. */
-    public const array MODULES = ['file', 'http', 'json', 'mysql', 'program'];
+    public const array MODULES = ['crypto', 'file', 'http', 'json', 'mysql', 'program', 'time'];
 
     /**
      * @param bool $runtime Whether names may start with `@`, as those of the runtime do.
@@ -104,7 +104,12 @@ final class Lexer
         if (preg_match('/\G[0-9][0-9A-Za-z_]*(\.[0-9]+)?/', $this->source, $match, 0, $this->offset) === 1) {
             return $this->number($match[0], $position);
         }
-        if (preg_match('/\G(?:' . implode('|', self::MODULES) . ')\.[A-Za-z_][A-Za-z0-9_]*/', $this->source, $match, 0, $this->offset) === 1) {
+        // Only the names that are there, so that `file.name` can be the field of a variable.
+        if (
+            preg_match('/\G(' . implode('|', self::MODULES) . ')\.([A-Za-z_][A-Za-z0-9_]*)/', $this->source, $match, 0, $this->offset) === 1
+            && !in_array($this->source[$this->offset - 1] ?? '', ['.', '@'], true)
+            && ($this->runtime || in_array($match[2], Library::names($match[1]), true))
+        ) {
             return $this->token(TokenKind::Name, $match[0], $position);
         }
         if (preg_match($this->runtime ? '/\G@?[A-Za-z_][A-Za-z0-9_]*/' : '/\G[A-Za-z_][A-Za-z0-9_]*/', $this->source, $match, 0, $this->offset) === 1) {

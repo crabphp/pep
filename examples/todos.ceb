@@ -2,14 +2,14 @@
 //
 //     DATABASE_URL=mysql://user:password@127.0.0.1:3306/todos ceb run examples/todos.ceb
 //
-// GET    /todos?status=Open&search=milk&page=2
+// GET    /todos?status=open&search=milk&page=2
 // POST   /todos          {"title": "Buy milk", "note": "two", "tags": ["shop"]}
 // GET    /todos/5
-// PATCH  /todos/5        {"status": "Done"}: only what is there changes
+// PATCH  /todos/5        {"status": "done"}: only what is there changes
 // DELETE /todos/5
 // GET    /tags           how many open todos each tag has
 
-enum Status { Open, Done }
+enum Status { Open = "open", Done = "done" }
 
 struct Todo { id: int, title: string, note: string?, status: Status, tags: list<string> }
 struct NewTodo { title: string, note: string? = none, tags: list<string> = [] }
@@ -17,29 +17,15 @@ struct Changes { title: string?, note: string?, status: Status?, tags: list<stri
 struct Page { todos: list<Todo>, page: int, more: bool }
 struct Wrong { field: string, problem: string }
 
-// As it is in the table: the tags are JSON, and the status is a text.
-struct Row { id: int, title: string, note: string?, status: string, tags: string }
-
 error NotFound
 error Refused { field: string, problem: string }
 
 fn setUp() {
-    mysql.run("create table if not exists todos (id int primary key auto_increment, title varchar(200) not null, note text, status varchar(10) not null default 'Open', tags json not null)") catch { _ -> {} }
-}
-
-fn todoOf(row: Row): Todo {
-    Todo {
-        id: row.id
-        title: row.title
-        note: row.note
-        status: if row.status == "Done" { Status.Done } else { Status.Open }
-        tags: json.read(row.tags) catch { _ -> [] }
-    }
+    mysql.run("create table if not exists todos (id int primary key auto_increment, title varchar(200) not null, note text, status varchar(10) not null default 'open', tags json not null)") catch { _ -> {} }
 }
 
 fn find(id: int): Todo fails NotFound {
-    let row: Row = mysql.one("select * from todos where id = ?", id) catch { mysql.NoRow -> fail NotFound }
-    todoOf(row)
+    mysql.one("select * from todos where id = ?", id) catch { mysql.NoRow -> fail NotFound }
 }
 
 fn checkTitle(title: string): string fails Refused {
@@ -51,7 +37,7 @@ fn checkTitle(title: string): string fails Refused {
 
 fn create(new: NewTodo): Todo fails Refused, NotFound {
     let title = checkTitle(new.title)?
-    let made = mysql.run("insert into todos (title, note, tags) values (?, ?, ?)", title, new.note, json.write(new.tags)) catch {
+    let made = mysql.run("insert into todos (title, note, tags) values (?, ?, ?)", title, new.note, new.tags) catch {
         mysql.Duplicate { problem } -> fail Refused { field: "", problem: problem }
     }
     find(made.id)?
@@ -63,7 +49,7 @@ fn change(id: int, changes: Changes): Todo fails Refused, NotFound {
     if changes.note != none { todo.note = changes.note }
     todo.status = changes.status ?? todo.status
     todo.tags = changes.tags ?? todo.tags
-    mysql.run("update todos set title = ?, note = ?, status = ?, tags = ? where id = ?", todo.title, todo.note, "{todo.status}", json.write(todo.tags), id) catch { _ -> {} }
+    mysql.run("update todos set title = ?, note = ?, status = ?, tags = ? where id = ?", todo.title, todo.note, todo.status, todo.tags, id) catch { _ -> {} }
     todo
 }
 
@@ -73,19 +59,20 @@ fn page(values: map<string, string>): Page fails Refused {
     if number < 1 { fail Refused { field: "page", problem: "is no number from 1 on" } }
     let status = values["status"]
     let search = values["search"] ?? ""
-    let rows: list<Row> = mysql.query(
+    var todos: list<Todo> = mysql.query(
         "select * from todos where (? is null or status = ?) and instr(title, ?) order by id limit ? offset ?",
         status, status, search, size + 1, (number - 1) * size,
     )
-    var todos: list<Todo> = []
-    for i, row in rows { if i < size { todos.push(todoOf(row)) } }
-    Page { todos: todos, page: number, more: rows.len > size }
+    // One more than fits tells whether there is another page.
+    let more = todos.len > size
+    if more { todos.pop() }
+    Page { todos: todos, page: number, more: more }
 }
 
 fn countTags(): map<string, int> {
-    let rows: list<Row> = mysql.query("select * from todos where status = 'Open'")
+    let todos: list<Todo> = mysql.query("select * from todos where status = 'open'")
     var counts: map<string, int> = []
-    for row in rows { for tag in todoOf(row).tags { (counts[tag] ?? 0) += 1 } }
+    for todo in todos { for tag in todo.tags { (counts[tag] ?? 0) += 1 } }
     counts
 }
 
@@ -162,7 +149,7 @@ test "make, change and delete a todo" {
     assert todo.note == none
     assert todo.status == Status.Open
 
-    let changed = ask("PATCH", "/todos/{todo.id}", "\{\"status\":\"Done\",\"note\":\"two\"\}")
+    let changed = ask("PATCH", "/todos/{todo.id}", "\{\"status\":\"done\",\"note\":\"two\"\}")
     assert changed.status == 200
     let after = find(todo.id)?
     assert after.title == "Buy milk"
@@ -190,7 +177,7 @@ test "pages, search and tags" {
     var ids: list<int> = []
     for i in 0..45 { ids.push(create(NewTodo { title: "{word} {i}", tags: [word, "{word}{i % 2}"] })?.id) }
     let first: Page = json.read(ask("GET", "/todos?search={word}+", "").body)?
-    let last: Page = json.read(ask("GET", "/todos?search={word}+&page=3&status=Open", "").body)?
+    let last: Page = json.read(ask("GET", "/todos?search={word}+&page=3&status=open", "").body)?
     let counts = countTags()
     for id in ids { delete(id)? }
     assert first.todos.len == 20 && first.more

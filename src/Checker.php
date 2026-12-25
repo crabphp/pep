@@ -193,11 +193,20 @@ final class Checker
         if ($enum->variants === []) {
             throw new Problem($enum->position, 'An enum needs at least one variant.');
         }
-        foreach ($enum->variants as [$position, $variant, $declared]) {
+        foreach ($enum->variants as [$position, $variant, $declared, $text]) {
+            if ($text !== null) {
+                if (array_any($enum->variants, static fn(array $other): bool => $other[2] !== [])) {
+                    throw new Problem($position, 'Only an enum without data is a text.');
+                }
+                $type->texts[$variant] = $text;
+            }
             if (isset($type->variants[$variant])) {
                 throw new Problem($position, "`{$enum->name}` already has a variant `{$variant}`.");
             }
             $type->variants[$variant] = [];
+            if (count(array_unique($type->shownAs())) !== count($type->variants)) {
+                throw new Problem($position, 'Two variants would be the same text: `' . ($text ?? $variant) . '`.');
+            }
             foreach ($declared as [$fieldPosition, $name, $typeName, $default]) {
                 if (isset($type->variants[$variant][$name])) {
                     throw new Problem($fieldPosition, "`{$variant}` already has a field `{$name}`.");
@@ -1345,6 +1354,7 @@ final class Checker
         };
         throw new Problem($node->position, match (true) {
             isset($this->functions[$node->name]) => "`{$node->name}` is a function. Call it with `{$node->name}(...)`.",
+            in_array($node->name, Lexer::MODULES, true) => "There is no such thing in `{$node->name}`. It has " . self::names(array_fill_keys(Library::names($node->name), true)) . '.',
             in_array(strtolower($node->name), ['null', 'nil', 'undefined'], true) => 'Ceb has no null. What may be missing has a type like `string?`, and is `none` then.',
             default => "There is nothing called `{$node->name}`.",
         }, $write);
@@ -1377,9 +1387,8 @@ final class Checker
         $parameters = [Type::string()];
         foreach (array_slice($node->arguments, 1) as $value) {
             $type = $this->value($value);
-            if (!in_array($type->inner ?? $type, [Type::int(), Type::string(), Type::bool()], true)) {
-                throw new Problem($value->position, "A statement takes `int`, `string` and `bool`, and this is {$type->described()}.");
-            }
+            // Any other value goes in as text: an enum as its name, and all else as JSON.
+            $this->needJson($type, $value->position);
             $parameters[] = $type;
         }
 
@@ -1394,14 +1403,11 @@ final class Checker
             throw new Problem($node->position, "`mysql.query` gives a list, and this is to be {$result->described()}.", "list<{$result->name}>");
         }
         $simple = [Type::int(), Type::string(), Type::bool()];
-        $simple = [...$simple, ...array_map(Type::maybe(...), $simple)];
         if ($row->isStruct && $row->fields !== []) {
-            foreach ($row->fields as $name => $field) {
-                if (!in_array($field['type'], $simple, true)) {
-                    throw new Problem($node->position, "A column gives an `int`, a `string` or a `bool`, and `{$name}` is {$field['type']->described()}.");
-                }
+            foreach ($row->fields as $field) {
+                $this->needJson($field['type'], $node->position);
             }
-        } elseif (!in_array($row, $simple, true)) {
+        } elseif (!in_array($row->inner ?? $row, $simple, true) && !($row->inner ?? $row)->isPlainEnum()) {
             throw new Problem($node->position, "A row cannot become {$row->described()}. It can be a struct with a field for each column.");
         }
     }

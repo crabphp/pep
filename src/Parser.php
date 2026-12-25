@@ -245,12 +245,21 @@ final class Parser
     private function test(): Test
     {
         $this->take();
-        $name = $this->text($this->take());
-        if (count($name->parts) !== 1 || !is_string($name->parts[0])) {
-            throw new Problem($name->position, 'The name of a test is a plain text.', 'test "adds two numbers" {');
+        $position = $this->current()->position;
+        $name = $this->plainText($this->current(), 'The name of a test is a plain text.', 'test "adds two numbers" {');
+
+        return new Test($position, $name, $this->block());
+    }
+
+    /** A text without values in it. */
+    private function plainText(Token $quote, string $problem, string $write): string
+    {
+        $parts = $quote->kind === TokenKind::Quote ? $this->text($this->take())->parts : [];
+        if (count($parts) !== 1 || !is_string($parts[0])) {
+            throw new Problem($quote->position, $problem, $write);
         }
 
-        return new Test($name->position, $name->parts[0], $this->block());
+        return $parts[0];
     }
 
     private function assignment(Expression $target): Assignment
@@ -370,7 +379,13 @@ final class Parser
             if (!self::isCapital($variant->text)) {
                 throw new Problem($variant->position, 'The name of a variant starts with a capital.', ucfirst($variant->text));
             }
-            $variants[] = [$variant->position, $variant->text, $this->at(TokenKind::OpenBlock) ? $this->declaredFields() : []];
+            $fields = $this->at(TokenKind::OpenBlock) ? $this->declaredFields() : [];
+            $text = null;
+            if ($this->at(TokenKind::Assign)) {
+                $this->take();
+                $text = $this->plainText($this->current(), 'What a variant is as text is a plain text.', "{$variant->text} = \"" . lcfirst($variant->text) . '"');
+            }
+            $variants[] = [$variant->position, $variant->text, $fields, $text];
         });
 
         return new EnumDeclaration($name->position, $name->text, $variants);
@@ -524,9 +539,6 @@ final class Parser
     private function ownName(string $what): Token
     {
         $name = $this->name($what);
-        if (in_array($name->text, Lexer::MODULES, true)) {
-            throw new Problem($name->position, "`{$name->text}` is a part of the standard library. Choose another name.");
-        }
         if (self::isCapital($name->text)) {
             throw new Problem($name->position, 'Only the names of your types start with a capital.', lcfirst($name->text));
         }

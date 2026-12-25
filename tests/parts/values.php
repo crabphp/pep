@@ -40,6 +40,9 @@ foreach ([
     'a variant and then a block' => [$status . "let s = Status.Open\nif s == Status.Open { print(1) }\nif s != Status.Open { }\nwhile s == Status.Late {\n print(2)\n}\nfn f(): int {\n if Status.Done == Status.Open { return 1 }\n 2\n}\nprint(f())", "1\n2\n"],
     'an enum and a struct in each other' => ["struct S { e: E, n: int }\nenum E { End, More { s: S } }\nlet s = S { e: E.More { s: S { e: E.End, n: 1 } }, n: 2 }\nprint(s.n + match s.e { End -> 0, More { s: inner } -> inner.n * 10 })", "12\n"],
 
+    // One that is read while the program runs has to last as long as one that is written in it.
+    'an enum out of JSON' => ["enum S { A, B, C }\nstruct R { s: S, m: S?, l: list<S> }\nfn f(i: int): R { let t = [\"A\", \"B\", \"C\"][i % 3]\n json.read(\"\\{\\\"s\\\":\\\"{t}\\\",\\\"m\\\":\\\"{t}\\\",\\\"l\\\":[\\\"{t}\\\",\\\"B\\\"]\\}\") catch { _ -> R { s: S.A, m: none, l: [] } } }\nvar all: list<R> = []\nvar last = S.A\nfor i in 0..4 { let r = f(i)\n all.push(r)\n last = r.s }\nvar other = \"\"\nfor i in 0..50 { other += \"x{i}\" }\nprint(json.write(all))\nprint(\"{last} {other.len}\")", '[' . implode(',', array_map(static fn(string $t): string => "{\"s\":\"{$t}\",\"m\":\"{$t}\",\"l\":[\"{$t}\",\"B\"]}", ['A', 'B', 'C', 'A'])) . "]\nA 140\n"],
+
     // Match.
     'match numbers' => ["for i in -1..5 { print(match i { 0 -> \"zero\", 1 | 2 -> \"few\", -1 -> \"less\", _ -> \"many\" }) }", "less\nzero\nfew\nfew\nmany\nmany\n"],
     'match texts' => ["for s in [\"a\", \"bc\", \"\", \"x\"] { match s { \"a\" | \"bc\" -> print(1), \"\" -> print(2), _ -> print(s) } }", "1\n1\n2\nx\n"],

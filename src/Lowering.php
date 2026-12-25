@@ -1242,7 +1242,9 @@ final class Lowering
         if ($node->function === 'mysql.query') {
             [$function, $arguments] = $this->statementCall($node);
             $this->called[$function] = true;
-            $this->add(new Ir\Call($result ?? $this->allocate($this->type($node)), $function, $arguments));
+            $rows = $result ?? $this->allocate($this->type($node));
+            $this->add(new Ir\Call($rows, $function, $arguments));
+            $this->fromColumns($node, $rows);
             return;
         }
         if ($node->function === 'mysql.use') {
@@ -1269,17 +1271,24 @@ final class Lowering
      */
     private function statementCall(Ast\Call $node): array
     {
-        // Large when it may be missing.
+        // Large when it may be missing. What is no number and no text is one on its way.
         $letter = static function (Type $type) use (&$letter): string {
             return match (true) {
                 $type->inner !== null => strtoupper($letter($type->inner)),
                 $type === Type::int() => 'i',
-                $type === Type::string() => 't',
-                default => 'b',
+                $type === Type::bool() => 'b',
+                default => 't',
             };
         };
         $given = $this->operands($node->arguments);
         $kinds = implode('', array_map(fn(Expression $value): string => $letter($this->type($value)), array_slice($node->arguments, 1)));
+        foreach (array_slice($node->arguments, 1) as $index => $value) {
+            $type = $this->type($value);
+            if (Runtime::isTextInColumn($type)) {
+                $this->add(new Ir\Call($text = $this->allocate(Type::int()), Runtime::toColumn($type), [$given[$index + 1]]));
+                $given[$index + 1] = $text;
+            }
+        }
         $values = $this->allocate(Type::int());
         $this->add(new Build($values, true, array_slice($given, 1)));
         $arguments = [$given[0], $this->staticText($kinds), $values];
@@ -1299,6 +1308,16 @@ final class Lowering
         $this->sayPlace($node->position);
 
         return ['@' . strtr($node->function, '.', '_'), $arguments];
+    }
+
+    /** Makes enums, lists and so on of the texts that a statement gave for them, where they are. */
+    private function fromColumns(Ast\Call $node, int $rows): void
+    {
+        $type = $this->program->types[$node];
+        if (Runtime::hasTextInColumn($type->item ?? $type)) {
+            $this->add(new Ir\Call($rows, Runtime::fromColumns($type), [$rows]));
+            $this->read[] = $type;
+        }
     }
 
     /** Written straight to the end of scratch memory, where nothing else can come between. */
@@ -1333,6 +1352,9 @@ final class Lowering
         }
         $this->called[$function] = true;
         $this->add(new Ir\Call($given, $function, $arguments ?? $this->operands($node->arguments)));
+        if ($node->function === 'mysql.one') {
+            $this->fromColumns($node, $given);
+        }
         $error = $this->allocate(Type::int());
         $this->add(new Ir\Call($error, '@get', [$this->constant(Runtime::ERROR)]));
         $this->end(new BranchCompare(Comparison::Equal, $error, $this->constant(0), $worked, $failed));

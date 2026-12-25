@@ -26,6 +26,22 @@ fn http.json(body: string): http.Response { http.Response { type: "application/j
 // What the client said in a header, or "" when it is not there.
 fn http.header(request: http.Request, name: string): string? { @value(@http_header(@word(request.head), @word(name))) }
 
+// A cookie that the client sent back.
+fn http.cookie(request: http.Request, name: string): string? {
+    for part in (http.header(request, "Cookie") ?? "").split(";") {
+        let cookie = part.trim()
+        if cookie.startsWith(name + "=") { return @value(@part(@word(cookie), name.len + 1, cookie.len)) }
+    }
+    none
+}
+
+// The header that gives the client a cookie for so many seconds, or takes it away with 0. No script
+// can read it, other sites cannot send it along with their forms, and it never goes over plain HTTP
+// but to this machine itself.
+fn http.setCookie(name: string, value: string, seconds: int): http.Header {
+    http.Header { name: "Set-Cookie", value: "{name}={value}; Max-Age={seconds}; Path=/; HttpOnly; Secure; SameSite=Lax" }
+}
+
 // What comes after the `?`, by name: `page=2&q=a+b` is `["page": "2", "q": "a b"]`. The same
 // form is in the body of a request that an HTML form sends. Of a name that is there twice
 // the last counts, and what is no text after decoding is left out.
@@ -262,7 +278,8 @@ fn @http_work(listener: int, handle: int, signals: int) {
     @http_tick(s)
     while true {
         @flush()
-        let count = @syscall(232, epoll, @load(s + 24), 256, 1000, 0, 0)
+        // At most a second, and not at all when a task only let others go first.
+        let count = @syscall(232, epoll, @load(s + 24), 256, if @get(57) == 0 { 1000 } else { 0 }, 0, 0)
         @http_tick(s)
         for i in 0..count {
             let event = @load(s + 24) + i * 12
@@ -278,9 +295,12 @@ fn @http_work(listener: int, handle: int, signals: int) {
             }
         }
         // Tasks that others have made ready, such as one that waited for a free connection to the database.
-        while @get(57) != 0 {
-            let task = @get(57)
-            @set(57, @load(task + 128))
+        // Only those that are ready now: one that is ready again after its turn comes after the next events.
+        var next = @get(57)
+        @set(57, 0)
+        while next != 0 {
+            let task = next
+            next = @load(task + 128)
             @http_resume(s, task, 1)
         }
         if @load(s + 96) == 1 && @load(s + 64) == 0 { return }
