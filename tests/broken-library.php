@@ -257,6 +257,8 @@ final class Hostile
                     $part = trim($part, " \t\n\r\x0b\x0c");
                     if (str_starts_with($part, "{$b}=")) {
                         $right = substr($part, strlen($b) + 1);
+                        // Decoded, unless there is a `%` that says nothing.
+                        $right = preg_match('/%(?![0-9a-fA-F]{2})/', $right) === 1 ? $right : rawurldecode($right);
                         break;
                     }
                 }

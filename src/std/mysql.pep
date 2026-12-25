@@ -118,7 +118,8 @@ fn @mysql_number(from: int, length: int): int {
 // its state, 32 whether results end in an old way, 40 and 48 what of the input
 // is not used yet, 56 the next free one, 64 how many statements it has and 72
 // how much room they take, 80 the length of the last packet, 88 the database, 96
-// whether something was sent and nothing read since.
+// whether something was sent and nothing read since, 104 when a task gave it back, or
+// 0 when it has no memory to give to Linux.
 // From 1024 on are the statements, 32 bytes each: 0 the text, 8 its length, 16
 // its number, 24 how many values it takes. From 64 KB on are texts that are not
 // part of the program, from 1 MB on what is to be sent, and from 24 MB on what came.
@@ -201,12 +202,29 @@ fn @mysql_end(c: int) {
     let d = @load(c + 88)
     let next = @load(d + 48)
     if next == 0 {
+        @store(c + 104, @get(56))
+        @set(12, @code(@mysql_rest))
         @store(c + 56, @load(d + 40))
         @store(d + 40, c)
     } else {
         @store(d + 48, @load(next + 176))
         @store(next + 184, c)
         @task_ready(next)
+    }
+}
+
+// A free connection that nobody has used for 3 seconds: what was sent and what came goes back to Linux.
+// The server calls this once a second.
+fn @mysql_rest(now: int) {
+    let d = @get(58)
+    if d == 0 || @load(d + 56) != @get(59) { return }
+    var c = @load(d + 40)
+    while c != 0 {
+        if @load(c + 104) != 0 && @load(c + 104) + 3 < now {
+            @forget(c + 1048576, 66060288)
+            @store(c + 104, 0)
+        }
+        c = @load(c + 56)
     }
 }
 

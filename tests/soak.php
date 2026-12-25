@@ -43,9 +43,6 @@ final class Client
 
     private int $nextBlob = 0;
 
-    /** Until then there are very large answers, and many: a worker keeps the memory that its largest needed. */
-    private float $warmUntil = 0;
-
     public function __construct(private readonly int $number, private readonly string $address, private readonly string $folder)
     {
         $this->nextRow = $number * 1_000_000_000;
@@ -57,7 +54,6 @@ final class Client
     public function run(float $seconds): void
     {
         $until = microtime(true) + $seconds;
-        $this->warmUntil = microtime(true) + $seconds * 0.15;
         while (microtime(true) < $until && count($this->wrong) < 10) {
             match (mt_rand(0, 19)) {
                 0 => $this->slowly(),
@@ -162,10 +158,12 @@ final class Client
     /** Several requests in one go, answered in the same order. */
     private function severalOnOne(): void
     {
-        // Large answers are not among them: see tests/found/01-pipelined-answers.php.
-        $requests = array_map(fn(): array => $this->request(true), range(1, mt_rand(2, 8)));
+        // Now and then with large answers and a client that takes its time, so that they do not fit into the connection.
+        $isLarge = mt_rand(0, 5) === 0;
+        $requests = array_map(fn(): array => $this->request(!$isLarge), range(1, mt_rand(2, $isLarge ? 20 : 8)));
         $i = mt_rand(0, 5);
         $this->send($i, implode('', array_column($requests, 1)));
+        usleep($isLarge ? mt_rand(0, 300_000) : 0);
         foreach ($requests as $request) {
             if (!$this->check($request, self::response($this->kept($i)), 'one of ' . count($requests) . ' on a connection')) {
                 $this->forget($i);
@@ -209,7 +207,7 @@ final class Client
         [$a, $b] = [mt_rand(1, 5), mt_rand(6, 10)];
         $bytes = match (mt_rand(0, 6)) {
             0 => substr($this->order()[1], 0, mt_rand(1, 150)),
-            1 => self::get('/big?' . (microtime(true) < $this->warmUntil ? 40_000 : 4_000)) . self::get('/'),
+            1 => self::get('/big?' . mt_rand(0, 40_000)) . self::get('/'),
             2 => self::get('/sleep?20'),
             3 => self::get("/rows?from={$this->nextRow}") . substr($this->order()[1], 0, 90),
             4 => self::post('/move', json_encode(['from' => $a, 'to' => $b, 'amount' => 1, 'how' => 'commit'])),
@@ -310,7 +308,7 @@ final class Client
             return ['hash', self::get("/hash?{$password}"), static fn(array $r): bool => $r[0] === 200 && password_verify($password, $r[2])];
         }
         if (!$isSmall && $n < 3) {
-            $lines = microtime(true) < $this->warmUntil && mt_rand(1, 6) === 1 ? 60_000 : mt_rand(0, 3_000);
+            $lines = mt_rand(1, 25) === 1 ? 60_000 : mt_rand(0, 3_000);
             $right = '';
             for ($i = 0; $i < $lines; $i++) {
                 $right .= "line {$i} of a long answer\n";
@@ -393,7 +391,7 @@ final class Client
 
     private function echo(bool $isSmall): array
     {
-        $body = mt_rand(0, 1) ? self::bytes(20_000) : str_repeat(self::text() . 'x', mt_rand(1, mt_rand(0, 40) === 0 && !$isSmall && microtime(true) < $this->warmUntil ? 5_000 : 60));
+        $body = mt_rand(0, 1) ? self::bytes(20_000) : str_repeat(self::text() . 'x', mt_rand(1, mt_rand(0, 40) === 0 && !$isSmall ? 5_000 : 60));
 
         return ['echo', self::post('/echo', $body), static fn(array $r): bool => $r[0] === 200 && $r[2] === $body && $r[1]['x-length'] === (string) strlen($body)];
     }
@@ -417,7 +415,7 @@ final class Client
                 $body .= "--B\r\nContent-Disposition: form-data; name=\"{$name}\"\r\n\r\n{$value}\r\n";
                 continue;
             }
-            $large = !$isSmall && mt_rand(0, 9) === 0 && microtime(true) < $this->warmUntil;
+            $large = !$isSmall && mt_rand(0, 9) === 0;
             // The end of a file could look like the start of the next part.
             $bytes = str_replace("\r\n--B", "\r\n--C", self::bytes($large ? 1_000_000 : 3_000));
             $files[] = ['name' => $name, 'file' => "{$name}.png", 'type' => 'image/png', 'length' => strlen($bytes), 'hash' => hash('sha256', $bytes)];
@@ -470,7 +468,7 @@ final class Client
     /** Any bytes, through the database. */
     private function blob(bool $isSmall): array
     {
-        $body = self::bytes(!$isSmall && mt_rand(0, 9) === 0 && microtime(true) < $this->warmUntil ? 2_000_000 : 5_000);
+        $body = self::bytes(!$isSmall && mt_rand(0, 9) === 0 ? 2_000_000 : 5_000);
         $id = $this->number * 1_000_000_000 + ++$this->nextBlob;
 
         return ['blob', self::post("/blob?id={$id}", $body), [200, $body]];
@@ -488,12 +486,14 @@ final class Client
 
     private function cookie(): array
     {
-        $value = bin2hex(random_bytes(mt_rand(1, 40)));
+        // Any text, as the server sends it: what a cookie cannot have is encoded.
+        $text = trim(self::text() . 'x' . (mt_rand(0, 1) ? '; Domain=evil' : ''));
+        $value = rawurlencode($text);
         if (mt_rand(0, 4) === 0) {
             return ['cookie', self::get('/cookie?name=other', "Cookie: session={$value}\r\n"), [401, '{"problem":"no other"}']];
         }
 
-        return ['cookie', self::get('/cookie', "Accept: */*\r\ncookie: a=b; session={$value}; c=d\r\n"), static fn(array $r): bool => $r[0] === 204 && str_starts_with($r[1]['set-cookie'] ?? '', "session={$value}!; Max-Age=60;")];
+        return ['cookie', self::get('/cookie', "Accept: */*\r\ncookie: a=b; session={$value}; c=d\r\n"), static fn(array $r): bool => $r[0] === 204 && preg_match('/^session=([^;, ]*); Max-Age=60; Path=/', $r[1]['set-cookie'] ?? '', $sent) === 1 && rawurldecode($sent[1]) === $text . '!'];
     }
 
     private static function shown(int $id, array $row): array
@@ -731,6 +731,33 @@ while (true) {
     }
 }
 
+// When all is quiet, a worker gives back what it does not need: after the clients, and after a peak on top of that.
+$quiet = [];
+foreach (['the clients' => 0, 'a peak' => 60] as $what => $many) {
+    $sockets = [];
+    for ($i = 0; $i < $many; $i++) {
+        $sockets[] = $socket = stream_socket_client("tcp://{$address}");
+        fwrite($socket, "GET /hold?40000 HTTP/1.1\r\nHost: x\r\n\r\n");
+    }
+    usleep(150_000);
+    $peak = array_sum(array_map(static fn(int $worker): int => $look($worker)['KB'] ?? 0, $workers));
+    foreach ($sockets as $socket) {
+        stream_set_timeout($socket, 20);
+        if (!str_starts_with((string) fgets($socket), 'HTTP/1.1 200 ')) {
+            $wrong[] = 'a request of the peak has no answer';
+        }
+    }
+    $sockets = [];
+    sleep(8);
+    foreach ($workers as $worker) {
+        $quiet[$what][] = $now = $look($worker)['KB'] ?? -1;
+        if (!$isStrict && $now > 5_000) {
+            $wrong[] = "worker {$worker} keeps {$now} KB after {$what}, when all is quiet";
+        }
+    }
+    echo "after {$what} ({$peak} KB in all workers) and 8 quiet seconds: ", implode(' ', $quiet[$what]), " KB\n";
+}
+
 // Is everything still alive, and did nothing grow?
 if ($workers !== $workersNow()) {
     $wrong[] = 'workers were replaced: ' . implode(' ', $workers) . ' and now ' . implode(' ', $workersNow());
@@ -744,16 +771,14 @@ $middle = static function (int $worker, string $what, float $from, float $to) us
     return $all[intdiv(count($all), 2)] ?? -1;
 };
 foreach ($workers as $worker) {
-    foreach (['KB' => 1_500, 'MB of addresses' => 6_000, 'files' => 12] as $what => $allowed) {
+    foreach (['KB' => 20_000, 'MB of addresses' => 6_000, 'files' => 12] as $what => $allowed) {
         [$early, $half, $late] = [$middle($worker, $what, 0.2, 0.4), $middle($worker, $what, 0.5, 0.7), $middle($worker, $what, 0.8, 1)];
         if ($what === 'KB') {
             echo "worker {$worker}: {$middle($worker, $what, 0, 0.05)} KB at the start, {$early} after the warm-up, {$half} in the middle, {$late} at the end; ",
                 "most ", max(array_map(static fn(array $sample): int => $sample[$worker]['KB'] ?? 0, $samples)), " KB; files {$middle($worker, 'files', 0.2, 0.4)} and {$middle($worker, 'files', 0.8, 1)}; ",
                 "addresses {$middle($worker, 'MB of addresses', 0.2, 0.4)} and {$middle($worker, 'MB of addresses', 0.8, 1)} MB\n";
         }
-        // A worker keeps what its largest requests needed, for each that ran at the same time. The very large ones
-        // are over by now, so it grows less and less. What is lost with every request goes on at the same speed,
-        // which takes some minutes to see.
+        // Under load it goes up and down with the largest requests. Whether something is lost shows when all is quiet, below.
         if (!$isStrict && ($seconds >= 600 ? $late - $half > max($allowed, 0.6 * ($half - $early)) : $what === 'KB' && $late > 200_000)) {
             $wrong[] = "worker {$worker} grows: {$early}, {$half}, {$late} {$what}";
         }

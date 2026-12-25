@@ -185,6 +185,13 @@ fn answer(request: http.Request): http.Response fails Refused, mysql.Duplicate, 
             let slept: int = mysql.one("select 0 + sleep(? / 1000)", (request.query.toInt() ?? 0)) catch { mysql.NoRow -> 9 }
             http.text("{slept}")
         }
+        "GET /hold" -> {
+            // Much memory, for as long as the database takes.
+            var body = ""
+            for i in 0..request.query.toInt() ?? 0 { body += "line {i} of a text that nobody gets\n" }
+            let slept: int = mysql.one("select 0 + sleep(0.2)") catch { mysql.NoRow -> 9 }
+            http.text("{body.len + slept}")
+        }
         "GET /big" -> {
             var body = ""
             for i in 0..request.query.toInt() ?? 0 { body += "line {i} of a long answer\n" }
