@@ -169,7 +169,7 @@ foreach ([
         'middle.pep:3:17 `x` gives back `Order`, not `users.User`.',
     ]],
     'a type that comes along' => [['main.pep' => "use \"middle\"\nlet a: int = middle.one()", 'middle.pep' => "use \"users\"\npub fn one(): users.User { users.find() }"], ['main.pep:2:14 `a` is an `int`, but this is `users.User`.']],
-    'code in a used file' => [['main.pep' => 'use "code"', 'code.pep' => "fn a() { }\nlet x = 1\nprint(x)"], ['code.pep:2:5 main.pep uses this file, so it cannot run code of its own. Put this in a function. Write: pub fn start() {']],
+    'code in a used file' => [['main.pep' => 'use "code"', 'code.pep' => "fn a() { }\nlet x = 1\nprint(x)"], ['code.pep:2:5 main.pep uses this file, so it cannot run code of its own. A value that never changes is a `const`. Write: const x = 1']],
     'code in the file that is started, when another uses it' => [['main.pep' => "use \"b\"\npub fn a() { }\nprint(1)", 'b.pep' => "use \"main\"\nfn b() { main.a() }"], ['main.pep:3:1 b.pep uses this file, so it cannot run code of its own. Put this in a function. Write: pub fn start() {']],
     'a private type in a pub function' => [['main.pep' => "struct A { }\nenum B { X }\nerror C\npub fn f(a: A, b: list<B?>): map<int, A> fails C { [] }\nfn g(a: A) { }"], [
         'main.pep:4:13 `A` is private to this file, and `f` is `pub`. What a `pub` names has to be `pub` as well. Write: pub struct A',
@@ -216,9 +216,9 @@ foreach ([
     ]],
     'a file is no value' => [['main.pep' => "use \"users\"\nprint(users)"], ['main.pep:2:7 `users` is the file `users.pep`. Say what in it, such as `users.find(...)`.']],
     'pub before something else' => [['main.pep' => "pub let a = 1\npub test \"a\" { }\npub a = 1"], [
-        'main.pep:1:1 A variable cannot be `pub`. Let a function give it. Write: pub fn limit(): int { 100 }',
-        'main.pep:2:1 `pub` goes before `fn`, `struct`, `enum`, `error` or `type`. Write: pub fn add(a: int, b: int): int {',
-        'main.pep:3:1 `pub` goes before `fn`, `struct`, `enum`, `error` or `type`. Write: pub fn add(a: int, b: int): int {',
+        'main.pep:1:1 A variable cannot be `pub`. What never changes is a `const`, and a function can give any other value. Write: pub const limit = 100',
+        'main.pep:2:1 `pub` goes before `fn`, `struct`, `enum`, `error`, `type` or `const`. Write: pub fn add(a: int, b: int): int {',
+        'main.pep:3:1 `pub` goes before `fn`, `struct`, `enum`, `error`, `type` or `const`. Write: pub fn add(a: int, b: int): int {',
     ]],
     'habits' => [['main.pep' => "import \"users\"\nrequire \"users\"\nexport fn a() { }\nprivate fn b() { }\nnamespace shop"], [
         'main.pep:1:1 Another file is named at the top with `use`. Write: use "users"',

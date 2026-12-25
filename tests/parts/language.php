@@ -153,7 +153,7 @@ struct B { a: A }' => [[1, 8, '`A` contains itself, without end. Put it in a lis
     "fn f() { }\nfn f() { }" => [[2, 4, 'There is already a function `f`.', null]],
     "fn f(a: int) { }\nf()" => [[2, 1, '`f` takes 1 value, and got 0.', null]],
     "fn f(a: int) { }\nf(true)" => [[2, 3, '`f` needs an `int`, and this is a `bool`.', null]],
-    "let x = 1\nfn f(): int { x }" => [[2, 15, 'A function does not see `x`, which is outside it. Pass it as a parameter, or let a function give it.', 'fn x(): int { 1 }']],
+    "let x = 1\nfn f(): int { x }" => [[2, 15, 'A function does not see `x`, which is outside it. Pass it as a parameter, or make it a `const`, which every function sees.', 'const x = 1']],
     "if true { fn f() { } }" => [[1, 14, 'A function cannot be inside another block. Move it to the top level.', null]],
     "fn f(a: int) -> int { a }" => [[1, 14, 'The result type of a function comes after `:`.', 'fn add(a: int, b: int): int {']],
     "function f() { }\nprint(1)" => [[1, 1, 'A function starts with `fn`.', 'fn add(a: int, b: int): int {']],

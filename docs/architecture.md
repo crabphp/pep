@@ -16,6 +16,8 @@ source -> tokens -> tree -> types -> IR -> memory -> machine code -> ELF
 
 A program of more than one file becomes one tree. `Program` reads each file once, finds what it declares from the tokens, and gives everything a name that no other file has: `User` in the third file is `2.User`, and so is `users.User` where another file uses it. The stages after the parser know nothing of files. Messages turn those names back into the words of the file they are about. A program of one file skips all of this.
 
+Constants are gone before the checker looks at the program: `Constants` works out the value of each `const` and puts it into the tree where its name stands, as a number, a text or a `bool` that is written there. A text with such a value in it becomes one text.
+
 Each stage only knows the one before it. The memory pass works on the IR because every way out of a scope is visible there, including the hidden ones in `?`. The IR is the border: everything above it is the same for every CPU, and everything below knows nothing about Pep's syntax. ARM is a second code generator, not a second compiler.
 
 The memory pass is a stage of its own so that it can be read, tested and switched to "copy everything" alone.

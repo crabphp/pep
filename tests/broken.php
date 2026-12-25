@@ -37,7 +37,7 @@ final class Damage
         'use', 'use "shop/users"', 'pub', 'as', 'users.', '&', '|', '^', '~', '<<', '>>', '<<=', '&=', '0xff', '0b1', '0x', '1_000', '1.5', '1e308', '1e999', '0.0', '1.', 'int.max', 'int.min', 'math.pi', 'inf', 'nan',
         '.toFloat()', '.toString(16)', '.format(2)', '.pow(63)', '.abs()', '.sqrt()', '.round()', '.slice(-1)', '.slice(1, 0)', '.indexOf("")', '.chars()', '.bytes()', '.fromBytes()', '.fromHex()', '.repeat(3)', '.padLeft(5, "")',
         '.byteAt(0)', '.insert(0, 1)', '.remove(0)', '.clear()', '.reversed()', '.unique()', '.merged([])', '.sum()', '.min()', '.first()', '.last()', '.contains(1)', 'http.serveWith', 'http.Settings { }', 'http.uploads', 'http.static',
-        'type', 'type T =', 'type T = fn(T): int', 'fails NotFound', 'assert f() fails', 'program.exit(1)', '?? program.exit(0)', '{ name }', 'program.warn("")', 'file.isFolder("")', 'http.redirect("")', '"{"a"}"', '{3}', '"""', "'''", "\"\"\"\n", "\n\"\"\"", "'''\n", "\n'''", "\"\"\"\n  a{b}\n  \"\"\"", "''", "'a{b}'", "'\\", "\\'", '\\x41',
+        'type', 'type T =', 'type T = fn(T): int', 'fails NotFound', 'assert f() fails', 'program.exit(1)', '?? program.exit(0)', '{ name }', 'program.warn("")', 'file.isFolder("")', 'http.redirect("")', '"{"a"}"', '{3}', '"""', 'const', 'const n =', 'const n = n + 1', "const s = '{a}'\n", 'pub const', 'static', "'''", "\"\"\"\n", "\n\"\"\"", "'''\n", "\n'''", "\"\"\"\n  a{b}\n  \"\"\"", "''", "'a{b}'", "'\\", "\\'", '\\x41',
     ];
 
     /** @var array<string, string> */
@@ -263,6 +263,10 @@ final class Damage
             'nothing' => '',
             'only new lines' => str_repeat("\n", $n),
             'only quotes' => str_repeat('"', $n),
+            'many constants' => implode("\n", array_map(static fn(int $i): string => "const c{$i} = " . ($i === $many ? '1' : 'c' . ($i + 1) . ' + 1'), range(1, $many))) . "\nprint(c1)",
+            'constants in a circle' => implode("\n", array_map(static fn(int $i): string => "const c{$i} = c" . ($i % $many + 1), range(1, $many))) . "\nprint(c1)",
+            'a constant that doubles' => "const c0 = '{a}'\n" . implode("\n", array_map(static fn(int $i): string => "const c{$i} = \"{c" . ($i - 1) . '}{c' . ($i - 1) . '}"', range(1, $many))) . "\nprint(c{$many}.len)",
+            'a constant in many places' => "const c = '" . str_repeat('long ', $many) . "'\nprint(\"" . str_repeat('{c}', $many) . '".len)',
             'only small quotes' => str_repeat("'", $n),
             'a long raw text' => "let x = '" . str_repeat("{\\'\\\\\\d", $n) . "'\nprint(x.len)",
             'a text of many lines' => "let x = \"\"\"\n" . str_repeat("    { (1) } line\n", $n) . "    \"\"\"\nprint(x.len)",

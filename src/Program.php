@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Pep;
 
 use Pep\Ast\Block;
+use Pep\Ast\ConstantDeclaration;
+use Pep\Ast\Declaration;
 use Pep\Ast\EnumDeclaration;
 use Pep\Ast\FunctionDeclaration;
 use Pep\Ast\Node;
@@ -131,6 +133,14 @@ final class Program
         }, $text);
     }
 
+    /** What something that is declared in the file of this position is called in all of the program. */
+    public function own(string $name, Position $position): string
+    {
+        $file = $this->at($position);
+
+        return $file === null || count($this->files) === 1 ? $name : self::MARK . "{$file->number}.{$name}";
+    }
+
     /** The path of the file that has this name at this place, if one has. */
     public function fileCalled(string $name, Position $position): ?string
     {
@@ -241,7 +251,9 @@ final class Program
                 continue;
             }
             $this->needPublic($this->files[$number], $name->text, $token->position);
-            $tokens[] = new Token(TokenKind::Name, self::MARK . "{$number}.{$name->text}", $token->position);
+            // One with a capital is wrong where it is declared, and would only be taken for a type here.
+            $isConstant = ($this->files[$number]->declared[$name->text][0] ?? '') === 'const';
+            $tokens[] = new Token(TokenKind::Name, self::MARK . "{$number}." . ($isConstant ? Parser::small($name->text) : $name->text), $token->position);
             $index += 2;
         }
 
@@ -267,9 +279,12 @@ final class Program
     {
         $user = array_find($this->files, static fn(SourceFile $other): bool => in_array($file->number, $other->uses, true));
         $code = array_find($script->statements, static fn(Node $node): bool =>
-            !$node instanceof FunctionDeclaration && !$node instanceof StructDeclaration && !$node instanceof EnumDeclaration && !$node instanceof TypeDeclaration && !$node instanceof Test);
+            !$node instanceof FunctionDeclaration && !$node instanceof StructDeclaration && !$node instanceof EnumDeclaration && !$node instanceof TypeDeclaration && !$node instanceof ConstantDeclaration && !$node instanceof Test);
         if ($user !== null && $code !== null) {
-            $this->problems[] = new Problem($code->position, "{$user->path} uses this file, so it cannot run code of its own. Put this in a function.", 'pub fn start() {');
+            $constant = $code instanceof Declaration ? Constants::written($code) : null;
+            $this->problems[] = $constant === null
+                ? new Problem($code->position, "{$user->path} uses this file, so it cannot run code of its own. Put this in a function.", 'pub fn start() {')
+                : new Problem($code->position, "{$user->path} uses this file, so it cannot run code of its own. A value that never changes is a `const`.", $constant);
         }
     }
 
@@ -293,6 +308,7 @@ final class Program
                 $node instanceof FunctionDeclaration => [...array_column($node->parameters, 'type'), ...array_filter([$node->result])],
                 $node instanceof StructDeclaration => array_column($node->fields, 2),
                 $node instanceof TypeDeclaration => [$node->type],
+                $node instanceof ConstantDeclaration => array_filter([$node->type]),
                 $node instanceof EnumDeclaration => array_column(array_merge(...array_column($node->variants, 2)), 2),
                 default => [],
             };
@@ -308,7 +324,7 @@ final class Program
                 $own = self::MARK . "{$file->number}.";
                 $name = str_starts_with($name, $own) ? substr($name, strlen($own)) : $name;
                 [$kind, $isPublic] = $file->declared[$name] ?? [null, true];
-                if (!$isPublic && $kind !== 'fn') {
+                if (!$isPublic && $kind !== 'fn' && $kind !== 'const') {
                     $this->problems[] = new Problem($position, "`{$name}` is private to this file, and `{$node->name}` is `pub`. What a `pub` names has to be `pub` as well.", "pub {$kind} {$name}");
                 }
             }

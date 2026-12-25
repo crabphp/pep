@@ -15,6 +15,7 @@ use Pep\Ast\CallValue;
 use Pep\Ast\CatchArm;
 use Pep\Ast\CatchFailures;
 use Pep\Ast\Compare;
+use Pep\Ast\ConstantDeclaration;
 use Pep\Ast\Decimal;
 use Pep\Ast\Declaration;
 use Pep\Ast\EnumDeclaration;
@@ -69,6 +70,8 @@ final class Parser
 
     private const array NO_INTERFACE = ['Pep has no interfaces. What can be one of several is an `enum`, and what something does is a field with a function.', 'struct Route { path: string, handle: fn(Request): Response }'];
 
+    private const array CONSTANT = ['What never changes, and every function sees, is a `const` at the top level of a file.', 'const limit = 100'];
+
     /** Words before the name of a field in other languages. */
     private const array BEFORE_FIELD = ['pub', 'public', 'private', 'protected', 'readonly', 'static', 'let', 'var', 'const', 'mut', 'final'];
 
@@ -88,7 +91,8 @@ final class Parser
         'class' => ['Pep has no classes.', 'struct User {'],
         'throw' => ['Pep has no exceptions.', 'fail NotFound'],
         'try' => ['Pep has no `try`. Handle a failure right after the call.', 'find(1) catch {'],
-        'const' => ['A value that never changes is a `let`. Functions do not see that: for those let a function give it, as in `fn limit(): int { 100 }`.', 'let x = 1'],
+        'static' => self::CONSTANT,
+        'final' => self::CONSTANT,
         'switch' => ['Pep has no `switch`.', 'match status {'],
         'elseif' => ['Pep has no `elseif`.', '} else if x > 1 {'],
         'elif' => ['Pep has no `elif`.', '} else if x > 1 {'],
@@ -315,6 +319,9 @@ final class Parser
                 // As with `error`: `type` is a good name for a variable.
                 return $this->alone($this->typeDeclaration(...));
             }
+            if ($token->text === 'const' && in_array($next->kind, [TokenKind::Name, TokenKind::Keyword], true)) {
+                return $this->constant();
+            }
             if ($token->text === 'test' && $next->kind === TokenKind::Quote) {
                 return $this->test();
             }
@@ -324,8 +331,13 @@ final class Parser
             if ($token->text === 'use' && in_array($next->kind, [TokenKind::Name, TokenKind::Keyword, TokenKind::Quote], true)) {
                 throw new Problem($token->position, 'A `use` goes at the top of the file, before all else.');
             }
+            if (in_array($token->text, ['export', 'public'], true) && $next->text === 'const') {
+                throw new Problem($token->position, self::HABITS[$token->text][0], 'pub const limit = 100');
+            }
+            // `final class` and `static function` are about something else.
+            $isOther = in_array($token->text, ['final', 'static'], true) && ($next->kind === TokenKind::Keyword || isset(self::HABITS[$next->text]));
             // As a name of your own, such as in `class = 1`, the word is fine.
-            if (isset(self::HABITS[$token->text]) && in_array($next->kind, [TokenKind::Name, TokenKind::Integer, TokenKind::Decimal, TokenKind::Quote, TokenKind::Keyword], true)) {
+            if (!$isOther && isset(self::HABITS[$token->text]) && in_array($next->kind, [TokenKind::Name, TokenKind::Integer, TokenKind::Decimal, TokenKind::Quote, TokenKind::Keyword], true)) {
                 throw new Problem($token->position, ...self::HABITS[$token->text]);
             }
         }
@@ -340,10 +352,10 @@ final class Parser
     {
         $pub = $this->take();
         $token = $this->current();
-        if (!in_array($token->text, ['fn', 'struct', 'enum', 'error', 'type'], true)) {
+        if (!in_array($token->text, ['fn', 'struct', 'enum', 'error', 'type', 'const'], true)) {
             throw in_array($token->text, ['let', 'var'], true)
-                ? new Problem($pub->position, 'A variable cannot be `pub`. Let a function give it.', 'pub fn limit(): int { 100 }')
-                : new Problem($pub->position, '`pub` goes before `fn`, `struct`, `enum`, `error` or `type`.', 'pub fn add(a: int, b: int): int {');
+                ? new Problem($pub->position, 'A variable cannot be `pub`. What never changes is a `const`, and a function can give any other value.', 'pub const limit = 100')
+                : new Problem($pub->position, '`pub` goes before `fn`, `struct`, `enum`, `error`, `type` or `const`.', 'pub fn add(a: int, b: int): int {');
         }
 
         return $this->public[] = $this->statement();
@@ -399,6 +411,47 @@ final class Parser
         }
 
         return new TypeDeclaration($name->position, $this->own($name->text), $type);
+    }
+
+    /** `const limit = 100`, or `const rate: float = 0.21`. */
+    private function constant(): ConstantDeclaration
+    {
+        $const = $this->take();
+        if ($this->depth > 0) {
+            $name = $this->current()->kind === TokenKind::Name ? self::small($this->current()->text) : 'limit';
+            throw new Problem($const->position, 'A `const` stands at the top level of a file, where every function sees it. In a block, what never changes is a `let`.', "let {$name} = ...");
+        }
+        $given = $this->current()->text;
+        if ($this->at(TokenKind::Name) && self::isCapital($given)) {
+            // Where it is used it would be taken for a type.
+            $this->tokens = array_map(fn(Token $token): Token => $token->kind === TokenKind::Name && $token->text === $given && $token !== $this->current() ? new Token($token->kind, self::small($given), $token->position) : $token, $this->tokens);
+        }
+        $name = $this->ownName('a name for the constant');
+        $type = null;
+        if ($this->at(TokenKind::Colon)) {
+            $this->take();
+            $type = $this->type();
+        }
+        if (!$this->at(TokenKind::Assign)) {
+            throw new Problem($this->current()->position, 'A constant needs its value.', "const {$name->text}" . ($type === null ? '' : ': ' . $type->written()) . ' = ...');
+        }
+        $this->takeOperator();
+
+        return new ConstantDeclaration($name->position, $this->own($name->text), $type, $this->expression());
+    }
+
+    /** Whether this file has a `const` with this name, or another file that is named. */
+    private function isConstant(string $name): bool
+    {
+        return $name[0] === "\x01" || array_any($this->tokens, fn(Token $token, int $at): bool => $token->text === 'const' && $token->kind === TokenKind::Name && $this->tokens[$at + 1]->text === $name);
+    }
+
+    /** `maxUsers` for `MAX_USERS`, and `user` for `User`. */
+    public static function small(string $name): string
+    {
+        $small = preg_match('/^[A-Z][A-Z0-9_]*$/', $name) === 1 ? lcfirst(str_replace('_', '', ucwords(strtolower($name), '_'))) : lcfirst($name);
+
+        return in_array($small, Lexer::KEYWORDS, true) ? "{$small}Value" : $small;
     }
 
     /** What this file calls `User` may have another name in a program of many files. */
@@ -968,7 +1021,7 @@ final class Parser
     {
         $name = $this->newName($what);
         if (self::isCapital($name->text)) {
-            throw new Problem($name->position, 'Only the names of your types start with a capital.', lcfirst($name->text));
+            throw new Problem($name->position, 'Only the names of your types start with a capital.', self::small($name->text));
         }
 
         return $name;
@@ -1433,12 +1486,18 @@ final class Parser
             return new Pattern($name->position, variant: $name->text, fields: $this->at(TokenKind::OpenBlock) ? $this->boundFields($name->text) : []);
         }
         if (!$inList) {
-            throw new Problem($name->position, "`{$name->text}` is nothing to compare with. Use a value, a variant, or `_` for all others.", '_');
+            // The checker looks at what it is.
+            return $this->isConstant($name->text) ? new Pattern($name->position, new Name($name->position, $name->text, $this->own[$name->text] ?? null)) : throw self::noPattern($name->position, $name->text);
         }
 
         $this->hide($name->text);
 
         return new Pattern($name->position, name: $name->text);
+    }
+
+    public static function noPattern(Position $position, string $name): Problem
+    {
+        return new Problem($position, "`{$name}` is nothing to compare with. Use a value, a constant, a variant, or `_` for all others.", '_');
     }
 
     private function fail(): Fail

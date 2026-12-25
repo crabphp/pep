@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Pep;
 
 use Pep\Ast\Binary;
+use Pep\Ast\Boolean;
 use Pep\Ast\Call;
 use Pep\Ast\Decimal;
 use Pep\Ast\Expression;
@@ -274,7 +275,7 @@ final class Habits
     /** An expression as it was written, if it is a short one. */
     public static function text(?Expression $node): string
     {
-        return match (true) {
+        return ($node === null ? null : Constants::nameOf($node)) ?? match (true) {
             $node instanceof Name => $node->name,
             $node instanceof Integer => (string) $node->value,
             $node instanceof Field => self::owner($node->object) . ".{$node->name}",
@@ -306,6 +307,7 @@ final class Habits
         $text = $node instanceof Binary ? substr($text, 1, -1) : $text;
 
         return match (true) {
+            Constants::nameOf($node) !== null => "\"{{$text}}\"",
             $node instanceof Integer, $node instanceof Decimal => "\"{$text}\"",
             // Nothing in a text starts with one.
             str_contains($text, '"') => self::calculated($node) . '.toString()',
@@ -317,8 +319,9 @@ final class Habits
     /** Like text(), but with what is calculated: `(a - 1)` in place of three dots. */
     public static function calculated(Expression $node): string
     {
-        return match (true) {
+        return Constants::nameOf($node) ?? match (true) {
             $node instanceof Decimal => var_export($node->value, true),
+            $node instanceof Boolean => $node->value ? 'true' : 'false',
             $node instanceof Binary => '(' . self::calculated($node->left) . " {$node->operator->value} " . self::calculated($node->right) . ')',
             $node instanceof Negate => '(-' . self::calculated($node->operand) . ')',
             $node instanceof MethodCall => self::calculated($node->object) . ".{$node->method}(" . implode(', ', array_map(self::calculated(...), $node->arguments)) . ')',
@@ -341,6 +344,9 @@ final class Habits
         // Without arguments, or with too few, it is only about the form.
         $y = count($values) === 1 ? 'y' : $y;
         $method = self::CALLS_OF_NUMBERS[$name] ?? null;
+        if ($name === 'define') {
+            return ['What never changes, and every function sees, is a `const` at the top level of a file.', 'const limit = 100'];
+        }
         $isMethod = "Pep has no function `{$function}`. It is a method of the value.";
         if ($name === 'round' && count($values) > 1) {
             return ["Pep has no function `{$function}`. `format` gives a text with so many digits.", "{$x}.format({$y})"];

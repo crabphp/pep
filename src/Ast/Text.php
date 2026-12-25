@@ -13,6 +13,8 @@ final readonly class Text extends Expression
         Position $position,
         /** @var list<string|Expression> */
         public array $parts,
+        /** Of a constant, whose value this is. */
+        public ?string $name = null,
     ) {
         parent::__construct($position);
     }

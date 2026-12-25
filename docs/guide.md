@@ -31,6 +31,29 @@ print(count)         // -> 10
 
 Also `-=`, `*=`, `/=` and `%=`, and `&=`, `|=`, `^=`, `<<=` and `>>=` for [bits](#whole-numbers). There is no `++`. A name cannot be used again while the first one can still be seen.
 
+### Constants
+
+A function sees no variable of the script. What never changes and all of them need is a `const`:
+
+```pep
+const hour = 60 * 60
+const maxUsers = 100
+const rate: float = 0.21
+const greeting = "At most {maxUsers} users"
+
+fn hours(seconds: int): float { seconds / hour.toFloat() }
+
+print(hours(5400))                   // -> 1.5
+print("{greeting}, {rate}")          // -> At most 100 users, 0.21
+print(match 100 { maxUsers -> "full", _ -> "free" }) // -> full
+```
+
+It stands at the top level of a file, before or after what uses it, and is an `int`, a `float`, a `bool` or a `string`. Its value can have numbers, texts, `true`, `false`, operators and other constants in it. The compiler works it out and puts it in where the name stands, so it costs nothing while running. Nothing can be called in it, and no variable can have its name. For a list, a map, a struct, or anything that is calculated by a function, write a function: `fn kinds(): list<string> { ["png", "jpg"] }`.
+
+Other files see it with a `pub` before it: see [more than one file](#more-than-one-file).
+
+### Names of variables
+
 A variable may be called like a part of Pep, such as `file` or `time`. Where it can be seen, `file.name` is about the variable: after `let file = file.read(path)?` there is no `file.write`.
 
 ## Operators
@@ -742,18 +765,19 @@ test "takes only what is there" {
 
 There is no `?` after such a call. Without a name any failure will do. When it does not fail, or with another error, the message says what happened instead. What is in a failure is looked at with `catch`. `return` ends a test early, as passed.
 
-An `assert` that is not so ends its test and shows both sides, as in `This is not so: 4 == 3`, also of lists and structs. A failure that a `?` passes on ends it too. Each test is a process of its own, so nothing is left for the next one. A test sees functions and types, but not the variables of the script.
+An `assert` that is not so ends its test and shows both sides, as in `This is not so: 4 == 3`, also of lists and structs. A failure that a `?` passes on ends it too. Each test is a process of its own, so nothing is left for the next one. A test sees functions, constants and types, but not the variables of the script.
 
 `pep test` alone runs the tests of every `.pep` file below this folder, and `pep test shop` of those below `shop`. It ends with one line for all of them, and with status 1 when anything failed.
 
 ## More than one file
 
-A file gives others what has `pub` before it: a `fn`, a `struct`, an `enum`, an `error` or a `type`. This is `shop/users.pep`:
+A file gives others what has `pub` before it: a `fn`, a `struct`, an `enum`, an `error`, a `type` or a `const`. This is `shop/users.pep`:
 
 ```pep shop/users.pep
 pub struct User { name: string, level: Level = Level.Low }
 pub enum Level { High, Low }
 pub error NotFound
+pub const limit = 100
 
 pub fn find(id: int): User fails NotFound {
     if id != 5 { fail NotFound }
@@ -780,12 +804,13 @@ let user = users.find(1) catch {
 }
 print(user.name)                                  // -> nobody
 print(user.level == users.Level.Low)              // -> true
+print(users.limit)                                // -> 100
 ```
 
 - The path starts from the folder of the file with the `use`, and has no `.pep`: `use "../users"` is one folder up.
 - `use "shop/users" as buyers` gives it another name, for when two files or a file and a part of Pep, such as `time`, have the same one. No variable can have the name of a file that is used: write `let all = users.all()`.
 - Only the file that is started runs code. One that another file uses has declarations and tests and nothing else, so put code in a function that others call.
-- A variable cannot be `pub`. Let a function give the value: `pub fn limit(): int { 100 }`.
+- A variable cannot be `pub`. What never changes is a [`const`](#constants), and any other value comes from a function.
 - What a `pub` names, such as the types of a function and its `fails`, has to be `pub` as well.
 - Two files may use each other. A `use` is only for the file it stands in.
 - `pep test shop/users.pep` runs the tests of that file, and not of those it uses. `pep check`, `run` and `build` take the file that is started, and find the others.
@@ -1105,7 +1130,6 @@ So does what a function of the library cannot do, such as `crypto.random(6, 1)`.
 What people reach for who know other languages, and what to write instead:
 
 - **Methods on your own types.** A function takes the value: `fn total(cart: Cart): int`, and `total(cart)`. Also no classes, no inheritance and no interfaces: use an `enum`, or a field with a function in it.
-- **Constants that functions see.** A `let` of the script is only for the script. Write a function: `fn day(): int { 86400 }`.
 - **Default values and names for parameters.** Take a struct, whose fields can have defaults.
 - **A condition on an arm** of a `match`, such as `n if n > 3 ->`. Put an `if` behind the `->`.
 - **A pattern for a struct or for what may be missing.** Use the fields, and `if let` or `??`.
