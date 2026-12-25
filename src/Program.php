@@ -329,6 +329,7 @@ final class Program
 
     /**
      * The name that was likely meant: with other capitals, or with a letter or a few that are wrong, missing or too many.
+     * Else one that it starts with, as `serve` for `serveWith`.
      *
      * @param list<string> $names
      */
@@ -345,8 +346,12 @@ final class Program
                 [$near, $least] = [$name, $distance];
             }
         }
+        if ($near === null) {
+            $starts = array_filter($names, static fn(string $name): bool => strlen($name) > 2 && preg_match("/^{$name}[A-Z0-9_]/", $wanted) === 1);
+            usort($starts, static fn(string $a, string $b): int => strlen($b) <=> strlen($a));
+        }
 
-        return $near;
+        return $near ?? $starts[0] ?? null;
     }
 
     /** Only the file that is started runs code, and only when no other uses it. */

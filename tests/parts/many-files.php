@@ -166,6 +166,11 @@ foreach ([
         'main.pep:3:9 There is nothing called `id`. If this `{` is meant as it is, write `\{`.',
         'main.pep:4:7 There is nothing called `id`. Write: app.id',
     ]],
+    'with more behind it' => [['main.pep' => "use \"users\"\nprint(users.findWith(1))\nusers.finder()\nusers.refind()"], [
+        'main.pep:2:7 There is no `findWith` in users.pep. It has `find`, `User`, `Gone`, `Level`. Write: users.find',
+        'main.pep:3:1 There is no `finder` in users.pep. It has `find`, `User`, `Gone`, `Level`. Write: users.find',
+        'main.pep:4:1 There is no `refind` in users.pep. It has `find`, `User`, `Gone`, `Level`. Write: users.find',
+    ]],
     'nothing is there' => [['main.pep' => "use \"empty\"\nempty.x()", 'empty.pep' => 'fn a() { }'], ['main.pep:2:1 There is no `x` in empty.pep. Nothing in it is `pub`.']],
     'no use' => [['main.pep' => "print(users.find().name)"], ['main.pep:1:7 There is nothing called `users`. Write: use "users"']],
     'no use, for a type' => [['main.pep' => "fn f(u: users.User) { }"], ['main.pep:1:9 There is no file `users` here. Name it at the top. Write: use "users"']],

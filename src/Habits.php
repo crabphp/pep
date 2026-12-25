@@ -204,6 +204,27 @@ final class Habits
         return "fn {$name}(" . implode(', ', $parameters) . "){$rest} {";
     }
 
+    /**
+     * Names for the parameters of a function without a name. The type that is wanted has none, so they are those that it has
+     * already, then `request` for the only `http.Request`, and else a, b, c.
+     *
+     * @param list<Type> $types
+     * @param list<string> $names
+     * @return list<string>
+     */
+    public static function parameters(array $types, array $names): array
+    {
+        $names = array_slice($names, 0, count($types));
+        for ($index = count($names); $index < count($types); $index++) {
+            $type = $types[$index];
+            $of = $type->isStruct && count(array_keys($types, $type, true)) === 1 ? lcfirst((string) preg_replace('/^.*\.|<.*$/', '', $type->name)) : '';
+            $free = array_diff(array_slice(range('a', 'z'), $index), $names);
+            $names[] = $of === '' || in_array($of, $names, true) ? reset($free) : $of;
+        }
+
+        return $names;
+    }
+
     /** What `sorted` can get for a list of these, by the first field that has an order. */
     public static function less(Type $item): string
     {

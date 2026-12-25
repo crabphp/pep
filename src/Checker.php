@@ -715,7 +715,7 @@ class Checker
     {
         $wanted = $expected?->function;
         if ($wanted !== null && count($wanted->parameters) !== count($node->parameters)) {
-            $names = array_slice(['a', 'b', 'c', 'd', 'e', 'f'], 0, count($wanted->parameters));
+            $names = Habits::parameters($wanted->parameters, array_column($node->parameters, 'name'));
             throw new Problem($node->position, 'This function takes ' . self::values(count($node->parameters)) . ", and here it gets " . count($wanted->parameters) . '.', count($wanted->parameters) > 6 ? null : 'fn(' . implode(', ', $names) . ') {');
         }
         if (count($node->parameters) > self::MAX_PARAMETERS) {

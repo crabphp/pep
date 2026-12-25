@@ -32,7 +32,12 @@ let b = a ?? { ...user, name: "b" }
 4:14 Before the `{` stands which struct it is.
 Write: User { ...user, name: "Dau" }
 ====
-# What had a name of its own before parameters had defaults.
+# What is called almost like that, or like it with more behind it.
+let a = file.readAll("x")
+----
+1:9 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size` and `list`.
+Write: file.read
+====
 fn handle(r: http.Request): http.Response { http.text("") }
 http.serveWith("127.0.0.1:8080", handle, http.Settings { log: true })?
 ----
@@ -54,6 +59,26 @@ let go = http.redirectWith
 ----
 1:10 `http.redirectWith` is gone: `http.redirect` takes the same values.
 Write: http.redirect
+====
+# A function without a name for a type with other parameters.
+type Handler = fn(http.Request): http.Response
+type Middleware = fn(http.Request, Handler): http.Response
+let a: Middleware = fn(asked) { http.text("") }
+let b: Middleware = fn() { http.text("") }
+let c: Handler = fn(request, next) { http.text("") }
+let d: fn(int, int): int = fn(b) { b }
+let e: fn(http.Client, http.Client): int = fn() { 1 }
+----
+3:21 This function takes 1 value, and here it gets 2.
+Write: fn(asked, b) {
+4:21 This function takes 0 values, and here it gets 2.
+Write: fn(request, b) {
+5:18 This function takes 2 values, and here it gets 1.
+Write: fn(request) {
+6:28 This function takes 1 value, and here it gets 2.
+Write: fn(b, c) {
+7:44 This function takes 0 values, and here it gets 2.
+Write: fn(a, b) {
 ====
 # Braces in a text.
 print("{")
