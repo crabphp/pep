@@ -120,7 +120,7 @@ final class Runtime
     /** Gives what a field is when JSON leaves it out. The lowering makes it, from the source of the program. */
     public static function default(Type $struct, string $field): string
     {
-        return self::name('default', $struct) . "__{$field}";
+        return self::name('default', $struct) . ":{$field}";
     }
 
     /** Copies into owned memory. */
@@ -179,12 +179,12 @@ final class Runtime
     /** Whether a function of the runtime calls itself for values inside of others. */
     public static function goesDeep(string $function): bool
     {
-        return $function === '@json_skip' || preg_match('/^@(keep|copy|save|free|write_json|read_json)_(?!(?:text|int|bool|string)$)/', $function) === 1;
+        return $function === '@json_skip' || preg_match('/^@(?:keep|copy|save|free|write_json|read_json):/', $function) === 1;
     }
 
     public static function isKeep(string $function): bool
     {
-        return str_starts_with($function, '@keep_');
+        return $function === '@keep_text' || str_starts_with($function, '@keep:');
     }
 
     /** Copies into scratch memory. */
@@ -199,21 +199,17 @@ final class Runtime
         return self::name('save', $type);
     }
 
+    /**
+     * The function that does this for this type. Those of a text and a number are in runtime.pep, and all
+     * others are named after the whole type: two types never have the same name, so no two functions do.
+     */
     private static function name(string $work, Type $type): string
     {
-        if ($type === Type::string()) {
-            return "@{$work}_text";
-        }
-
-        if ($type->inner !== null) {
-            return self::name($work, $type->inner) . '_maybe';
-        }
-
-        if ($type->value !== null) {
-            return self::name($work, $type->value) . "_map_{$type->key?->name}";
-        }
-
-        return $type->item !== null ? self::name($work, $type->item) . '_list' : "@{$work}_" . strtr($type->name, ['.' => '_', "\x01" => '']);
+        return match (true) {
+            $type === Type::string() => "@{$work}_text",
+            !$type->isInMemory() => "@{$work}_{$type->name}",
+            default => "@{$work}:" . strtr($type->name, [' ' => '', '.' => ':']),
+        };
     }
 
     /**
@@ -248,7 +244,7 @@ final class Runtime
         $script = $parser->script();
         $signatures = self::rawSignatures();
         foreach (array_keys($runtime->given) as $name) {
-            if (str_starts_with($name, '@default_')) {
+            if (str_starts_with($name, '@default:')) {
                 $signatures[$name] = new Signature([], Type::int());
             }
         }
@@ -274,9 +270,9 @@ final class Runtime
      */
     private function needed(array $names, int $checking): string
     {
-        $all = str_replace('CHECKING', (string) $checking, file_get_contents(__DIR__ . '/runtime.pep') . $this->source);
+        $all = str_replace('CHECKING', (string) $checking, (string) file_get_contents(__DIR__ . '/runtime.pep')) . $this->source;
         // Every function starts at the beginning of a line, and comments before it are not needed.
-        preg_match_all('/^fn (@\w+).*?(?=^(?:fn|\/\/)|\z)/ms', $all, $found);
+        preg_match_all('/^fn (' . Lexer::RUNTIME_NAME . ').*?(?=^(?:fn|\/\/)|\z)/ms', $all, $found);
         $functions = array_combine($found[1], $found[0]);
         $source = [];
         while ($names !== []) {
@@ -285,7 +281,8 @@ final class Runtime
                 continue;
             }
             $source[$name] = $functions[$name] ?? throw new \LogicException("The runtime has no {$name}.");
-            preg_match_all('/@\w+/', $source[$name], $called);
+            // An `@` in a text, such as that of an enum, or in a comment names nothing.
+            preg_match_all('/(?:"(?:[^"\\\\]++|\\\\.)*+"|\/\/[^\n]*)(*SKIP)(*FAIL)|' . Lexer::RUNTIME_NAME . '/', $source[$name], $called);
             array_push($names, ...$called[0]);
         }
 
