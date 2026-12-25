@@ -273,6 +273,21 @@ for ($i = 0; $i < 100; $i++) {
 same('4,000 requests with 2,000 mistakes leave no memory behind', true, $memory() - $atFirst < 300);
 same('the workers are the same', $before, $workers());
 same('the mistake is in the log', true, str_contains((string) file_get_contents("{$directory}/log"), 'server.pep:11:9  There is no place '));
+// Ending the program is such a mistake too, also after waiting. Others in the same worker get their answers.
+$sockets = array_map(static fn(): mixed => connect(), range(1, 60));
+foreach ($sockets as $index => $socket) {
+    fwrite($socket, $get(['/exit?0', '/turns', '/late-exit', '/hash?a'][$index % 4]) . $get('/after'));
+}
+$given = [];
+foreach ($sockets as $index => $socket) {
+    $given[$index % 4][] = [response($socket)[0] ?? null, response($socket)[0] ?? null];
+}
+same('program.exit ends one request', [[[500, 200]], [[200, 200]], [[500, 200]], [[200, 200]]], array_map(static fn(array $all): array => array_values(array_unique($all, SORT_REGULAR)), $given));
+same('and no worker', $before, $workers());
+$line = static fn(string $text): int => substr_count(strstr((string) file_get_contents(__DIR__ . '/server.pep'), $text, true) ?: '', "\n") + 1;
+foreach (['program.exit(number', 'program.exit(3)'] as $text) {
+    same("the log names the line of {$text}", 15, preg_match_all("/server\.pep:{$line($text)}:\d+  `program\.exit` inside a request would end those of others too\..* A server is stopped from outside, with Ctrl\+C or a TERM signal\.$/m", (string) file_get_contents("{$directory}/log")));
+}
 // Two that wait for each other in the same worker, and both make a mistake with the library after that.
 $sockets = array_map(static fn(): mixed => connect(), range(1, 8));
 foreach ($sockets as $index => $socket) {

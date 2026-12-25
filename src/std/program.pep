@@ -60,8 +60,12 @@ fn program.warn(text: string) {
     }
 }
 
-// Ends the program. 0 says that all went well.
+// Ends the program. 0 says that all went well. A request of a server is a task of its own in a process that has others,
+// so there it is a mistake like any other, and ends only that request.
 fn program.exit(status: int) {
+    if @get(46) != @get(45) {
+        @stop(@place(@word("")), @word("`program.exit` inside a request would end those of others too. Give a response with a status such as 500. A server is stopped from outside, with Ctrl+C or a TERM signal."))
+    }
     @flush()
     @syscall(231, status, 0, 0, 0, 0, 0)
 }

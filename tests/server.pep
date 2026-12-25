@@ -45,6 +45,8 @@ fn handle(request: http.Request): http.Response {
         return http.text(body)
     }
     if request.path == "/mistake" { return http.text(mistake(number(request.query))) }
+    if request.path == "/exit" { program.exit(number(request.query)) }
+    if request.path == "/late-exit" { return http.text(turned() + left()) }
     if request.path == "/deep" { return http.text("{endless(1)}") }
     if request.path == "/spend" { return http.text("{spend(number(request.query))}") }
     if request.path == "/header" {
@@ -75,6 +77,8 @@ fn handle(request: http.Request): http.Response {
         body: if request.body.len < 100 { request.body } else { "" },
     }))
 }
+
+fn left(): string { program.exit(3) }
 
 // Lets others go first, without working for long. The hash is of another password.
 fn turned(): string { if crypto.checkPassword("", "$2y$06$abcdefghijklmnopqrstuu5s2v8.iXieOjg/.AySBTTZIIVFJeBui") { "" } else { "turned" } }

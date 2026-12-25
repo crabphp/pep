@@ -809,7 +809,7 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 - `program.env("DATABASE_URL")` is a variable of the environment, as a `string?`. Passwords belong there and not in the source.
 - `program.input()` is all that comes in on standard input.
 - `program.warn(text)` writes a line to standard error, for messages that are not part of the result. `print` writes to standard output.
-- `program.exit(1)` ends the program with this status. Without it the status is 0, and 1 after a mistake. It counts as leaving, so it can stand in an arm of a `catch`, after a `??` and at the end of a function that gives something.
+- `program.exit(1)` ends the program with this status. Without it the status is 0, and 1 after a mistake. It counts as leaving, so it can stand in an arm of a `catch`, after a `??` and at the end of a function that gives something. In a request of a [server](#a-web-server) it is a mistake: that request gets the status 500 and the server goes on.
 
 ## JSON
 
