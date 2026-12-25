@@ -709,9 +709,7 @@ fn @mysql_ask(c: int, sql: int, kinds: int, values: int): int {
         if @load_byte(answer) != 0 && @load_byte(answer) != 255 { @mysql_lost(c, @word("The rows of this command cannot be read.")) }
         return answer
     }
-    if @load(statement + 24) != count {
-        @mysql_stop(@join(@join(@word("This statement takes "), @int_text(@load(statement + 24))), @join(@word(" values, and got "), @int_text(count))))
-    }
+    if @load(statement + 24) != count { @mysql_wrong_count(@load(statement + 24), count) }
     @mysql_begin(c)
     let start = @mysql_output(c)
     @store_byte(start, 23)
@@ -755,6 +753,208 @@ fn @mysql_ask(c: int, sql: int, kinds: int, values: int): int {
     }
     @mysql_send(c, to)
     @mysql_packet(c)
+}
+
+// Lists
+//
+// A list is JSON, as in a column. Only for a `?` that stands alone in `in (?)` it is its items: such a statement gets as many
+// `?` as there are items, and each goes to MySQL as a value of its own. The compiler calls @mysql_list for each list and then
+// @mysql_spread, and neither when no value is a list.
+
+// What goes in place of a list: a text with JSON, or -1, the place of the `?`, the items and their letter. `letter` is 0 for items
+// that MySQL does not know. `json` is the code that writes JSON, and `name` that for the name of an item when it is an enum, or 0.
+fn @mysql_list(sql: int, number: int, list: int, letter: int, json: int, name: int): int {
+    let at = @mysql_find_in(sql, number)
+    if at == -1 { return @invoke_code(json, list, 0, 0) }
+    @mysql_called()
+    if at == -2 { @mysql_stop(@word("A list in `in (...)` has to be alone there. Write `in (?)`, and put the other values into the list.")) }
+    if letter == 0 { @mysql_stop(@word("`in (?)` takes a list of int, float, string, bool or an enum without data. Make one with `map`.")) }
+    if list == 0 { @mysql_stop(@word("This list for `in (?)` is `none`. Write `?? []` after it, for a list with nothing in it.")) }
+    var items = list
+    if name != 0 {
+        let count = @load(list + 8)
+        items = @scratch(16 + count * 8)
+        @store(items, 0)
+        @store(items + 8, count)
+        for i in 0..count { @set_item(items, i, @invoke_code(name, @item(list, i), 0, 0)) }
+    }
+    let spread = @scratch(32)
+    @store(spread, -1)
+    @store(spread + 8, at)
+    @store(spread + 16, items)
+    @store(spread + 24, letter)
+    spread
+}
+
+// Where the `?` with this number is when it stands alone in `in (?)`. -2 when there are others with it, and -1 when it is anywhere
+// else, or not there. Then word 61 has how many there are. Those in quotes and comments do not count.
+fn @mysql_find_in(sql: int, number: int): int {
+    let from = sql + 16
+    let length = @load(sql + 8)
+    var at = 0
+    var count = 0
+    // Of each `(` that is open, whether it is that of an `in`: the last one is the lowest bit.
+    var open = 0
+    // What came before: 1 the word `in`, 2 the `(` after it, 3 another `(` or a comma, 0 all else.
+    var before = 0
+    var found = -1
+    var isAlone = false
+    while at < length {
+        let byte = @load_byte(from + at)
+        let next = if at + 1 < length { @load_byte(from + at + 1) } else { 0 }
+        if byte <= 32 {
+            at += 1
+            continue
+        }
+        if byte == 35 || (byte == 45 && next == 45 && (at + 2 == length || @load_byte(from + at + 2) <= 32)) {
+            at += @find_byte(from + at, 10, length - at)
+            continue
+        }
+        if byte == 47 && next == 42 {
+            at += 2
+            while at < length && !(@load_byte(from + at) == 47 && @load_byte(from + at - 1) == 42) { at += 1 }
+            at += 1
+            continue
+        }
+        if found >= 0 {
+            // What comes after it decides.
+            if byte == 41 && isAlone { return found }
+            return if byte == 41 || byte == 44 { -2 } else { -1 }
+        }
+        if byte == 34 || byte == 39 || byte == 96 {
+            at += 1
+            while at < length && @load_byte(from + at) != byte { at += if byte != 96 && @load_byte(from + at) == 92 { 2 } else { 1 } }
+            at += 1
+            before = 0
+        } else if @mysql_is_letter(byte) {
+            let start = from + at
+            while at < length && @mysql_is_letter(@load_byte(from + at)) { at += 1 }
+            let size = from + at - start
+            before = if @mysql_is_word(start, size, @word("in")) { 1 } else { 0 }
+            // A question of its own, which gives the values.
+            if @mysql_is_word(start, size, @word("select")) || @mysql_is_word(start, size, @word("with")) { open = open - open % 2 }
+        } else {
+            let isOfIn = before == 1 || (before > 1 && open % 2 == 1)
+            if byte == 63 {
+                if count == number && before > 1 && open % 2 == 1 {
+                    found = at
+                    isAlone = before == 2
+                }
+                count += 1
+                before = 0
+            } else if byte == 40 {
+                open = @double(@and(open, 4611686018427387903), 1) + if isOfIn { 1 } else { 0 }
+                before = if before == 1 { 2 } else { 3 }
+            } else {
+                if byte == 41 { open /= 2 }
+                before = if byte == 44 { 3 } else { 0 }
+            }
+            at += 1
+        }
+    }
+    @set(61, count)
+    -1
+}
+
+fn @mysql_is_letter(byte: int): bool { byte >= 128 || byte == 95 || byte == 36 || (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) }
+
+// The word is in small letters.
+fn @mysql_is_word(from: int, length: int, word: int): bool {
+    if length != @load(word + 8) { return false }
+    for i in 0..length { if @or(@load_byte(from + i), 32) != @load_byte(word + 16 + i) { return false } }
+    true
+}
+
+// The statement, the letters and the values for MySQL, as a list of three.
+fn @mysql_spread(sql: int, kinds: int, values: int): int {
+    let given = @load(kinds + 8)
+    var spreads = 0
+    var count = 0
+    for i in 0..given {
+        if @mysql_is_spread(kinds, values, i) {
+            spreads += 1
+            count += @mysql_room(@load(@load(@item(values, i) + 16) + 8))
+        } else {
+            count += 1
+        }
+    }
+    let all = @scratch(40)
+    @set_item(all, 0, sql)
+    @set_item(all, 1, kinds)
+    @set_item(all, 2, values)
+    if spreads == 0 { return all }
+    @mysql_called()
+    // Before the numbers are other ones than those of the program.
+    @mysql_find_in(sql, -1)
+    if @get(61) != given { @mysql_wrong_count(@get(61), given) }
+    if count > 65535 { @mysql_stop(@join(@word("MySQL takes at most 65535 values in one statement, and here are "), @int_text(count))) }
+    let nothing = @word("select null from dual where false")
+    let newSql = @scratch(16 + @load(sql + 8) + count * 2 + spreads * @load(nothing + 8))
+    let newKinds = @scratch(16 + count)
+    let newValues = @scratch(16 + count * 8)
+    var to = newSql + 16
+    var copied = 0
+    var number = 0
+    for i in 0..given {
+        let value = @item(values, i)
+        if !@mysql_is_spread(kinds, values, i) {
+            @store_byte(newKinds + 16 + number, @load_byte(kinds + 16 + i))
+            @set_item(newValues, number, value)
+            number += 1
+            continue
+        }
+        let place = @load(value + 8)
+        let items = @load(value + 16)
+        let length = @load(items + 8)
+        @copy(to, sql + 16 + copied, place - copied)
+        to += place - copied
+        copied = place + 1
+        // Nothing is in what this gives, and everything is not in it, also a null.
+        if length == 0 { to = @mysql_put(to, nothing) }
+        for j in 0..@mysql_room(length) {
+            if j > 0 {
+                @store_byte(to, 44)
+                to += 1
+            }
+            @store_byte(to, 63)
+            to += 1
+            @store_byte(newKinds + 16 + number, @load(value + 24))
+            // Once more the last one changes nothing.
+            @set_item(newValues, number, @item(items, if j < length { j } else { length - 1 }))
+            number += 1
+        }
+    }
+    @copy(to, sql + 16 + copied, @load(sql + 8) - copied)
+    @store(newSql, 0)
+    @store(newSql + 8, to + @load(sql + 8) - copied - newSql - 16)
+    @store(newKinds, 0)
+    @store(newKinds + 8, count)
+    @store(newValues, 0)
+    @store(newValues + 8, count)
+    @set_item(all, 0, newSql)
+    @set_item(all, 1, newKinds)
+    @set_item(all, 2, newValues)
+    all
+}
+
+// The first word of a text is the size of its block, and never -1.
+fn @mysql_is_spread(kinds: int, values: int, i: int): bool {
+    let kind = @load_byte(kinds + 16 + i)
+    (kind == 116 || kind == 84) && @item(values, i) != 0 && @load(@item(values, i)) == -1
+}
+
+// With how many `?` a list goes. Every other number is a statement that has to be prepared, so above 16 there are only 8 for
+// each double.
+fn @mysql_room(count: int): int {
+    var step = 1
+    while step * 16 < count { step *= 2 }
+    let room = (count + step - 1) / step * step
+    // The most that MySQL takes. What is closer to that goes as it is.
+    if room > 65535 { count } else { room }
+}
+
+fn @mysql_wrong_count(wanted: int, given: int) {
+    @mysql_stop(@join(@join(@word("This statement takes "), @int_text(wanted)), @join(@word(" values, and got "), @int_text(given))))
 }
 
 fn @mysql_nan(c: int) {

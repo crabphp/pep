@@ -1958,9 +1958,26 @@ final class Lowering
         $given = $this->operands($node->arguments);
         $kinds = implode('', array_map(fn(Expression $value): string => $letter($this->type($value)), array_slice($node->arguments, 1)));
         $this->sayPlace($node->position);
+        $hasList = false;
         foreach (array_slice($node->arguments, 1) as $index => $value) {
             $type = $this->type($value);
-            if (Runtime::isTextInColumn($type)) {
+            $item = ($type->inner ?? $type)->item;
+            if ($item !== null) {
+                // In `in (?)` it is its items. Only mysql.pep knows whether it is there, as the statement may be made while running.
+                $kind = match (true) {
+                    in_array($item, [Type::int(), Type::float(), Type::bool(), Type::string()], true) => $letter($item),
+                    $item->isPlainEnum() => 't',
+                    default => "\0",
+                };
+                $this->add(new Ir\FunctionAddress($json = $this->allocate(Type::int()), Runtime::toColumn($type)));
+                $name = $this->constant(0);
+                if ($item->isPlainEnum()) {
+                    $this->add(new Ir\FunctionAddress($name = $this->allocate(Type::int()), Runtime::nameOf($item)));
+                }
+                $this->called['@mysql_list'] = $this->called['@mysql_spread'] = $hasList = true;
+                $this->add(new Ir\Call($text = $this->allocate(Type::int()), '@mysql_list', [$given[0], $this->constant($index), $given[$index + 1], $this->constant(ord($kind)), $json, $name]));
+                $given[$index + 1] = $text;
+            } elseif (Runtime::isTextInColumn($type)) {
                 $this->add(new Ir\Call($text = $this->allocate(Type::int()), Runtime::toColumn($type), [$given[$index + 1]]));
                 $given[$index + 1] = $text;
             }
@@ -1968,6 +1985,12 @@ final class Lowering
         $values = $this->allocate(Type::int());
         $this->add(new Build($values, true, array_slice($given, 1)));
         $arguments = [$given[0], $this->staticText($kinds), $values];
+        if ($hasList) {
+            $this->add(new Ir\Call($all = $this->allocate(Type::int()), '@mysql_spread', $arguments));
+            foreach (array_keys($arguments) as $place) {
+                $this->add(new Ir\Call($arguments[$place] = $this->allocate(Type::int()), '@item', [$all, $this->constant($place)]));
+            }
+        }
         if ($node->function !== 'mysql.run') {
             $row = $this->program->types[$node];
             $row = $node->function === 'mysql.query' ? $row->item ?? throw new \LogicException() : $row;
