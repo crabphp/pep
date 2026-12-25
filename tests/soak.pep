@@ -13,6 +13,11 @@ struct NewRow { id: int, title: string, note: string?, size: Size, tags: list<st
 struct Move { from: int, to: int, amount: int, how: string }
 struct Moved { from: int, to: int }
 
+struct Numbers { values: list<float>, by: float = 1, places: int = 2 }
+struct Worked { sum: float, least: float?, most: float?, sorted: list<float>, shares: list<string>, whole: int }
+struct Sent { name: string, file: string, type: string, length: int, hash: string }
+struct Form { fields: map<string, string>, files: list<Sent>, same: bool }
+
 error Refused { status: int, problem: string }
 
 fn total(item: Item): int fails Refused {
@@ -109,7 +114,43 @@ fn churn(rounds: int): string {
     "{kept.len} {sum}"
 }
 
+fn work(numbers: Numbers): Worked {
+    var shares: list<string> = []
+    for value in numbers.values { shares.push((value / numbers.by).format(numbers.places)) }
+    Worked {
+        sum: numbers.values.sum(), least: numbers.values.min(), most: numbers.values.max(), sorted: numbers.values.sorted(),
+        shares: shares, whole: numbers.values.sum().round().toInt(),
+    }
+}
+
+// A form with files. They go to the disk and back, whatever bytes they have.
+fn form(request: http.Request): Form fails file.Problem {
+    var files: list<Sent> = []
+    let uploads = http.uploads(request)
+    var back: list<string> = []
+    for upload in uploads {
+        let path = "{program.args()[2]}/{crypto.token()}"
+        file.write(path, upload.body)?
+        back.push(file.read(path)?)
+        file.delete(path)?
+        files.push(Sent { name: upload.name, file: upload.file, type: upload.type, length: upload.body.len, hash: crypto.sha256(upload.body) })
+    }
+    var bodies: list<string> = []
+    for upload in uploads { bodies.push(upload.body) }
+    Form { fields: http.fields(request), files: files, same: back == bodies }
+}
+
+fn blob(id: int, body: string): http.Response fails mysql.Duplicate {
+    mysql.run("insert into pep_soak_blobs values (?, ?)", id, body)?
+    let kept: string = mysql.one("select data from pep_soak_blobs where id = ?", id) catch { mysql.NoRow -> "nothing" }
+    mysql.run("delete from pep_soak_blobs where id = ?", id)?
+    http.Response { type: "application/octet-stream", body: kept }
+}
+
 fn answer(request: http.Request): http.Response fails Refused, mysql.Duplicate, file.Problem {
+    if request.path.startsWith("/static/") {
+        return http.static(request, program.args()[2] + "/../public") ?? http.Response { status: 404, body: "no file" }
+    }
     let values = http.values(request.query)
     match request.method + " " + request.path {
         "GET /" -> http.text("Hello")
@@ -150,6 +191,12 @@ fn answer(request: http.Request): http.Response fails Refused, mysql.Duplicate, 
             http.text(body)
         }
         "POST /file" -> http.text(inFile(request.query, request.body)?)
+        "POST /form" -> http.json(json.write(form(request)?))
+        "POST /blob" -> blob((values["id"] ?? "").toInt() ?? 0, request.body)?
+        "POST /numbers" -> {
+            let numbers: Numbers = json.read(request.body) catch { json.Invalid { field, problem } -> fail Refused { status: 422, problem: "{field} {problem}" } }
+            http.json(json.write(work(numbers)))
+        }
         "GET /churn" -> http.text(churn(request.query.toInt() ?? 0))
         "GET /mistake" -> http.text(["only one"][request.query.toInt() ?? 1])
         "GET /hash" -> http.text(crypto.hashPassword(request.query))
@@ -168,5 +215,5 @@ fn handle(request: http.Request): http.Response {
 }
 
 mysql.use(program.args()[1])
-http.serve(program.args()[0], handle)?
+http.serveWith(program.args()[0], handle, http.Settings { bodyLimit: 3 * 1048576, log: true })?
 print("stopped")

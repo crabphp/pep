@@ -37,6 +37,9 @@ final class Damage
         '.keys()', '.values()', '.has', '.remove', '.sorted()', '.join(",")', '.split("")', '.trim()', '.toInt()', '?? return', '?? break', '?? continue',
         'json.write', 'json.read', 'json.Invalid', 'http.Request', 'http.text', 'time.now()', 'time.Date', 'file.read', 'mysql.query', 'mysql.run', 'crypto.token()',
         'program.args()', 'list<int>', 'map<string, int>', 'map<int, string>', 'string?', 'int??', 'E.A', 'S { }', '@load', '@', '$', ';', '#', "'", '\\', '//', "\t", "\r",
+        'use', 'use "shop/users"', 'pub', 'as', 'users.', '&', '|', '^', '~', '<<', '>>', '<<=', '&=', '0xff', '0b1', '0x', '1_000', '1.5', '1e308', '1e999', '0.0', '1.', 'int.max', 'int.min', 'math.pi', 'inf', 'nan',
+        '.toFloat()', '.toString(16)', '.format(2)', '.pow(63)', '.abs()', '.sqrt()', '.round()', '.slice(-1)', '.slice(1, 0)', '.indexOf("")', '.chars()', '.bytes()', '.fromBytes()', '.fromHex()', '.repeat(3)', '.padLeft(5, "")',
+        '.byteAt(0)', '.insert(0, 1)', '.remove(0)', '.clear()', '.reversed()', '.unique()', '.merged([])', '.sum()', '.min()', '.first()', '.last()', '.contains(1)', 'http.serveWith', 'http.Settings { }', 'http.uploads', 'http.static',
     ];
 
     /** @var array<string, string> */
@@ -44,9 +47,9 @@ final class Damage
 
     public function __construct(private readonly int $seed)
     {
-        foreach (['examples', 'tests', 'bench'] as $directory) {
+        foreach (['examples', 'examples/shop', 'examples/shop/*', 'tests', 'tests/found', 'bench', 'bench/*'] as $directory) {
             foreach (glob(__DIR__ . "/../{$directory}/*.pep") ?: [] as $file) {
-                $this->sources["{$directory}/" . basename($file)] = (string) file_get_contents($file);
+                $this->sources[substr($file, strlen(__DIR__ . '/../'))] = (string) file_get_contents($file);
             }
         }
         preg_match_all('/^```pep[^\n]*\n(.*?)^```/ms', (string) file_get_contents(__DIR__ . '/../docs/guide.md'), $found);
@@ -56,6 +59,12 @@ final class Damage
         }
         // Nothing here may use a fixed port or a fixed place on the disk.
         $this->sources = str_replace(['127.0.0.1:8080', '/tmp/pep-guide.txt'], ['127.0.0.1:0', 'pep-guide.txt'], $this->sources);
+    }
+
+    /** Where the program stands, so that it finds the files that it uses. */
+    public static function place(string $what, string $directory): string
+    {
+        return str_starts_with($what, 'examples/shop/') ? __DIR__ . '/../' . dirname(explode(',', $what)[0]) . '/test.pep' : "{$directory}/test.pep";
     }
 
     /** @return array{string, string} What was done to which program, and the result. */
@@ -296,15 +305,15 @@ function attempt(string $file, string $directory, string $input = '', ?string $p
 }
 
 /** What is wrong with how the compiler takes this, or null. */
-function judge(string $source, string $directory, array &$counts): ?string
+function judge(string $source, string $place, string $directory, array &$counts): ?string
 {
     $lines = substr_count($source, "\n") + 1;
-    $compiler = new Compiler($source, 'test.pep');
+    $compiler = new Compiler($source, $place);
     $problems = $compiler->check();
     if ($problems !== []) {
         $counts['refused']++;
         foreach ($problems as $problem) {
-            if (!$problem instanceof Problem || $problem->getMessage() === '' || $problem->position->line < 1 || $problem->position->line > $lines || $problem->position->column < 1) {
+            if (!$problem instanceof Problem || $problem->getMessage() === '' || $problem->position->line < 1 || ($problem->position->file === null && $problem->position->line > $lines) || $problem->position->column < 1) {
                 return 'a mistake without a right place: ' . $problem->position->line . ':' . $problem->position->column . ' ' . $problem->getMessage();
             }
             json_encode([$problem->getMessage(), $problem->write], JSON_THROW_ON_ERROR);
@@ -312,7 +321,7 @@ function judge(string $source, string $directory, array &$counts): ?string
         return null;
     }
     $counts['compiled']++;
-    if (str_contains($source, 'test "') && !is_string((new Compiler($source, 'test.pep', tests: true))->compile())) {
+    if (str_contains($source, 'test "') && !is_string((new Compiler($source, $place, tests: true))->compile())) {
         return 'the script is fine, and its tests are not';
     }
     // A server would only wait, and the others need a database.
@@ -349,7 +358,7 @@ function judge(string $source, string $directory, array &$counts): ?string
         }
         if ($status === 1) {
             $counts['ended with a mistake']++;
-            if (preg_match('/^(test\.pep:\d+:\d+  .+|\S.*)\n/', $errors) !== 1) {
+            if (preg_match('/^(\S+\.pep:\d+:\d+  .+|\S.*)\n/', $errors) !== 1) {
                 return "{$mode}: ended with status 1 and says: " . var_export(substr($errors, 0, 300), true);
             }
         } elseif ($checking !== 0) {
@@ -399,7 +408,7 @@ if ($only === 'work') {
         memory_reset_peak_usage();
         $start = hrtime(true);
         try {
-            $wrong = judge($source, $directory, $counts);
+            $wrong = judge($source, Damage::place($what, $directory), $directory, $counts);
         } catch (Throwable $error) {
             $wrong = $error::class . ': ' . substr($error->getMessage(), 0, 300) . ' at ' . basename($error->getFile()) . ":{$error->getLine()}";
         }
@@ -417,10 +426,12 @@ if ($only === 'work') {
 }
 
 $directory = '/dev/shm/peptest-stability-broken-' . bin2hex(random_bytes(6));
-mkdir($directory, 0o700);
+mkdir("{$directory}/shop", 0o700, true);
+// What the examples of the guide use.
+preg_match('/^```pep shop\/users\.pep\n(.*?)^```/ms', (string) file_get_contents(__DIR__ . '/../docs/guide.md'), $found);
+file_put_contents("{$directory}/shop/users.pep", $found[1]);
 register_shutdown_function(static function () use ($directory): void {
-    array_map(unlink(...), glob("{$directory}/{,.}[!.]*", GLOB_BRACE) ?: []);
-    @rmdir($directory);
+    exec('rm -rf ' . escapeshellarg($directory));
 });
 echo "seed {$seed}\n";
 $failed = 0;

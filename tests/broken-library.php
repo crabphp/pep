@@ -100,6 +100,9 @@ final class StrictJson
             $digits = $value === '-0' ? '0' : $value;
             return (string) (int) $digits === $digits ? $digits : throw $wrong;
         }
+        if ($type === 'float') {
+            return $kind === 'number' && is_finite((float) $value) ? json_encode((float) $value, JSON_PRESERVE_ZERO_FRACTION) : throw $wrong;
+        }
         if ($type === 'string' || $type === 'bool') {
             return $kind === ($type === 'bool' ? 'bool' : 'text') ? json_encode($value, JSON_THROW_ON_ERROR) : throw $wrong;
         }
@@ -122,7 +125,7 @@ final class StrictJson
         }
         $fields = [
             'Inner' => ['a' => ['int', null], 'b' => ['string?', 'null'], 'c' => ['list<Inner>', '[]']],
-            'Outer' => ['text' => ['string', null], 'number' => ['int', '5'], 'yes' => ['bool', 'false'], 'inner' => ['Inner?', 'null'], 'many' => ['map<string, Inner>', '{}'], 'kind' => ['Kind', '"small"'], 'lists' => ['list<list<int>>', '[]'], 'maybe' => ['list<string?>', '[]']],
+            'Outer' => ['text' => ['string', null], 'number' => ['int', '5'], 'yes' => ['bool', 'false'], 'inner' => ['Inner?', 'null'], 'many' => ['map<string, Inner>', '{}'], 'kind' => ['Kind', '"small"'], 'lists' => ['list<list<int>>', '[]'], 'maybe' => ['list<string?>', '[]'], 'size' => ['float', '0.5']],
         ][$type];
         foreach ($value as [$name, $item]) {
             if (isset($fields[$name])) {
@@ -142,7 +145,7 @@ final class Hostile
 {
     private const array PIECES = [
         '', ' ', "\t", "\r", "\n", "\0", "\x0b", "\x0c", "\x7f", "\x01", 'a', 'A', 'z', 'Z', '0', '9', '-', '+', '%', '&', '=', ';', ',', '.', ':', '/', '\\', '"', "'", '{', '}', '[', ']',
-        "\u{e9}", "\u{c9}", "\u{1F980}", "\u{feff}", "\u{2028}", "\u{85}", "\u{a0}", '%20', '%C3%A9', '%c3', '%FF', '%00', '%zz', '%', '%2', '%25', '%3D', '%26', '%ED%A0%80', '%F0%9F%A6%80', 'ab', 'aab',
+        "\u{e9}", "\u{c9}", "\u{1F980}", "\u{feff}", "\u{2028}", "\u{85}", "\u{a0}", '%20', '%C3%A9', '%c3', '%FF', '%00', '%zz', '%', '%2', '%25', '%3D', '%26', '%ED%A0%80', '%F0%9F%A6%80', 'ab', 'aab', "\xff", "\xc3", "\x80",
     ];
 
     public function text(int $most = 12): string
@@ -158,9 +161,12 @@ final class Hostile
     /** A part of the text, so that it is found; or any other. */
     private function part(string $text): string
     {
-        $letters = preg_split('//u', $text, -1, PREG_SPLIT_NO_EMPTY);
+        $letters = str_split($text);
+        if ($text === '') {
+            return $this->text(2);
+        }
 
-        return $letters === [] || mt_rand(0, 3) === 0 ? $this->text(2) : implode('', array_slice($letters, mt_rand(0, count($letters) - 1), mt_rand(1, 3)));
+        return mt_rand(0, 3) === 0 ? $this->text(2) : implode('', array_slice($letters, mt_rand(0, count($letters) - 1), mt_rand(1, 3)));
     }
 
     private function number(): string
@@ -188,17 +194,18 @@ final class Hostile
 
         return $blank . match (true) {
             $type === 'int' => $this->number() ?: '7',
-            $type === 'number' => ['1.5', '1e5', '-0.0', '1E+2', '1.', '.5', '01', '-', '1e', 'NaN', '-1.25e-3'][mt_rand(0, 10)],
+            $type === 'float' && mt_rand(0, 2) > 0 => json_encode(mt_rand() / mt_rand(1, 1_000_000) * 10 ** mt_rand(-30, 30)),
+            $type === 'number' || $type === 'float' => ['1e999', '-1e400', '1e-400', '123456789012345678901234567890', '4.9e-324', '0.1e1', '1.5', '1e5', '-0.0', '1E+2', '1.', '.5', '01', '-', '1e', 'NaN', '-1.25e-3'][mt_rand(0, 16)],
             $type === 'null' => 'null',
             $type === 'bool' => ['true', 'false', 'True', 'tru', '1'][min(4, mt_rand(0, 12) >> 1) % 5],
             $type === 'Kind' => ['"small"', '"LARGE"', '"a \"b\" \u00e9"', "\"a \\\"b\\\" \u{e9}\"", '"Small"', '""', '"small\u0000"'][mt_rand(0, 6)],
             $type === 'string' => mt_rand(0, 2) > 0
-                ? json_encode($this->text(5), mt_rand(0, 1) ? JSON_UNESCAPED_UNICODE : 0)
+                ? json_encode($this->text(5), JSON_INVALID_UTF8_SUBSTITUTE | (mt_rand(0, 1) ? JSON_UNESCAPED_UNICODE : 0))
                 : '"' . ['\ud83e\udd80', '\ud83e', '\udd80', '\ud83ex', '\ud83e\u0041', '\u00e', '\u0000', '\x', '\/\b\f\n\r\t', '\\', "\t", '\u00E9\u00e9', '\ud83e\ud83e\udd80', "\0"][mt_rand(0, 13)] . '"',
             str_starts_with($type, 'list<') => '[' . implode(',', array_map(fn(): string => $this->json(substr($type, 5, -1), $depth + 1), array_fill(0, $many, 0))) . ']',
             str_starts_with($type, 'map<') => $object($many === 0 ? [] : array_combine(['a', '1', "\u{e9}"], array_fill(0, 3, substr($type, 12, -1)))),
             $type === 'Inner' => $object(['a' => 'int'] + $fields(['b' => 'string?', 'x' => 'number', 'c' => $depth > 3 ? 'list<int>' : 'list<Inner>'])),
-            default => $object(['text' => 'string'] + $fields(['number' => 'int', 'yes' => 'bool', 'inner' => 'Inner?', 'other' => 'Inner', 'many' => 'map<string, Inner>', 'kind' => 'Kind', 'lists' => 'list<list<int>>', 'maybe' => 'list<string?>'])),
+            default => $object(['text' => 'string'] + $fields(['number' => 'int', 'yes' => 'bool', 'inner' => 'Inner?', 'other' => 'Inner', 'many' => 'map<string, Inner>', 'kind' => 'Kind', 'lists' => 'list<list<int>>', 'maybe' => 'list<string?>', 'size' => 'float'])),
         } . $blank;
     }
 
@@ -208,12 +215,16 @@ final class Hostile
         $a = $this->text();
         $b = $this->part($a);
         $c = $this->text(3);
-        $what = ['toInt', 'split', 'replace', 'trim', 'lower', 'upper', 'has', 'values', 'cookie', 'header', 'time.read', 'time', 'sha256', 'sign', 'json', 'json', 'json', 'json', 'json', 'file'][mt_rand(0, 19)];
+        $what = ['toInt', 'toFloat', 'split', 'replace', 'trim', 'lower', 'upper', 'has', 'values', 'cookie', 'header', 'time.read', 'time', 'sha256', 'sign', 'json', 'json', 'json', 'json', 'json', 'file'][mt_rand(0, 20)];
         switch ($what) {
             case 'toInt':
                 $a = mt_rand(0, 1) ? $this->number() : $a;
                 $plain = preg_match('/^(-?)0*([0-9]+)$/D', $a, $m) === 1 ? ($m[2] === '0' ? '0' : $m[1] . $m[2]) : null;
                 return [[$what, $a, '', ''], $plain !== null && (string) (int) $plain === $plain ? (int) $plain : null];
+            case 'toFloat':
+                $a = [$this->number(), $this->number() . '.' . mt_rand(), $this->number() . ['e', 'E', 'e+', 'e-'][mt_rand(0, 3)] . mt_rand(0, 400), '.5', '5.', '1e', 'inf', 'nan', '1_0', $a][mt_rand(0, 9)];
+                $value = preg_match('/^-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/D', $a) === 1 ? (float) $a : null;
+                return [[$what, $a, '', ''], 'true ' . json_encode($value !== null && is_finite($value) ? $value : -7.5, JSON_PRESERVE_ZERO_FRACTION)];
             case 'split':
                 return [[$what, $a, $b, ''], $b === '' ? [$a] : explode($b, $a)];
             case 'replace':
@@ -232,7 +243,7 @@ final class Hostile
                 foreach (explode('&', $a) as $part) {
                     [$name, $value] = [...explode('=', $part, 2), ''];
                     [$name, $value] = [urldecode($name), urldecode($value)];
-                    if ($part !== '' && preg_match('//u', $name) === 1 && preg_match('//u', $value) === 1) {
+                    if ($part !== '') {
                         $right[$name] = $value;
                     }
                 }
@@ -265,7 +276,7 @@ final class Hostile
                 $b = str_repeat($b, mt_rand(1, 40));
                 return [[$what, $a, $b, ''], hash_hmac('sha256', $a, $b)];
             case 'json':
-                $kinds = ['int' => 'int', 'text' => 'string', 'bool' => 'bool', 'map' => 'map<string, list<int>>', 'outer' => 'Outer', 'kind' => 'Kind', 'missing' => 'list<bool?>'];
+                $kinds = ['int' => 'int', 'float' => 'float', 'text' => 'string', 'bool' => 'bool', 'map' => 'map<string, list<int>>', 'outer' => 'Outer', 'kind' => 'Kind', 'missing' => 'list<bool?>'];
                 $kind = mt_rand(0, 1) ? 'outer' : array_rand($kinds);
                 $a = mt_rand(0, 40) === 0 ? str_repeat('[', $n = mt_rand(98, 102)) . str_repeat(']', $n) : $this->json($kinds[$kind]);
                 if (mt_rand(0, 60) === 0) {
@@ -273,7 +284,7 @@ final class Hostile
                     $a = '{"a":[],"z":' . $a . '}';
                 }
                 if (mt_rand(0, 2) === 0 && $a !== '') {
-                    $letters = preg_split('//u', $a, -1, PREG_SPLIT_NO_EMPTY);
+                    $letters = str_split($a);
                     $at = mt_rand(0, count($letters) - 1);
                     array_splice($letters, $at, mt_rand(0, 3), [['', '', '"', '\\', ',', ':', '{', '}', '[', ']', "\0", 'null', '1', "\u{e9}", ' '][mt_rand(0, 14)]]);
                     $a = implode('', $letters);
@@ -344,11 +355,21 @@ function filed(string $does, string $path): mixed
         'write' => @file_put_contents($path === '' ? '/nothing/at/all' : $path, 'all') !== false,
         'delete' => @unlink($path),
     };
-    if ($does === 'exists' || ($result !== false && !($does === 'read' && preg_match('//u', $result) !== 1))) {
-        return $result;
+    return $does === 'exists' || $result !== false ? $result : null;
+}
+
+/** Every text as base64, as broken.pep writes it. */
+function based(mixed $value): mixed
+{
+    if (!is_array($value)) {
+        return is_string($value) ? base64_encode($value) : $value;
+    }
+    $all = [];
+    foreach ($value as $name => $item) {
+        $all[array_is_list($value) ? $name : base64_encode((string) $name)] = based($item);
     }
 
-    return $does === 'read' && is_string($result) ? 'it is not UTF-8 text' : null;
+    return $all;
 }
 
 function library(int $seed, int $count, string $directory): int
@@ -410,9 +431,10 @@ function library(int $seed, int $count, string $directory): int
             } elseif ($questions[$i][0] === 'file') {
                 $answer = filed($answer[1], $answer[2]);
                 // Where PHP says only that it did not work, Pep has to say why.
-                $isRight = is_array($got) && isset($got['problem']) ? $answer === null || $answer === $got['problem'] : $got === $answer;
+                $isRight = is_array($got) && isset($got['problem']) ? $answer === null || $answer === $got['problem'] : $got === based($answer);
             } else {
-                $isRight = $isRight && $got === $answer;
+                $isText = in_array($questions[$i][0], ['split', 'replace', 'trim', 'lower', 'upper', 'values', 'cookie', 'header'], true);
+                $isRight = $isRight && $got === ($isText ? based($answer) : $answer);
             }
             if (!$isRight) {
                 $failed++;
