@@ -138,9 +138,10 @@ proc_close($process);
 // Connections are shared evenly between the workers, one after the other as well as many at once.
 [$port, $process] = $start('', "{$directory}/shared");
 $workersOf = static fn($process): array => array_values(array_filter(explode(' ', trim((string) @file_get_contents('/proc/' . ($p = proc_get_status($process)['pid']) . "/task/{$p}/children")))));
+// All of them have started by then.
+usleep(200_000);
 $all = $workersOf($process);
 $open = static fn(): array => array_map(static fn(string $worker): int => count(scandir("/proc/{$worker}/fd") ?: []), $all);
-usleep(100_000);
 $before = $open();
 foreach ([120 => 'one after the other', 600 => 'at once'] as $number => $how) {
     $sockets = [];
@@ -184,5 +185,43 @@ if (count($all) > 1) {
     same('new connections go past workers that are busy', true, $took < (microtime(true) - $began) * 0.7);
     $busy = [];
 }
+proc_terminate($process);
+proc_close($process);
+
+// What a peak needed goes back to Linux: 200 requests at the same time, each with 1.9 MB of text while it waits.
+[$port, $process] = $start('', "{$directory}/peak", ['taskset', '-c', '0']);
+$sockets = [];
+for ($i = 0; $i < 200; $i++) {
+    $sockets[] = connect($port);
+}
+fwrite($sockets[0], $get('/peak?10'));
+response($sockets[0]);
+$atFirst = $memoryOf($process);
+foreach ($sockets as $socket) {
+    fwrite($socket, $get('/peak?30000'));
+}
+$right = $atPeak = 0;
+foreach ($sockets as $i => $socket) {
+    $right += (response($socket)[2] ?? '') === 'turned 1920000' ? 1 : 0;
+    if ($i % 20 === 0) {
+        $atPeak = max($atPeak, $memoryOf($process));
+    }
+}
+$atPeak = max($atPeak, $memoryOf($process));
+usleep(7_000_000);
+$after = $memoryOf($process);
+echo "memory of the worker: {$atFirst} KB before a peak, {$atPeak} KB at it, {$after} KB 7 seconds later\n";
+same('a peak leaves no memory behind', [200, true, true], [$right, $atPeak > 50_000, $after - $atFirst < 1_500]);
+fwrite($sockets[7], $get('/peak?30000'));
+same('and what has rested works again', 'turned 1920000', response($sockets[7])[2]);
+// One request after the other uses the same memory again: it is given back once at the end, and not in between.
+$sizes = [];
+for ($until = microtime(true) + 6; microtime(true) < $until;) {
+    fwrite($sockets[0], $get('/peak?30000'));
+    response($sockets[0]);
+    $sizes[] = $memoryOf($process);
+}
+same('and under a steady load it stays', true, min($sizes) > max($sizes) / 2);
+$sockets = [];
 proc_terminate($process);
 proc_close($process);

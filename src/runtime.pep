@@ -17,6 +17,7 @@
 // 45 the one that is the loop, 46 the one that runs, 47 how far down its stack
 // may go, 48 and 49 the end and the start of its scratch memory, 50 to 55 for
 // JSON, 56 the time in seconds,
+// 12 what mysql.pep does once a second or 0,
 // 7 and 8 what the hashes of this process are mixed with, 57 the first task that can go on, 62 the guard.
 //
 // CHECKING is 0; or 1 to fill freed memory with junk and not use it again; or
@@ -2003,7 +2004,8 @@ fn @read_json_float(): int {
 // then this, then its owned memory, and in the second half its scratch memory.
 //
 // From where its stack begins: 0 to 48 what @switch puts away and brings back,
-// in the order of Layout.php; 64 the function and 72 what it gets, 80 whether a
+// in the order of Layout.php; 56 when it was given back, or 0 when it has no memory
+// to give to Linux; 64 the function and 72 what it gets, 80 whether a
 // mistake ended something, 88 whether it runs (1), waits (2) or is over (3), 96
 // until when it waits and 104 why it stopped waiting, 112 and 120 a function
 // for the end and what that gets, 128 the next one in a row of them. From 136 on
@@ -2056,11 +2058,20 @@ fn @task_give(task: int) {
     if CHECKING != 0 { @fill(scratch, 170, made) }
     if made > 4194304 { @forget(scratch, made) }
     @store(task + 8, scratch)
+    @store(task + 56, @get(56))
     @store(task + 80, 0)
     @store(task + 88, 0)
     @store(task + 112, 0)
     @store(task + 128, @get(44))
     @set(44, task)
+}
+
+// All memory of a task that is free goes back to Linux, but for the page that says what it is.
+// That can be 1 MB of stack and 4 MB of each kind of memory.
+fn @task_rest(task: int) {
+    @forget(task - 1048576, 1048576)
+    @forget(task + 4096, 535818240)
+    @store(task + 56, 0)
 }
 
 // Runs it until it waits or is over, and says which.

@@ -51,6 +51,11 @@ fn handle(request: http.Request): http.Response {
         return http.Response { headers: [http.Header { name: "X-Given", value: request.body }, http.Header { name: "X-Two", value: "2" }] }
     }
     if request.path == "/hash" { return http.text(crypto.hashPassword(request.query)) }
+    if request.path == "/peak" {
+        var body = ""
+        for i in 0..number(request.query) { body += "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-\n" }
+        return http.text("{turned()} {body.len}")
+    }
     if request.path == "/turns" { return http.text(turned()) }
     if request.path == "/name" { return http.Response { headers: [http.Header { name: request.body, value: "1" }] } }
     if request.path == "/status" { return http.Response { status: number(request.query), body: "body" } }

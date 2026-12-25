@@ -59,6 +59,16 @@ A `for` loop uses its list until the last round, so changing that list in the lo
 
 **If the compiler cannot tell, it copies.** A missed optimization is slow; a missed copy is a memory bug.
 
+## What a server keeps
+
+Each request that runs next to others has memory of its own. What it had is free at its end, all at once, and the next request uses the same pages again, as asking Linux for new ones costs time. More than 4 MB of one kind goes back to Linux at once. The rest goes back when nobody has used it for 3 seconds:
+
+- the stack, owned memory and scratch memory of each place for a request. The place that was free last is used first, so under a steady load the same few stay in use and keep their pages, and those that only a peak needed come to rest;
+- the room that a worker reads into and writes answers to, when more than 256 KB of it was used;
+- what a connection to the database has sent and received.
+
+A worker looks for this once a second, and gives back one place in each round of its loop, so that nobody waits for more than one. Measured with one worker and 200 requests at the same time that each hold 1.9 MB of text: 204 KB before, 583 MB at the peak, 980 KB 7 seconds later. What stays is one page for each place, up to 4096 of them.
+
 ## Growing a value
 
 `s += "x"`, `s = s + "x"` and `xs.push(x)` add to the `var` in place, and so do `xs += more` and `xs = xs + more`: the items that are added are owned first, all of them, so a list can be added to itself. Its space at least doubles when it is full, so adding a million times does not copy everything a million times.

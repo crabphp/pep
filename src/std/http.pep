@@ -615,13 +615,15 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
 // for an incomplete request, 144 how many connections each worker has, 64 bytes for
 // each in memory that all of them see, 152 which one this is and 160 how many there
 // are, 168 until when it leaves new connections to the others, or 0, and 176 whether
-// it has done so.
+// it has done so, 184 the number of the next task, from 1 on, that may have memory to
+// give back, or 0.
 //
 // About the request it looks at: 200 how long the method is, 208 where the
 // target is and 216 how long, 224 the length up to the body, 232 of the body,
 // 240 whether the connection stays, 248 whether the client waits for a go, 256
 // the minor version, 264 how many hosts, 272 whether the length was given, 280
-// the length of all when that is known, 288 where it starts, 360 whether its body
+// the length of all when that is known, 288 where it starts, 296 when the room to read
+// into or for answers last had much in it, or 0, 360 whether its body
 // is in chunks, and from 304 on how far those are: see @http_chunks. 368 is the
 // status of the last answer, and 376 when that was there, in microseconds, or 0
 // when other things came after it.
@@ -678,7 +680,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
         @flush()
         if @load(s + 128) != 0 { @http_write_log(s) }
         // At most a second, and not at all when a task only let others go first.
-        let time = if @get(57) != 0 { 0 } else if @load(s + 168) != 0 { 1 } else { 1000 }
+        let time = if @get(57) != 0 || @load(s + 184) != 0 { 0 } else if @load(s + 168) != 0 { 1 } else { 1000 }
         let count = @syscall(232, epoll, @load(s + 24), 256, time, 0, 0)
         @http_tick(s)
         @store(s + 376, 0)
@@ -712,6 +714,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
             next = @load(task + 128)
             @http_resume(s, task, 1)
         }
+        if @load(s + 184) != 0 { @http_rest_task(s) }
         if @load(s + 96) == 1 && @load(s + 64) == 0 {
             if @load(s + 128) != 0 { @http_write_log(s) }
             return
@@ -767,7 +770,33 @@ fn @http_tick(s: int) {
         let task = @load(@get(42) + i * 8)
         if @load(task + 88) == 2 && @load(task + 96) < now { @http_resume(s, task, 0) }
     }
+    @http_rest(s, now)
     if @load(s + 96) == 0 { @http_accepting(s, 1) }
+}
+
+// Gives back to Linux what nobody has used for 3 seconds. The task that was over last is the first to be used
+// again, so under a steady load the same few stay in use, and only what a peak has left behind comes to rest.
+fn @http_rest(s: int, now: int) {
+    @store(s + 184, 1)
+    if @load(s + 296) != 0 && @load(s + 296) + 3 < now {
+        @store(s + 296, 0)
+        @forget(@load(s + 32), 1114112)
+        @forget(@load(s + 40), 4194304)
+    }
+    if @get(12) != 0 { @guarded(@get(12), now) }
+}
+
+// The next task that has rested. One in each round of the loop, as Linux needs up to a millisecond for it.
+fn @http_rest_task(s: int) {
+    for i in @load(s + 184) - 1..@get(43) {
+        let task = @load(@get(42) + i * 8)
+        if @load(task + 88) == 0 && @load(task + 56) != 0 && @load(task + 56) + 3 < @load(s + 72) {
+            @task_rest(task)
+            @store(s + 184, i + 2)
+            return
+        }
+    }
+    @store(s + 184, 0)
 }
 
 // Linux wakes the worker that has waited for the listener longest. A worker that got a connection goes to the
@@ -901,7 +930,10 @@ fn @http_read(s: int, c: int, socket: int) {
         return
     }
     // After a refusal the client may still be sending. Closing now would lose the refusal on its way.
-    if @load(c + 56) == 2 { return }
+    if @load(c + 56) == 2 {
+        if count > 262144 { @store(s + 296, @load(s + 72)) }
+        return
+    }
     let total = before + count
     if kept != 0 && @load(kept + 32) != 0 {
         @http_chunks(s, kept + 8, data, total)
@@ -1145,7 +1177,9 @@ fn @http_keep(c: int, from: int, size: int) {
 }
 
 // The place for answers is free again. After something large, the memory goes back to Linux.
-fn @http_emptied(s: int, total: int) { if total > 4194304 { @forget(@load(s + 40), total) } }
+fn @http_emptied(s: int, total: int) {
+    if total > 4194304 { @forget(@load(s + 40), total) } else if total > 262144 { @store(s + 296, @load(s + 72)) }
+}
 
 fn @http_send_rest(s: int, c: int, socket: int) {
     while @load(c + 40) > 0 {

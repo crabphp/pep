@@ -583,6 +583,16 @@ $many(200);
 $first = $memory();
 $many(100);
 same("10,000 requests more need no more memory ({$first} KB, then {$memory()} KB)", true, $memory() - $first < 700);
+// Large results at the same time: what the connections to the database needed for them goes back to Linux as well.
+foreach ($sockets as $socket) {
+    fwrite($socket, request('/big?300000'));
+}
+array_map(answer(...), $sockets);
+$atPeak = $memory();
+usleep(7_000_000);
+$after = $memory();
+same("a worker gives back what it needed at a peak ({$first} KB before, {$atPeak} KB at it, {$after} KB after)", true, $atPeak > $first + 10_000 && $after < $first + 1_000);
+same('and its connections work again', '200 100', answer((static function () use ($sockets): mixed { fwrite($sockets[0], request('/big?1')); return $sockets[0]; })()));
 proc_terminate($server);
 proc_close($server);
 
