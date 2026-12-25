@@ -15,6 +15,9 @@ final class Routine
 
     public int $parameters = 0;
 
+    /** The value that was called, for a function that remembers something: that is behind this address. */
+    public ?int $itself = null;
+
     /** @var list<Type> The type of each value. */
     public array $types = [];
 

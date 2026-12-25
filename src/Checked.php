@@ -21,6 +21,7 @@ final readonly class Checked
      * @param list<FunctionDeclaration> $unnamed The functions without a name, each with one that no other has.
      * @param array<string, true> $loose The types of functions that cannot fail and are also used where one may.
      * @param array<string, true> $ofLibrary The types, without what they fail with, of functions of the library that are values.
+     * @param array<string, array<string, Type>> $remembering The variables around it that a function without a name uses, by the name of the function.
      * @param ?Program $program The files it came from. The runtime has none.
      */
     public function __construct(
@@ -35,5 +36,6 @@ final readonly class Checked
         public array $unnamed = [],
         public array $loose = [],
         public array $ofLibrary = [],
+        public array $remembering = [],
     ) {}
 }

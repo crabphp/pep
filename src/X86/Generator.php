@@ -69,6 +69,7 @@ final class Generator
         '@find_escape' => [self::RDI, self::RCX],
         '@find_control' => [self::RDI, self::RCX],
         '@guarded' => [self::RDI, self::RSI],
+        '@guarded_value' => [self::RCX, self::RSI],
         '@switch' => [self::RDI],
         '@flush' => [],
         '@fill' => [self::RDI, self::RAX, self::RCX],
@@ -278,6 +279,12 @@ final class Generator
             } elseif (isset($this->places[$index])) {
                 $a->memory('89', $register, self::RBP, $this->at($index)); // mov [place], register
             }
+        }
+        $itself = $this->routine->itself;
+        if ($itself !== null && isset($this->registers[$itself])) {
+            $moves[$this->registers[$itself]] = self::RCX;
+        } elseif ($itself !== null) {
+            $a->memory('89', self::RCX, self::RBP, $this->at($itself)); // mov [place], rcx
         }
         $this->moveRegisters($moves, self::RAX);
         for ($index = count(Registers::PARAMETERS); $index < $this->routine->parameters; $index++) {
@@ -891,6 +898,16 @@ final class Generator
     /** The arguments may overwrite the register that the function is in, unless a call leaves that alone. */
     private function callValue(CallValue $step): void
     {
+        if ($step->isWord) {
+            // No parameter is in rcx, and there the function finds what it remembers.
+            $this->move(self::RCX, $step->function);
+            $this->arguments($step->arguments);
+            $this->assembler->memory('FF', 2, self::RCX, 0, false); // call [rcx]
+            if ($step->result !== null) {
+                $this->finish($step->result, self::RAX);
+            }
+            return;
+        }
         $register = $this->registers[$step->function] ?? self::RCX;
         if (!in_array($register, Registers::KEPT, true)) {
             $register = self::RCX;
@@ -901,6 +918,13 @@ final class Generator
         if ($step->result !== null) {
             $this->finish($step->result, self::RAX);
         }
+    }
+
+    /** Nothing on the way to the function changes rcx. */
+    private function guardedValue(): void
+    {
+        $this->assembler->memory('8B', self::RDI, self::RCX, 0); // mov rdi, [rcx]
+        $this->assembler->jump('E8', '@guarded');           // call
     }
 
     /** @param list<int> $arguments */
@@ -926,6 +950,7 @@ final class Generator
             match ($step->function) {
                 '@fill' => $a->emit('F3 AA'),               // rep stosb
                 '@syscall' => $a->emit('0F 05'),            // syscall
+                '@guarded_value' => $this->guardedValue(),
                 default => $a->jump('E8', $step->function), // call
             };
             if ($step->result !== null) {
@@ -1134,7 +1159,11 @@ final class Generator
 
     private function functionAddress(FunctionAddress $step): void
     {
-        $this->assembler->jump('48 8D 05', self::name($step->function)); // lea rax, function
+        if ($step->isWord) {
+            $this->assembler->addressOf('48 8D 05', self::name($step->function)); // lea rax, a word with its address
+        } else {
+            $this->assembler->jump('48 8D 05', self::name($step->function)); // lea rax, function
+        }
         $this->finish($step->result, self::RAX);
     }
 

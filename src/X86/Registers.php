@@ -129,6 +129,9 @@ final class Registers
         foreach (array_keys(array_fill(0, $routine->parameters, true)) as $parameter) {
             $this->touch($parameter, 1, []);
         }
+        if ($routine->itself !== null) {
+            $this->touch($routine->itself, 1, []);
+        }
         foreach ($routine->blocks as $index => $block) {
             $around = $loops[$index];
             foreach ($block->steps as $step) {

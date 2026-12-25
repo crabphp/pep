@@ -12,6 +12,8 @@ final readonly class CallValue extends Step
         public int $function,
         /** @var list<int> */
         public array $arguments,
+        /** Whether the value is the address of a word with that of the code in it, which the code gets as well. */
+        public bool $isWord = false,
     ) {}
 
     public function reads(): array

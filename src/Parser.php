@@ -397,6 +397,9 @@ final class Parser
         $parameters = $this->parameters(false);
         $result = $this->result();
         $fails = $this->fails();
+        if ($this->current()->text === 'use') {
+            throw new Problem($this->current()->position, 'A function without a name sees the variables around it by itself. Remove the `use (...)`.', 'fn(x) { x + limit }');
+        }
         if (!$this->at(TokenKind::OpenBlock)) {
             throw new Problem($this->current()->position, 'What a function does stands in `{ }`, and its result type after a `:`.', 'fn(x) { x + 1 }');
         }

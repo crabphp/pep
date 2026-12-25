@@ -12,6 +12,9 @@ require __DIR__ . '/../support.php';
  */
 final class RandomMemory
 {
+    /** What the functions `fT`, `fU` and so on give: four types, in any order. Each can call those before it. */
+    private string $given = '';
+
     private int $names = 0;
 
     /** How many of the functions `up0`, `up1` and so on can be used here: each only uses those before it, so none runs for ever. */
@@ -29,6 +32,8 @@ final class RandomMemory
     /** @return array{string, string, string} What it declares, the script, and all of it in PHP. */
     public function make(): array
     {
+        // One gives a function or a struct with one, which may remember what was there.
+        $this->given = str_shuffle(substr(str_shuffle('TLSM'), 0, 3) . 'UW'[mt_rand(0, 1)]);
         $pep = "enum P { P0, P1 = \"one\", P2 }\nfn readP(n: int): P { json.read([\"\\\"P0\\\"\", \"\\\"one\\\"\", \"\\\"P2\\\"\"][n % 3]) catch { _ -> P.P0 } }\nstruct S { t: string, l: list<string> = [], n: int = 7, o: string? = none, f: float = 1 }\nenum E { Empty, Two { t: string, l: list<string> }, One { s: S }, More { of: list<E>, o: string? } }\nerror Plain\nerror Bad { t: string, l: list<string>, s: S }\n"
             // Through JSON and back, which changes nothing.
             . "fn again(s: S): S { json.read(json.write(s)) catch { _ -> S { t: \"wrong\" } } }\nfn againF(l: list<float>): list<float> { json.read(json.write(l)) catch { _ -> [] } }\nfn againH(m: map<string, float>): map<string, float> { json.read(json.write(m)) catch { _ -> [] } }\n";
@@ -50,12 +55,13 @@ final class RandomMemory
         $pep .= "fn isLong(s: S): bool { s.t.len + s.l.join(\"\").len + (s.o ?? \"\").len > 60 }\nfn odd(c: S): S fails Plain, Bad {\nif isLong(c) { return S { t: \"long\" } }\n{$x}if c.n % 3 == 0 { fail Plain }\nif c.t.len % 3 == 0 { fail {$badPep} }\n{$p}\n}\n";
         $php .= "function isLong(\$s) { return strlen(\$s['t'] . implode('', \$s['l']) . \$s['o']) > 60; }\nfunction odd(\$c) {\nif (isLong(\$c)) return ['t' => 'long', 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0];\n{$y}if (\$c['n'] % 3 === 0) throw new Plain();\nif (strlen(\$c['t']) % 3 === 0) throw {$badPhp};\nreturn {$q};\n}\n";
         $this->hasOdd = true;
-        foreach (['T', 'L', 'S', 'M'] as $f => $type) {
+        foreach (str_split($this->given) as $f => $type) {
             $scope = [['a', 'T', false], ['b', 'L', false], ['c', 'S', false], ['d', 'M', false]];
             [$x, $y] = $this->block($scope, 2, $f);
-            [$early, $late] = $this->value($type, $scope, 1, $f);
+            // What is only there for a round, and may be remembered by a function that leaves.
+            [$early, $late] = $this->value($type, [...$scope, ['z', 'T', false], ['w', 'T', true]], 1, $f);
             [$p, $q] = $this->value($type, $scope, 2, $f);
-            $written = $this->type($type);
+            $written = $type === 'U' ? "({$this->type($type)})" : $this->type($type);
             // Out of the function in every way: a result or a failure, from inside a loop and at the end.
             [$badPep, $badPhp] = $this->bad($scope, $f);
             [$out, $gone] = mt_rand(0, 2) > 0 ? ["return {$early}", "return {$late}"] : ["fail {$badPep}", "throw {$badPhp}"];
@@ -70,12 +76,13 @@ final class RandomMemory
             $php .= "function f{$type}(\$a, \$b, \$c, \$d) {\n{$y}foreach (\$b as \$z) { \$w = \$z . 'w'; if (strlen(\$w) > 9) {$gone}; }\n{$last};\n}\n";
         }
         $this->mayFail = false;
-        [$x, $y] = $this->block([], 3, 4);
+        $count = strlen($this->given);
+        [$x, $y] = $this->block([], 3, $count);
         // Each function several times more, so that most programs meet a failure.
-        for ($i = 0; $i < 8; $i++) {
-            $type = 'TLSM'[$i % 4];
+        for ($i = 0; $i < 2 * $count; $i++) {
+            $type = $this->given[$i % $count];
             $id = 'v' . $this->names++;
-            [$c, $p] = $this->callOf($type, [], 2, 4);
+            [$c, $p] = $this->callOf($type, [], 2, $count);
             [$show, $same] = $this->show([$id, $type]);
             $x .= "let {$id}: {$this->type($type)} = {$c}\n{$show}";
             $y .= "\${$id} = {$p};\n{$same}";
@@ -94,10 +101,12 @@ final class RandomMemory
         $paths = ['main', 'one', 'sub/one', 'sub/more/two'];
         $count = mt_rand(1, 3);
         $places = $bodies = [];
+        preg_match_all('/^fn (f[A-Z])\(/m', $declared, $found);
+        $last = end($found[1]);
         foreach (preg_split('/^(?=(?:fn|struct|enum|error) )/m', $declared, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $part) {
             preg_match('/^\w+ (\w+)/', $part, $name);
-            // Nobody can use the file with the script, and only the script calls fM.
-            $places[$name[1]] = mt_rand($name[1] === 'fM' ? 0 : 1, $count);
+            // Nobody can use the file with the script, and only the script calls the last one.
+            $places[$name[1]] = mt_rand($name[1] === $last ? 0 : 1, $count);
             $bodies[$places[$name[1]]] = ($bodies[$places[$name[1]]] ?? '') . "pub {$part}";
         }
         $output = '';
@@ -183,9 +192,9 @@ final class RandomMemory
             : "Plain -> {$k}, Bad { t: t{$n}, l: l{$n}, s: s{$n} } -> {$g}";
         $handler = str_starts_with($arms, '_')
             ? "fn(\$e) => {$m}"
-            : "function (\$e) use (&\$" . implode(', &$', [...array_column($scope, 0), 'none']) . ") { if (\$e instanceof Plain) return {$m}; \$t{$n} = \$e->t; \$l{$n} = \$e->l; \$s{$n} = \$e->s; return {$h}; }";
+            : "function (\$e) use (&\$" . implode(', &$', [...array_unique(array_column($scope, 0)), 'none']) . ") { if (\$e instanceof Plain) return {$m}; \$t{$n} = \$e->t; \$l{$n} = \$e->l; \$s{$n} = \$e->s; return {$h}; }";
         if ($this->mayFail && $arms[0] !== '_' && mt_rand(0, 2) === 0) {
-            return ["{$call} catch { Bad { t: t{$n}, l: l{$n}, s: s{$n} } -> {$g} }?", "c({$called}, function (\$e) use (&\$" . implode(', &$', [...array_column($scope, 0), 'none']) . ") { if (\$e instanceof Plain) throw \$e; \$t{$n} = \$e->t; \$l{$n} = \$e->l; \$s{$n} = \$e->s; return {$h}; })"];
+            return ["{$call} catch { Bad { t: t{$n}, l: l{$n}, s: s{$n} } -> {$g} }?", "c({$called}, function (\$e) use (&\$" . implode(', &$', [...array_unique(array_column($scope, 0)), 'none']) . ") { if (\$e instanceof Plain) throw \$e; \$t{$n} = \$e->t; \$l{$n} = \$e->l; \$s{$n} = \$e->s; return {$h}; })"];
         }
         return ["{$call} catch { {$arms} }", "c({$called}, {$handler})"];
     }
@@ -202,7 +211,7 @@ final class RandomMemory
 
     private function type(string $type): string
     {
-        return ['T' => 'string', 'L' => 'list<string>', 'S' => 'S', 'M' => 'list<S>', 'O' => 'string?', 'X' => 'S?', 'I' => 'int?', 'E' => 'E', 'D' => 'map<string, string>', 'G' => 'map<int, list<string>>', 'P' => 'P', 'Q' => 'list<P>', 'R' => 'float', 'F' => 'list<float>', 'H' => 'map<string, float>', 'J' => 'float?', 'U' => 'fn(string): string', 'V' => 'list<fn(string): string>', 'W' => 'F', 'Y' => '(fn(string): string)?', 'Z' => 'map<string, fn(string): string>', 'B' => 'fn(S): S fails Plain, Bad'][$type];
+        return ['T' => 'string', 'L' => 'list<string>', 'S' => 'S', 'M' => 'list<S>', 'O' => 'string?', 'X' => 'S?', 'I' => 'int?', 'E' => 'E', 'D' => 'map<string, string>', 'G' => 'map<int, list<string>>', 'P' => 'P', 'Q' => 'list<P>', 'R' => 'float', 'F' => 'list<float>', 'H' => 'map<string, float>', 'J' => 'float?', 'U' => 'fn(string): string', 'V' => 'list<fn(string): string>', 'W' => 'F', 'Y' => '(fn(string): string)?', 'Z' => 'map<string, fn(string): string>', 'B' => 'fn(S): S fails Plain, Bad', 'A' => 'map<int, list<fn(string): string>>'][$type];
     }
 
     private function block(array $scope, int $depth, int $functions): array
@@ -211,7 +220,7 @@ final class RandomMemory
         for ($i = mt_rand(2, 6); $i > 0; $i--) {
             if (mt_rand(0, 3) === 0) {
                 // Numbers that change, for the `n` of a struct.
-                $numbers = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'N' && $v[0][0] === 'n'));
+                $numbers = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'N' && $v[0][0] === 'n' && !isset($v[3])));
                 $more = mt_rand(1, 9);
                 if ($numbers === [] || mt_rand(0, 2) === 0) {
                     $id = 'n' . $this->names++;
@@ -237,7 +246,7 @@ final class RandomMemory
                     }
                 }
             }
-            $type = 'TLSMOXIETLSMDGDGPQRRFFHJUUVVWWYZB'[mt_rand(0, 32)];
+            $type = 'TLSMOXIETLSMDGDGPQRRFFHJUUUVVWWYZBAA'[mt_rand(0, 35)];
             $id = 'v' . $this->names++;
             [$x, $y] = $this->value($type, $scope, 2, $functions);
             $variables = array_values(array_filter($scope, static fn(array $v): bool => $v[2]));
@@ -330,7 +339,7 @@ final class RandomMemory
             return ["{$v} == 3", "\${$v} === 3"];
         }
         if (($type === 'L' || $type === 'M') && mt_rand(0, 2) === 0) {
-            [$x, $y] = $this->question($type === 'L' ? 'T' : 'S', 0);
+            [$x, $y] = $this->question($type === 'L' ? 'T' : 'S', 0, $scope);
 
             return mt_rand(0, 1) ? ["{$v}.any({$x})", "found(\${$v}, {$y}) !== null"] : ["{$v}.all({$x})", "all(\${$v}, {$y})"];
         }
@@ -378,6 +387,7 @@ final class RandomMemory
             'Y' => ["if let q = {$v} { print(q(\"y\")) } else { print(\"none\") }\n", "p(\${$v} === null ? 'none' : \${$v}('y'));\n"],
             'Z' => ["for q, r in {$v} { print(q + r(q)) }\n", "foreach (\${$v} as \$q => \$r) p(\$q . \$r(\$q));\n"],
             'B' => ["print(({$v}(S { t: \"four\" }) catch { _ -> S { t: \"failed\" } }).t)\n", "p(c(\${$v}, [['t' => 'four', 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0]], fn(\$e) => ['t' => 'failed'])['t']);\n"],
+            'A' => ["for q, r in {$v} { for s in r { print(s(\"a{q}\")) } }\n", "foreach (\${$v} as \$q => \$r) foreach (\$r as \$s) p(\$s('a' . \$q));\n"],
             'F' => ["for q in {$v} { print(q) }\nfor q in {$v}.sorted() { print(\"<{q}>\") }\nprint(json.write({$v}))\n", "foreach (\${$v} as \$q) p(\$q);\nforeach (sorted(\${$v}) as \$q) p('<' . f(\$q) . '>');\np(f(\${$v}));\n"],
             'H' => ["for q, r in {$v} { print(\"{q} {r}\") }\n", "foreach (\${$v} as \$q => \$r) p(\$q . ' ' . f(\$r));\n"],
             'J' => ["print({$v} ?? -5)\nprint({$v} == none)\n", "p(\${$v} ?? -5.0);\np(\${$v} === null);\n"],
@@ -428,9 +438,8 @@ final class RandomMemory
         ];
         if ($type === 'L' || $type === 'M') {
             // What a function gave out of it stays what it was when the list changes.
-            [$f, $g] = $this->question($type === 'L' ? 'T' : 'S', 0);
-            [$k, $h] = $type === 'L' ? $this->unnamed(['T'], 'T', false, true) : ['keepS', 'keepS'];
-            $up = "__NAMESPACE__ . '\\{$h}'";
+            [$f, $g] = $this->question($type === 'L' ? 'T' : 'S', 0, $scope);
+            [$k, $up] = $type === 'L' ? $this->unnamed(['T'], 'T', false, true, $scope) : ['keepS', "__NAMESPACE__ . '\\keepS'"];
             [$some, $of] = [
                 ["{$v}.filter({$f})", "filtered(\${$v}, {$g})"],
                 ["{$v}.map({$k})", "mapped(\${$v}, {$up})"],
@@ -457,6 +466,12 @@ final class RandomMemory
                 ["{$v}.f = {$uc}\n", "\$u = {$up}; \${$v}['f'] = \$u;\n"],
                 ["{$v}.g = {$gc}\n", "\$u = {$gp}; \${$v}['g'] = \$u;\n"],
                 ["{$v}.t = {$v}.f({$t})\n", "\$u = \${$v}['f']({$u}); \${$v}['t'] = \$u;\n"],
+            ],
+            'A' => [
+                ["({$v}[({$t}).len % 7] ?? []).push({$uc})\n", "\$k = strlen({$u}) % 7; \$u = {$up}; \${$v}[\$k][] = \$u;\n"],
+                ["({$v}[({$t}).len % 5] ?? [{$uc}]).push({$uc})\n", "\$k = strlen({$u}) % 5; \$u = {$up}; if (!isset(\${$v}[\$k])) \${$v}[\$k] = [{$up}]; \${$v}[\$k][] = \$u;\n"],
+                ["{$v}[4] = {$v}[2] ?? [{$uc}]\n", "\$u = \${$v}[2] ?? [{$up}]; \${$v}[4] = \$u;\n"],
+                ["let {$popped} = {$v}.remove(3) ?? [{$uc}]\nprint({$popped}[0]({$t3}))\n", "\${$popped} = \${$v}[3] ?? [{$up}]; unset(\${$v}[3]);\np(\${$popped}[0]({$u3}));\n"],
             ],
             'Z' => [
                 ["{$v}[{$t}] = {$uc}\n", "\$k = {$u}; \$u = {$up}; \${$v}[\$k] = \$u;\n"],
@@ -532,10 +547,18 @@ final class RandomMemory
             $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}) += [{$t3}, {$t}]\n", "\$k = strlen({$u}) % 7; \$u = [{$u3}, {$u}]; {$if} \${$v}[\$k] = [...\${$v}[\$k], ...\$u];\n"];
             $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}).insert(0, {$t3})\n", "\$k = strlen({$u}) % 7; \$u = {$u3}; {$if} array_unshift(\${$v}[\$k], \$u);\n"];
         }
+        if ($type === 'A' && $this->mayFail) {
+            // A function that waits to be stored has to be freed as well.
+            [$t4, $u4] = $this->value('T', $scope, 0, $functions);
+            $or = "if ({$t4}).len > 2 { fail Plain } else { [{$uc}] }";
+            $if = "if (!isset(\${$v}[\$k])) { if (strlen({$u4}) > 2) throw new Plain(); \${$v}[\$k] = [{$up}]; }";
+            $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}).push({$uc})\n", "\$k = strlen({$u}) % 7; \$u = {$up}; {$if} \${$v}[\$k][] = \$u;\n"];
+            $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}).insert(0, {$uc})\n", "\$k = strlen({$u}) % 7; \$u = {$up}; {$if} array_unshift(\${$v}[\$k], \$u);\n"];
+        }
         $choices = $ofLists !== [] && mt_rand(0, 1) ? $ofLists : $choices;
         [$c, $p] = $choices[array_rand($choices)];
         // Lists stay short, for the same reason.
-        return in_array($type, ['L', 'M', 'D', 'G', 'Q', 'F', 'H', 'V', 'Z'], true)
+        return in_array($type, ['L', 'M', 'D', 'G', 'Q', 'F', 'H', 'V', 'Z', 'A'], true)
             ? ["{$c}if {$v}.len > 12 { {$v} = [] }\n", "{$p}if (count(\${$v}) > 12) \${$v} = [];\n"]
             : [$c, $p];
     }
@@ -550,7 +573,7 @@ final class RandomMemory
         if ($depth > 0) {
             $kind = mt_rand(0, 9);
             if (($kind === 0 || $kind > 7) && $functions > 0) {
-                $f = 'TLSM'[mt_rand(0, $functions - 1)];
+                $f = $this->given[mt_rand(0, $functions - 1)];
                 if ($f === $type) {
                     return $this->callOf($type, $scope, $depth, $functions);
                 }
@@ -570,7 +593,7 @@ final class RandomMemory
                 $inside = [...$scope, [$id, $type, true]];
                 [$c, $d] = $this->value($type, $inside, $depth - 1, $functions);
                 [$e, $f] = $this->value($type, $scope, 0, $functions);
-                $use = implode(', &$', [...array_column($scope, 0), 'none']);
+                $use = implode(', &$', [...array_unique(array_column($scope, 0)), 'none']);
 
                 return [
                     "if ({$t}).len > 3 { {$e} } else {\nvar {$id}: {$this->type($type)} = {$a}\n{$id} = {$c}\n{$id} }",
@@ -598,7 +621,7 @@ final class RandomMemory
             }
         }
         if ($type === 'U' || $type === 'B') {
-            return $this->function($type);
+            return $this->function($type, $scope);
         }
         if ($type === 'V' || $type === 'Z') {
             $pep = $php = [];
@@ -607,6 +630,16 @@ final class RandomMemory
                 [$a, $b] = $this->value('U', $scope, max(0, $depth - 1), $functions);
                 $pep[] = ($type === 'V' ? '' : "\"{$key}\": ") . $a;
                 $php[] = ($type === 'V' ? '' : "'{$key}' => ") . $b;
+            }
+            return ['[' . implode(', ', $pep) . ']', '[' . implode(', ', $php) . ']'];
+        }
+        if ($type === 'A') {
+            $pep = $php = [];
+            for ($i = mt_rand(0, 2); $i > 0; $i--) {
+                $key = mt_rand(0, 6);
+                [$a, $b] = $this->value('V', $scope, max(0, $depth - 1), $functions);
+                $pep[] = "{$key}: {$a}";
+                $php[] = "{$key} => {$b}";
             }
             return ['[' . implode(', ', $pep) . ']', '[' . implode(', ', $php) . ']'];
         }
@@ -722,62 +755,88 @@ final class RandomMemory
         return ['[' . implode(', ', $pep) . ']', '[' . implode(', ', $php) . ']'];
     }
 
-    /** A function: one with a name, or one without that sees only what it gets. In PHP it is the name of one, so that two are the same when they are in Pep. */
-    private function function(string $type): array
+    /**
+     * A function: one with a name, or one without. In PHP it is the name of one, or a Remembering when it uses variables
+     * around it, so that two are the same when they are in Pep.
+     */
+    private function function(string $type, array $scope): array
     {
         $named = static fn(string $name): array => [$name, "__NAMESPACE__ . '\\{$name}'"];
-        if ($type === 'B' && mt_rand(0, 1)) {
+        if ($type === 'B' && mt_rand(0, 2) === 0) {
             // Also one that cannot fail.
             return $named(mt_rand(0, 2) === 0 || !$this->hasOdd ? 'keepS' : 'odd');
         }
-        if ($type === 'U' && $this->ups > 0 && mt_rand(0, 2) > 0) {
+        if ($type === 'U' && $this->ups > 0 && mt_rand(0, 2) === 0) {
             return $named('up' . mt_rand(0, $this->ups - 1));
         }
-        [$pep, $name] = $this->unnamed($type === 'U' ? ['T'] : ['S'], $type === 'U' ? 'T' : 'S', $type === 'B', false);
 
-        return [$pep, "__NAMESPACE__ . '\\{$name}'"];
+        return $this->unnamed($type === 'U' ? ['T'] : ['S'], $type === 'U' ? 'T' : 'S', $type === 'B', false, $scope);
     }
 
     /**
-     * A function without a name, and the name that it has in PHP.
+     * A function without a name, and what it is in PHP.
      *
      * @param list<string> $takes
      * @param bool $isKnown Whether the place it is for says its types.
+     * @param array $around The variables that it can use.
      */
-    private function unnamed(array $takes, string $gives, bool $mayFail, bool $isKnown): array
+    private function unnamed(array $takes, string $gives, bool $mayFail, bool $isKnown, array $around): array
     {
         $outside = $this->mayFail;
         $this->mayFail = $mayFail;
-        $scope = $names = [];
+        $names = $own = [];
         foreach ($takes as $type) {
-            $scope[] = [$names[] = 'x' . $this->names++, $type, false];
+            $own[] = [$names[] = 'x' . $this->names++, $type, false];
         }
+        // Its own come twice, as it is to use them too.
+        $scope = [...$this->remembered($around), ...$own, ...$own];
         [$x, $y] = mt_rand(0, 3) === 0 ? $this->block($scope, 0, 0) : ['', ''];
         [$p, $q] = $this->value($gives, $scope, 1, 0);
         // A text that goes through functions again and again must not double its way out of memory.
         [$c, $d] = $takes[0] === 'T' ? ["{$names[0]}.len > 60", "strlen(\${$names[0]}) > 60"] : ["isLong({$names[0]})", "isLong(\${$names[0]})"];
         [$e, $f] = $gives === 'T' ? ['"long"', "'long'"] : ['S { t: "long" }', "['t' => 'long', 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0]"];
         [$p, $q] = ["if {$c} { {$e} } else { {$p} }", "({$d} ? {$f} : {$q})"];
-        $name = 'unnamed' . $this->names++;
-        $this->unnamed .= "function {$name}(\$" . implode(', $', $names) . ") {\n{$y}return {$q};\n}\n";
         $this->mayFail = $outside;
         $isWritten = !$isKnown || mt_rand(0, 1);
-        $given = implode(', ', array_map(fn(array $one): string => $one[0] . ($isWritten ? ": {$this->type($one[1])}" : ''), $scope));
+        $given = implode(', ', array_map(fn(array $one): string => $one[0] . ($isWritten ? ": {$this->type($one[1])}" : ''), $own));
 
-        return ["fn({$given})" . ($isWritten ? ": {$this->type($gives)}" . ($mayFail ? ' fails Plain, Bad' : '') : '') . ($x === '' ? " { {$p} }" : " {\n{$x}{$p}\n}"), $name];
+        return [
+            "fn({$given})" . ($isWritten ? ": {$this->type($gives)}" . ($mayFail ? ' fails Plain, Bad' : '') : '') . ($x === '' ? " { {$p} }" : " {\n{$x}{$p}\n}"),
+            $this->inPhp($names, "{$y}return {$q};", $around),
+        ];
+    }
+
+    /** What a function without a name can use of the variables around it: all of them, or none, and it cannot change them. */
+    private function remembered(array $around): array
+    {
+        return mt_rand(0, 3) === 0 ? [] : array_map(static fn(array $variable): array => [$variable[0], $variable[1], false, true], $around);
+    }
+
+    /**
+     * Declares a function without a name in PHP, where it gets what it remembers before the rest.
+     *
+     * @param list<string> $names
+     */
+    private function inPhp(array $names, string $body, array $around): string
+    {
+        $name = 'unnamed' . $this->names++;
+        // The closures in it name all that they could use.
+        $used = (string) preg_replace('/use \([^)]*\)/', '', $body);
+        $remembered = array_values(array_unique(array_filter(array_column($around, 0), static fn(string $variable): bool => preg_match("/\\\${$variable}\\b/", $used) === 1)));
+        $this->unnamed .= "function {$name}(\$" . implode(', $', [...$remembered, ...$names]) . ") {\n{$body}\n}\n";
+
+        return $remembered === [] ? "__NAMESPACE__ . '\\{$name}'" : "new Remembering('{$name}', [\$" . implode(', $', $remembered) . '])';
     }
 
     /** One that says yes or no about an item. */
-    private function question(string $type, int $depth): array
+    private function question(string $type, int $depth, array $around): array
     {
         $x = 'x' . $this->names++;
-        $name = 'unnamed' . $this->names++;
-        [$t, $u] = $this->value('T', [[$x, $type, false]], $depth, 0);
+        [$t, $u] = $this->value('T', [...$this->remembered($around), [$x, $type, false], [$x, $type, false]], $depth, 0);
         [$c, $p] = $type === 'T' ? ["{$x}.len", "strlen(\${$x})"] : ["({$x}.t.len + {$x}.l.len)", "(strlen(\${$x}['t']) + count(\${$x}['l']))"];
         $by = mt_rand(2, 3);
-        $this->unnamed .= "function {$name}(\${$x}) { return (strlen({$u}) + {$p}) % {$by} !== 0; }\n";
 
-        return ["fn({$x}) { (({$t}).len + {$c}) % {$by} != 0 }", "__NAMESPACE__ . '\\{$name}'"];
+        return ["fn({$x}) { (({$t}).len + {$c}) % {$by} != 0 }", $this->inPhp([$x], "return (strlen({$u}) + {$p}) % {$by} !== 0;", $around)];
     }
 
     /** What a function gives that is in a variable, a list, a map or a field, or that a list calls for its items. */
@@ -798,7 +857,7 @@ final class RandomMemory
             }
             $of = [...$all('U'), ...$all('V'), ...$all('W'), ...$all('Y'), ...$all('Z')];
             if ($of === [] || $this->ups === 0) {
-                [$f, $g] = $this->function('U');
+                [$f, $g] = $this->function('U', $scope);
                 return ["({$f})({$t})", "({$g})({$u})"];
             }
             [$v, $kind] = $of[array_rand($of)];
@@ -823,15 +882,19 @@ final class RandomMemory
         [$l, $m] = $this->value('L', $scope, $depth - 1, $functions);
         [$k, $n] = $this->value('M', $scope, $depth - 1, $functions);
         if ($type === 'O' || $type === 'X') {
-            [$f, $g] = $this->question($type === 'O' ? 'T' : 'S', 1);
+            [$f, $g] = $this->question($type === 'O' ? 'T' : 'S', 1, $scope);
             return $type === 'O' ? ["({$l}).find({$f})", "found({$m}, {$g})"] : ["({$k}).find({$f})", "found({$n}, {$g})"];
         }
         if (mt_rand(0, 2) === 0) {
-            [$f, $g] = $this->question($type === 'L' ? 'T' : 'S', 1);
+            [$f, $g] = $this->question($type === 'L' ? 'T' : 'S', 1, $scope);
             return $type === 'L' ? ["({$l}).filter({$f})", "filtered({$m}, {$g})"] : ["({$k}).filter({$f})", "filtered({$n}, {$g})"];
         }
         if (mt_rand(0, 1)) {
             [$x, $y] = ['x' . $this->names++, 'x' . $this->names++];
+            if ($type === 'L' && $all('T') !== [] && mt_rand(0, 1)) {
+                $by = $all('T')[array_rand($all('T'))][0];
+                return ["({$l}).sorted(fn({$x}, {$y}) { ({$x} + {$by}).reversed() < ({$y} + {$by}).reversed() })", "by({$m}, fn(\$x) => strrev(\$x . \${$by}), 1)"];
+            }
             if ($type === 'L') {
                 return ["({$l}).sorted(fn({$x}, {$y}) { {$x} + \"!\" > {$y} + \"!\" })", "by({$m}, fn(\$x) => \$x . '!', -1)"];
             }
@@ -847,10 +910,10 @@ final class RandomMemory
             return $type === 'L' ? ["({$l}).map({$f})", "mapped({$m}, {$g})"] : ["({$k}).map({$f})", "mapped({$n}, {$g})"];
         }
         $from = mt_rand(0, 1) ? 'T' : 'S';
-        [$f, $name] = $this->unnamed([$from], $type === 'L' ? 'T' : 'S', false, true);
+        [$f, $g] = $this->unnamed([$from], $type === 'L' ? 'T' : 'S', false, true, $scope);
         [$l, $m] = $from === 'T' ? [$l, $m] : [$k, $n];
 
-        return ["({$l}).map({$f})", "mapped({$m}, __NAMESPACE__ . '\\{$name}')"];
+        return ["({$l}).map({$f})", "mapped({$m}, {$g})"];
     }
 
     /** A part of something, two together, or the same in another order. Never longer and longer. */
@@ -1015,7 +1078,11 @@ for ($i = 0; $i < 10; $i++) {
         . "function unique(\$l) { return array_values(array_unique(\$l, is_string(\$l[0] ?? '') ? SORT_STRING : SORT_REGULAR)); }\n"
         // As texts also where they look like numbers.
         . "function least(\$l) { sort(\$l, is_string(\$l[0]) ? SORT_STRING : SORT_REGULAR); return \$l[0]; }\nfunction most(\$l) { sort(\$l, is_string(\$l[0]) ? SORT_STRING : SORT_REGULAR); return \$l[count(\$l) - 1]; }\n"
-        . "function same(\$a, \$b) { if (!is_array(\$a) || !is_array(\$b)) return is_float(\$a) && is_float(\$b) ? \$a == \$b : \$a === \$b;\nif (count(\$a) !== count(\$b)) return false;\nforeach (\$a as \$k => \$v) if (!array_key_exists(\$k, \$b) || !same(\$v, \$b[\$k])) return false;\nreturn true; }\n"
+        // A copy of each value, as PHP's closures have with `use`, and to compare.
+        . "final class Remembering { private static int \$calls = 0; public function __construct(public readonly string \$name, public readonly array \$values) {}\n"
+        . "public function __invoke(...\$given) { if (++self::\$calls > 20000) throw new \\OverflowException(); \$result = (__NAMESPACE__ . '\\\\' . \$this->name)(...\$this->values, ...\$given);\n"
+        . "if (is_string(\$result) && strlen(\$result) > 5000) throw new \\OverflowException(); return \$result; } }\n"
+        . "function same(\$a, \$b) { if (\$a instanceof Remembering && \$b instanceof Remembering) return \$a->name === \$b->name && same(\$a->values, \$b->values);\nif (!is_array(\$a) || !is_array(\$b)) return is_float(\$a) && is_float(\$b) ? \$a == \$b : \$a === \$b;\nif (count(\$a) !== count(\$b)) return false;\nforeach (\$a as \$k => \$v) if (!array_key_exists(\$k, \$b) || !same(\$v, \$b[\$k])) return false;\nreturn true; }\n"
         . "function place(\$l, \$x) { foreach (\$l as \$k => \$v) if (same(\$v, \$x)) return \$k; return null; }\n"
         . "function mapped(\$l, \$f) { return array_map(\$f, \$l); }\nfunction filtered(\$l, \$f) { return array_values(array_filter(\$l, \$f)); }\nfunction found(\$l, \$f) { foreach (\$l as \$x) if (\$f(\$x)) return \$x; return null; }\n"
         . "function all(\$l, \$f) { foreach (\$l as \$x) if (!\$f(\$x)) return false; return true; }\nfunction by(\$l, \$k, \$way) { usort(\$l, fn(\$a, \$b) => \$way * (is_string(\$k(\$a)) ? strcmp(\$k(\$a), \$k(\$b)) : \$k(\$a) <=> \$k(\$b))); return \$l; }\n"

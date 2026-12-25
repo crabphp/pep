@@ -177,10 +177,7 @@ foreach ([
     'let f = fn(x: int): int { risky(x)? }' => '1:35 This function has to say that it can fail with `Bad`. Write: fails Bad',
     'let f: fn(int): int = fn() { 1 }' => '1:23 This function takes 0 values, and here it gets 1. Write: fn(a) {',
     'let f = fn(x: int) print(x)' => '1:20 What a function does stands in `{ }`, and its result type after a `:`. Write: fn(x) { x + 1 }',
-    "let limit = 1\n{$l}let a = l.filter(fn(x) { x > limit })" => '3:30 A function without a name does not see `limit` yet, which is outside it. That comes later. Until then, pass it as a parameter, or write a `for`.',
-    "var count = 1\nlet f = fn() { count += 1 }" => '2:16 A function without a name does not see `count` yet, which is outside it. That comes later. Until then, pass it as a parameter, or write a `for`.',
-    'fn f(g: fn(int): int): fn(int): int { fn(x) { g(x) } }' => '1:47 A function without a name does not see `g` yet, which is outside it. That comes later. Until then, pass it as a parameter, or write a `for`.',
-    "{$l}let a = l.map(fn(l) { l })" => '2:18 There is already a variable `l` here. Choose another name.',
+    "{$l}let a = l.map(fn(l) { l })" => '2:18 There is already a variable `l` around this function, which sees it. Choose another name.',
     // What is no value.
     'let f = "a".upper' => '1:13 `upper` is called with `( )`. As a value, write a function that calls it: `fn(x) { x.upper() }`. Write: upper()',
     'let f: fn(string): string = "a".upper' => '1:33 What a value can do is no function by itself. Write one that calls it. Write: fn(x) { x.upper() }',

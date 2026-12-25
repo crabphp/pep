@@ -84,7 +84,7 @@ fn add(a: int, b: int): int {
 
 The last expression of a block is its value. `return` leaves early. `if` and `match` are expressions too; an `if` used as a value needs its `else`. A function that gives nothing back has no result type.
 
-Parameters cannot be changed. A function sees its parameters and other functions, not the variables of the script around it.
+Parameters cannot be changed. A function with a name sees its parameters and other functions, not the variables of the script around it.
 
 A function is a value. Its type is written like a declaration without names, and `fails` is a part of it:
 
@@ -96,13 +96,26 @@ fn retry(work: fn(int): string fails Timeout): string fails Timeout { ... }
 users.filter(fn(user) { user.age > 18 }).sorted(fn(a, b) { a.name < b.name })
 ```
 
-- It is stored and passed on like a number, and costs as much. A framework keeps its handlers in lists, maps and structs, with nothing in the language that knows about routes.
+- It is stored and passed on like any value. A framework keeps its handlers in lists, maps and structs, with nothing in the language that knows about routes.
 - There is one way to write one without a name, `fn(x) { ... }`, with a body like that of any other. The types may be left out where the place it is for says them.
 - A function that fails with less fits where one may fail with more. No other type of a function stands for another one.
 - `map`, `filter`, `find`, `any`, `all` and `sorted(less)` are all that lists have. There is no `each` and no `reduce`, as a `for` says the same, and nothing of this for maps.
 - What these get cannot fail. If it could, the call of `map` would have to say so, and that takes generics.
 
-**Next: remembering variables.** A function without a name will see the variables around it, as they are at that moment: it gets copies, like every other value that is stored. That changes no program that works today, since using one is refused until then, and so is a parameter with the name of a variable around it.
+**A function without a name remembers the variables around it that it uses**, as they are at that moment:
+
+```
+fn auth(next: fn(Request): Response, token: string): fn(Request): Response {
+    fn(request) { if request.token == token { next(request) } else { denied() } }
+}
+```
+
+- It gets copies, like every other value that is stored. There are no references, so no cycles, and nothing that lives longer than the function around it. This is what makes it safe without a garbage collector.
+- It cannot change its copies. In PHP a change to a variable from `use ($x)` is lost without a word, and in JavaScript it is seen by everyone. Here it is refused, and the message says what to do.
+- The type is the same whether a function remembers something or not. Who takes a function cannot tell, and does not need to.
+- Two functions are equal when they are the same code and remember equal values, however deep. So `==` means the same as for a struct, and structs with a function in them can be compared.
+- It cannot use the name of a variable around it for one of its own, as no block can.
+- It cannot call itself. The variable for it is only there once it is made, and a copy of itself would have no end.
 
 ## Control flow
 
