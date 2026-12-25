@@ -1111,10 +1111,11 @@ final class RandomMemory
         ];
         if (str_contains('TLSMODGPQ', $type)) {
             $ways[] = ["reread({$a})", $b];
-            [$c, $d] = $this->value('T', $scope, 0, $functions);
+            [$c] = $this->value('T', $scope, 0, $functions);
             [$o, $p] = $this->value('O', $scope, 0, $functions);
             $ways[] = ["gapped({$a}, {$a}, {$o})", "either({$b}, {$b}, {$p} ?? '')"];
-            $ways[] = ["partly({$a}, {$c})", "either({$b}, {$b}, {$d})"];
+            // Once, as it may print something.
+            $ways[] = ["partly({$a}, {$c})", "itself({$b})"];
         }
         if ($type === 'L') {
             [$f, $g] = $this->unnamed(['T'], 'T', false, true, $scope);
