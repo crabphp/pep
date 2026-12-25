@@ -1059,6 +1059,32 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 - `program.warn(text)` writes a line to standard error, for messages that are not part of the result. `print` writes to standard output.
 - `program.exit(1)` ends the program with this status. Without it the status is 0, and 1 after a mistake. It counts as leaving, so it can stand in an arm of a `catch`, after a `??` and at the end of a function that gives something. In a request of a [server](#a-web-server) it is a mistake: that request gets the status 500 and the server goes on.
 
+### Other programs
+
+`program.run(command, arguments, input)` runs another program, waits until it is over, and gives its `status`, its `output` and its `errors`, which is what it wrote to standard error:
+
+```pep
+let sorted = program.run("sort", ["-r"], "milk\ntea\n")?
+print(sorted.output.trim())                       // -> tea milk
+let result = program.run("sh", ["-c", "echo $GREETING; exit 3"], "", ["GREETING": "hello"])?
+print("{result.status} {result.output.trim()}")   // -> 3 hello
+let missing = program.run("no-such-program") catch {
+    program.Problem { command, problem } -> {
+        print("{command}: {problem}")             // -> no-such-program: there is no such program
+        program.exit(0)
+    }
+}
+```
+
+- It fails with `program.Problem` only when the program cannot be started or prints too much. Any status is a result, so look at it: 0 means that all went well. One that a signal ended has 128 and the number of the signal.
+- There is no shell. Each argument arrives as it is, with its spaces, `*` and `$`, so one that comes from a stranger cannot start anything else. It can still be read as an option when it starts with a `-`.
+- A name without a `/` is looked for in the folders of `PATH`, and never in the current one.
+- The program gets the environment of yours, and the fourth value adds variables to it or replaces them.
+- Without an `input` it finds the end of its standard input at once.
+- Output and errors together can be up to 100 MB. The fifth value is another limit in bytes. What prints more is stopped, and that is a failure.
+- It also waits for what the program has left running with the same output. For a limit in time run it through `timeout`: `program.run("timeout", ["5", "git", "fetch"])`.
+- When your program ends first, the other one gets a TERM signal. In a server the request waits, and others go on.
+
 ## JSON
 
 `json.write` makes JSON of any value, and `json.read` makes a value of JSON. What it reads is the type it is for, so that has to be written. A field with a default may be missing, and so may one with a type like `string?`, which then is `none`. `none` is `null` in JSON, and a map is an object. Fields that the struct does not have are ignored.

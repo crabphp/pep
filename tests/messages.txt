@@ -2700,6 +2700,17 @@ Write: ...boxes.get(...) ?? Box { ... }
 7:34 This may be missing: it is `Box<int>?`. Say with `??` where the other fields come from then, or use `if let`.
 Write: ...boxes.get(...) ?? Box { ... }
 ====
+# Running programs and the script.
+let a = program.exec("ls")
+----
+1:9 There is no such thing in `program`. It has `args`, `env`, `input`, `warn`, `exit`, `line`, `Result`, `Problem` and `run`.
+====
+let a = program.run("ls")
+print(a.output)
+----
+1:9 `program.run` can fail with `program.Problem`. Pass that on with `?`, or handle it with `catch`.
+Write: program.run(...)?
+====
 file.lock("notes.json")
 ----
 1:1 `file.lock` can fail with `file.Problem`. Pass that on with `?`, or handle it with `catch`.
