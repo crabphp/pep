@@ -12,10 +12,10 @@ use Pep\Ast\Node;
 final class Library
 {
     /** What a part needs from others. Those that are not in Lexer::MODULES are only for them. */
-    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash']];
+    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash'], 'lines' => ['file']];
 
     /** Other files of a part, as most programs with a server ask nobody else anything: the names in one bring it along. */
-    private const array MORE = ['http' => ['client', 'beside'], 'json' => ['fields'], 'mysql' => ['values']];
+    private const array MORE = ['file' => ['lines'], 'http' => ['client', 'beside'], 'json' => ['fields'], 'mysql' => ['values'], 'program' => ['lines']];
 
     /** What the compiler makes itself: see Checker and Runtime. */
     private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run', 'Sql']];
@@ -133,13 +133,15 @@ final class Library
             $modules += array_fill_keys(self::NEEDS[$module] ?? [], true);
         }
 
-        return array_merge(...array_map(static fn(string $module): array => self::statements($module, $tests ? ['// TEST: ', ...$isBeside ? ['// BESIDE: '] : []] : []), array_keys($modules)));
+        $marks = [...$tests ? ['// TEST: '] : [], ...$tests && $isBeside ? ['// BESIDE: '] : [], ...isset($modules['lines']) ? ['// LINES: '] : []];
+
+        return array_merge(...array_map(static fn(string $module): array => self::statements($module, $marks), array_keys($modules)));
     }
 
     /**
      * What stands in one file of the library. Every other program of this process gets the same tree.
      *
-     * @param list<string> $marks What follows one of these in a line is only for a program that runs tests. In any other it is a comment.
+     * @param list<string> $marks What follows one of these in a line is only for a program that runs tests, or that reads lines. In any other it is a comment.
      * @return list<Node>
      */
     private static function statements(string $module, array $marks): array

@@ -978,6 +978,27 @@ These can fail with `file.Problem`, which has the `path` and the `problem`. Only
 
 `file.isFolder(path)` is also true for a link to a folder. Such a link can lead back up, so a program that goes through all folders below one leaves out what `file.isLink(path)` says is a link.
 
+### Line by line
+
+`file.read` has all of a file in memory. A large one is read line by line, which needs only a small part of it at a time:
+
+```pep
+let path = "/tmp/pep-guide-log.txt"
+file.write(path, "GET /\nPOST /todos\r\nGET /todos")?
+let log = file.open(path)?
+var count = 0
+while true {
+    let line = file.line(log) ?? break
+    if line.startsWith("GET ") { count += 1 }
+}
+print(count)                                      // -> 2
+file.delete(path)?
+```
+
+- `file.open(path)` gives a `file.Reader` and can fail with `file.Problem`. `file.line(log)` gives the next line without its end, `\n` or `\r\n`, as `lines()` does, and `none` after the last. Lines can have any length and any bytes.
+- The file is closed after its last line. Who leaves the loop earlier writes `file.close(log)`, or it stays open until the end of the program. A closed one gives no more lines.
+- `program.line()` is the same for standard input: `let line = program.line() ?? break`.
+
 ## Time
 
 A moment is an `int`: the seconds since the start of 1970, in UTC. So a difference is a plain `-`, and tomorrow is `+ 86400`.
@@ -1014,7 +1035,7 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 
 - `program.args()` is a list of what stands after the file: `pep run hello.pep Dau`.
 - `program.env("DATABASE_URL")` is a variable of the environment, as a `string?`. Passwords belong there and not in the source.
-- `program.input()` is all that comes in on standard input.
+- `program.input()` is all that comes in on standard input, or what is left of it after [`program.line()`](#line-by-line), which gives the next line.
 - `program.warn(text)` writes a line to standard error, for messages that are not part of the result. `print` writes to standard output.
 - `program.exit(1)` ends the program with this status. Without it the status is 0, and 1 after a mistake. It counts as leaving, so it can stand in an arm of a `catch`, after a `??` and at the end of a function that gives something. In a request of a [server](#a-web-server) it is a mistake: that request gets the status 500 and the server goes on.
 

@@ -35,6 +35,7 @@ fn program.env(name: string): string? {
 fn program.input(): string {
     let text = @scratch(16)
     var length = 0
+    // LINES: length = @lines_rest(text + 16)
     while true {
         let to = @scratch(65536)
         let count = @syscall(0, 0, text + 16 + length, 65536, 0, 0, 0)
