@@ -46,6 +46,7 @@ foreach ([
     'given twice at once' => ["var s = \"a{1}\"\nvar both = [s, s]\nboth[0] += \"x\"\nprint(both[0] + both[1])", "a1xa1\n"],
     'given while something reads a part' => [$user . "var u = User { name: \"n{1}\" }\nlet name = u.name\nvar all = [u]\nall[0].name = \"other\"\nprint(name + all[0].name)", "n1other\n"],
     'given to itself' => ["struct Node { name: string, inside: list<Node> = [] }\nvar n = Node { name: \"a\" }\nn.inside.push(n)\nn.inside.push(n)\nn = n\nprint(n.inside.len + n.inside[1].inside.len)", "3\n"],
+    'given to itself and never used again' => ["struct Node { name: string, inside: list<Node> = [] }\nfn f(k: int): int { var n = Node { name: \"a{k}\" }\n n.inside.push(n)\n k }\nprint(f(1))", "1\n"],
     'copies are apart' => [$user . "var a = [User { name: \"a\" }]\nvar b = a\nb[0].name = \"b\"\nb[0].tags.push(\"t\")\nprint(a[0].name + b[0].name + \"{a[0].tags.len}{b[0].tags.len}\")", "ab01\n"],
     'a list of its own kind' => ["struct Node { name: string, inside: list<Node> = [] }\nvar root = Node { name: \"r\" }\nfor i in 0..3 { root = Node { name: \"n{i}\", inside: [root, root] } }\nfn count(n: Node): int { var c = 1\n for i in n.inside { c += count(i) }\n c }\nprint(count(root))", "15\n"],
     'a list built in a function' => ["fn make(n: int): list<string> { var l: list<string> = []\n for i in 0..n { l.push(\"i{i}\") }\n l }\nvar a = make(3)\na.push(make(2)[1])\nfor x in a { print(x) }", "i0\ni1\ni2\ni1\n"],
