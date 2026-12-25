@@ -1009,6 +1009,24 @@ for wrong in problems { print("{wrong.field} {wrong.problem}") }
 // -> url needs https://
 ```
 
+With `string?` a `null` and a field that is not there are the same. Where they are not, as in a `PATCH`, a field is a `json.Field<string>`: `json.Field.Missing`, `json.Field.Null` or `json.Field.Value { value }`. `json.write` leaves one out that is missing.
+
+```pep
+struct Memo { title: string, note: string? }
+struct Changes { title: string?, note: json.Field<string> }
+
+fn change(old: Memo, body: string): Memo fails json.Invalid {
+    let changes: Changes = json.read(body)?
+    Memo { title: changes.title ?? old.title, note: json.changed(changes.note, old.note) }
+}
+
+let memo = Memo { title: "Crabs", note: "They walk sideways" }
+print(change(memo, '{"note":null}')?.note ?? "no note")        // -> no note
+print(change(memo, '{"title":"Shrimps"}')?.note ?? "no note")  // -> They walk sideways
+```
+
+`json.changed(field, old)` is the new value, or the old one where the field was left out. `json.isThere(field)` says whether it was there, also as `null`, and `json.valueOf(field)` is a `string?`.
+
 A `float` is written as it is shown, `1.0`, and read from any number. JSON has no `nan` and no `inf`: writing one stops the program. So does a string that is not UTF-8: write it as `.base64()`.
 
 ## A web server

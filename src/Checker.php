@@ -1399,7 +1399,7 @@ class Checker
         if (!in_array($simple, [Type::int(), Type::float(), Type::bool(), Type::string()], true) && !$simple->isPlainEnum() && !$simple->isParameter && $type !== Type::never()) {
             $isMissing = $type->inner?->item !== null;
             throw new Problem($node->position, 'A `mysql.Value` is made of an `int`, a `float`, a `bool`, a `string`, an enum without data, one of these that may be missing, or a list of these, and this is ' . $type->described() . '.'
-                . ($isMissing ? ' Say with `??` what counts when there is none.' : ''), $isMissing ? Habits::text($node) . ' ?? []' : 'json.write(' . Habits::text($node) . ')');
+                . ($isMissing ? ' Say with `??` what counts when there is none.' : ''), $isMissing ? Habits::text($node) . ' ?? []' : ($type->generic === 'json.Field' ? 'json.valueOf(' : 'json.write(') . Habits::text($node) . ')');
         }
         $this->types[$node] = $type;
         $this->wrapped[$node] = $wanted;
@@ -2462,6 +2462,9 @@ class Checker
                 $parameters[] = $this->isSqlValue($type->item) ? $type : $this->structs['mysql.Value'];
                 continue;
             }
+            if ($type->generic === 'json.Field') {
+                throw new Problem($value->position, "This is `{$type->name}`, and a statement can leave nothing out. Ask with `json.isThere` whether it is there, and give its value.", 'json.valueOf(' . Habits::text($value) . ')');
+            }
             // Any other value goes in as text: an enum as its name, and all else as JSON.
             $this->needJson($type, $value->position);
             $parameters[] = $type;
@@ -2504,7 +2507,10 @@ class Checker
             return;
         }
         if ($row->isStruct && $row->fields !== []) {
-            foreach ($row->fields as $field) {
+            foreach ($row->fields as $name => $field) {
+                if ($field['type']->generic === 'json.Field') {
+                    throw new Problem($node->position, "A column is always there, and `{$name}` is a `{$field['type']->name}`. Let it be null with `?`.", "{$name}: " . Type::maybe($field['type']->arguments[0]->inner ?? $field['type']->arguments[0])->name);
+                }
                 $this->needJson($field['type'], $node->position);
             }
         } elseif (!in_array($row->inner ?? $row, $simple, true) && !($row->inner ?? $row)->isPlainEnum()) {
@@ -2527,6 +2533,13 @@ class Checker
             $seen[] = $part;
             if ($part->function !== null) {
                 throw new Problem($position, ($part === $type ? 'This is a function' : ucfirst($type->described()) . ' has a function in it') . ', which is code and nothing to write down. ' . ($part === $type ? 'Call it.' : 'Leave it out, in a struct of its own.'));
+            }
+            if ($part->inner?->generic === 'json.Field') {
+                throw new Problem($position, "`{$part->inner->name}` can be missing by itself, and with a `?` nobody could tell a `null` from that. Remove the `?`.", $part->inner->name);
+            }
+            if ($part->generic === 'json.Field') {
+                $next[] = $part->arguments[0];
+                continue;
             }
             if ($part->isEnum && !$part->isPlainEnum()) {
                 throw new Problem($position, "`{$part->name}` is an enum with data, which has no usual form in JSON. Put it into a struct of your own.");

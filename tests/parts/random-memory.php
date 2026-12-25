@@ -66,6 +66,21 @@ final class RandomMemory
         } } }
         fn levels<T>(w: Way<T>): list<Way<T>> { match w { Many { of } -> of, _ -> [w, Way.Gone] } }
         fn reread<T>(x: T): T { json.read(json.write(x)) catch { _ -> program.exit(7) } }
+        struct Gaps<T> { a: json.Field<T>, b: json.Field<T>, c: json.Field<list<T>>, o: string? }
+        fn gapped<T>(x: T, y: T, o: string?): T {
+        var g = Gaps { a: json.Field.Value { value: x }, b: json.Field.Missing, c: json.Field.Value { value: [y, x] }, o }
+        let old = g
+        g.b = old.a
+        g.a = json.Field.Null
+        var back: Gaps<T> = json.read(json.write(g)) catch { _ -> program.exit(8) }
+        let gone: Gaps<T> = json.read(json.write(Gaps { ...g, b: json.Field.Missing, c: json.Field.Null })) catch { _ -> program.exit(8) }
+        g = old
+        if json.isThere(gone.b) || !json.isThere(back.a) || back.o != o || json.isThere(g.b) { program.exit(9) }
+        let items = json.changed(back.c, none) ?? [y]
+        let kept = json.changed(gone.b, y) ?? y
+        back = gone
+        match g.a { Value { value } -> if [value] == [x] && [kept] != [] { items[1] } else { y }, _ -> kept }
+        }
         struct Partly<T> { x: T, more: list<T>, t: string, n: int = 7, l: list<string> = ["d", "e"] }
         fn partly<T>(x: T, t: string): T {
         var text = json.write(x)
@@ -1097,6 +1112,8 @@ final class RandomMemory
         if (str_contains('TLSMODGPQ', $type)) {
             $ways[] = ["reread({$a})", $b];
             [$c, $d] = $this->value('T', $scope, 0, $functions);
+            [$o, $p] = $this->value('O', $scope, 0, $functions);
+            $ways[] = ["gapped({$a}, {$a}, {$o})", "either({$b}, {$b}, {$p} ?? '')"];
             $ways[] = ["partly({$a}, {$c})", "either({$b}, {$b}, {$d})"];
         }
         if ($type === 'L') {

@@ -576,6 +576,12 @@ final class Runtime
                 . ($isText ? "let key = name\n" : self::numberAsKey())
                 . 'let value = ' . self::name('read_json', $type->value) . "()\n@json_inside(name)\nmap = @map_with(map, key, {$kind}, value)\nmore = @json_more(125)\n}\nmap\n}\n";
         }
+        if ($type->generic === 'json.Field') {
+            // Where it is no field, one that is missing can only be `null`.
+            $inside = $type->arguments[0];
+            $this->source .= 'fn ' . self::writeJson($type) . "(at: int, value: int): int {\nif @load(value) == 2 { return " . self::writeJson($inside) . "(at, @load(value + 8)) }\n@copy(at, @word(\"null\") + 16, 4)\nat + 4\n}\n"
+                . self::readField($read, self::name('read_json', $inside), "if @get(52) != 0 { return 0 }\n");
+        }
         if ($type->isPlainEnum()) {
             $this->source .= 'fn ' . self::writeJson($type) . "(at: int, value: int): int { @write_json_text(at, " . self::nameOf($type) . "(value)) }\n"
                 . "fn {$read}(): int {\nlet name = @read_json_text()\nif name == 0 { return 0 }\n";
@@ -621,9 +627,25 @@ final class Runtime
                 . "let name = @json_name()\nif name == 0 {\nmore = @json_more(125)\ncontinue\n}\n" . ($isText ? "let key = name\n" : self::numberAsKey())
                 . $orNothing($type->value) . "@json_inside(name)\nmap = @map_with(map, key, " . (int) $isText . ", value)\nmore = @json_more(125)\n}\nmap\n}\n";
         }
+        if ($type->generic === 'json.Field') {
+            $this->source .= self::readField($read, self::readsAll($type->arguments[0]), '');
+        }
         if ($type->isStruct) {
             $this->allOfStruct($type, $read);
         }
+    }
+
+    /** Reads a `json.Field`, with what reads its value. */
+    private static function readField(string $name, string $value, string $check): string
+    {
+        return "fn {$name}(): int {\nif @json_next() == 110 && @json_word(@word(\"null\"), 4) == 1 { return " . self::variant(1) . " }\n"
+            . "let value = {$value}()\n{$check}let field = @scratch(16)\n@store(field, 2)\n@store(field + 8, value)\nfield\n}\n";
+    }
+
+    /** Whether a field of this type can be left out in JSON when the program does not say what it is then. */
+    private static function mayBeMissing(Type $type): bool
+    {
+        return $type->inner !== null || $type->generic === 'json.Field';
     }
 
     private function allOfStruct(Type $type, string $read): void
@@ -636,7 +658,7 @@ final class Runtime
             $keys .= 'if length == ' . strlen($name) . " && @equal(@get(55), @word(\"{$name}\") + 16, " . strlen($name) . ") == 1 {\n"
                 . "f{$number} = " . self::readsAll($field['type']) . "()\nif @json_is_other() { f{$number} = {$without} }\nhas{$number} = 1\n@json_inside(@word(\"{$name}\"))\nmore = @json_more(125)\ncontinue\n}\n";
             $missing .= "if has{$number} == 0 {\nf{$number} = {$without}\n"
-                . ($field['default'] !== null || $field['type']->inner !== null ? '' : "@json_note(@word(\"{$name}\"), @word(\"is missing\"))\n") . "}\n";
+                . ($field['default'] !== null || self::mayBeMissing($field['type']) ? '' : "@json_note(@word(\"{$name}\"), @word(\"is missing\"))\n") . "}\n";
             $fill .= '@store(new + ' . 8 * $number . ", f{$number})\n";
             $empty .= '@store(new + ' . 8 * $number . ", {$without})\n";
         }
@@ -815,10 +837,15 @@ final class Runtime
         $write = 'fn ' . self::writeJson($type) . "(at: int, value: int): int {\nvar to = at\n";
         $variables = $keys = $missing = $fill = '';
         $number = 0;
+        // With a field that can be left out, only what is written already says whether a comma comes first.
+        $hasGaps = array_any($type->fields, static fn(array $field): bool => $field['type']->generic === 'json.Field');
+        $write .= $hasGaps ? "@store_byte(to, 123)\nto += 1\n" : '';
         foreach ($type->fields as $name => $field) {
-            $key = ($number === 0 ? '{' : ',') . "\"{$name}\":";
-            $write .= '@copy(to, @word("' . addcslashes($key, '"{') . '") + 16, ' . strlen($key) . ")\nto += " . strlen($key) . "\n"
+            $key = ($hasGaps ? '' : ($number === 0 ? '{' : ',')) . "\"{$name}\":";
+            $one = '@copy(to, @word("' . addcslashes($key, '"{') . '") + 16, ' . strlen($key) . ")\nto += " . strlen($key) . "\n"
                 . 'to = ' . self::writeJson($field['type']) . '(to, @load(value + ' . 8 * $number . "))\n";
+            $one = $hasGaps ? "if @load_byte(to - 1) != 123 {\n@store_byte(to, 44)\nto += 1\n}\n{$one}" : $one;
+            $write .= $field['type']->generic === 'json.Field' ? 'if @load(@load(value + ' . 8 * $number . ")) != 0 {\n{$one}}\n" : $one;
             $variables .= "var f{$number} = 0\nvar has{$number} = 0\n";
             // One after the other, not inside each other as with `else if`: there may be hundreds.
             $keys .= 'if length == ' . strlen($name) . " && @equal(@get(55), @word(\"{$name}\") + 16, " . strlen($name) . ") == 1 {\n"
@@ -826,7 +853,7 @@ final class Runtime
             $missing .= "if has{$number} == 0 { " . match (true) {
                 $field['default'] !== null => "f{$number} = " . self::default($type, $name) . '()',
                 // What may be missing in the struct may be missing in the text.
-                $field['type']->inner !== null => "f{$number} = 0",
+                self::mayBeMissing($field['type']) => "f{$number} = " . self::nothing($field['type']),
                 default => "@json_note(@word(\"{$name}\"), @word(\"is missing\"))",
             } . " }\n";
             $fill .= '@store(new + ' . 8 * $number . ", f{$number})\n";

@@ -2186,4 +2186,27 @@ Write: let value: json.Read<int> = json.readAll(...)?
 2:25 `json.readAll` can fail with `json.Invalid`. Pass that on with `?`, or handle it with `catch`.
 Write: json.readAll(...)?
 3:34 `json.readAll` does not work with `T` as a `fn(int): int`. `json.Read<fn(int): int>` has a function in it, which is code and nothing to write down. Leave it out, in a struct of its own.
-4:1 There is no such thing in `json`. It has `read`, `write`, `Problem`, `Invalid`, `Read` and `readAll`.
+4:1 There is no such thing in `json`. It has `read`, `write`, `Problem`, `Invalid`, `Read`, `readAll`, `Field`, `changed`, `isThere` and `valueOf`.
+====
+# Fields that can be left out.
+struct Changes { note: json.Field<string>? }
+let c: Changes = json.read("1")?
+----
+2:18 `json.Field<string>` can be missing by itself, and with a `?` nobody could tell a `null` from that. Remove the `?`.
+Write: json.Field<string>
+====
+struct Changes { note: json.Field<string> }
+let c: Changes = json.read("1")?
+mysql.run("update notes set note = ?", c.note)?
+let values: list<mysql.Value> = [c.note]
+let row: Changes = mysql.one("select note from notes")?
+json.changed(c.note, "a")
+----
+3:42 This is `json.Field<string>`, and a statement can leave nothing out. Ask with `json.isThere` whether it is there, and give its value.
+Write: json.valueOf(c.note)
+4:36 A `mysql.Value` is made of an `int`, a `float`, a `bool`, a `string`, an enum without data, one of these that may be missing, or a list of these, and this is `json.Field<string>`.
+Write: json.valueOf(c.note)
+5:20 A column is always there, and `note` is a `json.Field<string>`. Let it be null with `?`.
+Write: note: string?
+6:1 `json.changed` changes nothing, and what it gives is not used.
+Write: let other = json.changed(c.note, "a")
