@@ -235,6 +235,7 @@ final class Generator
     private function begin(): void
     {
         $a = $this->assembler;
+        $size = 0;
         if ($this->hasFrame) {
             $size = intdiv($this->placeCount + count($this->saved) + 1, 2) * 16;
             if ($size > Layout::STACK / 2) {
@@ -245,11 +246,13 @@ final class Generator
             $a->emit('48 81 EC');                           // sub rsp, size
             $a->int32($size);
         }
-        if (!$this->inRuntime() && $this->callsFunctions()) {
+        // One with very many values takes too much of the reserve.
+        $isLarge = $size > 8192;
+        if (!$this->inRuntime() && ($isLarge || $this->callsFunctions())) {
             // The runtime never goes deep, and has the reserve.
             $a->absolute('3B', Registers::RSP, Layout::STACK_END); // cmp rsp, [stack end]
             $this->stopIf('0F 82', $this->routine->position, 'Too many calls inside each other.'); // jb
-        } elseif (Runtime::goesDeep($this->routine->name)) {
+        } elseif ($isLarge || Runtime::goesDeep($this->routine->name)) {
             // It calls itself for what is inside a value. The last 16 KiB are for what it calls besides.
             $a->memory('8D', self::RAX, Registers::RSP, 49152); // lea rax, [rsp + 49152]
             $a->absolute('3B', self::RAX, Layout::STACK_END); // cmp rax, [stack end]

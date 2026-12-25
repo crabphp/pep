@@ -54,6 +54,9 @@ final class Checker
 {
     private const int MAX_PARAMETERS = 100;
 
+    /** Of a struct, and the variants of an enum. With more, compiling takes minutes and all memory. */
+    private const int MAX_FIELDS = 5000;
+
     /** @var list<Problem> */
     public array $problems = [];
 
@@ -158,6 +161,9 @@ final class Checker
                 $this->problems[] = new Problem($struct->position, "There is already {$kind} `{$struct->name}`.");
                 continue;
             }
+            if (count($struct->fields) > self::MAX_FIELDS) {
+                $this->problems[] = new Problem($struct->position, "`{$struct->name}` has more than " . self::MAX_FIELDS . ' fields. Put them into several structs, or use a map.');
+            }
             $this->structs[$struct->name] = Type::struct($struct->name);
             if ($struct->isError) {
                 $this->structs[$struct->name]->error = count($this->structs);
@@ -195,6 +201,9 @@ final class Checker
     {
         if ($enum->variants === []) {
             throw new Problem($enum->position, 'An enum needs at least one variant.');
+        }
+        if (count($enum->variants) > self::MAX_FIELDS) {
+            throw new Problem($enum->position, "`{$enum->name}` has more than " . self::MAX_FIELDS . ' variants. Use a `string` or an `int`.');
         }
         foreach ($enum->variants as [$position, $variant, $declared, $text]) {
             if ($text !== null) {
@@ -1604,7 +1613,7 @@ final class Checker
         $count = count($node->arguments) - 1;
         if ($sql instanceof Text) {
             // Not those in quotes or comments.
-            $outside = (string) preg_replace('/\'(?:[^\'\\\\]|\\\\.|\'\')*\'|"(?:[^"\\\\]|\\\\.|"")*"|`[^`]*`|--\s.*|#.*|\/\*.*?\*\//s', '', implode('', $sql->parts));
+            $outside = (string) preg_replace('/\'(?:[^\'\\\\]++|\\\\.|\'\')*+\'|"(?:[^"\\\\]++|\\\\.|"")*+"|`[^`]*`|--\s.*|#.*|\/\*.*?\*\//s', '', implode('', $sql->parts));
             $marks = substr_count($outside, '?');
             if ($marks !== $count) {
                 throw new Problem($node->position, "This statement has {$marks} `?`, and gets {$count} " . ($count === 1 ? 'value.' : 'values.'));

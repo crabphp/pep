@@ -21,7 +21,6 @@ require __DIR__ . '/../src/autoload.php';
 const SECONDS = 10;
 /** What is written down in tests/found already, and only counted here. */
 const KNOWN = [
-    '02-json-of-many-fields' => '/^LogicException: runtime:\d+: This is nested too deeply/',
     '03-name-of-the-library' => '/^LogicException: \w+\.pep:\d+: There is already /',
 ];
 const MEGABYTES = 400;
