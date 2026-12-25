@@ -321,7 +321,7 @@ fn http.static(request: http.Request, folder: string): http.Response? {
     let size = @load(about + 48)
     if size > 104857600 || size + 1048576 > @get(48) - @get(0) {
         @call(3, file, 0, 0)
-        @stop(@word(""), @word("The file for {request.path} is too large for http.static: {size} bytes, and it reads all of it at once."))
+        @stop(@place(@word("")), @word("The file for {request.path} is too large for http.static: {size} bytes, and it reads all of it at once."))
     }
     let text = @scratch(16 + size)
     var length = 0
@@ -380,8 +380,8 @@ fn @http_open(folder: string, path: int): int {
     @store_byte(place + folder.len, 0)
     // open: only as a place to start from, which has to be a directory. Closed in programs that this one starts.
     let start = if @find_byte(place, 0, folder.len) != folder.len { -2 } else { @call(2, place, 2686976, 0) }
-    if start == -2 || start == -20 { @stop(@word(""), @word("There is no folder `{folder}` for http.static. A name without a / at its start counts from where the program was started.")) }
-    if start < 0 { @stop(@word(""), @word("http.static cannot open the folder `{folder}`: Linux error {-start}.")) }
+    if start == -2 || start == -20 { @stop(@place(@word("")), @word("There is no folder `{folder}` for http.static. A name without a / at its start counts from where the program was started.")) }
+    if start < 0 { @stop(@place(@word("")), @word("http.static cannot open the folder `{folder}`: Linux error {-start}.")) }
     // openat2, where Linux itself takes care that nothing leads out of the folder, also when a link changes at
     // this moment. Not waiting, as for a pipe that would never end.
     let how = @scratch(24)
@@ -391,9 +391,9 @@ fn @http_open(folder: string, path: int): int {
     var file = -11
     for i in 0..10 { if file == -11 { file = @syscall(437, start, path, how, 24, 0, 0) } }
     @call(3, start, 0, 0)
-    if file == -38 { @stop(@word(""), @word("http.static needs Linux 5.6 or later.")) }
+    if file == -38 { @stop(@place(@word("")), @word("http.static needs Linux 5.6 or later.")) }
     // No files left, or no memory: that says nothing about this one.
-    if file == -23 || file == -24 || file == -12 { @stop(@word(""), @word("http.static cannot open a file: Linux error {-file}.")) }
+    if file == -23 || file == -24 || file == -12 { @stop(@place(@word("")), @word("http.static cannot open a file: Linux error {-file}.")) }
     file
 }
 
@@ -457,7 +457,7 @@ fn http.serveWith(address: string, handle: http.Handler, settings: http.Settings
 
 fn @http_serve(address: string, handle: int, settings: http.Settings) fails http.CannotListen {
     if settings.bodyLimit < 0 || settings.bodyLimit > 104857600 {
-        @stop(@word(""), @word("The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is {settings.bodyLimit}."))
+        @stop(@place(@word("")), @word("The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is {settings.bodyLimit}."))
     }
     let place = @http_address(@word(address))
     if place < 0 { fail http.CannotListen { address: address, problem: "write it like 127.0.0.1:8080" } }
@@ -658,6 +658,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int)
     @http_accepting(s, 1)
     @http_events(s, 1, signals, 1)
     @http_tick(s)
+    @set(60, 0)
     while true {
         @flush()
         if @load(s + 128) != 0 { @http_write_log(s) }
@@ -1391,6 +1392,8 @@ fn @http_answer(s: int) {
     if @load(s + 232) > 4194304 { @forget(data + @load(s + 224), @load(s + 232)) }
     let isHead = request.method == "HEAD"
     let address = @guarded(@load(s + 16), @word(request))
+    // What goes wrong from here on is no mistake of the last line that called the library.
+    @set(60, 0)
     // The last thing that may wait. From here on the answer is in a place that all requests share.
     @task_settle()
     @store(s + 240, @load(task + 144))

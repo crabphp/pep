@@ -86,7 +86,7 @@ foreach ($bad as $text) {
     $source .= 'print(crypto.checkPassword("a", ' . $write($text) . "))\n";
 }
 same('hashes that are none', [str_repeat("false\n", count($bad)), '', 0], program($source));
-same('a hash of another kind', ['', "This hash was made with Argon2, and Pep knows only bcrypt.\n", 1], program('crypto.checkPassword("a", "$argon2id$v=19$m=65536")'));
+same('a hash of another kind', ['', "test.pep:1:1  This hash was made with Argon2, and Pep knows only bcrypt.\n", 1], program('crypto.checkPassword("a", "$argon2id$v=19$m=65536")'));
 
 // Chance.
 [$output] = program(<<<'PEP'

@@ -17,7 +17,8 @@
 // 45 the one that is the loop, 46 the one that runs, 47 how far down its stack
 // may go, 48 and 49 the end and the start of its scratch memory, 50 to 55 for
 // JSON, 56 the time in seconds,
-// 7 and 8 what the hashes of this process are mixed with, 57 the first task that can go on, 62 the guard.
+// 7 and 8 what the hashes of this process are mixed with, 57 the first task that can go on, 60 where the program called
+// the library (a text), 62 the guard.
 //
 // CHECKING is 0; or 1 to fill freed memory with junk and not use it again; or
 // 2 to fill it and use it again at once.
@@ -2077,6 +2078,8 @@ fn @task_begin(task: int, function: int, argument: int): int {
 fn @task_go(task: int): int {
     @store(task + 88, 1)
     @switch(task)
+    // Where that task called the library is nothing about the loop.
+    @set(60, 0)
     @load(task + 88)
 }
 
@@ -2102,7 +2105,9 @@ fn @task_wait(seconds: int): int {
     let task = @get(46)
     @store(task + 96, @get(56) + seconds)
     @store(task + 88, 2)
+    let place = @get(60)
     @switch(@get(45))
+    @set(60, place)
     @load(task + 104)
 }
 
@@ -2168,6 +2173,12 @@ fn @wait_for(socket: int, writing: int, seconds: int): int {
 // For the standard library
 
 fn @call(number: int, a: int, b: int, c: int): int { @syscall(number, a, b, c, 0, 0, 0) }
+
+// Where the program called the library, for a mistake in there, or else the other text.
+fn @place(other: int): int {
+    let place = @get(60)
+    if place == 0 { other } else { place }
+}
 
 // Memory of its own, straight from Linux and all zero: not counted before it is touched.
 fn @map_memory(size: int): int {

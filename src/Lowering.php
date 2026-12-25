@@ -1620,11 +1620,18 @@ final class Lowering
             $this->fromColumns($node, $rows);
             return;
         }
-        if ($node->function === 'mysql.use') {
+        $this->called[$node->function] = true;
+        $arguments = $this->operands($node->arguments);
+        $this->sayCaller($node);
+        $this->add(new Ir\Call($result, $node->function, $arguments));
+    }
+
+    /** A mistake in a function of the library is mostly in what it was given, so it names the line of the program that called it. */
+    private function sayCaller(Ast\Call $node): void
+    {
+        if (!$node->position->isLibrary && in_array(strstr($node->function, '.', true), Lexer::MODULES, true)) {
             $this->sayPlace($node->position);
         }
-        $this->called[$node->function] = true;
-        $this->add(new Ir\Call($result, $node->function, $this->operands($node->arguments)));
     }
 
     /** For a mistake that only the standard library notices: which line asked for it. */
@@ -1638,6 +1645,11 @@ final class Lowering
     {
         $place = $this->allocate(Type::int());
         $this->add(new Ir\PlaceText($place, $position));
+        if ($position->isLibrary && $position->file !== null) {
+            $this->add(new Ir\Call($caller = $this->allocate(Type::int()), '@place', [$place]));
+
+            return $caller;
+        }
 
         return $place;
     }
@@ -1736,7 +1748,9 @@ final class Lowering
             $this->read[] = $this->program->types[$node];
         }
         $this->called[$function] = true;
-        $this->add(new Ir\Call($given, $function, $arguments ?? $this->operands($node->arguments)));
+        $arguments ??= $this->operands($node->arguments);
+        $this->sayCaller($node);
+        $this->add(new Ir\Call($given, $function, $arguments));
         if ($node->function === 'mysql.one') {
             $this->fromColumns($node, $given);
         }

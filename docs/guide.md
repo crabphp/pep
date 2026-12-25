@@ -738,3 +738,5 @@ One process runs for each processor, and requests share nothing. There is no HTT
 ## Mistakes while running
 
 These are not failures, and cannot be caught. A result that does not fit in an `int`, a division by zero, also by `0.0`, a shift by more than 63, a place that is not in a list, calls that go too deep, and values with hundreds of thousands of others inside each other stop the program with the line and exit status 1.
+
+So does what a function of the library cannot do, such as `crypto.random(6, 1)`. The line is then that of your call.

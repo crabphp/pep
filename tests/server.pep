@@ -51,6 +51,7 @@ fn handle(request: http.Request): http.Response {
         return http.Response { headers: [http.Header { name: "X-Given", value: request.body }, http.Header { name: "X-Two", value: "2" }] }
     }
     if request.path == "/hash" { return http.text(crypto.hashPassword(request.query)) }
+    if request.path == "/wait" { return http.text(crypto.hashPassword(time.text(0)).slice(0, crypto.random(number(request.query), 1))) }
     if request.path == "/name" { return http.Response { headers: [http.Header { name: request.body, value: "1" }] } }
     if request.path == "/status" { return http.Response { status: number(request.query), body: "body" } }
     http.json(json.write(Seen {
