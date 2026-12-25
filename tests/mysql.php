@@ -31,7 +31,7 @@ register_shutdown_function(static function () use (&$server, $directory, $pdo): 
     }
     array_map(unlink(...), glob("{$directory}/*") ?: []);
     rmdir($directory);
-    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random');
+    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random, pep_floats');
 });
 
 function same(string $name, mixed $expected, mixed $actual): void
@@ -102,7 +102,12 @@ foreach ([
     ['int', 'g', 'The column `g` is a time, and the field is not a string.'],
     ['int', 'p', 'The column `p` has a number that is too large for an int.'],
     ['int', 'q', 'The column `q` is null in a row. Let it be missing with a type like `string?`, or give it a value with `coalesce`.'],
-    ['string', 'l + 0e0 as o', 'The column `o` is a float or double, which Pep does not have yet. Give it as text with `cast(... as char)`.'],
+    ['string', 'l + 0e0 as o', 'The column `o` is a number, and the field is a text.'],
+    ['int', 'o', 'The column `o` is a float, and the field is not. Give the field the type `float`.'],
+    ['bool', 'o', 'The column `o` is a float, and the field is not. Give the field the type `float`.'],
+    ['float', 'a', 'The column `a` is not a number, and the field is.'],
+    ['float', 'g', 'The column `g` is a time, and the field is not a string.'],
+    ['float', 'q', 'The column `q` is null in a row. Let it be missing with a type like `string?`, or give it a value with `coalesce`.'],
     ['string', 'm', 'The column `m` has bytes in it that are no text.'],
     ['string', 'cast(1 as signed) as n', 'The column `n` is a number, and the field is a text.'],
 ] as [$type, $column, $problem]) {
@@ -167,6 +172,74 @@ foreach ([0, 1, 2] as $checking) {
     [$output, $errors] = program("struct R { id: int, a: int, b: string, c: string, d: bool }\nlet all: list<R> = mysql.query(\"select * from pep_random order by id\")\nprint(json.write(all))\nvar kept: list<R> = []\nfor r in all { kept.push(r) }\nlet again: list<R> = mysql.query(\"select * from pep_random where id = ? or id = ?\", 5, 6)\nprint(json.write(kept[59]) + json.write(again[1]))", $checking);
     $lines = explode("\n", $output);
     same("as Pep reads them (checking {$checking})", [md5(serialize($expected)), true, true], [md5(serialize(json_decode($lines[0], true))), json_decode('[' . str_replace('}{', '},{', $lines[1]) . ']', true) == [$expected[59], $expected[5]] || str_contains($lines[1], '}{'), $checking === 0 ? $errors === '' : str_starts_with($errors, '0 ')]);
+}
+// Floats of every kind of column, as PDO gives them, and written by Pep as PDO writes them.
+$floats = ['a' => 'double', 'b' => 'float', 'c' => 'float(9, 3)', 'd' => 'double(12, 2)', 'e' => 'decimal(30, 10)', 'f' => 'decimal(65, 30)', 'g' => 'bigint', 'h' => 'float unsigned'];
+$float = static function (string $column): float {
+    $sign = $column !== 'h' && mt_rand(0, 1) ? -1 : 1;
+    $value = match (mt_rand(0, 5)) {
+        0 => 0.0,
+        1 => mt_rand(0, 20) / 2,
+        2 => mt_rand() / 10 ** mt_rand(0, 9),
+        3 => [0.1, 1 / 3, 999999.5, 0.0009995, 16777217.0, 8388607.5, 0.125, 99999.95][mt_rand(0, 7)],
+        default => mt_rand(1, 0xFFFFFFFF) / 0x7FFFFFFF * 10 ** match ($column) {
+            'a' => mt_rand(-307, 307), 'b', 'h' => mt_rand(-44, 37), 'e', 'f' => mt_rand(-9, 9), default => mt_rand(-3, 4),
+        },
+    };
+
+    return $sign * match ($column) {
+        'c' => fmod($value, 1e6), 'd' => fmod($value, 1e9), 'g' => floor($value), default => $value,
+    };
+};
+$pdo->exec('drop table if exists pep_floats');
+$pdo->exec('create table pep_floats (id int primary key auto_increment, ' . implode(', ', array_map(static fn(string $name, string $type): string => "{$name} {$type}, {$name}x {$type}", array_keys($floats), $floats)) . ')');
+$names = array_merge(...array_map(static fn(string $name): array => [$name, "{$name}x"], array_keys($floats)));
+$rows = [];
+for ($r = 0; $r < 300; $r++) {
+    $rows[] = array_combine($names, array_map(static fn(string $name): ?float => $name[1] ?? '' ? (mt_rand(0, 1) ? null : $float($name[0])) : $float($name), $names));
+}
+$marks = implode(', ', array_fill(0, count($names), '?'));
+$insert = 'insert into pep_floats (' . implode(', ', $names) . ") values ({$marks})";
+$statement = $pdo->prepare($insert);
+foreach ($rows as $row) {
+    $statement->execute(array_map(static fn(?float $value): ?string => $value === null ? null : json_encode($value), array_values($row)));
+}
+$select = 'select ' . implode(', ', $names) . ' from pep_floats order by id';
+$json = static fn(array $rows): string => json_encode($rows, JSON_PRESERVE_ZERO_FRACTION);
+$asPdo = static fn(): string => $json(array_map(static fn(array $row): array => array_map(static fn(mixed $value): ?float => $value === null ? null : (float) $value, $row), $pdo->query($select)->fetchAll(PDO::FETCH_ASSOC)));
+$right = $asPdo();
+$struct = 'struct R { ' . implode(', ', array_map(static fn(string $name): string => "{$name}: float" . (isset($name[1]) ? '?' : ''), $names)) . " }\n";
+$write = 'fn write(rows: list<R>) { for row in rows { mysql.run("' . $insert . '", ' . implode(', ', array_map(static fn(string $name): string => "row.{$name}", $names)) . ") catch { _ -> {} } } }\n";
+foreach ([0, 1, 2] as $checking) {
+    [$output, $errors, $status] = program("{$struct}let all: list<R> = mysql.query(\"{$select}\")\nprint(json.write(all))", $checking);
+    same("floats, by PDO and read by Pep (checking {$checking})", [$right . "\n", true, 0], [$output, $checking === 0 ? $errors === '' : str_starts_with($errors, '0 '), $status]);
+}
+$pdo->exec('truncate pep_floats');
+[$output, $errors, $status] = program($struct . $write . 'let rows: list<R> = json.read(' . text($json($rows)) . ")?\nwrite(rows)");
+same('floats, written by Pep', ['', '', 0], [$output, $errors, $status]);
+same('floats, by Pep and read by PDO', $right, $asPdo());
+$pdo->exec('drop table pep_floats');
+same('one float', ["1.5\n-0.5\nnone\n7.0\n1.8446744073709552e+19\n0.30000000000000004\n[1.0,2.5]\n12.0\n", '', 0], program(<<<'PEP'
+    let a: float = mysql.one("select cast(1.5 as double)")?
+    print(a)
+    let b: float? = mysql.one("select ?", -0.5)?
+    print(b ?? 9)
+    let c: float? = mysql.one("select cast(null as double)")?
+    if let n = c { print(n) } else { print("none") }
+    let d: float = mysql.one("select 7")?
+    print(d)
+    let e: float = mysql.one("select 18446744073709551615")?
+    print(e)
+    let f: float = mysql.one("select cast(? as double)", 0.1 + 0.2)?
+    print(f)
+    let g: list<float> = mysql.query("select 1 union all select 2.5")
+    print(json.write(g))
+    let h: float = mysql.one("select sum(x) from (select 5 as x union all select 7) as t")?
+    print(h)
+    PEP));
+foreach (['0.0 * 1e308.sqrt() * 1e308', '1e308 * 10', '-1e308 * 10', '1e308 * 10 - 1e308 * 10'] as $index => $value) {
+    [$output, $errors] = program("let x = {$value}\nlet y: float = mysql.one(\"select ?\", x)?\nprint(y)");
+    same("a value that a database does not have: {$value}", $index === 0 ? ["0.0\n", ''] : ['', "test.pep:3:16  A database has no `nan` and no `inf`. Use a `float?` that is `none` for them.\n"], [$output, $errors]);
 }
 // Rows full of nulls, both ways. With 20 columns the bits for null take several bytes.
 $names = array_map(static fn(int $i): string => "n{$i}", range(0, 19));

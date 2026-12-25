@@ -13,6 +13,7 @@ use Pep\Ast\Call;
 use Pep\Ast\CatchArm;
 use Pep\Ast\CatchFailures;
 use Pep\Ast\Compare;
+use Pep\Ast\Decimal;
 use Pep\Ast\Declaration;
 use Pep\Ast\EnumDeclaration;
 use Pep\Ast\Expression;
@@ -229,7 +230,7 @@ final class Parser
                 throw new Problem($token->position, 'A `use` goes at the top of the file, before all else.');
             }
             // As a name of your own, such as in `class = 1`, the word is fine.
-            if (isset(self::HABITS[$token->text]) && in_array($next->kind, [TokenKind::Name, TokenKind::Integer, TokenKind::Quote, TokenKind::Keyword], true)) {
+            if (isset(self::HABITS[$token->text]) && in_array($next->kind, [TokenKind::Name, TokenKind::Integer, TokenKind::Decimal, TokenKind::Quote, TokenKind::Keyword], true)) {
                 throw new Problem($token->position, ...self::HABITS[$token->text]);
             }
         }
@@ -710,10 +711,12 @@ final class Parser
                 TokenKind::Quote => $this->text($this->take()),
                 TokenKind::OpenList => $this->list($this->take()),
                 TokenKind::Integer => $this->integer($this->take(), $token->text),
+                TokenKind::Decimal => new Decimal($this->take()->position, (float) $token->text),
                 TokenKind::Minus => $this->negative($this->take()),
                 TokenKind::Not => new Not($this->take()->position, $this->value()),
                 TokenKind::Open => $this->group($this->take()),
                 TokenKind::Name => $this->nameOrCall($this->take()),
+                TokenKind::Dot => throw $this->startsWithPoint($token),
                 default => throw new Problem($token->position, "Expected a value, found {$token->describe()}."),
             });
         });
@@ -745,7 +748,7 @@ final class Parser
                 $value = new Item($open->position, $value, $index);
             } elseif ($this->at(TokenKind::Dot)) {
                 $this->take();
-                if ($this->at(TokenKind::Quote) || $this->at(TokenKind::Integer)) {
+                if ($this->at(TokenKind::Quote) || $this->at(TokenKind::Integer) || $this->at(TokenKind::Decimal)) {
                     throw new Problem($this->tokens[$this->index - 1]->position, 'Pep joins text with `+`, or puts values in it.', '"Hello {name}"');
                 }
                 $name = $this->name('a name after the dot');
@@ -766,7 +769,7 @@ final class Parser
     {
         $question = $this->take();
         $after = $this->current();
-        $startsValue = in_array($after->kind, [TokenKind::Integer, TokenKind::Quote, TokenKind::Name, TokenKind::Open, TokenKind::Minus], true)
+        $startsValue = in_array($after->kind, [TokenKind::Integer, TokenKind::Decimal, TokenKind::Quote, TokenKind::Name, TokenKind::Open, TokenKind::Minus], true)
             || ($after->kind === TokenKind::Keyword && in_array($after->text, ['true', 'false', 'if'], true));
         // `a? - 1` goes on after the failure; `a ? -1 : 1` is a habit.
         if ($startsValue && $after->kind !== TokenKind::Minus) {
@@ -867,6 +870,9 @@ final class Parser
     private function pattern(bool $inList): Pattern
     {
         $token = $this->current();
+        if ($token->kind === TokenKind::Decimal || ($token->kind === TokenKind::Minus && $this->tokens[$this->index + 1]->kind === TokenKind::Decimal)) {
+            throw new Problem($token->position, 'A float is no pattern, as two that look the same can differ a little. Compare it with an `if`.', 'if x < 1.5 {');
+        }
         if ($token->kind === TokenKind::Integer || $token->kind === TokenKind::Minus) {
             $this->take();
             if ($token->kind === TokenKind::Minus && !$this->at(TokenKind::Integer)) {
@@ -1068,8 +1074,20 @@ final class Parser
         if ($this->at(TokenKind::Integer)) {
             return $this->integer($minus, '-' . $this->take()->text);
         }
+        if ($this->at(TokenKind::Decimal)) {
+            return new Decimal($minus->position, -(float) $this->take()->text);
+        }
 
         return new Negate($minus->position, $this->value());
+    }
+
+    private function startsWithPoint(Token $dot): Problem
+    {
+        $next = $this->tokens[$this->index + 1];
+
+        return $next->kind === TokenKind::Integer || $next->kind === TokenKind::Decimal
+            ? new Problem($dot->position, 'A float has a digit before its point.', "0.{$next->text}")
+            : new Problem($dot->position, "Expected a value, found {$dot->describe()}.");
     }
 
     private function integer(Token $token, string $text): Integer

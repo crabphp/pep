@@ -353,7 +353,7 @@ fn @get_item(list: int, index: int): int { if index < 0 || index >= @load(list +
 
 fn @get_place(list: int, index: int): int { if index < 0 || index >= @load(list + 8) { 0 } else { list + 16 + index * 8 } }
 
-// The same items in order, in a new list: by merging runs of 1, 2, 4 and so on. `kind` is 1 for texts.
+// The same items in order, in a new list: by merging runs of 1, 2, 4 and so on. `kind` is 1 for texts and 2 for floats.
 fn @sorted(list: int, kind: int): int {
     let length = @load(list + 8)
     let size = 16 + length * 8
@@ -386,7 +386,7 @@ fn @sorted(list: int, kind: int): int {
     from
 }
 
-fn @comes_first(a: int, b: int, kind: int): bool { if kind == 0 { a < b } else { @text_order(a, b) < 0 } }
+fn @comes_first(a: int, b: int, kind: int): bool { if kind == 0 { a < b } else if kind == 1 { @text_order(a, b) < 0 } else { @float_order(a) < @float_order(b) } }
 
 fn @push(place: int, value: int) {
     let list = @load(place)
@@ -1046,6 +1046,397 @@ fn @json_skip_number(): int {
         right = @json_digits() > 0
     }
     if right { 0 } else { @json_fail(@word("has a wrong number in it")) }
+}
+
+// Floats
+//
+// A float is the 64 bits of its number: a sign, 11 for the exponent and 52 for
+// the fraction. All of this works on those bits with whole numbers, so that a
+// text always means the nearest float, and a float gets the shortest text that
+// means it: as in "The Schubfach way to render doubles" by Raffaello Giulietti.
+//
+// Word 30 is where the powers of ten are, or 0. Word 31 is a second result:
+// each function says of what.
+
+// 10^-342 to 10^324. Each is 128 bits without zeros before them, rounded up: first the upper word, then the lower.
+fn @powers(): int {
+    let known = @get(30)
+    if known != 0 { return known }
+    let powers = @map_memory(12288)
+    // One large number after them, in pieces of 32 bits with the lowest first: 5^n, and then 1 / 5^n.
+    let number = powers + 10680
+    @store(number + 40, 1)
+    var top = 5
+    for power in 0..325 {
+        // Up to 5^55 it fits, and nothing is rounded.
+        @powers_keep(powers + (342 + power) * 16, number + top * 8, if power > 55 { 1 } else { 0 })
+        var over = 0
+        for i in 5..top + 1 {
+            let product = @load(number + i * 8) * 5 + over
+            @store(number + i * 8, @and(product, 4294967295))
+            over = @shift_right(product, 32)
+        }
+        if over != 0 {
+            top += 1
+            @store(number + top * 8, over)
+        }
+    }
+    @fill(number, 0, 272)
+    @store(number + 272, 1)
+    top = 34
+    for power in 1..343 {
+        var rest = 0
+        for i in 0..top + 1 {
+            let place = number + (top - i) * 8
+            let whole = @or(@double(rest, 32), @load(place))
+            @store(place, whole / 5)
+            rest = whole % 5
+        }
+        if @load(number + top * 8) == 0 { top -= 1 }
+        @powers_keep(powers + (342 - power) * 16, number + top * 8, 1)
+    }
+    @set(30, powers)
+    powers
+}
+
+// The first 128 bits of the number whose highest piece is at this place.
+fn @powers_keep(row: int, at: int, up: int) {
+    let shift = 31 - @log2(@load(at))
+    let high = @or(@double(@or(@double(@load(at), 32), @load(at - 8)), shift), @shift_right(@load(at - 16), 32 - shift))
+    let low = @or(@double(@or(@double(@load(at - 16), 32), @load(at - 24)), shift), @shift_right(@load(at - 32), 32 - shift))
+    @store(row, high + if low == -1 { up } else { 0 })
+    @store(row + 8, low + up)
+}
+
+// The power of two in 10^power, rounded down.
+fn @power_of_two(power: int): int { (power * 1741647 + 734003200) / 524288 - 1400 }
+
+// Whether a is less than b when both are read without sign.
+fn @is_below(a: int, b: int): bool { @xor(a, -9223372036854775808) < @xor(b, -9223372036854775808) }
+
+// The digits of a float above 0 as one number, without zeros at its end. Leaves in word 31 the power of ten that belongs to it.
+fn @float_digits(bits: int): int {
+    let field = @shift_right(bits, 52)
+    let fraction = @and(bits, 4503599627370495)
+    let number = if field == 0 { fraction } else { fraction + 4503599627370496 }
+    let two = if field == 0 { -1074 } else { field - 1075 }
+    if two <= 0 && two > -53 && @and(number, @double(1, -two) - 1) == 0 { return @without_zeros(@shift_right(number, -two), 0) }
+    // Everything between the middles to the floats on both sides means this one. Below a power of two they are closer.
+    let odd = number % 2
+    let closer = if fraction == 0 && field > 1 { 1 } else { 0 }
+    let ten = (two * 1262611 - closer * 524031 + 5872025600) / 4194304 - 1400
+    let shift = two + @power_of_two(-ten) + 1
+    let row = @powers() + (342 - ten) * 16
+    let lowest = @times_power(row, @double(number * 4 - 2 + closer, shift)) + odd
+    let value = @times_power(row, @double(number * 4, shift))
+    let highest = @times_power(row, @double(number * 4 + 2, shift)) - odd
+    let digits = value / 4
+    if digits >= 10 {
+        // One digit less, if just one of the two next to it is inside.
+        let short = digits / 10
+        let down = lowest <= short * 40
+        let up = short * 40 + 40 <= highest
+        if down != up { return @without_zeros(if up { short + 1 } else { short }, ten + 1) }
+    }
+    let down = lowest <= digits * 4
+    let up = digits * 4 + 4 <= highest
+    let middle = digits * 4 + 2
+    let isUp = if down != up { up } else { value > middle || (value == middle && digits % 2 == 1) }
+    @without_zeros(if isUp { digits + 1 } else { digits }, ten)
+}
+
+// The upper 64 bits of a product with a power of ten. The lowest of them is also 1 when there is something below.
+fn @times_power(row: int, value: int): int {
+    let low = @high(@load(row + 8), value)
+    let middle = @load(row) * value + low
+    let high = @high(@load(row), value) + if @is_below(middle, low) { 1 } else { 0 }
+    if middle == 0 || middle == 1 { high } else { @or(high, 1) }
+}
+
+fn @without_zeros(number: int, ten: int): int {
+    var digits = number
+    var power = ten
+    if digits % 100000000 == 0 {
+        digits /= 100000000
+        power += 8
+    }
+    while digits % 10 == 0 {
+        digits /= 10
+        power += 1
+    }
+    @set(31, power)
+    digits
+}
+
+fn @float_text(bits: int): int { @end_json(@write_float(@begin_json(), bits)) }
+
+// JSON has no word for these two.
+fn @write_json_float(at: int, bits: int): int {
+    if @and(bits, 9223372036854775807) >= 9218868437227405312 { @stop(@get(60), @word("JSON has no `nan` and no `inf`. Use a `float?` that is `none` for them.")) }
+    @write_float(at, bits)
+}
+
+// The same form as PHP: 0.0001, 1.0, 12345.678 and 1.0e+25. Gives where it ends, and uses no scratch memory.
+fn @write_float(at: int, bits: int): int {
+    let size = @and(bits, 9223372036854775807)
+    if size > 9218868437227405312 { return @write_bytes(at, @word("nan")) }
+    if bits < 0 { @store_byte(at, 45) }
+    let to = if bits < 0 { at + 1 } else { at }
+    if size == 9218868437227405312 { return @write_bytes(to, @word("inf")) }
+    if size == 0 { return @write_bytes(to, @word("0.0")) }
+    let digits = @float_digits(size)
+    var count = 1
+    var limit = 10
+    while digits >= limit {
+        count += 1
+        limit *= 10
+    }
+    // How many of them stand before the point.
+    let before = count + @get(31)
+    if before > 17 || before < -3 {
+        let end = @write_digits(to, digits, count, 1)
+        @store_byte(end, 101)
+        @store_byte(end + 1, if before > 0 { 43 } else { 45 })
+        return @write_json_int(end + 2, if before > 0 { before - 1 } else { 1 - before })
+    }
+    if before > 0 { return @write_digits(to, digits, count, before) }
+    @write_bytes(to, @word("0.000"))
+    @write_digits(to + 2 - before, digits, count, 0)
+}
+
+fn @write_bytes(at: int, text: int): int {
+    @copy(at, text + 16, @load(text + 8))
+    at + @load(text + 8)
+}
+
+// With a point after so many of them, and zeros up to it and after it where there are too few digits. 0 is for no point.
+fn @write_digits(at: int, digits: int, count: int, point: int): int {
+    let more = if point > 0 && point < count { 1 } else { 0 }
+    var rest = digits
+    var place = count
+    while place > 0 {
+        if place == point && more == 1 { @store_byte(at + point, 46) }
+        place -= 1
+        let next = rest / 10
+        @store_byte(at + place + if place >= point { more } else { 0 }, 48 + rest - next * 10)
+        rest = next
+    }
+    if point < count { return at + count + more }
+    for i in count..point { @store_byte(at + i, 48) }
+    @write_bytes(at + point, @word(".0"))
+}
+
+// Digits, with a `-` before them or not, and then a point with more digits and an exponent, or not.
+fn @is_float(from: int, end: int): bool {
+    var start = if from < end && @load_byte(from) == 45 { from + 1 } else { from }
+    var at = @after_digits(start, end)
+    if at == start { return false }
+    if at < end && @load_byte(at) == 46 {
+        start = at + 1
+        at = @after_digits(start, end)
+        if at == start { return false }
+    }
+    if at < end && (@load_byte(at) == 101 || @load_byte(at) == 69) {
+        start = at + 1
+        if start < end && (@load_byte(start) == 43 || @load_byte(start) == 45) { start += 1 }
+        at = @after_digits(start, end)
+        if at == start { return false }
+    }
+    at == end
+}
+
+fn @after_digits(from: int, end: int): int {
+    var at = from
+    while at < end && @load_byte(at) >= 48 && @load_byte(at) <= 57 { at += 1 }
+    at
+}
+
+// Gives where the number is, or 0.
+fn @to_float(text: int): int {
+    let from = text + 16
+    let end = from + @load(text + 8)
+    if !@is_float(from, end) { return 0 }
+    let bits = @read_float(from, end)
+    if @and(bits, 9223372036854775807) == 9218868437227405312 { return 0 }
+    let place = @scratch(8)
+    @store(place, bits)
+    place
+}
+
+// The float that is nearest to a number that is written as one, as @is_float says. Too large a number is inf.
+fn @read_float(from: int, end: int): int {
+    let sign = if @load_byte(from) == 45 { -9223372036854775808 } else { 0 }
+    // As many digits as always fit, without a sign. What comes after them counts only when it is close.
+    var digits = 0
+    var count = 0
+    var power = 0
+    var first = 0
+    var isCut = false
+    var isAfterPoint = false
+    var at = if sign == 0 { from } else { from + 1 }
+    while at < end {
+        let byte = @load_byte(at)
+        if byte > 57 { break }
+        if byte == 46 {
+            isAfterPoint = true
+        } else if count == 19 {
+            if byte != 48 { isCut = true }
+            if !isAfterPoint { power += 1 }
+        } else {
+            if count > 0 || byte != 48 {
+                if count == 0 { first = at }
+                digits = digits * 10 + byte - 48
+                count += 1
+            }
+            if isAfterPoint { power -= 1 }
+        }
+        at += 1
+    }
+    if count == 0 { return sign }
+    if at < end { power += @read_exponent(at + 1, end) }
+    if power > 308 { return @or(sign, 9218868437227405312) }
+    if power < -342 { return sign }
+    let below = @float_near(digits, power)
+    var up = @get(31)
+    if isCut {
+        let other = @float_near(digits + 1, power)
+        if @get(31) == 2 || other + @get(31) != below + up { up = 2 }
+    }
+    if up == 2 { up = @float_decide(below, first, end, power + count - 1) }
+    @or(sign, below + up)
+}
+
+fn @read_exponent(from: int, end: int): int {
+    let sign = @load_byte(from)
+    var at = if sign == 43 || sign == 45 { from + 1 } else { from }
+    var value = 0
+    while at < end {
+        // More than any number of digits before it could make good.
+        if value < 1000000000000 { value = value * 10 + @load_byte(at) - 48 }
+        at += 1
+    }
+    if sign == 45 { -value } else { value }
+}
+
+// digits * 10^power, cut to a float. Leaves in word 31 whether the next one is nearer: 1 or 0, or 2 when that is too close to say.
+fn @float_near(digits: int, power: int): int {
+    let shift = 63 - @log2(digits)
+    let value = @double(digits, shift)
+    let row = @powers() + (power + 342) * 16
+    // Three words. The true product is less by at most 1 in the middle one, and exactly this when the power is not rounded.
+    let low = @load(row + 8) * value
+    let carried = @high(@load(row + 8), value)
+    let middle = @load(row) * value + carried
+    let high = @high(@load(row), value) + if @is_below(middle, carried) { 1 } else { 0 }
+    let top = if high < 0 { 63 } else { 62 }
+    let exponent = top + 1 + @power_of_two(power) - shift
+    if exponent > 1023 {
+        @set(31, 0)
+        return 9218868437227405312
+    }
+    // Near 0 there are fewer bits.
+    let kept = if exponent < -1022 { exponent + 1075 } else { 53 }
+    if kept < 1 {
+        @set(31, if kept == 0 { 2 } else { 0 })
+        return 0
+    }
+    let dropped = top + 1 - kept
+    let number = @shift_right(high, dropped)
+    let rest = high - @double(number, dropped)
+    let half = @double(1, dropped - 1)
+    var up = if rest >= half { 1 } else { 0 }
+    if rest == half && middle == 0 {
+        // In the middle, and then the even one counts.
+        if power < 0 || power > 55 { up = 2 } else if low == 0 { up = number % 2 }
+    }
+    @set(31, up)
+    if exponent < -1022 { number } else { @double(exponent + 1022, 52) + number }
+}
+
+// The same digit by digit: compares what is written with the middle between this float and the next one.
+// `power` is that of the first digit.
+fn @float_decide(bits: int, first: int, end: int, power: int): int {
+    let field = @shift_right(bits, 52)
+    let fraction = @and(bits, 4503599627370495)
+    let mark = @get(0)
+    let middle = if field == 0 { @exact_digits(fraction * 2 + 1, -1075) } else { @exact_digits((fraction + 4503599627370496) * 2 + 1, field - 1076) }
+    let count = @load(middle + 8)
+    var order = power - @get(31)
+    var at = first
+    var i = 0
+    while order == 0 && (at < end || i < count) {
+        var byte = if at < end { @load_byte(at) } else { 48 }
+        if byte > 57 {
+            at = end
+            byte = 48
+        }
+        if byte != 46 {
+            order = byte - if i < count { @load_byte(middle + 16 + i) } else { 48 }
+            i += 1
+        }
+        at += 1
+    }
+    @set(0, mark)
+    if order == 0 { bits % 2 } else if order > 0 { 1 } else { 0 }
+}
+
+// All digits of number * 2^two, as a text in scratch memory. Leaves in word 31 the power of ten of the first one.
+fn @exact_digits(number: int, two: int): int {
+    // In pieces of nine digits, the lowest first. A negative power of two is one of 5, with the point further left.
+    let pieces = @scratch(800)
+    @store(pieces, number % 1000000000)
+    @store(pieces + 8, number / 1000000000)
+    var count = 2
+    var left = if two < 0 { -two } else { two }
+    while left > 0 {
+        var by = 1
+        var times = 0
+        while times < left && times < 12 {
+            by *= if two < 0 { 5 } else { 2 }
+            times += 1
+        }
+        left -= times
+        var over = 0
+        for i in 0..count {
+            let product = @load(pieces + i * 8) * by + over
+            over = product / 1000000000
+            @store(pieces + i * 8, product - over * 1000000000)
+        }
+        if over != 0 {
+            @store(pieces + count * 8, over)
+            count += 1
+        }
+    }
+    let digits = @scratch(count * 9)
+    for i in 0..count {
+        var rest = @load(pieces + (count - 1 - i) * 8)
+        for j in 0..9 {
+            @store_byte(digits + i * 9 + 8 - j, 48 + rest % 10)
+            rest /= 10
+        }
+    }
+    var from = 0
+    while @load_byte(digits + from) == 48 { from += 1 }
+    let length = count * 9 - from
+    @set(31, length - 1 + if two < 0 { two } else { 0 })
+    @copied_text(digits + from, length)
+}
+
+// To sort floats by: numbers go by their size, and nan comes last.
+fn @float_order(bits: int): int {
+    let size = @and(bits, 9223372036854775807)
+    if size > 9218868437227405312 { 9223372036854775807 } else if bits < 0 { -size } else { size }
+}
+
+fn @read_json_float(): int {
+    let first = @json_next()
+    if first != 45 && (first < 48 || first > 57) { return @json_fail(@word("needs a number")) }
+    let start = @get(50)
+    @json_skip_number()
+    if @get(52) != 0 { return 0 }
+    let bits = @read_float(start, @get(50))
+    if @and(bits, 9223372036854775807) == 9218868437227405312 { return @json_fail(@word("is too large a number")) }
+    bits
 }
 
 // Tasks
