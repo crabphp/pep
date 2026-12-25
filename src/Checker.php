@@ -561,15 +561,15 @@ final class Checker
             $wanted = $node->target instanceof Item ? $this->types[$node->target->list]->value ?? $wanted : $wanted;
         }
         if ($wanted->inner !== null && $node->operator !== null) {
-            throw new Problem($node->position, "`{$name}` may be missing. Say what it starts from.", "({$name} ?? " . match ($wanted->inner) { Type::int() => '0', Type::float() => '0.0', default => '""' } . ") {$node->operator->value}= ...");
+            throw new Problem($node->position, "`{$name}` may be missing. Say what it starts from.", "({$name} ?? " . match ($wanted->inner) { Type::int() => '0', Type::float() => '0.0', default => $wanted->inner->item !== null ? '[]' : '""' } . ") {$node->operator->value}= ...");
         }
-        if ($node->operator !== null && !($wanted->isNumber() && !($wanted === Type::float() && $node->operator === Operator::Remainder)) && !($wanted === Type::string() && $node->operator === Operator::Add)) {
-            throw new Problem($node->position, "`{$node->operator->value}=` works on " . ($node->operator === Operator::Remainder ? '`int`' : '`int` and `float`') . ", and `{$name}` is {$wanted->described()}.");
+        if ($node->operator !== null && !($wanted->isNumber() && !($wanted === Type::float() && $node->operator === Operator::Remainder)) && !(($wanted === Type::string() || $wanted->item !== null) && $node->operator === Operator::Add)) {
+            throw new Problem($node->position, "`{$node->operator->value}=` works on " . ($node->operator === Operator::Remainder ? '`int`' : '`int` and `float`') . ", and `{$name}` is {$wanted->described()}.", $wanted->key !== null && $node->operator === Operator::Add ? "{$name} = {$name}.merged(...)" : null);
         }
         $type = $this->value($node->value, $wanted);
         // As in `x + 1` an int next to a float becomes one.
         if ($type !== $wanted && !($node->operator !== null && $wanted === Type::float() && $type === Type::int())) {
-            throw new Problem($node->value->position, "`{$name}` is {$wanted->described()}, but this is {$type->described()}.", self::insert($wanted, $type, $node->value));
+            throw new Problem($node->value->position, "`{$name}` is {$wanted->described()}, but this is {$type->described()}.", $node->operator !== null && $wanted->item === $type ? "{$name}.push(" . Habits::text($node->value) . ')' : self::insert($wanted, $type, $node->value));
         }
     }
 
@@ -608,6 +608,9 @@ final class Checker
                 $node instanceof OrElse => $node->value,
                 default => throw new Problem($target->position, 'Only a variable, or something in one, can change.'),
             };
+            if ($node instanceof Field && !$this->types[$of]->isStruct) {
+                throw new Problem($node->position, "`{$node->name}` cannot change by itself. It says what is there.");
+            }
             if ($node instanceof OrElse && $of instanceof Item && ($this->types[$of->list]->value->inner ?? null) !== null) {
                 throw new Problem($of->position, 'What may be missing in a map cannot change where it is. Take it out, change it and put it back.');
             }
@@ -1030,7 +1033,7 @@ final class Checker
             $node instanceof Name => $this->variable($node),
             $node instanceof Negate => $this->number($node->operand, '`-`'),
             $node instanceof Not => $this->expect($node->operand, Type::bool(), '`!`'),
-            $node instanceof Binary => $this->binary($node),
+            $node instanceof Binary => $this->binary($node, $expected),
             $node instanceof Logic => $this->both($node->left, $node->right, Type::bool(), $node->and ? '`&&`' : '`||`'),
             $node instanceof Compare => $this->compare($node),
             $node instanceof Call => $this->call($node, false, $expected),
@@ -1100,7 +1103,25 @@ final class Checker
         return $this->expect($right, $type, $who);
     }
 
-    private function binary(Binary $node): Type
+    /**
+     * The types of two values that belong together. A list that is written, such as `[]`, gets that of the other one.
+     *
+     * @return array{Type, Type}
+     */
+    private function pair(Expression $left, Expression $right, ?Type $expected, bool $isSame): array
+    {
+        $isWritten = static fn(Expression $node): bool => $node instanceof ListOf || $node instanceof MapOf;
+        if ($expected === null && $isWritten($left) && (!$isWritten($right) || ($left instanceof ListOf && $left->items === []))) {
+            $type = $this->value($right);
+
+            return [$this->value($left, $type), $type];
+        }
+        $type = $this->value($left, $expected);
+
+        return [$type, $this->value($right, $isSame || $type->item !== null ? $type : null)];
+    }
+
+    private function binary(Binary $node, ?Type $expected): Type
     {
         $sign = "`{$node->operator->value}`";
         if ($node->operator !== Operator::Add) {
@@ -1113,8 +1134,14 @@ final class Checker
 
             return $left === Type::float() ? $left : $right;
         }
-        $left = $this->value($node->left);
-        $right = $this->value($node->right);
+        $list = ($expected?->inner ?? $expected)?->item !== null ? $expected->inner ?? $expected : null;
+        [$left, $right] = $this->pair($node->left, $node->right, $list, false);
+        if (($left->inner ?? $left)->item !== null || ($right->inner ?? $right)->item !== null) {
+            return $this->joined($node, $left, $right);
+        }
+        if ($left->key !== null && $left === $right) {
+            throw new Problem($node->position, '`+` does not say which value counts when both maps have a key. In `merged` it is that of the second.', Habits::text($node->left) . '.merged(' . Habits::text($node->right) . ')');
+        }
         if ($left === Type::string() || $right === Type::string()) {
             // Two texts are joined.
             $number = $left === Type::string() ? $node->right : $node->left;
@@ -1131,6 +1158,25 @@ final class Checker
         }
 
         return $left === Type::float() ? $left : $right;
+    }
+
+    /** Two lists, one after the other. */
+    private function joined(Binary $node, Type $left, Type $right): Type
+    {
+        foreach ([[$node->left, $left], [$node->right, $right]] as [$side, $type]) {
+            if ($type->inner !== null) {
+                $this->need($side, $type, $type->inner, '`+`');
+            }
+        }
+        if ($left !== $right) {
+            throw new Problem($node->position, "`+` joins two lists of the same type, and these are {$left->described()} and {$right->described()}.", match (true) {
+                $left->item === $right => Habits::text($node->left) . ' + [' . Habits::text($node->right) . ']',
+                $right->item === $left => '[' . Habits::text($node->left) . '] + ' . Habits::text($node->right),
+                default => null,
+            });
+        }
+
+        return $left;
     }
 
     /** The type of a value to calculate with. An `int` next to a `float` becomes one: see Lowering. */
@@ -1298,10 +1344,13 @@ final class Checker
         if (($type->item !== null || $type->key !== null || $type === Type::string()) && $node->name === 'len') {
             return Type::int();
         }
+        if ($type === Type::string() && $node->name === 'charLen') {
+            return Type::int();
+        }
         throw new Problem(
             $node->position,
             ucfirst($type->described()) . " has no `{$node->name}`.",
-            $type->isInMemory() && in_array($node->name, ['length', 'size', 'count'], true) ? 'len' : null,
+            Habits::field($type, $node->name),
         );
     }
 
@@ -1326,7 +1375,7 @@ final class Checker
             // Any key may not be there.
             return $this->maybeItem($list->value);
         }
-        $item = $list->item ?? throw new Problem($node->position, "Only a list has items and a map has keys, and this is {$list->described()}.");
+        $item = $list->item ?? throw new Problem($node->position, "Only a list has items and a map has keys, and this is {$list->described()}.", $list === Type::string() ? Habits::character($node->list, $node->index) : null);
         $this->expect($node->index, Type::int(), 'The place in a list');
 
         return $item;
@@ -1335,7 +1384,7 @@ final class Checker
     private function method(MethodCall $node): Type
     {
         $object = $this->value($node->object);
-        $changes = in_array($node->method, ['push', 'pop', 'remove'], true);
+        $changes = in_array($node->method, ['push', 'pop', 'remove', 'insert', 'clear'], true);
         if ($object->inner !== null && $changes) {
             $text = self::text($node->object);
             throw new Problem($node->object->position, "This may be missing: it is {$object->described()}. Say what comes there then.", "({$text} ?? " . ($object->inner->isInMemory() ? '[]' : '...') . ").{$node->method}(...)");
@@ -1347,9 +1396,15 @@ final class Checker
             throw new Problem($node->position, '`len` is not called.', 'len');
         }
         $string = Type::string();
+        if ($node->method === 'charLen' && $object === $string) {
+            throw new Problem($node->position, '`charLen` is not called.', 'charLen');
+        }
         if ($node->method === 'sort') {
             throw new Problem($node->position, 'A list is not sorted where it is. `sorted` gives a new one.', self::text($node->object) . '.sorted()');
         }
+        // `slice(from)` goes up to the end.
+        $from = count($node->arguments) === 1 ? [Type::int()] : [Type::int(), Type::int()];
+        $isInOrder = $object->item === $string || ($object->item?->isNumber() ?? false);
         [$wanted, $result] = match (true) {
             $object === Type::int() => $node->method === 'toFloat' ? [[], Type::float()] : [null, null],
             $object === Type::float() => match ($node->method) {
@@ -1364,6 +1419,17 @@ final class Checker
                 'trim', 'lower', 'upper' => [[], $string],
                 'toInt' => [[], Type::maybe(Type::int())],
                 'toFloat' => [[], Type::maybe(Type::float())],
+                // By bytes, and what is by characters says so in the guide.
+                'slice' => [$from, $string],
+                'indexOf', 'lastIndexOf' => [[$string], Type::maybe(Type::int())],
+                'byteAt' => [[Type::int()], Type::int()],
+                'bytes' => [[], Type::list(Type::int())],
+                'chars', 'lines' => [[], Type::list($string)],
+                'isUtf8' => [[], Type::bool()],
+                'repeat' => [[Type::int()], $string],
+                'padLeft', 'padRight' => [[Type::int(), $string], $string],
+                'trimLeft', 'trimRight', 'reversed', 'base64', 'hex', 'urlEncode', 'escapeHtml' => [[], $string],
+                'fromBase64', 'fromHex', 'urlDecode' => [[], Type::maybe($string)],
                 default => [null, null],
             },
             $object->item !== null => match (true) {
@@ -1371,6 +1437,18 @@ final class Checker
                 $node->method === 'pop' => [[], $this->maybeItem($object->item)],
                 $node->method === 'get' => [[Type::int()], $this->maybeItem($object->item)],
                 $node->method === 'join' && $object->item === $string => [[$string], $string],
+                $node->method === 'slice' => [$from, $object],
+                $node->method === 'reversed' => [[], $object],
+                $node->method === 'contains' => [[$object->item], Type::bool()],
+                $node->method === 'indexOf' => [[$object->item], Type::maybe(Type::int())],
+                $node->method === 'first' || $node->method === 'last' => [[], $this->maybeItem($object->item)],
+                $node->method === 'insert' => [[Type::int(), $object->item], Type::nothing()],
+                $node->method === 'remove' => [[Type::int()], $this->maybeItem($object->item)],
+                $node->method === 'clear' => [[], Type::nothing()],
+                $node->method === 'sum' && $object->item->isNumber() => [[], $object->item],
+                ($node->method === 'min' || $node->method === 'max') && $isInOrder => [[], $this->maybeItem($object->item)],
+                $node->method === 'unique' && $isInOrder => [[], $object],
+                $node->method === 'fromBytes' && $object->item === Type::int() => [[], $string],
                 $node->method === 'sorted' && ($object->item === $string || $object->item->isNumber()) => [[], $object],
                 default => [null, null],
             },
@@ -1379,6 +1457,8 @@ final class Checker
                 'remove' => [[$object->key], $this->maybeItem($object->value)],
                 'keys' => [[], Type::list($object->key)],
                 'values' => [[], Type::list($object->value)],
+                'merged' => [[$object], $object],
+                'clear' => [[], Type::nothing()],
                 default => [null, null],
             },
             default => [null, null],
@@ -1391,11 +1471,11 @@ final class Checker
                 $object->key !== null && $node->method === 'delete' => 'remove',
                 $object === Type::int() && in_array($node->method, ['round', 'floor', 'ceil', 'abs', 'sqrt'], true) => self::convert(Type::float(), $object, $node->object) . ".{$node->method}()",
                 $object->isNumber() && in_array($node->method, ['toString', 'toText', 'string', 'format'], true) => self::insert($string, $object, $node->object),
-                default => null,
+                default => Habits::method($object, $node->object, $node->method, $node->arguments),
             });
         }
         if (count($node->arguments) !== count($wanted)) {
-            throw new Problem($node->position, "`{$node->method}` takes " . count($wanted) . (count($wanted) === 1 ? ' value' : ' values') . ', and got ' . count($node->arguments) . '.', $node->method === 'round' ? '(x * 100).round() / 100' : null);
+            throw new Problem($node->position, "`{$node->method}` takes " . ($node->method === 'slice' ? '1 or ' : '') . count($wanted) . (count($wanted) === 1 ? ' value' : ' values') . ', and got ' . count($node->arguments) . '.', $node->method === 'round' ? '(x * 100).round() / 100' : null);
         }
         foreach ($node->arguments as $index => $argument) {
             $this->expect($argument, $wanted[$index], "`{$node->method}`");
@@ -1427,23 +1507,21 @@ final class Checker
             }
             return Type::bool();
         }
-        $left = $this->value($node->left);
         if ($node->right instanceof Nothing) {
+            $left = $this->value($node->left);
             if ($left->inner === null) {
                 throw new Problem($node->position, "This is {$left->described()}, and always there.");
             }
             $this->value($node->right, $left);
             return Type::bool();
         }
-        $right = $this->value($node->right);
-        if ($left->inner !== null || $right->inner !== null) {
-            throw new Problem($node->position, "{$sign} compares two values, and one of these may be missing. Say what counts then with `??`, or compare with `none`.", '(... ?? "") ' . $node->comparison->value . ' ...');
+        [$left, $right] = $this->pair($node->left, $node->right, null, true);
+        if ($left !== $right && (($left->inner === null && $right->inner !== null) || $node->left instanceof Integer)) {
+            // The left side can also be what the right one is, as in `1 == count` for an `int?`.
+            $left = $this->value($node->left, $right);
         }
         if ($left !== $right && !($left->isNumber() && $right->isNumber())) {
             throw new Problem($node->position, "{$sign} compares two of the same type, not `{$left->name}` and `{$right->name}`.");
-        }
-        if ($left->item !== null || $left->key !== null || $left->isStruct || ($left->isEnum && !$left->isPlainEnum())) {
-            throw new Problem($node->position, "{$sign} does not compare lists, maps, structs and enums with data. Use `match` for an enum.");
         }
 
         return Type::bool();
@@ -1577,7 +1655,8 @@ final class Checker
         }
         $signature = $this->functions[$node->function] ?? null;
         if ($signature === null) {
-            throw new Problem($node->position, "There is no function `{$node->function}`.", $this->program?->elsewhere($node->function, $node->position));
+            $elsewhere = $this->program?->elsewhere($node->function, $node->position);
+            throw ($elsewhere === null ? Habits::call($node->function, $node->arguments, $node->position) : null) ?? new Problem($node->position, "There is no function `{$node->function}`.", $elsewhere);
         }
         $isStatement = in_array($node->function, ['mysql.query', 'mysql.one', 'mysql.run'], true);
         if ($isStatement) {

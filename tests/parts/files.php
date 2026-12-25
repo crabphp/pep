@@ -60,7 +60,7 @@ $expected = <<<'TEXT'
     true false true
     there is no such file
     it is a directory
-    it is not UTF-8 text
+    a�
     this program may not do that
     something in the path is not a directory
     the name is too long
@@ -92,8 +92,8 @@ putenv('PEP_EMPTY=');
 same('arguments', ["3 a b||é\n1=énonenone\n7 two\n", '', 0], $run('run', $source, "'a b' '' é", "one\ntwo"));
 same('no arguments', ["0 \n1=énonenone\n0 -\n", '', 7], $run('run', $source));
 same('long input', ["1 x\n1=énonenone\n400003 é\n", '', 0], $run('run', $source, 'x', str_repeat('x', 400_000) . "\né"));
-same('input that is no text', "What came in is not UTF-8 text.\n", $run('run', $source, 'x', "\xFF")[1]);
-same('an argument that is no text', "Argument 2 of the program is not UTF-8 text.\n", $run('run', $source, "x '\xFF'")[1]);
+putenv("PEP_ONE=\xFF");
+same('any bytes come in as they are', ["2 x|\xFE\n\xFFnonenone\n5 \0\xFD\n", '', 0], $run('run', $source, "x '\xFE'", "a\xC3\n\0\xFD"));
 
 // Tests.
 $source = <<<'PEP'

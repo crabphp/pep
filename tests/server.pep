@@ -15,14 +15,19 @@ struct Sent { name: string, file: string, type: string, length: int }
 
 struct Form { fields: map<string, string>, files: list<Sent> }
 
+// JSON is only for text, so other bytes are shown in hexadecimal.
+fn shown(text: string): string { if text.isUtf8() { text } else { "hex:" + text.hex() } }
+
 // Keeps the files that came, for the test to compare.
 fn form(request: http.Request): http.Response {
     var files: list<Sent> = []
     for i, upload in http.uploads(request) {
         file.write("DIRECTORY/kept-{request.query}-{i}", upload.body) catch { file.Problem { problem } -> return http.Response { status: 500, body: problem } }
-        files.push(Sent { name: upload.name, file: upload.file, type: upload.type, length: upload.body.len })
+        files.push(Sent { name: shown(upload.name), file: shown(upload.file), type: upload.type, length: upload.body.len })
     }
-    http.json(json.write(Form { fields: http.fields(request), files: files }))
+    var fields: map<string, string> = []
+    for name, value in http.fields(request) { fields[shown(name)] = shown(value) }
+    http.json(json.write(Form { fields: fields, files: files }))
 }
 
 fn handle(request: http.Request): http.Response {
