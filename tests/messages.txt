@@ -1592,8 +1592,8 @@ let a = User { ...users.first(), age: 2 }
 let b = User { ...none, age: 2 }
 let c = User { ...users[0].name, age: 2 }
 ----
-3:25 This may be missing: it is `User?`. Use `if let`, or give another value with `??`.
-Write: if let value = users.first() {
+3:25 This may be missing: it is `User?`. Say with `??` where the other fields come from then, or use `if let`.
+Write: ...users.first() ?? User { ... }
 4:19 Here has to be `User`, and `none` is only for a type with a `?`.
 5:28 The other fields of a `User` come from another `User`, and this is a `string`.
 ====
@@ -2263,7 +2263,8 @@ struct Page<T> { items: list<T>, total: int }
 let all = [Page { items: [1], total: 1 }]
 let p = Page { ...all.get(0), total: 1 }
 ----
-3:23 What stands behind `...` needs `Page<T>`, and this is `Page<int>?`.
+3:23 This may be missing: it is `Page<int>?`. Say with `??` where the other fields come from then, or use `if let`.
+Write: ...all.get(...) ?? Page { ... }
 ====
 error A
 error B
@@ -2474,3 +2475,21 @@ Write: "{names[0]}"
 Write: {name}
 11:11 A value in a text stands in `{ }` without a `$`.
 Write: {name}
+====
+# The other fields from what may be missing.
+struct Page { a: int, b: int = 2 }
+struct Box<T> { one: T, b: int = 2 }
+let pages: list<Page> = []
+let boxes: list<Box<int>> = []
+let a = Page { ...pages.get(0), b: 3 }
+let b = Box { ...boxes.get(0), b: 3 }
+let c: Box<int> = Box { ...boxes.get(0), b: 3 }
+let d = Page { ...pages.get(0) ?? Page { a: 1 }, b: 3 }
+let e = Box { ...boxes.get(0) ?? Box { one: 1 }, b: 3 }
+----
+5:25 This may be missing: it is `Page?`. Say with `??` where the other fields come from then, or use `if let`.
+Write: ...pages.get(...) ?? Page { ... }
+6:24 This may be missing: it is `Box<int>?`. Say with `??` where the other fields come from then, or use `if let`.
+Write: ...boxes.get(...) ?? Box { ... }
+7:34 This may be missing: it is `Box<int>?`. Say with `??` where the other fields come from then, or use `if let`.
+Write: ...boxes.get(...) ?? Box { ... }

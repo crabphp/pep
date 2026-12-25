@@ -61,6 +61,9 @@ class Checker
 {
     private const int MAX_PARAMETERS = 100;
 
+    /** Who takes what a struct of a type with a `T` has its other fields from. */
+    protected const string BEHIND = 'What stands behind `...`';
+
     /** Of a struct, and the variants of an enum. With more, compiling takes minutes and all memory. */
     private const int MAX_FIELDS = 5000;
 
@@ -1815,6 +1818,9 @@ class Checker
 
     protected function need(Expression $node, Type $actual, Type $type, string $who): void
     {
+        if ($who === self::BEHIND && $actual->inner?->generic !== null && $actual->inner->generic === $type->generic) {
+            throw self::nothingToSpread($node, $actual, $type->generic);
+        }
         if ($actual !== $type) {
             throw new Problem(
                 $node->position,
@@ -2081,7 +2087,7 @@ class Checker
         if ($node->from !== null) {
             $from = $this->value($node->from, $type);
             if ($from->inner === $type) {
-                throw $this->maybeMissing($node->from, $from);
+                throw self::nothingToSpread($node->from, $from, $type->name);
             }
             if ($from !== $type) {
                 throw new Problem($node->from->position, "The other fields of a `{$type->name}` come from another `{$type->name}`, and this is {$from->described()}.");
@@ -2205,6 +2211,12 @@ class Checker
         $found = $this->program?->elsewhere($name, $position);
 
         return $found !== null && lcfirst($name) === $name && $this->seen((string) strstr($found, '.', true)) !== null ? null : $found;
+    }
+
+    /** `Page { ...pages.get(0) }`. */
+    private static function nothingToSpread(Expression $node, Type $type, string $name): Problem
+    {
+        return new Problem($node->position, "This may be missing: it is {$type->described()}. Say with `??` where the other fields come from then, or use `if let`.", '...' . Habits::text($node) . " ?? {$name} { ... }");
     }
 
     private function maybeMissing(Expression $node, Type $type): Problem

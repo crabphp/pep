@@ -289,7 +289,7 @@ final class GenericChecker extends Checker
      */
     private function filled(string $name, Type $open, array $written, array $fields, string $owner, ?Type $expected, Position $position, ?Expression $from = null): Type
     {
-        $given = $from === null ? [] : [[$from, $open, 'What stands behind `...`']];
+        $given = $from === null ? [] : [[$from, $open, self::BEHIND]];
         $this->fields($written, $fields, $owner, $position, $from !== null, $given);
 
         return $this->generics->typeOf($name, $this->generics->solve($name, $given, $open, $expected, $position), $position);
