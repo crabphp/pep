@@ -158,7 +158,7 @@ foreach ([
     "{$status}match Status.Open { Closed -> print(1), _ -> print(2) }" => '2:21 `Status` has no variant `Closed`, but `Open`, `Done` and `Late`.',
     "{$status}print(Status.Closed)" => '2:7 `Status` has no variant `Closed`, but `Open`, `Done` and `Late`.',
     "{$status}let s = Status.Open { a: 1 }" => '2:23 `Status.Open` has no field `a`.',
-    "{$shape}print(Shape.Empty)" => '7:7 `print` can show `string`, `int`, `bool` and an enum without data, and this is a `Shape`.',
+    "{$shape}print(Shape.Empty)" => '7:7 `print` can show `string`, `int`, `bool` and an enum without data, and this is `Shape`.',
     "{$shape}print(Shape.Empty == Shape.Empty)" => '7:19 `==` does not compare lists, maps, structs and enums with data. Use `match` for an enum.',
     "{$shape}let s = Shape.Box" => '7:9 `Shape.Box` needs its field `w`. Write: w: ...',
     "{$shape}let s = Shape.Box { h: 1 }" => '7:9 `Shape.Box` needs its field `w`. Write: w: ...',
@@ -202,7 +202,7 @@ let p = P { x: 1 y: 2 }' => '2:18 Expected `}`, found `y`.',
     "var m = [\"a\": 1]\nprint(m == m)" => '2:9 `==` does not compare lists, maps, structs and enums with data. Use `match` for an enum.',
     "var m: map<string, int?> = []\n(m[\"a\"] ?? 0) += 1" => '2:3 What may be missing in a map cannot change where it is. Take it out, change it and put it back.',
     'for i, j in 0..3 { }' => '1:5 A range has one name for its numbers. Write: for i in 0..10 {',
-    "struct T { name: string }\nvar m = [\"a\": T { name: \"\" }]\nm[\"a\"].name = \"b\"" => '3:2 This may be missing: it is a `T?`. Say what comes there then, or leave. Write: (m[...] ?? ...)',
+    "struct T { name: string }\nvar m = [\"a\": T { name: \"\" }]\nm[\"a\"].name = \"b\"" => '3:2 This may be missing: it is `T?`. Say what comes there then, or leave. Write: (m[...] ?? ...)',
     "var l = [1]\nl.pop() + 1" => '2:3 `+` needs an `int`, and this is an `int?`. Write: ... ?? ...',
 ] as $source => $expected) {
     $problems = array_map(

@@ -144,9 +144,17 @@ final class Type
         return $this === self::string() || $this === self::resultOrError() || $this->inner !== null || $this->isEnum || $this->item !== null || $this->isStruct || $this->key !== null;
     }
 
-    /** "an `int`", "a `bool`" */
+    /** "an `int`", "a `bool`", and only "`User`" for a type of the program: it is "a user", but "an usher". */
     public function described(): string
     {
+        $type = $this;
+        while ($type->inner !== null) {
+            $type = $type->inner;
+        }
+        if ($type->isStruct || $type->isEnum) {
+            return "`{$this->name}`";
+        }
+
         return (preg_match('/^[aeiou]/i', $this->name) === 1 ? 'an' : 'a') . " `{$this->name}`";
     }
 }

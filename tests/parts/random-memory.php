@@ -236,7 +236,7 @@ final class RandomMemory
                 $pep .= "match {$t} {\n\"t1\" | \"cut\" -> {\n{$a}}\n_ -> print(match {$l} { [\"t2\", _] -> \"t2\", [x{$id}] -> {$e}, _ -> \"\" })\n}\nif let x{$id} = {$l}.get(0) { if let y{$id} = {$l}.get(1) {\n{$c}} }\n";
                 if (preg_match('/^\w+$/', $l) !== 1) {
                     // Only of a variable, or it would be made several times.
-                    $pep = substr($pep, 0, (int) strrpos($pep, "if let x{$id}"));
+                    $pep = substr($pep, 0, (int) strrpos($pep, "if let x{$id} ="));
                     $d = null;
                 }
                 $php .= "\$u = {$u};\nif (\$u === 't1' || \$u === 'cut') {\n{$b}} else { \$m{$id} = {$m}; p(count(\$m{$id}) === 2 && \$m{$id}[0] === 't2' ? 't2' : (count(\$m{$id}) === 1 && [\$x{$id} = \$m{$id}[0]] ? {$f} : '')); }\n"

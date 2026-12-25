@@ -164,11 +164,11 @@ foreach ([
         'main.pep:5:14 There is no error `Gone`. Write: people.Gone',
     ]],
     'the words of each file' => [['main.pep' => "use \"users\" as people\nuse \"middle\"\nlet a: int = people.find()\nlet b: list<int> = middle.all()", 'middle.pep' => "use \"users\"\npub fn all(): list<users.User> { [users.find()] }\nfn x(): Order { users.find() }\nstruct Order { }"], [
-        'main.pep:3:14 `a` is an `int`, but this is a `people.User`.',
+        'main.pep:3:14 `a` is an `int`, but this is `people.User`.',
         'main.pep:4:20 `b` is a `list<int>`, but this is a `list<people.User>`.',
-        'middle.pep:3:17 `x` gives back an `Order`, not an `users.User`.',
+        'middle.pep:3:17 `x` gives back `Order`, not `users.User`.',
     ]],
-    'a type that comes along' => [['main.pep' => "use \"middle\"\nlet a: int = middle.one()", 'middle.pep' => "use \"users\"\npub fn one(): users.User { users.find() }"], ['main.pep:2:14 `a` is an `int`, but this is an `users.User`.']],
+    'a type that comes along' => [['main.pep' => "use \"middle\"\nlet a: int = middle.one()", 'middle.pep' => "use \"users\"\npub fn one(): users.User { users.find() }"], ['main.pep:2:14 `a` is an `int`, but this is `users.User`.']],
     'code in a used file' => [['main.pep' => 'use "code"', 'code.pep' => "fn a() { }\nlet x = 1\nprint(x)"], ['code.pep:2:5 main.pep uses this file, so it cannot run code of its own. Put this in a function. Write: pub fn start() {']],
     'code in the file that is started, when another uses it' => [['main.pep' => "use \"b\"\npub fn a() { }\nprint(1)", 'b.pep' => "use \"main\"\nfn b() { main.a() }"], ['main.pep:3:1 b.pep uses this file, so it cannot run code of its own. Put this in a function. Write: pub fn start() {']],
     'a private type in a pub function' => [['main.pep' => "struct A { }\nenum B { X }\nerror C\npub fn f(a: A, b: list<B?>): map<int, A> fails C { [] }\nfn g(a: A) { }"], [
@@ -236,6 +236,8 @@ foreach ([
     'nothing is wrong with these words' => [['main.pep' => "let use = 1\nvar pub = use\npub = 2\nprint(use + pub)\nlet page = Page { users: [1] }\nprint(page.users.len)\nstruct Page { users: list<int> }"], []],
     'a field and a function with the name of a file' => [['main.pep' => "use \"users\"\nstruct Page { users: list<users.User> }\nlet page = Page { users: [users.find()] }\nprint(page.users.len)\nfn users(): int { 1 }\nprint(users())"], []],
     'a script that never ends' => [['main.pep' => "use \"users\"\nwhile true { users.find() }"], []],
+    'a script that never ends, with the library' => [['main.pep' => "use \"users\"\nwhile true { users.find()\n time.now() }\nfn own() { }\ntest \"own\" { own() }"], []],
+    'code after a script that never ends' => [['main.pep' => "use \"users\"\nwhile true { users.find()\n time.now() }\nfn own() { }\nown()"], ['main.pep:5:1 This is never reached.']],
 ] as $name => [$files, $expected]) {
     same("refuse {$name}", $expected, $problems($files + ['users.pep' => $one]));
 }

@@ -121,6 +121,7 @@ struct B { a: A }' => [[1, 8, '`A` contains itself, without end. Put it in a lis
     "fn f(a: int) { a = 2 }" => [[1, 16, '`a` cannot change. Only a `var` can.', 'var a = ...']],
     "x = 2" => [[1, 1, 'There is no variable `x`.', 'var x = ...']],
     "var x = 1\nx = true" => [[2, 5, '`x` is an `int`, but this is a `bool`.', null]],
+    "struct User { n: int }\nlet x: int = User { n: 1 }" => [[2, 14, '`x` is an `int`, but this is `User`.', null]],
     "let x: bool = 1" => [[1, 15, '`x` is a `bool`, but this is an `int`.', null]],
     "let x: Int = 1" => [[1, 8, 'There is no type `Int`.', 'int']],
     "let x = 1\nlet x = 2" => [[2, 5, 'There is already a variable `x` here. Choose another name.', null]],
