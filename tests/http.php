@@ -401,6 +401,7 @@ proc_close($single);
 require __DIR__ . '/uploads.php';
 require __DIR__ . '/connections.php';
 require __DIR__ . '/routes.php';
+require __DIR__ . '/answers.php';
 
 if ($isSlow) {
     [$idle, $part] = [connect(), connect()];

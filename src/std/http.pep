@@ -24,6 +24,9 @@ struct http.Settings { bodyLimit: int = 1048576, log: bool = false }
 // what the client says that it is.
 struct http.Upload { name: string, file: string, type: string, body: string }
 
+// Who is at the other end of a connection. Behind a proxy that is the proxy.
+struct http.Client { address: string = "127.0.0.1", port: int = 0 }
+
 error http.CannotListen { address: string, problem: string }
 
 fn http.text(body: string): http.Response { http.Response { body: body } }
@@ -55,6 +58,18 @@ fn http.makeHead(headers: map<string, string>): string {
         head += "{name}: {value}\r\n"
     }
     head
+}
+
+// Who sent the request that is being answered. Outside of a server, as in a test, it is this machine with the port 0.
+fn http.client(): http.Client {
+    let task = @get(46)
+    if task == @get(45) { return http.Client {} }
+    // When the client has left, its connection may be that of somebody else by now.
+    let place = if @load(task + 216) != 0 { task + 216 } else { @get(41) + @load(task + 136) * 128 + 88 }
+    http.Client {
+        address: "{@load_byte(place + 4)}.{@load_byte(place + 5)}.{@load_byte(place + 6)}.{@load_byte(place + 7)}"
+        port: @load_byte(place + 2) * 256 + @load_byte(place + 3)
+    }
 }
 
 // What the client said in a header, or `none` when it is not there.
@@ -696,14 +711,16 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
 //
 // What the task of a request knows: 136 the file of its connection, 144 whether
 // that stays, 152 the minor version, 200 how long its body is, 208 whether it has
-// waited. What is in between is for mysql.pep.
+// waited, 216 the address of the client once that has left, or 0. What is in between is for mysql.pep.
 //
 // A connection has 128 bytes, at the number of its file: 0 whether it is open, 8
 // what was read of an incomplete request and 16 how much, 24 what is left to
 // send, 32 from where and 40 how much, 48 when its time is over, 56 what comes
 // after sending: 0 the next request, 1 closing, 2 closing once the client has,
 // 64 the task that works on a request, 72 whether it is not listened to meanwhile,
-// 80 whether the client was told to go on with the request that is incomplete.
+// 80 whether the client was told to go on with the request that is incomplete, 88
+// the address of the client as Linux writes it: two bytes for its kind, two for the
+// port and four for the address.
 //
 // Answers leave in the order of their requests, so there is one way out: @http_send.
 // It adds to what is left to send, when there is some, and only @http_send_rest,
@@ -899,8 +916,10 @@ fn @http_accept(s: int, most: int) {
             @store(s + 168, @http_microseconds(s) + 1000)
             return
         }
-        // accept4: not blocking, closed in programs that this one starts.
-        let socket = @syscall(288, @load(s + 8), 0, 0, 526336, 0, 0)
+        // accept4: not blocking, closed in programs that this one starts. It writes who it is, in 16 bytes.
+        let memory = s + 1024
+        @store(memory + 16, 16)
+        let socket = @syscall(288, @load(s + 8), memory, memory + 16, 526336, 0, 0)
         if socket < 0 {
             // No files left: no new connections until some have closed. Asking again at once would never end.
             if socket == -24 || socket == -23 { @http_accepting(s, 0) }
@@ -910,12 +929,12 @@ fn @http_accept(s: int, most: int) {
             @call(3, socket, 0, 0)
             return
         }
-        let memory = s + 1024
+        let c = @http_connection(s, socket)
+        @store(c, 1)
+        @store(c + 88, @load(memory))
         @store(memory, 1)
         // TCP_NODELAY: an answer goes out whole, and never waits for more.
         @syscall(54, socket, 6, 1, memory, 4, 0)
-        let c = @http_connection(s, socket)
-        @store(c, 1)
         @store(c + 48, @load(s + 72) + 30)
         @http_count(s, 1)
         if socket > @load(s + 80) { @store(s + 80, socket) }
@@ -948,6 +967,8 @@ fn @http_close(s: int, socket: int) {
     let c = @http_connection(s, socket)
     @http_forget_input(s, c)
     @http_forget_output(c)
+    // A task that still works for this client may ask who it was.
+    if @load(c + 64) != 0 { @store(@load(c + 64) + 216, @load(c + 88)) }
     @fill(c, 0, 128)
     // This takes it out of epoll as well.
     @call(3, socket, 0, 0)
@@ -1087,6 +1108,7 @@ fn @http_process(s: int, c: int, socket: int, data: int, length: int) {
         at += size
         @store(task + 200, @load(s + 232))
         @store(task + 208, 0)
+        @store(task + 216, 0)
         if @task_begin(task, @code(@http_answer), s) == 2 {
             @store(c + 64, task)
             @store(task + 208, 1)
