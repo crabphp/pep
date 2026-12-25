@@ -32,6 +32,8 @@ The two never mix. A scratch value never holds owned memory that it would have t
 
 The caller says where a result goes, and that place is outside the function's own scratch. A failure's data goes there too. A result is stored there first, and only then is the function's memory released. That is one copy, and the same one whether a function ends in `return all`, in `all`, or in an `if` or `match` with `all` in an arm.
 
+When the caller stores the result in a `var`, or in something inside one, that place is owned memory: `var l = make()`, `l = make()?`, `all.push(make())`. The compiler then makes a second form of the function, whose result is owned from the start, or only that one when nobody calls the other. If the function ends in a `var` of its own, the memory changes hands and nothing is copied. A failure's data goes into scratch memory as always.
+
 ## Every way out
 
 A scope can end by reaching its end, or by `return`, `?`, `fail`, `break` or `continue`. All of them do the same, in this order:
@@ -55,7 +57,7 @@ The compiler copies when:
 
 A text that is written in the program is never copied: it is there as long as the program and never changes.
 
-The first needs no copy in two cases. A `var` that is not used again gives its memory away, as in `all.push(user)` at the end of a round. And a struct or list that is only made to be stored is made in owned memory to begin with.
+The first needs no copy in three cases. A `var` that is not used again gives its memory away, as in `all.push(user)` at the end of a round, or where a side of an `if` ends in one: `var l = if a { var all = ... all } else { [] }`. A struct or list that is only made to be stored is made in owned memory to begin with. And so is the result of a function, as [above](#results). Not yet when it is a part of something new: `var s = S { items: make() }` still copies it.
 
 A `for` loop uses its list until the last round, so changing that list in the loop makes the loop run over a copy. In an assignment, the new value is complete before the old one is freed; so `xs.push(xs[0])` and `xs = [xs[1]]` are safe.
 
