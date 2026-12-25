@@ -270,7 +270,7 @@ fn @http_first_part(body: int, mark: int): int {
 // Where the next part starts, after the mark that is here, or -1 after the last.
 fn @http_next_part(body: int, mark: int, end: int): int {
     let after = end + @load(mark + 8)
-    if @load_byte(body + 16 + after) == 45 { -1 } else { after + 2 }
+    if @load_byte(body + 16 + after) == 45 { -1 } else { @http_after_spaces(body, after) + 2 }
 }
 
 // Where the part ends that starts here: at the next mark, or -1. Without a mark the body was cut off.
@@ -286,12 +286,20 @@ fn @http_part_end(body: int, mark: int, from: int): int {
     }
 }
 
-// After a mark comes a new line, or `--` when it is the last.
+// After a mark comes a new line, or `--` when it is the last. RFC 2046 allows spaces and tabs before the new line.
 fn @http_mark_ends(body: int, at: int): bool {
-    if at + 2 > @load(body + 8) { return false }
-    let first = @load_byte(body + 16 + at)
-    let second = @load_byte(body + 17 + at)
-    (first == 13 && second == 10) || (first == 45 && second == 45)
+    let end = @http_after_spaces(body, at)
+    if end + 2 > @load(body + 8) { return false }
+    let first = @load_byte(body + 16 + end)
+    let second = @load_byte(body + 17 + end)
+    (first == 13 && second == 10) || (end == at && first == 45 && second == 45)
+}
+
+fn @http_after_spaces(body: int, from: int): int {
+    let length = @load(body + 8)
+    var at = from
+    while at < length && @http_is_space(@load_byte(body + 16 + at)) { at += 1 }
+    at
 }
 
 // What the lines at the start of a part say: 0 its name, 8 that of the file or 0 when it is none, 16 its type, 24
