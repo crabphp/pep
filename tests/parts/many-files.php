@@ -149,7 +149,23 @@ foreach ([
         'main.pep:2:23 `Kind` is private to its file. Put `pub` before it in users.pep, line 5. Write: pub enum Kind',
         'main.pep:2:41 `Bad` is private to its file. Put `pub` before it in users.pep, line 6. Write: pub error Bad',
     ]],
-    'not there' => [['main.pep' => "use \"users\"\nprint(users.fnd())"], ['main.pep:2:7 There is no `fnd` in users.pep. It has `User`, `find`, `Gone`, `Level`.']],
+    'not there' => [['main.pep' => "use \"users\"\nprint(users.fnd())"], ['main.pep:2:7 There is no `fnd` in users.pep. It has `find`, `User`, `Gone`, `Level`. Write: users.find']],
+    'not there, in a file with many' => [['main.pep' => "use \"app\" as my\nmy.jsn(1)\nmy.zzz(1)\nmy.Goen { }\nmy.goen()\nmy.x()", 'app.pep' => "pub error Gone\npub fn gone() { }\npub fn get() { }\npub fn post() { }\npub fn put() { }\npub fn delete() { }\npub fn json(n: int) { }"], [
+        'main.pep:2:1 There is no `jsn` in app.pep. It has `json`, `Gone`, `gone`, `get`, `post` and 2 more. Write: my.json',
+        'main.pep:3:1 There is no `zzz` in app.pep. It has `Gone`, `gone`, `get`, `post`, `put` and 2 more.',
+        'main.pep:4:1 There is no `Goen` in app.pep. It has `Gone`, `gone`, `get`, `post`, `put` and 2 more. Write: my.Gone',
+        'main.pep:5:1 There is no `goen` in app.pep. It has `gone`, `Gone`, `get`, `post`, `put` and 2 more. Write: my.gone',
+        'main.pep:6:1 There is no `x` in app.pep. It has `Gone`, `gone`, `get`, `post`, `put` and 2 more.',
+    ]],
+    'a handler of a type that fails with a set' => [['main.pep' => "use \"app\"\nfn a(request: app.Request): string { \"\" }\napp.get(a)\napp.ask(a)", 'app.pep' => "pub struct Request { }\npub error Stop\npub error Other\npub type Problems = Stop | json.Invalid\npub type Handler = fn(Request): int fails Problems\npub fn get(h: Handler) { }\npub fn ask(h: fn(Request) fails Other, Problems) { }"], [
+        'main.pep:3:9 `app.get` needs `app.Handler` (`fn(app.Request): int fails app.Stop, json.Invalid`), and this is a `fn(app.Request): string`. Write: fn a(request: app.Request): int fails app.Problems {',
+        'main.pep:4:9 `app.ask` needs a `fn(app.Request) fails app.Other, app.Stop, json.Invalid`, and this is a `fn(app.Request): string`. Write: fn a(request: app.Request) fails app.Other, app.Problems {',
+    ]],
+    'braces in a text with a name that another file has' => [['main.pep' => "use \"app\"\nprint(\"/{id}\")\nprint(\"{id + 1}\")\nprint(id)", 'app.pep' => 'pub fn id(): int { 1 }'], [
+        'main.pep:2:10 There is nothing called `id`. If this `{` is meant as it is, write `\{`, or put the text in `\'`. Write: \'/{id}\'',
+        'main.pep:3:9 There is nothing called `id`. If this `{` is meant as it is, write `\{`.',
+        'main.pep:4:7 There is nothing called `id`. Write: app.id',
+    ]],
     'nothing is there' => [['main.pep' => "use \"empty\"\nempty.x()", 'empty.pep' => 'fn a() { }'], ['main.pep:2:1 There is no `x` in empty.pep. Nothing in it is `pub`.']],
     'no use' => [['main.pep' => "print(users.find().name)"], ['main.pep:1:7 There is nothing called `users`. Write: use "users"']],
     'no use, for a type' => [['main.pep' => "fn f(u: users.User) { }"], ['main.pep:1:9 There is no file `users` here. Name it at the top. Write: use "users"']],
@@ -310,6 +326,56 @@ $shop = realpath(__DIR__ . '/../../examples/shop');
 same('examples/shop', ["2 tea: 9.63 EUR\n9 cup: only 3 left\n1 whale: we do not sell that\n3 tea: 14.45 EUR\n", '', 0], execute([$pep, 'run', "{$shop}/main.pep"]));
 [$output, $errors, $status] = execute([$pep, 'test', $shop]);
 same('the tests of examples/shop', ["5 of 5 tests passed in 3 files\n", '', 0], [strrchr(rtrim($output), "\n") === false ? '' : substr((string) strrchr(rtrim($output), "\n"), 1) . "\n", $errors, $status]);
+
+// Names in messages while running are those of the file that the message is about.
+$named = [
+    'u.pep' => <<<'PEP'
+        pub struct U { a: int }
+        pub enum L { High = "high", Low }
+        pub enum S { Dot, Square { by: U } }
+        pub struct Page<T> { items: list<T> }
+        pub error Bad { u: U, level: L, n: int }
+        pub fn own(page: Page<U>) { assert page == Page { items: [] } }
+        pub fn bad(): U fails Bad { fail Bad { u: U { a: 1 }, level: L.High, n: 3 } }
+        PEP,
+    'deep/v.pep' => <<<'PEP'
+        use "../u" as other
+        pub struct V { u: other.U?, all: map<string, other.S>, page: other.Page<other.U> }
+        pub fn same(v: V) { assert v == V { ...v, u: none } }
+        pub struct W { u: other.U?, level: other.L }
+        pub fn read(text: string): other.Page<W> fails json.Invalid { json.read(text)? }
+        PEP,
+];
+$start = "use \"u\"\nuse \"deep/v\"\nlet page = u.Page { items: [u.U { a: 1 }] }\nlet one = v.V { u: u.U { a: 1 }, all: [\"k\": u.S.Square { by: u.U { a: 5 } }, \"d\": u.S.Dot], page }\n";
+foreach ([
+    'assert u.U { a: 1 } == u.U { a: 2 }' => 'main.pep:5:1  This is not so: u.U { a: 1 } == u.U { a: 2 }',
+    'assert one != one' => 'main.pep:5:1  This is not so: ' . implode(' != ', array_fill(0, 2, 'v.V { u: u.U { a: 1 }, all: ["k": u.S.Square { by: u.U { a: 5 } }, "d": u.S.Dot], page: u.Page { items: [u.U { a: 1 }] } }')),
+    "assert one == one\nu.own(page)" => 'u.pep:6:29  This is not so: Page { items: [U { a: 1 }] } == Page { items: [] }',
+    'v.same(one)' => 'deep/v.pep:3:21  This is not so: V { u: other.U { a: 1 }, all: ["k": other.S.Square { by: other.U { a: 5 } }, "d": other.S.Dot], page: other.Page { items: [other.U { a: 1 }] } }'
+        . ' == V { u: none, all: ["k": other.S.Square { by: other.U { a: 5 } }, "d": other.S.Dot], page: other.Page { items: [other.U { a: 1 }] } }',
+    'u.bad()?' => 'main.pep:5:8  u.Bad { u: ..., level: high, n: 3 }',
+    "fn fine(): u.U fails u.Bad { u.U { a: 4 } }\nassert fine() fails u.Bad" => 'main.pep:6:1  This did not fail, and gave u.U { a: 4 }',
+    'let read = v.read("\{\"items\":[\{\"u\":\{\"a\":\"x\"\}\}]\}")?' => 'main.pep:5:63  json.Invalid { field: items[0].u.a, problem: needs a whole number, problems: ... }',
+] as $code => $said) {
+    $folder = files(['main.pep' => $start . $code] + $named);
+    same("names in a message of {$code}", ['', "{$said}\n", 1], execute("cd {$folder} && {$pep} run main.pep"));
+}
+// No program has one of the names in it that only the compiler knows, whatever it does with the types.
+$folder = files(['main.pep' => $start . <<<'PEP'
+    fn work(): list<u.L> fails json.Invalid, u.Bad, mysql.NoRow {
+        let rows: list<v.W> = mysql.query("select 1")
+        let level: u.L = mysql.one("select 'high'")?
+        print("{level} {json.write(rows)} {u.bad()?.a}")
+        let all: list<u.L> = json.read("[]")?
+        all
+    }
+    assert work()?.contains(u.L.Low)
+    assert [one] == [one]
+    assert v.read("")?.items == []
+    assert work() fails u.Bad
+    PEP] + $named);
+$built = (new Compiler((string) file_get_contents("{$folder}/main.pep"), "{$folder}/main.pep"))->compile();
+same('no name of the compiler is in a program', [true, 0], [is_string($built), is_string($built) ? preg_match('/\x01\d+\.[A-Za-z]/', $built) : $built[0]->getMessage()]);
 
 // Tests: those of one file, and those of a folder.
 $folder = files([

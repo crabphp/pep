@@ -33,6 +33,8 @@ final class Runtime
         '@and' => [2, true],
         '@or' => [2, true],
         '@shift_right' => [2, true],
+        // Puts the third into the word at the first if the second is there, in one step for all processes. Gives what was there.
+        '@swap_if' => [3, true],
         '@flush' => [0, false],
         '@guarded' => [2, true],
         // The same with a function that is a value.
@@ -91,6 +93,11 @@ final class Runtime
 
     /** @var array<string, true> What the program calls. */
     private array $calls = [];
+
+    /** @var array<int, true> The numbers of the files whose messages show whole values. */
+    private array $showing = [];
+
+    private ?Program $program = null;
 
     /** The number of the error `json.Invalid`. */
     private int $invalid = 0;
@@ -192,10 +199,13 @@ final class Runtime
         return self::name('find_item', $list);
     }
 
-    /** Writes a value as it could stand in a program, for messages. */
-    public static function show(Type $type): string
+    /** Writes a value as it could stand in this file of the program, for messages. */
+    public static function show(Type $type, int $file = 0): string
     {
-        return self::name('show', $type);
+        $name = self::name('show', $type);
+
+        // `users.User` is only `User` in its own file.
+        return $file === 0 || !str_contains($name, ':') ? $name : "{$name}:in:{$file}";
     }
 
     /** Whether a value is in a database as a text that stands for it: the name of an enum, or JSON. */
@@ -305,6 +315,10 @@ final class Runtime
         }
         $runtime->calls = $calls;
         $runtime->compares = array_any(array_keys($calls), static fn(string $name): bool => preg_match('/^@(?:same_function$|(?:same|find_item|show):)/', $name) === 1);
+        $runtime->program = $checked->program;
+        foreach (preg_grep('/^@show:/', array_keys($calls)) ?: [] as $name) {
+            $runtime->showing[preg_match('/:in:(\d+)$/D', $name, $found) === 1 ? (int) $found[1] : 0] = true;
+        }
         foreach ($routines as $routine) {
             foreach ($routine->types as $type) {
                 $runtime->write($type);
@@ -560,8 +574,8 @@ final class Runtime
                 . "\n@store_byte(to, 58)\nto = " . self::writeJson($type->value) . "(to + 1, @load(entry + 16))\n}\n}\n@store_byte(to, 125)\nto + 1\n}\n"
                 . "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\nvar map = @map_new(4)\nvar more = @json_first(125)\nwhile more == 1 {\n"
                 . "let name = @json_name()\nif name == 0 {\nmore = @json_more(125)\ncontinue\n}\n"
-                . ($isText ? "let key = name\n" : "let number = @to_int(name)\nif number == 0 {\n@json_wrong(@word(\"needs a whole number as its name\"))\n@json_inside(name)\nmore = @json_more(125)\ncontinue\n}\nlet key = @load(number)\n")
-                . 'let value = ' . self::name('read_json', $type->value) . "()\n@json_inside(name)\nmap = @map_with(map, key, {$kind}, value)\nmore = @json_more(125)\n}\nmap\n}\n";
+                . ($isText ? "let key = name\n" : "let number = @to_int(name)\nif number == 0 {\n@json_wrong(@word(\"needs a whole number as its name\"))\n@json_inside_key(name)\nmore = @json_more(125)\ncontinue\n}\nlet key = @load(number)\n")
+                . 'let value = ' . self::name('read_json', $type->value) . "()\n@json_inside_key(name)\nmap = @map_with(map, key, {$kind}, value)\nmore = @json_more(125)\n}\nmap\n}\n";
         }
         if ($type->isPlainEnum()) {
             $this->source .= 'fn ' . self::writeJson($type) . "(at: int, value: int): int { @write_json_text(at, " . self::nameOf($type) . "(value)) }\n"
@@ -629,22 +643,22 @@ final class Runtime
         }
     }
 
-    /** Compares two values, and writes one for a message. Both go through all that is in them. */
+    /** Compares two values, going through all that is in them. */
     private function whole(Type $type): void
     {
         if (!$type->isInMemory() || $type === Type::string()) {
             // Those are in runtime.pep.
             return;
         }
+        foreach (array_keys($this->showing) as $file) {
+            $this->shownIn($file, $type);
+        }
         $same = 'fn ' . self::same($type) . "(a: int, b: int): int {\n";
-        $show = 'fn ' . self::show($type) . "(at: int, value: int): int {\nvar to = at\n";
         if ($type->item !== null) {
             $isPlain = $type->item === Type::int() || $type->item === Type::bool() || ($type->item->function !== null && !$type->item->isInMemory());
             $same .= "let length = @load(a + 8)\nif length != @load(b + 8) { return 0 }\n" . ($isPlain
                 ? "@equal(a + 16, b + 16, length * 8)\n"
                 : 'for i in 0..length { if !(' . self::areSame($type->item, '@item(a, i)', '@item(b, i)') . ") { return 0 } }\n1\n");
-            $show .= "for i in 0..@load(value + 8) {\nto = @write_bytes(to, @word(if i == 0 { \"[\" } else { \", \" }))\nto = " . self::show($type->item) . "(to, @item(value, i))\n}\n"
-                . "@write_bytes(to, @word(if to == at { \"[]\" } else { \"]\" }))\n";
             $this->source .= 'fn ' . self::find($type) . "(list: int, item: int): int {\n"
                 . 'for i in 0..@load(list + 8) { if ' . self::areSame($type->item, '@item(list, i)', 'item') . " { return i } }\n-1\n}\n";
         } elseif ($type->value !== null) {
@@ -652,28 +666,50 @@ final class Runtime
             $same .= "if @load(a + 8) != @load(b + 8) { return 0 }\nfor i in 0..@load(a + 16) {\nlet entry = a + 32 + i * 32\nif @load(entry) < 0 { continue }\n"
                 . "let other = @map_entry(b, @load(entry), @load(entry + 8), {$kind})\nif other == 0 { return 0 }\n"
                 . 'if !(' . self::areSame($type->value, '@load(entry + 16)', '@load(other + 16)') . ") { return 0 }\n}\n1\n";
-            $show .= "for i in 0..@load(value + 16) {\nlet entry = value + 32 + i * 32\nif @load(entry) < 0 { continue }\nto = @write_bytes(to, @word(if to == at { \"[\" } else { \", \" }))\n"
-                . 'to = ' . self::show($type->key ?? $type) . "(to, @load(entry + 8))\nto = @write_bytes(to, @word(\": \"))\nto = " . self::show($type->value) . "(to, @load(entry + 16))\n}\n"
-                . "@write_bytes(to, @word(if to == at { \"[]\" } else { \"]\" }))\n";
         } elseif ($type->inner !== null) {
             $isInMemory = $type->inner->isInMemory();
             $same .= "if a == 0 || b == 0 { return if a == b { 1 } else { 0 } }\nif " . ($isInMemory ? self::areSame($type->inner, 'a', 'b') : self::areSame($type->inner, '@load(a)', '@load(b)')) . " { 1 } else { 0 }\n";
-            $show .= "if value == 0 { return @write_bytes(to, @word(\"none\")) }\n" . self::show($type->inner) . '(to, ' . ($isInMemory ? 'value' : '@load(value)') . ")\n";
         } elseif ($type->isEnum) {
             $same .= "let number = @load(a)\nif number != @load(b) { return 0 }\n";
-            $show .= "let number = @load(value)\n";
-            foreach (array_keys($type->variants) as $number => $variant) {
-                $fields = $type->variants[$variant];
-                $show .= "if number == {$number} {\n" . self::showFields(self::plainName($type) . ".{$variant}", $fields, 8) . "return to\n}\n";
+            foreach (array_values($type->variants) as $number => $fields) {
                 $same .= $fields === [] ? '' : "if number == {$number} {\n" . self::sameFields($fields, 8) . "}\n";
             }
             $same .= "1\n";
-            $show .= "to\n";
         } else {
             $same .= self::sameFields($type->fields, 0) . "1\n";
-            $show .= self::showFields(self::plainName($type), $type->fields, 0) . "to\n";
         }
-        $this->source .= "{$same}}\n{$show}}\n";
+        $this->source .= "{$same}}\n";
+    }
+
+    /** Writes a value for a message, as it could stand in this file: its structs and enums have another name in each. */
+    private function shownIn(int $file, Type $type): void
+    {
+        $show = static fn(Type $of): string => self::show($of, $file);
+        $source = "fn {$show($type)}(at: int, value: int): int {\nvar to = at\n";
+        if ($type->item !== null) {
+            $source .= "for i in 0..@load(value + 8) {\nto = @write_bytes(to, @word(if i == 0 { \"[\" } else { \", \" }))\nto = {$show($type->item)}(to, @item(value, i))\n}\n"
+                . "@write_bytes(to, @word(if to == at { \"[]\" } else { \"]\" }))\n";
+        } elseif ($type->value !== null) {
+            $source .= "for i in 0..@load(value + 16) {\nlet entry = value + 32 + i * 32\nif @load(entry) < 0 { continue }\nto = @write_bytes(to, @word(if to == at { \"[\" } else { \", \" }))\n"
+                . "to = {$show($type->key ?? $type)}(to, @load(entry + 8))\nto = @write_bytes(to, @word(\": \"))\nto = {$show($type->value)}(to, @load(entry + 16))\n}\n"
+                . "@write_bytes(to, @word(if to == at { \"[]\" } else { \"]\" }))\n";
+        } elseif ($type->inner !== null) {
+            $source .= "if value == 0 { return @write_bytes(to, @word(\"none\")) }\n{$show($type->inner)}(to, " . ($type->inner->isInMemory() ? 'value' : '@load(value)') . ")\n";
+        } else {
+            // `Page { ... }` for a `Page<Link>`, as it is written.
+            $name = strstr($type->name, '<', true) ?: $type->name;
+            $name = $this->program?->inWordsOfFile($file, $name) ?? $name;
+            if ($type->isEnum) {
+                $source .= "let number = @load(value)\n";
+                foreach (array_keys($type->variants) as $number => $variant) {
+                    $source .= "if number == {$number} {\n" . self::showFields("{$name}.{$variant}", $type->variants[$variant], 8, $file) . "return to\n}\n";
+                }
+            } else {
+                $source .= self::showFields($name, $type->fields, 0, $file);
+            }
+            $source .= "to\n";
+        }
+        $this->source .= "{$source}}\n";
     }
 
     private static function areSame(Type $type, string $a, string $b): string
@@ -694,25 +730,16 @@ final class Runtime
     }
 
     /** @param array<string, array{type: Type, default: ?Ast\Expression}> $fields */
-    private static function showFields(string $name, array $fields, int $first): string
+    private static function showFields(string $name, array $fields, int $first, int $file): string
     {
         $source = '';
         $before = $name . ' { ';
         foreach (array_keys($fields) as $index => $field) {
-            $source .= 'to = @write_bytes(to, @word(' . self::written("{$before}{$field}: ") . "))\nto = " . self::show($fields[$field]['type']) . '(to, @load(value + ' . $first + 8 * $index . "))\n";
+            $source .= 'to = @write_bytes(to, @word(' . self::written("{$before}{$field}: ") . "))\nto = " . self::show($fields[$field]['type'], $file) . '(to, @load(value + ' . $first + 8 * $index . "))\n";
             $before = ', ';
         }
 
         return $source . 'to = @write_bytes(to, @word(' . self::written($fields === [] ? $name : ' }') . "))\n";
-    }
-
-    /** As the program calls it: one of another file has the number of that file before it. */
-    private static function plainName(Type $type): string
-    {
-        $name = (string) preg_replace('/^\d+\./', '', $type->name);
-
-        // `Page { ... }` for a `Page<Link>`, as it is written.
-        return strstr($name, '<', true) ?: $name;
     }
 
     private function jsonOfStruct(Type $type, string $read): void

@@ -1017,7 +1017,7 @@ let wrong: Todo = json.read("\{\"title\":5\}") catch {
 print(wrong.title)           // -> none
 ```
 
-`field` says where, such as `items[2].price`. These two are about the first problem. `problems` is a list of all of them, that one included, each a `json.Problem` with its `field` and its `problem`:
+`field` says where, such as `items[2].price`. These two are about the first problem. `problems` is a list of all of them, that one included, each a `json.Problem` with its `field` and its `problem`. A key of a map reads like a field, `notes.tea`, and one that is empty or has a space, `.`, `[`, `]` or `"` in it like a text in brackets, `notes["a.b"]`:
 
 ```pep
 struct Line { product: string, quantity: int }
@@ -1133,7 +1133,7 @@ fn handle(request: http.Request): http.Response { http.text("Hello") }
 http.serveWith("127.0.0.1:8080", handle, http.Settings { problem: wrong })?
 ```
 
-It gets the status and its name, such as 413 and `Content Too Large`. That is the case after a mistake in the handler (500), for a request that cannot be read or is too large (400, 413, 414, 417, 431, 501, 505), and when a worker has no room for one more (503). The status stays what it was, whatever the response says. It does not get the request, which may be broken, but `http.client()` works. It may ask a database. After a mistake in it the client gets the plain text that it would have got without it.
+It gets the status and its name, such as 413 and `Content Too Large`. That is the case after a mistake in the handler (500), for a request that cannot be read or is too large (400, 413, 414, 417, 431, 501, 505), and when a worker has no room for one more (503). The status stays what it was, whatever the response says. `http.client()` works in it, and `http.asked()` gives the request, as far as it is known, for example to look up the `Origin` in its `head`. After a mistake in the handler (500) that is all of it. Else `body` is always `""`, and so is everything that may be broken or has not arrived: `method`, `path` and `query` when the first line was wrong, and `head` when anything in it was (400, 431) or its end is not there yet. In a test all of it is `""`. It may ask a database. After a mistake in it the client gets the plain text that it would have got without it.
 
 ### Forms and uploads
 
@@ -1172,6 +1172,52 @@ http.serve("127.0.0.1:8080", handle)?
 `http.static(request, folder)` answers a GET or HEAD with the file that the path asks for: `/css/a.css` is `public/css/a.css`, and a path that ends with `/` asks for the `index.html` there. It gives `none` when there is no such file, so the program can go on. Nothing outside of the folder can be reached, also not through a link, and names that start with a dot are never given. The type comes from the end of the name. A browser that has the file already gets a 304. A file can have up to 100 MB, and all of it is read for each answer.
 
 [examples/pictures.pep](../examples/pictures.pep) puts these together.
+
+### What all workers share
+
+A server is [several processes](#processes), and what one of them has in a variable the others never see. What is put into `shared` they all see, and so does the script that started them. It works the same without a server.
+
+```pep
+let visits = shared.add("visits", 1, 86400)
+print(visits)                        // -> 1
+print(shared.add("visits", 2, 86400)) // -> 3
+print(shared.count("visits"))        // -> 3
+print(shared.count("others"))        // -> 0
+
+shared.put("page", "<h1>Crabs</h1>", 60)
+print(shared.text("page") ?? "none") // -> <h1>Crabs</h1>
+shared.forget("page")
+print(shared.text("page") ?? "none") // -> none
+```
+
+- `shared.add(key, amount, seconds)` adds to the number of this key and gives the new one. The number is forgotten so many seconds after its *first* `add`; later ones do not change that. `shared.count(key)` only reads it, and is 0 when there is none.
+- `shared.put(key, text, seconds)` keeps a text, in place of what the key had, and `shared.text(key)` gives a copy of it as a `string?`. A text can be any bytes, and `json.write` makes one of any value.
+- `shared.forget(key)` takes away the number and the text of this key. The two know nothing of each other.
+
+So a limit is one line, and a slow query runs once a minute for all workers together:
+
+```pep server
+fn numbers(): string {
+    if let known = shared.text("numbers") { return known }
+    let count: int = mysql.one("select count(*) from orders") catch { mysql.NoRow -> 0 }
+    let made = "\{\"orders\":{count}}"
+    shared.put("numbers", made, 60)
+    made
+}
+
+fn handle(request: http.Request): http.Response {
+    if shared.add("from " + http.client().address, 1, 60) > 100 { return http.Response { status: 429 } }
+    http.json(numbers())
+}
+
+http.serve("127.0.0.1:8080", handle)?
+```
+
+When a text is no longer there, several requests may find that out at the same moment, and each makes it again.
+
+All of it has a fixed size, 16 MB, of which Linux gives only what was used. `shared.reserve(64 * 1048576)` at the start of the script, before anything else of `shared`, makes it 64 MB. A quarter is for numbers, about 120,000 of them in 16 MB, and the rest for texts. When it is full, new texts push out the oldest ones, and a new number one of those that would be forgotten soonest. So a text can be gone before its time, and with very many keys a number too: what must not be lost belongs into the database. A text of more than about a twelfth of the size (1.4 MB of 16) is not kept, and `shared.put` gives `false`.
+
+It is gone when the server stops, and each `test` starts with nothing in it.
 
 ## Calling other services
 
@@ -1281,7 +1327,7 @@ While a request waits for the database, others go on. Each worker opens up to 10
 
 ## Processes
 
-One process runs for each processor that the program may use, and requests share nothing. There is no setting for how many: `taskset -c 0,1 ./shop` starts it with two processors and so with two of them. The server has no HTTPS: put a proxy such as Caddy in front.
+One process runs for each processor that the program may use, and requests share nothing but the database and [`shared`](#what-all-workers-share). There is no setting for how many: `taskset -c 0,1 ./shop` starts it with two processors and so with two of them. The server has no HTTPS: put a proxy such as Caddy in front.
 
 ## Mistakes while running
 

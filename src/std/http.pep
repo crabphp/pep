@@ -4,7 +4,7 @@
 // themselves, as in runtime.pep. Each has the reason why it is right.
 //
 // One process watches over the workers, one for each processor. They share the
-// listening socket and how many connections each has, and nothing else. A worker reads from any connection that
+// listening socket, how many connections each has and what shared.pep has. A worker reads from any connection that
 // has something and starts a task for each complete request in it. Most are over
 // at once. One that waits, for a database, steps aside until that has answered,
 // and its connection waits with it. A connection only has memory of its own while
@@ -72,6 +72,14 @@ fn http.client(): http.Client {
         address: "{@load_byte(place + 4)}.{@load_byte(place + 5)}.{@load_byte(place + 6)}.{@load_byte(place + 7)}"
         port: @load_byte(place + 2) * 256 + @load_byte(place + 3)
     }
+}
+
+// The request that is being answered, for the function in http.Settings { problem }, which does not get it. Where the
+// server refused one before the handler, it has what is known for sure, and "" for all else: see @http_known.
+fn http.asked(): http.Request {
+    let task = @get(46)
+    if task == @get(45) { return http.Request { method: "", path: "" } }
+    @value(@load(task + 232))
 }
 
 // What the client said in a header, or `none` when it is not there.
@@ -723,7 +731,7 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
 // when other things came after it.
 //
 // 400 is where the settings are when the program gives the answers for problems, or 0, and 408 a task that is kept for those
-// when there are no others left.
+// when there are no others left. 416 is where the data ends that a refused request is in.
 //
 // 384 is how far the date is ahead of the clock of the time limits, in nanoseconds, and 392 when it has its next second.
 //
@@ -733,7 +741,7 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
 // What the task of a request knows: 136 the file of its connection, 144 whether
 // that stays, 152 the minor version, 200 how long its body is, 208 whether it has
 // waited, 216 the address of the client once that has left, or 0, 224 the status with which
-// a request is refused that cannot be read. What is in between is for mysql.pep.
+// a request is refused that cannot be read, 232 the request for http.asked. What is in between is for mysql.pep.
 //
 // A connection has 128 bytes, at the number of its file: 0 whether it is open, 8
 // what was read of an incomplete request and 16 how much, 24 what is left to
@@ -1115,14 +1123,14 @@ fn @http_process(s: int, c: int, socket: int, data: int, length: int) {
         }
         @store(c + 80, 0)
         if size < 0 {
-            @http_refuse(s, c, socket, -size)
+            @http_refuse(s, c, socket, -size, data + total)
             @store(c + 56, 2)
             at = total
             break
         }
         let task = @task_take()
         if task == 0 {
-            @http_refuse(s, c, socket, 503)
+            @http_refuse(s, c, socket, 503, data + total)
             @store(c + 56, 2)
             at = total
             break
@@ -1652,6 +1660,7 @@ fn @http_answer(s: int) {
     }
     // It has the body now. While it works, nobody needs a large one twice.
     if @load(s + 232) > 4194304 { @forget(data + @load(s + 224), @load(s + 232)) }
+    @store(task + 232, @word(request))
     let isHead = request.method == "HEAD"
     var address = @guarded_value(@load(s + 16), @word(request))
     // What goes wrong from here on is no mistake of the last line that called the library.
@@ -1679,7 +1688,7 @@ fn @http_answer(s: int) {
 
 // A request that cannot be read, or for which there is no task. The program may have something to say about it, and that may
 // wait, so it gets a task.
-fn @http_refuse(s: int, c: int, socket: int, status: int) {
+fn @http_refuse(s: int, c: int, socket: int, status: int, end: int) {
     var task = 0
     if @load(s + 400) != 0 {
         task = @task_take()
@@ -1698,6 +1707,7 @@ fn @http_refuse(s: int, c: int, socket: int, status: int) {
     @store(task + 208, 0)
     @store(task + 216, 0)
     @store(task + 224, status)
+    @store(s + 416, end)
     if @task_begin(task, @code(@http_refused), s) == 2 {
         @store(c + 64, task)
         @store(task + 208, 1)
@@ -1717,7 +1727,12 @@ fn @http_answer_refused(s: int, status: int, isTask: bool) {
     let target = @load(s + 208)
     let method = if size == 0 { @word("-") } else { @copied_text(target - @load(s + 200) - 1, @load(s + 200)) }
     let path = if size == 0 { @word("-") } else { @copied_text(target, @find_byte(target, 63, size)) }
-    let address = if isTask { @http_ask_program(s, status) } else { 0 }
+    var address = 0
+    if isTask {
+        let request = @http_known(s, status)
+        @store(task + 232, @word(request))
+        address = @http_ask_program(s, status)
+    }
     if isTask { @task_settle() }
     @store(s + 240, 0)
     @store(s + 256, 1)
@@ -1730,6 +1745,44 @@ fn @http_answer_refused(s: int, status: int, isTask: bool) {
         @http_log(s, method + 16, @load(method + 8), path + 16, @load(path + 8), if isGone { 0 } else { @load(s + 48) - before }, 0)
     }
     @release(scratch)
+}
+
+// What is known for sure of a request that is refused. The method and the path when its first line is right. The head only
+// when all of it is there, and what is wrong is not in it: a client may get as far as a length that is too large, and not
+// have sent the rest. The body never.
+fn @http_known(s: int, status: int): http.Request {
+    let size = @load(s + 216)
+    let target = @load(s + 208)
+    if size == 0 || !@is_utf8(target, size) { return http.Request { method: "", path: "" } }
+    let path = @find_byte(target, 63, size)
+    let head = if status == 400 || status == 431 { 0 } else { @http_known_head(s, target + size + 11, @load(s + 416)) }
+    http.Request {
+        method: @value(@copied_text(target - @load(s + 200) - 1, @load(s + 200))),
+        path: @value(@copied_text(target, path)),
+        query: @value(if path == size { @word("") } else { @copied_text(target + path + 1, size - path - 1) }),
+        head: @value(if head == 0 { @word("") } else { head }),
+    }
+}
+
+// The lines from here to the empty one, or 0. They were only read up to the one for which the request is refused, so the
+// others get the same checks now.
+fn @http_known_head(s: int, from: int, end: int): int {
+    @store(s + 232, 0)
+    @store(s + 272, 0)
+    @store(s + 360, 0)
+    var at = from
+    while at - from < 65536 {
+        var length = @find_control(at, end - at)
+        while at + length < end && @load_byte(at + length) == 9 {
+            length += 1
+            length += @find_control(at + length, end - at - length)
+        }
+        if at + length + 1 >= end || @load_byte(at + length) != 13 || @load_byte(at + length + 1) != 10 { return 0 }
+        if length == 0 { return if @is_utf8(from, at - from) { @copied_text(from, at - from) } else { 0 } }
+        if @http_field(s, at, length) == 400 { return 0 }
+        at += length + 2
+    }
+    0
 }
 
 // The answer of the program for a status that the server gives by itself, or 0: when it has none, or makes a mistake.

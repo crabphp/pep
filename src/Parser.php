@@ -1638,6 +1638,9 @@ final class Parser
         if (in_array($this->current()->kind, [TokenKind::Newline, TokenKind::End, TokenKind::CloseBlock, TokenKind::Comma, TokenKind::Close], true)) {
             throw new Problem($this->current()->position, "Expected the name of an error, found {$this->current()->describe()}.");
         }
+        if ($this->at(TokenKind::Name) && self::isCapital($this->current()->text) && $this->tokens[$this->index + 1]->kind === TokenKind::Open) {
+            throw new Problem($this->tokens[$this->index + 1]->position, 'The fields of an error stand in `{ }`.', "fail {$this->current()->text} { ... }");
+        }
 
         return new Fail($fail->position, $this->expression());
     }

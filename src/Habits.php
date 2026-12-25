@@ -195,7 +195,13 @@ final class Habits
             return 'fn(' . implode(', ', array_keys($parameters)) . ') { ... }';
         }
 
-        return "fn {$name}(" . implode(', ', $parameters) . ')' . substr($function->name, strlen('fn(' . implode(', ', array_map(static fn(Type $type): string => $type->name, $function->function->parameters ?? [])) . ')')) . ' {';
+        $rest = substr($function->name, strlen('fn(' . implode(', ', array_map(static fn(Type $type): string => $type->name, $function->function->parameters ?? [])) . ')'));
+        if (isset(Type::$failing[$function->name])) {
+            // `fails Problems`, and not all that are in it.
+            $rest = substr($rest, 0, -strlen(implode(', ', array_keys($function->function->fails ?? [])))) . Type::$failing[$function->name];
+        }
+
+        return "fn {$name}(" . implode(', ', $parameters) . "){$rest} {";
     }
 
     /** What `sorted` can get for a list of these, by the first field that has an order. */
@@ -374,6 +380,7 @@ final class Habits
             'hexdec' => [$isMethod, "{$x}.toInt(16)"],
             'bindec' => [$isMethod, "{$x}.toInt(2)"],
             'pi' => ['Pi is a value.', 'math.pi'],
+            'e' => $name === $function ? null : ["`{$function}` is a value.", 'math.e'],
             'hypot' => ["Pep has no function `{$function}`.", "({$x} * {$x} + {$y} * {$y}).sqrt()"],
             'deg2rad', 'radians' => ["Pep has no function `{$function}`.", "{$x} * math.pi / 180"],
             'rad2deg', 'degrees' => ["Pep has no function `{$function}`.", "{$x} * 180 / math.pi"],

@@ -181,7 +181,7 @@ class Checker
         $this->wrapped = new \SplObjectStorage();
         $this->names = new \SplObjectStorage();
         $this->callees = new \SplObjectStorage();
-        Type::$given = [];
+        Type::$given = Type::$failing = [];
     }
 
     public function check(Block $script): Checked
@@ -537,7 +537,13 @@ class Checker
             return $type->inner === null ? Type::maybe($type) : throw new Problem($name->position, "`{$name->name}` is {$type->described()}, which may be missing already. Remove the `?`.", $name->name);
         }
         if ($name->name === 'fn') {
-            return Type::function(new Signature(array_map($this->type(...), $name->of), $name->result === null ? Type::nothing() : $this->type($name->result), $this->errors($name->fails)));
+            $type = Type::function(new Signature(array_map($this->type(...), $name->of), $name->result === null ? Type::nothing() : $this->type($name->result), $this->errors($name->fails)));
+            $fails = array_column($name->fails, 1);
+            if (array_any($fails, fn(string $error): bool => $this->isSet($error))) {
+                Type::$failing += [$type->name => implode(', ', $fails)];
+            }
+
+            return $type;
         }
         if ($name->name === 'map') {
             if (count($name->of) !== 2) {
@@ -1199,6 +1205,11 @@ class Checker
         if ($node->error instanceof StructOf) {
             // It says best what is wrong with the name.
             $this->error($node->error->struct, $node->error->position);
+        }
+        $call = $node->error instanceof Propagate ? $node->error->call : $node->error;
+        $called = $call instanceof Call && $this->seen($call->name ?? $call->function) === null ? $this->functions[$call->function] ?? null : null;
+        if ($called !== null && $called->fails !== [] && $called->result->error === 0) {
+            throw new Problem($node->error->position, self::nameOf($call) . ' gives no error for `fail`, but can fail by itself. A function that always fails is called without `fail`, with a `?` after it.', Habits::text($call) . '?');
         }
         $error = $this->value($node->error);
         if (($error->inner->error ?? 0) > 0) {
@@ -2467,7 +2478,8 @@ class Checker
             'true' => 'true',
             'false' => 'false',
             'null', 'nil', 'undefined' => 'none',
-            default => $this->elsewhere($node->name, $node->position) ?? $this->program?->fileToUse($node->name, $node->position),
+            // In the braces of a text it is more likely no name at all.
+            default => $this->inText !== null ? null : $this->elsewhere($node->name, $node->position) ?? $this->program?->fileToUse($node->name, $node->position),
         };
         $raw = $this->inText === null ? null : $this->raw($this->inText);
         throw new Problem($node->position, match (true) {

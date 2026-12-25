@@ -1041,6 +1041,13 @@ final class Generator
                 $a->emit('48 F7 F1');                       // div rcx
                 $this->finish($step->result ?? throw new \LogicException(), self::RAX);
                 break;
+            case '@swap_if':
+                $this->move(self::RDX, $arguments[0]);
+                $this->move(self::RAX, $arguments[1]);
+                $this->move(self::RCX, $arguments[2]);
+                $a->emit('F0 48 0F B1 0A');                 // lock cmpxchg [rdx], rcx
+                $this->finish($step->result ?? throw new \LogicException(), self::RAX);
+                break;
             case '@float_negate':
             case '@float_abs':
                 $this->move(self::RAX, $arguments[0]);

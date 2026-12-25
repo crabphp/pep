@@ -100,7 +100,7 @@ foreach ([
     "let links = [1]\nprint(links.hidden)\nprint(links.length)" => ['3:13 A `list<int>` has no `hidden`.', '4:13 A `list<int>` has no `length`. Write: len'],
     "print(links.hidden())\nprint(links.nothing)\nlet links = 1\nprint(links.max(5))" => [
         '2:7 `hidden` is private to its file. Put `pub` before it in links.pep, line 12. Write: pub fn hidden',
-        '3:7 There is no `nothing` in links.pep. It has `Link`, `Kind`, `Gone`, `limit`, `all`, `find`, `gone`, `twice`.',
+        '3:7 There is no `nothing` in links.pep. It has `Link`, `Kind`, `Gone`, `limit`, `all` and 3 more.',
     ],
     // One that a block had is gone after it.
     "if true { let links = 1\nprint(links) }\nprint(links)" => ['4:7 `links` is the file `links.pep`. Say what in it, such as `links.find(...)`.'],

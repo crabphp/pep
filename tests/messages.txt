@@ -2279,6 +2279,20 @@ type Bad<T> = T | B
 3:10 A set of errors takes no types in `< >`, as an error has none.
 Write: type Bad = ...
 ====
+# A call after `fail`.
+error Gone { id: string }
+fn gone(id: string) fails Gone { fail Gone { id } }
+fn find(id: string): int fails Gone { fail gone(id) }
+----
+3:44 `gone` gives no error for `fail`, but can fail by itself. A function that always fails is called without `fail`, with a `?` after it.
+Write: gone(...)?
+====
+error Gone { id: string }
+fn find(id: string): int fails Gone { fail Gone(id) }
+----
+2:48 The fields of an error stand in `{ }`.
+Write: fail Gone { ... }
+====
 error A
 error B
 type Bad = A | B
