@@ -709,7 +709,10 @@ final class Runtime
     /** As the program calls it: one of another file has the number of that file before it. */
     private static function plainName(Type $type): string
     {
-        return (string) preg_replace('/^\d+\./', '', $type->name);
+        $name = (string) preg_replace('/^\d+\./', '', $type->name);
+
+        // `Page { ... }` for a `Page<Link>`, as it is written.
+        return strstr($name, '<', true) ?: $name;
     }
 
     private function jsonOfStruct(Type $type, string $read): void

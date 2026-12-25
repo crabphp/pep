@@ -32,6 +32,68 @@ final class RandomMemory
     /** The functions without a name, which have one in PHP. */
     private string $unnamed = '';
 
+    /** What is in a `Box` or a `Way` of each kind. */
+    private const array INSIDE = ['k' => 'T', 's' => 'S', 'u' => 'U', 'o' => 'O', 'l' => 'L', 'w' => 'T', 'y' => 'S', 'z' => 'V'];
+
+    /** What takes any type. All give back what they get, by way of all that can hold it. */
+    private const string GENERIC = <<<'PEP'
+        struct Box<T> { one: T, all: list<T> = [], more: map<string, T> = [], o: T? = none, how: fn(T): T = itself }
+        enum Way<T> { Gone, Straight { x: T }, Round { b: Box<T>, t: string }, Many { of: list<Way<T>> } }
+        type Told<T> = fn(T): string
+        fn itself<T>(x: T): T { x }
+        fn boxed<T>(x: T, y: T): Box<T> { Box { one: x, all: [y, x], more: ["a": y], o: y } }
+        fn unboxed<T>(b: Box<T>, n: int): T { if n % 4 == 0 { b.one } else if n % 4 == 1 { b.all.get(0) ?? b.one } else if n % 4 == 2 { b.more["a"] ?? b.one } else { b.o ?? b.one } }
+        fn through<T>(x: T): T {
+        var b = boxed(x, x)
+        let old = b
+        b.all.push(b.one)
+        b.all[0] = old.all[1]
+        b.one = b.how(old.one)
+        let f = fn(): T { b.one }
+        var g = f
+        b = Box { one: g() }
+        for y in old.all { b.one = y }
+        b.one
+        }
+        fn either<T>(x: T, y: T, t: string): T { if t.len % 2 == 0 { return x }
+        y }
+        fn isSame<T>(x: T, y: T): bool { [x, y].indexOf(y) == 0 && Way.Straight { x } == Way.Straight { x: y } }
+        fn wayOf<T>(x: T, t: string): Way<T> { match t.len % 3 { 0 -> Way.Straight { x }, 1 -> Way.Round { b: boxed(x, x), t }, _ -> Way.Many { of: [Way.Gone, Way.Straight { x }] } } }
+        fn wayOut<T>(w: Way<T>, other: T): T { match w { Gone -> other, Straight { x } -> x, Round { b } -> unboxed(b, 5), Many { of } -> {
+        var last = other
+        for w2 in of { last = wayOut(w2, last) }
+        last
+        } } }
+        fn levels<T>(w: Way<T>): list<Way<T>> { match w { Many { of } -> of, _ -> [w, Way.Gone] } }
+        fn reread<T>(x: T): T { json.read(json.write(x)) catch { _ -> program.exit(7) } }
+        fn changed<A, B>(l: list<A>, f: fn(A): B): list<B> {
+        var all: list<B> = []
+        for x in l { all.push(f(x)) }
+        all
+        }
+        fn tellBox<T>(b: Box<T>, show: Told<T>): string {
+        var out = show(b.one) + "/" + changed(b.all, show).join(",") + "/" + show(b.how(b.one))
+        for k, x in b.more { out += k + show(x) }
+        out + if let x = b.o { show(x) } else { "-" }
+        }
+        fn tellWay<T>(w: Way<T>, show: Told<T>): string { match w { Gone -> "gone", Straight { x } -> show(x), Round { b, t } -> t + tellBox(b, show), Many { of } -> "(" + of.map(fn(x) { tellWay(x, show) }).join(";") + ")" } }
+
+        PEP;
+
+    private const string GENERIC_PHP = <<<'PHP'
+        function itself($x) { return $x; }
+        function box($one, $all = [], $more = [], $o = null) { return ['one' => $one, 'all' => $all, 'more' => $more, 'o' => $o]; }
+        function boxed($x, $y) { return box($x, [$y, $x], ['a' => $y], $y); }
+        function unboxed($b, $n) { return [$b['one'], $b['all'][0] ?? $b['one'], $b['more']['a'] ?? $b['one'], $b['o'] ?? $b['one']][$n % 4]; }
+        function either($x, $y, $t) { return strlen($t) % 2 === 0 ? $x : $y; }
+        function wayOf($x, $t) { return [[1, $x], [2, boxed($x, $x), $t], [3, [[0], [1, $x]]]][strlen($t) % 3]; }
+        function wayOut($w, $other) { if ($w[0] === 3) { foreach ($w[1] as $one) $other = wayOut($one, $other); return $other; } return [$other, $w[1] ?? null, $w[0] === 2 ? unboxed($w[1], 5) : null][$w[0]]; }
+        function levels($w) { return $w[0] === 3 ? $w[1] : [$w, [0]]; }
+        function tellBox($b, $show) { $out = $show($b['one']) . '/' . implode(',', array_map($show, $b['all'])) . '/' . $show($b['one']); foreach ($b['more'] as $k => $x) $out .= $k . $show($x); return $out . ($b['o'] === null ? '-' : $show($b['o'])); }
+        function tellWay($w, $show) { return match ($w[0]) { 0 => 'gone', 1 => $show($w[1]), 2 => $w[2] . tellBox($w[1], $show), 3 => '(' . implode(';', array_map(fn($x) => tellWay($x, $show), $w[1])) . ')' }; }
+
+        PHP;
+
     /** @return array{string, string, string} What it declares, the script, and all of it in PHP. */
     public function make(): array
     {
@@ -45,6 +107,8 @@ final class RandomMemory
             . "fn showE(e: E): string { match e { Empty -> \"empty\", Two { t, l } -> t + \"|\" + l.join(\",\"), One { s } -> \"one {s.t}{s.l.len}{s.o ?? \"-\"}\", More { of, o } -> { var out = \"(\"\nfor x in of { out += showE(x) }\nout + (o ?? \"none\") + \")\" } } }\n";
         $pep .= "struct F { f: fn(string): string, t: string, g: (fn(S): S fails Plain, Bad)? = none }\nfn keepS(c: S): S { c }\nfn tail(t: string, l: list<string>): fn(string): string { fn(x) { x + t + \"{l.len}\" } }\nfn pick(f: fn(string): string, g: fn(string): string, t: string): fn(string): string { if t.len % 2 == 0 { f } else { g } }\n";
         $php = "function keepS(\$c) { return \$c; }\nfunction tail(\$t, \$l) { return new Remembering('tailed', [\$t, \$l]); }\nfunction tailed(\$t, \$l, \$x) { return \$x . \$t . count(\$l); }\nfunction pick(\$f, \$g, \$t) { return strlen(\$t) % 2 === 0 ? \$f : \$g; }\n";
+        $pep .= self::GENERIC;
+        $php .= self::GENERIC_PHP;
         // Names for types, fields that are only named, and ways that end the program, which nothing takes.
         $pep .= "type TT = string\ntype TL = list<TT>\ntype TS = S\ntype TM = list<TS>\ntype TO = TT?\ntype TE = E\ntype TD = map<string, TT>\ntype TU = fn(TT): string\ntype TY = TU?\ntype TV = list<TU>\ntype TB = fn(TS): S fails Plain, Bad\n"
             . "fn makeS(t: TT, l: TL, n: int): S { TS { t, n, l } }\nfn makeE(t: string, l: list<string>): TE { if t.len % 2 == 0 { E.Two { t, l } } else { TE.Two { l\n t } } }\n"
@@ -272,6 +336,10 @@ final class RandomMemory
             return "T{$type}";
         }
 
+        if (isset(self::INSIDE[$type])) {
+            return (str_contains('wyz', $type) ? 'Way' : 'Box') . "<{$this->type(self::INSIDE[$type])}>";
+        }
+
         return ['T' => 'string', 'L' => 'list<string>', 'S' => 'S', 'M' => 'list<S>', 'O' => 'string?', 'X' => 'S?', 'I' => 'int?', 'E' => 'E', 'D' => 'map<string, string>', 'G' => 'map<int, list<string>>', 'P' => 'P', 'Q' => 'list<P>', 'R' => 'float', 'F' => 'list<float>', 'H' => 'map<string, float>', 'J' => 'float?', 'U' => 'fn(string): string', 'V' => 'list<fn(string): string>', 'W' => 'F', 'Y' => '(fn(string): string)?', 'Z' => 'map<string, fn(string): string>', 'B' => 'fn(S): S fails Plain, Bad', 'A' => 'map<int, list<fn(string): string>>'][$type];
     }
 
@@ -314,7 +382,7 @@ final class RandomMemory
                 $pep .= ["assert never({$t}, {$l}, {$s}) fails\n", "assert onlyBad({$t}, {$l}, {$s}) fails Bad\n", "if ({$t}).len < 0 {\nvar gone = {$l}\ngone.push(({$s}).t)\nprogram.exit(9)\n}\n"][$which = mt_rand(0, 2)];
                 $php .= $which === 2 ? "nothing({$u});\n" : "nothing({$u}, {$m}, {$o});\n";
             }
-            $type = 'TLSMOXIETLSMDGDGPQRRFFHJUUUVVWWYZBAA'[mt_rand(0, 35)];
+            $type = 'TLSMOXIETLSMDGDGPQRRFFHJUUUVVWWYZBAAksuolwyz'[mt_rand(0, 43)];
             $id = 'v' . $this->names++;
             [$x, $y] = $this->value($type, $scope, 2, $functions);
             $variables = array_values(array_filter($scope, static fn(array $v): bool => $v[2]));
@@ -406,6 +474,11 @@ final class RandomMemory
         if ($type === 'N') {
             return ["{$v} == 3", "\${$v} === 3"];
         }
+        if (mt_rand(0, 4) === 0) {
+            [$x, $y] = mt_rand(0, 1) ? [$v, "\${$v}"] : $this->value($type, $scope, 0, $functions);
+
+            return ["isSame({$v}, {$x})", "same(\${$v}, {$y})"];
+        }
         if (($type === 'L' || $type === 'M') && mt_rand(0, 2) === 0) {
             [$x, $y] = $this->question($type === 'L' ? 'T' : 'S', 0, $scope);
 
@@ -447,6 +520,19 @@ final class RandomMemory
     private function show(array $variable): array
     {
         [$v, $type] = $variable;
+        if (isset(self::INSIDE[$type])) {
+            [$show, $same] = [
+                'T' => ['fn(x) { x }', 'fn($x) => $x'],
+                'S' => ['fn(x) { "{x.t}{x.l.len}" }', "fn(\$x) => \$x['t'] . count(\$x['l'])"],
+                'U' => ['fn(x) { x("q") }', "fn(\$x) => \$x('q')"],
+                'O' => ['fn(x) { x ?? "none" }', "fn(\$x) => \$x ?? 'none'"],
+                'L' => ['fn(x) { x.join("+") }', "fn(\$x) => implode('+', \$x)"],
+                'V' => ['fn(x) { "{x.len}" }', 'fn($x) => (string) count($x)'],
+            ][self::INSIDE[$type]];
+            $tell = str_contains('wyz', $type) ? 'tellWay' : 'tellBox';
+
+            return ["print({$tell}({$v}, {$show}))\n", "p({$tell}(\${$v}, {$same}));\n"];
+        }
 
         return match ($type) {
             'T', 'N' => ["print({$v})\n", "p(\${$v});\n"],
@@ -535,10 +621,19 @@ final class RandomMemory
         if ($type === 'D' || $type === 'G') {
             $ofLists = [["{$v} = {$v}.merged({$x})\n", "\${$v} = array_replace(\${$v}, {$y});\n"], ["let {$popped} = {$x}.merged({$v})\n{$v}.clear()\n{$v} = {$popped}\n", "\${$v} = array_replace({$y}, \${$v});\n"]];
             // Only of a value that says what it is.
-            $ofLists = $x[0] === '[' && $x[1] === ']' || str_starts_with($x, 'if') ? [$ofLists[0]] : $ofLists;
+            $ofLists = $x[0] === '[' && $x[1] === ']' || str_starts_with($x, 'if') || str_contains($x, '[]') ? [$ofLists[0]] : $ofLists;
+        }
+        if (isset(self::INSIDE[$type]) && !str_contains('wyz', $type)) {
+            [$a, $b] = $this->value(self::INSIDE[$type], $scope, 1, $functions);
         }
         $choices = match ($type) {
-            'O', 'X', 'I', 'E', 'P', 'U', 'Y', 'B' => [],
+            'O', 'X', 'I', 'E', 'P', 'U', 'Y', 'B', 'w', 'y', 'z' => [],
+            'k', 's', 'u', 'o', 'l' => [
+                ["{$v}.one = {$a}\n", "\$u = {$b}; \${$v}['one'] = \$u;\n"],
+                ["{$v}.o = {$a}\n", "\$u = {$b}; \${$v}['o'] = \$u;\n"],
+                ["{$v}.all.push({$a})\nif {$v}.all.len > 9 { {$v}.all = [{$v}.one] }\n", "\$u = {$b}; \${$v}['all'][] = \$u; if (count(\${$v}['all']) > 9) \${$v}['all'] = [\${$v}['one']];\n"],
+                ["{$v}.more[\"m\"] = {$a}\nlet {$popped} = {$v}\n{$v}.more.remove(\"a\")\n{$v}.one = unboxed({$popped}, 2)\n", "\$u = {$b}; \${$v}['more']['m'] = \$u; \$u = unboxed(\${$v}, 2); unset(\${$v}['more']['a']); \${$v}['one'] = \$u;\n"],
+            ],
             'V' => [
                 ["{$v}.push({$uc})\n", "\$u = {$up}; \${$v}[] = \$u;\n"],
                 ["if {$v}.len > 0 { {$v}[0] = {$uc}\nprint({$v}[{$v}.len - 1]({$t})) }\n", "if (count(\${$v}) > 0) { \$u = {$up}; \${$v}[0] = \$u; p(\${$v}[count(\${$v}) - 1]({$u})); }\n"],
@@ -651,6 +746,12 @@ final class RandomMemory
         if ($same !== [] && mt_rand(0, 2) > 0) {
             $v = $same[array_rand($same)][0];
             return [$v, "\${$v}"];
+        }
+        if (isset(self::INSIDE[$type])) {
+            return $this->ofAny($type, $scope, max(0, $depth - 1), $functions);
+        }
+        if ($depth > 0 && mt_rand(0, 14) === 0) {
+            return $this->throughAny($type, $scope, $depth - 1, $functions);
         }
         if (isset($this->constants[$type]) && $type !== 'B' && mt_rand(0, 6) === 0) {
             return $this->constant($type);
@@ -867,6 +968,56 @@ final class RandomMemory
         }
 
         return ['[' . implode(', ', $pep) . ']', '[' . implode(', ', $php) . ']'];
+    }
+
+    /** A struct or an enum with a `T`. */
+    private function ofAny(string $type, array $scope, int $depth, int $functions): array
+    {
+        [$a, $b] = $this->value(self::INSIDE[$type], $scope, $depth, $functions);
+        [$c, $d] = $this->value(self::INSIDE[$type], $scope, $depth, $functions);
+        [$t, $u] = $this->value('T', $scope, 0, $functions);
+        if (!str_contains('wyz', $type)) {
+            return [
+                ["boxed({$a}, {$c})", "boxed({$b}, {$d})"],
+                ["Box { one: {$a} }", "box({$b})"],
+                ["Box { all: [{$c}, {$a}], one: {$a}, how: itself }", "box({$b}, [{$d}, {$b}])"],
+                ["through(boxed({$a}, {$c}))", "boxed({$b}, {$d})"],
+            ][mt_rand(0, 3)];
+        }
+        [$w, $x] = $depth > 0 ? $this->value($type, $scope, $depth - 1, $functions) : ['Way.Gone', '[0]'];
+
+        return [
+            ['Way.Gone', '[0]'],
+            ["Way.Straight { x: {$a} }", "[1, {$b}]"],
+            ["Way.Round { t: {$t}, b: boxed({$a}, {$c}) }", "[2, boxed({$b}, {$d}), {$u}]"],
+            ["wayOf({$a}, {$t})", "wayOf({$b}, {$u})"],
+            // Not deeper and deeper.
+            ["Way.Many { of: levels({$w}) }", "[3, levels({$x})]"],
+        ][mt_rand(0, 4)];
+    }
+
+    /** A value of any type that has gone through something that takes all of them. */
+    private function throughAny(string $type, array $scope, int $depth, int $functions): array
+    {
+        [$a, $b] = $this->value($type, $scope, $depth, $functions);
+        [$c, $d] = $this->value($type, $scope, $depth, $functions);
+        [$t, $u] = $this->value('T', $scope, 0, $functions);
+        $n = mt_rand(0, 3);
+        $ways = [
+            ["through({$a})", $b],
+            ["unboxed(boxed({$a}, {$c}), {$n})", "unboxed(boxed({$b}, {$d}), {$n})"],
+            ["either({$a}, {$c}, {$t})", "either({$b}, {$d}, {$u})"],
+            ["wayOut(wayOf({$a}, {$t}), {$c})", "wayOut(wayOf({$b}, {$u}), {$d})"],
+        ];
+        if (str_contains('TLSMODGPQ', $type)) {
+            $ways[] = ["reread({$a})", $b];
+        }
+        if ($type === 'L') {
+            [$f, $g] = $this->unnamed(['T'], 'T', false, true, $scope);
+            $ways[] = ["changed({$a}, {$f})", "mapped({$b}, {$g})"];
+        }
+
+        return $ways[array_rand($ways)];
     }
 
     /** A text without values, in each way to write one. */

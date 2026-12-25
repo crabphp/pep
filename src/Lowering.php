@@ -698,7 +698,7 @@ final class Lowering
                 return;
             }
             if ($this->canGiveOwned($node)) {
-                $this->callTo($node, $node->function . self::OWNED, $kept);
+                $this->callTo($node, $this->program->called($node) . self::OWNED, $kept);
                 return;
             }
         }
@@ -1868,7 +1868,7 @@ final class Lowering
             $this->fromColumns($node, $rows);
             return;
         }
-        $this->callTo($node, $node->function, $result);
+        $this->callTo($node, $this->program->called($node), $result);
     }
 
     private function callTo(Ast\Call $node, string $function, ?int $result): void
@@ -1913,7 +1913,7 @@ final class Lowering
     {
         return isset($this->program->callees[$call])
             ? $this->program->types[$this->program->callees[$call]]->function->fails ?? []
-            : $this->program->functions[$call instanceof Ast\Call ? $call->function : '']->fails ?? [];
+            : $this->program->functions[$call instanceof Ast\Call ? $this->program->called($call) : '']->fails ?? [];
     }
 
     /** For a mistake that only the standard library notices: which line asked for it. */
@@ -2021,7 +2021,7 @@ final class Lowering
     private function callThatFails(Ast\Call|CallValue|MethodCall $node, ?int $result, Block $worked, Block $failed): array
     {
         $given = $this->allocate(Type::resultOrError());
-        $function = $node instanceof Ast\Call ? $node->function : '';
+        $function = $node instanceof Ast\Call ? $this->program->called($node) : '';
         $isOwned = $result !== null && isset($this->routine->owners[$result]) && $this->program->types[$node]->isInMemory() && $this->canGiveOwned($node);
         $arguments = null;
         if (isset($this->program->callees[$node])) {

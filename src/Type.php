@@ -24,7 +24,7 @@ final class Type
     private ?self $list = null;
     private ?self $maybe = null;
 
-    /** @var array<string, self> Of maps with this as their values, by the type of the key. */
+    /** @var array<int|string, self> Of maps with this as their values, by the type of the key. */
     private array $maps = [];
 
     /** @var array<string, array<string, array{type: self, default: ?Expression}>> The fields of each variant of an enum, in order. */
@@ -38,6 +38,12 @@ final class Type
 
     /** @var array<string, array{type: self, default: ?Expression}> In order; empty for all but structs. */
     public array $fields = [];
+
+    /** Of a `Page<Link>` this is `Page`, as it is declared, and what stands in its `< >`. */
+    public ?string $generic = null;
+
+    /** @var list<self> */
+    public array $arguments = [];
 
     /** @var array<string, self> Of functions that give this, by what they take and fail with. */
     private array $functions = [];
@@ -55,7 +61,27 @@ final class Type
         public readonly ?self $value = null,
         /** Of a function: what it takes, gives and fails with. */
         public readonly ?Signature $function = null,
+        /** The `T` of something generic, while that is checked for any type. No program that runs has one. */
+        public readonly bool $isParameter = false,
     ) {}
+
+    /** A new one each time: each `T` is only that of its own declaration. */
+    public static function parameter(string $name): self
+    {
+        return new self($name, isParameter: true);
+    }
+
+    /** @return list<self> What it is made of, but for the fields of a struct. */
+    public function parts(): array
+    {
+        return [...array_values(array_filter([$this->item, $this->inner, $this->key, $this->value])), ...$this->arguments, ...$this->function === null ? [] : [...$this->function->parameters, $this->function->result]];
+    }
+
+    /** Whether there is a `T` in it that stands for any type. */
+    public function isOpen(): bool
+    {
+        return $this->isParameter || array_any($this->parts(), static fn(self $part): bool => $part->isOpen());
+    }
 
     public static function int(): self
     {
@@ -142,7 +168,7 @@ final class Type
 
     public static function map(self $key, self $value): self
     {
-        return $value->maps[$key->name] ??= new self("map<{$key->name}, {$value->name}>", key: $key, value: $value);
+        return $value->maps[$key->isParameter ? spl_object_id($key) : $key->name] ??= new self("map<{$key->name}, {$value->name}>", key: $key, value: $value);
     }
 
     /** `string?`: a `string`, or `none`. */

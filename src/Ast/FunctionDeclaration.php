@@ -17,6 +17,8 @@ final readonly class FunctionDeclaration extends Statement
         /** @var list<array{Position, string}> The errors it can fail with. */
         public array $fails,
         public Block $body,
+        /** @var list<array{Position, string}> The names in its `< >`, which stand for any type. */
+        public array $types = [],
     ) {
         parent::__construct($position);
     }

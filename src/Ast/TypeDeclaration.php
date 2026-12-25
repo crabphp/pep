@@ -13,6 +13,8 @@ final readonly class TypeDeclaration extends Statement
         Position $position,
         public string $name,
         public TypeName $type,
+        /** @var list<array{Position, string}> The names in its `< >`, which stand for any type. */
+        public array $types = [],
     ) {
         parent::__construct($position);
     }

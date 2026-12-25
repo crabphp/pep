@@ -395,6 +395,7 @@ final class Parser
         if (!self::isCapital($name->text)) {
             throw new Problem($name->position, 'The name of a type starts with a capital.', 'type ' . ucfirst($name->text) . ' = ...');
         }
+        $types = $this->typeParameters();
         if ($this->at(TokenKind::OpenBlock)) {
             throw new Problem($name->position, 'What has fields is a `struct`. A `type` gives another name to a type.', "struct {$name->text} {");
         }
@@ -410,7 +411,7 @@ final class Parser
             throw new Problem($this->current()->position, 'What can be one of several is an `enum`.', "enum {$name->text} { ... }");
         }
 
-        return new TypeDeclaration($name->position, $this->own($name->text), $type);
+        return new TypeDeclaration($name->position, $this->own($name->text), $type, $types);
     }
 
     /** `const limit = 100`, or `const rate: float = 0.21`. */
@@ -427,6 +428,9 @@ final class Parser
             $this->tokens = array_map(fn(Token $token): Token => $token->kind === TokenKind::Name && $token->text === $given && $token !== $this->current() ? new Token($token->kind, self::small($given), $token->position) : $token, $this->tokens);
         }
         $name = $this->ownName('a name for the constant');
+        if ($this->at(TokenKind::Less)) {
+            throw new Problem($this->current()->position, 'A constant is one value of one type, so it takes no types in `< >`.', "const {$name->text} = ...");
+        }
         $type = null;
         if ($this->at(TokenKind::Colon)) {
             $this->take();
@@ -569,18 +573,22 @@ final class Parser
     {
         $this->take();
         $name = $this->ownName('a name for the function');
+        $types = $this->typeParameters();
         $parameters = $this->parameters(true);
         if ($this->at(TokenKind::Arrow)) {
             throw new Problem($this->current()->position, 'The result type of a function comes after `:`.', 'fn add(a: int, b: int): int {');
         }
 
-        return new FunctionDeclaration($name->position, $this->own($name->text), $parameters, $this->result(), $this->fails(), $this->block());
+        return new FunctionDeclaration($name->position, $this->own($name->text), $parameters, $this->result(), $this->fails(), $this->block(), $types);
     }
 
     /** `fn(a: int): int { a + 1 }`, where the types may be left out. */
     private function functionOf(): FunctionOf
     {
         $fn = $this->take();
+        if ($this->at(TokenKind::Less)) {
+            throw new Problem($this->current()->position, 'A function without a name takes no types in `< >`. It sees those of the function around it.', 'fn first<T>(items: list<T>): T? {');
+        }
         $parameters = $this->parameters(false);
         $result = $this->result();
         $fails = $this->fails();
@@ -686,10 +694,64 @@ final class Parser
         if (!self::isCapital($name->text)) {
             throw new Problem($name->position, "The name of a {$kind} starts with a capital.", "{$kind} " . ucfirst($name->text) . ($isError ? '' : ' {'));
         }
+        if ($isError && $this->at(TokenKind::Less)) {
+            throw new Problem($this->current()->position, 'An error takes no types in `< >`, as a `fails` names it alone. Say in its fields what it has.', "error {$name->text} { problem: string }");
+        }
+        $types = $isError ? [] : $this->typeParameters();
         if ($isError && !$this->at(TokenKind::OpenBlock)) {
             return new StructDeclaration($name->position, $this->own($name->text), [], true);
         }
-        return new StructDeclaration($name->position, $this->own($name->text), $this->declaredFields($name->text), $isError);
+        return new StructDeclaration($name->position, $this->own($name->text), $this->declaredFields($name->text), $isError, $types);
+    }
+
+    /**
+     * `<T>` or `<K, V>` behind the name of what is declared.
+     *
+     * @return list<array{Position, string}>
+     */
+    private function typeParameters(): array
+    {
+        if (!$this->at(TokenKind::Less)) {
+            return [];
+        }
+        $this->take();
+        $types = [];
+        while (true) {
+            $name = $this->newName('a name for a type, such as `T`');
+            if (!self::isCapital($name->text)) {
+                throw new Problem($name->position, 'What stands for any type has a name with a capital.', ucfirst($name->text)[0]);
+            }
+            if (in_array($name->text, array_column($types, 1), true)) {
+                throw new Problem($name->position, "There is already a `{$name->text}` in this `< >`. Choose another name.");
+            }
+            $types[] = [$name->position, $name->text];
+            if ($this->at(TokenKind::Colon)) {
+                throw new Problem($this->current()->position, "`{$name->text}` stands for any type, and there is no way to ask for more. What has to be done with one is a function that is handed in.", "less: fn({$name->text}, {$name->text}): bool");
+            }
+            if ($this->at(TokenKind::Assign)) {
+                throw new Problem($this->current()->position, "`{$name->text}` has no default. Which type it is follows from where it is used.");
+            }
+            if (!$this->at(TokenKind::Comma)) {
+                break;
+            }
+            $this->take();
+        }
+        $this->expect(TokenKind::Greater);
+
+        return $types;
+    }
+
+    /** `first<int>(items)`, or `Page<Link> { ... }`: whether types stand here, and not a comparison. */
+    private function typesAhead(): bool
+    {
+        // Only names of types: `f(a < b, c > (d))` has two comparisons.
+        $isType = static fn(Token $token): bool => $token->kind === TokenKind::Name
+            ? self::isCapital($token->text) || in_array($token->text, ['int', 'float', 'bool', 'string', 'list', 'map'], true)
+            : in_array($token->kind, [TokenKind::Comma, TokenKind::Question, TokenKind::Less], true);
+        for ($next = $this->index + 1; $isType($this->tokens[$next]); $next++);
+        for ($end = $next; in_array($this->tokens[$end]->kind, [TokenKind::Greater, TokenKind::ShiftRight, TokenKind::Question], true); $end++);
+
+        return $end > $next && $next > $this->index + 1 && in_array($this->tokens[$end]->kind, [TokenKind::Open, TokenKind::OpenBlock, TokenKind::Dot], true);
     }
 
     /** @return list<array{Position, string, TypeName, ?Expression}> */
@@ -730,6 +792,7 @@ final class Parser
         if (!self::isCapital($name->text)) {
             throw new Problem($name->position, 'The name of an enum starts with a capital.', 'enum ' . ucfirst($name->text) . ' {');
         }
+        $types = $this->typeParameters();
         $variants = [];
         $this->each(function () use (&$variants, $name): void {
             if ($this->atWord('fn')) {
@@ -748,7 +811,7 @@ final class Parser
             $variants[] = [$variant->position, $variant->text, $fields, $text];
         });
 
-        return new EnumDeclaration($name->position, $this->own($name->text), $variants);
+        return new EnumDeclaration($name->position, $this->own($name->text), $variants, $types);
     }
 
     /**
@@ -906,7 +969,7 @@ final class Parser
         if ($this->at(TokenKind::Less)) {
             $this->take();
             $of[] = $this->nested($this->type(...));
-            if ($this->at(TokenKind::Comma)) {
+            while ($this->at(TokenKind::Comma)) {
                 $this->take();
                 $of[] = $this->nested($this->type(...));
             }
@@ -1715,6 +1778,10 @@ final class Parser
 
     private function nameOrCall(Token $name): Expression
     {
+        if ($this->at(TokenKind::Less) && $this->typesAhead()) {
+            $isType = self::isCapital($name->text);
+            throw new Problem($this->current()->position, 'No types are written here: they follow from the values, and from the type that is expected. Where both do not tell, write it on the `let`.', $isType ? "let value: {$name->text}<...> = {$name->text}..." : "{$name->text}(...)");
+        }
         if ($this->at(TokenKind::Open)) {
             if ($name->text === 'function' && $this->isWithoutName()) {
                 throw new Problem($name->position, ...Habits::FUNCTION);
