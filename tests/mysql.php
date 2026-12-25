@@ -558,7 +558,22 @@ same('4,000 rounds with transactions', 0, $wrong);
 same('a transaction that nobody ends', ['200 open 2001', '200 no row 2001'], [ask('/open?2001'), ask('/row?2001')]);
 same('one that a mistake ends', ["500 Something went wrong here.\n", '200 no row 2002'], [ask('/open?2002', 'mistake'), ask('/row?2002')]);
 same('one that is ended', ['200 open 2003', '200 2003 open'], [ask('/open?2003', 'commit'), ask('/row?2003')]);
-same('nothing is left open', 0, (int) $pdo->query('select count(*) from information_schema.innodb_trx')->fetchColumn());
+// Those of this database only: other runs may share the server.
+$open = static function () use ($pdo): int {
+    // MySQL gives the same list again when it was asked less than 0.1 seconds ago.
+    usleep(150_000);
+
+    return (int) $pdo->query('select count(*) from information_schema.innodb_trx t join information_schema.processlist p on p.id = t.trx_mysql_thread_id where p.db = database()')->fetchColumn();
+};
+$others = [];
+foreach ([$database, 'information_schema'] as $name) {
+    $others[$name] = new PDO("mysql:host={$url['host']};port={$url['port']};dbname={$name}", $url['user'], urldecode($url['pass'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $others[$name]->exec('start transaction with consistent snapshot');
+}
+same('one that is open is seen', 1, $open());
+$others[$database]->exec('rollback');
+same('nothing is left open', 0, $open());
+$others = [];
 
 // Clients that leave while the database works, and a database that closes connections.
 for ($i = 0; $i < 40; $i++) {
