@@ -22,7 +22,6 @@ const SECONDS = 10;
 /** What is written down in tests/found already, and only counted here. */
 const KNOWN = [
     '02-json-of-many-fields' => '/^LogicException: runtime:\d+: This is nested too deeply/',
-    '03-name-of-the-library' => '/^LogicException: \w+\.pep:\d+: There is already /',
 ];
 const MEGABYTES = 400;
 
@@ -440,12 +439,18 @@ if ($only === null || $only === 'compiler') {
     $total = [];
     $slowest = $largest = [0, ''];
     $next = 0;
+    // Seconds of a processor that a process has used.
+    $worked = static function ($process): float {
+        $all = explode(' ', (string) preg_replace('/^.*\) /s', '', (string) @file_get_contents('/proc/' . proc_get_status($process)['pid'] . '/stat')));
+        return ((int) ($all[11] ?? 0) + (int) ($all[12] ?? 0)) / 100;
+    };
     while ($next < $count) {
         $process = proc_open([PHP_BINARY, '-n', __FILE__, (string) $seed, (string) $count, 'work', (string) $next, $directory], [1 => ['pipe', 'w'], 2 => ['file', "{$directory}/died", 'w']], $pipes);
         stream_set_blocking($pipes[1], false);
         $rest = '';
         $at = ['at' => $next, 'what' => 'the start'];
         $since = microtime(true);
+        $before = 0;
         $counts = [];
         $isOver = $isLate = false;
         while (!$isOver && !$isLate) {
@@ -462,6 +467,7 @@ if ($only === null || $only === 'compiler') {
                 } elseif (isset($line['at'])) {
                     $at = $line;
                     $since = microtime(true);
+                    $before = $worked($process);
                 } elseif (isset($line['took'])) {
                     $next = $at['at'] + 1;
                     $counts = $line['counts'];
@@ -474,8 +480,8 @@ if ($only === null || $only === 'compiler') {
                 }
             }
             $isOver = $isOver || ($more === '' && feof($pipes[1]));
-            // The programs themselves have a second in each mode.
-            $isLate = !$isOver && microtime(true) - $since > SECONDS + 3;
+            // What it worked, and not what it waited: this machine may be busy with something else.
+            $isLate = !$isOver && ($worked($process) - $before > SECONDS || microtime(true) - $since > 300);
         }
         if ($next < $count) {
             $failed++;

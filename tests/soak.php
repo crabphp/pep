@@ -700,7 +700,10 @@ $look = static function (int $worker): ?array {
         return null;
     }
 
-    return ['KB' => (int) $found[2], 'MB of addresses' => (int) $found[1] >> 10, 'files' => count(scandir("/proc/{$worker}/fd") ?: []) - 2];
+    // With what Linux has written to the disk meanwhile, or a busy machine would hide a climb.
+    preg_match('/VmSwap:\s+(\d+)/', $status, $swapped);
+
+    return ['KB' => (int) $found[2] + (int) ($swapped[1] ?? 0), 'MB of addresses' => (int) $found[1] >> 10, 'files' => count(scandir("/proc/{$worker}/fd") ?: []) - 2];
 };
 $samples = [];
 $start = microtime(true);
