@@ -97,9 +97,20 @@ An `int` next to a `float` becomes one, and so does a whole number that is writt
 
 Text stands in `"`. A value in `{ }` is put in: `int`, `float`, `bool` and `string` can be. `+` joins two texts, and never a text and a number.
 
-**Every `{` in a text starts a value, so a plain one is always `\{`**, also in a route such as `"/users/\{id}"`, in JSON, and alone: `text.startsWith("\{")`. A plain `}` needs nothing. The value in the braces cannot start with a text of its own, but for a method of one, as in `{"-".repeat(5)}`.
+**Every `{` in it starts a value.** A plain one is `\{`, and a plain `}` needs nothing. The value in the braces cannot start with a text of its own, but for a method of one, as in `{"-".repeat(5)}`.
 
-After a `\` comes `n` (new line), `r`, `t`, `"`, `\`, `{` or `}`, and nothing else. A text ends on its line: write `"one\n" +` at the end of a line, and go on with another text on the next. All other characters are written as they are, and any byte is made of its number, as in `[0x89].fromBytes() + "PNG"`.
+**In `'` a text is raw**, as in PHP: nothing is put in, and only `\'` and `\\` mean something else than what is there. So it is right for a route, for JSON, for HTML, and for a brace alone.
+
+```pep
+let id = 5
+print('/users/{id}' + " is /users/{id}")  // -> /users/{id} is /users/5
+print('{"title": "x"}')              // -> {"title": "x"}
+print('<a href="/">')                // -> <a href="/">
+print("{id}".startsWith('{'))        // -> false
+print('it\'s \d')                    // -> it's \d
+```
+
+In `"`, after a `\` comes `n` (new line), `r`, `t`, `"`, `\`, `{` or `}`, and nothing else. A text ends on its line: write `"one\n" +` at the end of a line, and go on with another text on the next. All other characters are written as they are, and any byte is made of its number, as in `[0x89].fromBytes() + "PNG"`.
 
 ```pep
 let name = "Dau"
@@ -116,7 +127,6 @@ for word in "a b c".split(" ") {
 
 ```pep
 let id = 5
-print("/users/\{id} is /users/{id}")  // -> /users/{id} is /users/5
 print("\{\"id\":{id}}")               // -> {"id":5}
 print("one, " +
     "two")                           // -> one, two
@@ -1070,7 +1080,7 @@ What people reach for who know other languages, and what to write instead:
 - **Methods on your own types.** A function takes the value: `fn total(cart: Cart): int`, and `total(cart)`. Also no classes, no inheritance and no interfaces: use an `enum`, or a field with a function in it.
 - **Constants that functions see.** A `let` of the script is only for the script. Write a function: `fn day(): int { 86400 }`.
 - **Default values and names for parameters.** Take a struct, whose fields can have defaults.
-- **Texts over several lines, and raw texts.** Join lines with `+`, or read a file.
+- **Texts over several lines.** Join lines with `+`, or read a file.
 - **A condition on an arm** of a `match`, such as `n if n > 3 ->`. Put an `if` behind the `->`.
 - **A pattern for a struct or for what may be missing.** Use the fields, and `if let` or `??`.
 - **Two values from one function.** Give a struct, or a list.

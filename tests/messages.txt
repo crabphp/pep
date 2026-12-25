@@ -1,54 +1,54 @@
 # Braces in a text.
 print("{")
 ----
-1:8 A value in a text does not start with `"`. For a plain brace write `\{`.
-Write: \{
+1:8 A value in a text does not start with `"`. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '{'
 ====
 let part = "\{40 + 2}"
 print(part.startsWith("{") && part.endsWith("}"))
 ----
-2:24 A value in a text does not start with `"`. For a plain brace write `\{`.
-Write: \{
+2:24 A value in a text does not start with `"`. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '{'
 ====
 print("{") && part.endsWith("}")
 ----
-1:8 A value in a text does not start with `"`. For a plain brace write `\{`.
-Write: \{
+1:8 A value in a text does not start with `"`. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '{'
 ====
 print("{}")
 ----
-1:8 There is nothing between these braces. For a plain brace write `\{`.
-Write: \{}
+1:8 There is nothing between these braces. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '{}'
 ====
 print("a{ }")
 ----
-1:9 There is nothing between these braces. For a plain brace write `\{`.
-Write: \{}
+1:9 There is nothing between these braces. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: 'a{ }'
 ====
 print("[0-9]{3}-[0-9]{ 4 }")
 ----
-1:13 These braces only put a `3` there, and are not in the text themselves. For a plain brace write `\{`.
-Write: \{3}
+1:13 These braces only put a `3` there, and are not in the text themselves. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '[0-9]{3}-[0-9]{ 4 }'
 ====
 print("{true}")
 ----
-1:8 These braces only put a `true` there, and are not in the text themselves. For a plain brace write `\{`.
-Write: \{true}
+1:8 These braces only put a `true` there, and are not in the text themselves. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '{true}'
 ====
 print("{"id": 5}")
 ----
-1:8 A value in a text does not start with `"`. For a plain brace write `\{`.
+1:8 A value in a text does not start with `"`. For a plain brace write `\{`, or put the text in `'`, which takes no values.
 Write: \{
 ====
 print("{'id': 5}")
 ----
-1:8 A value in a text does not start with `'`. For a plain brace write `\{`.
-Write: \{
+1:8 A value in a text does not start with `'`. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '{\'id\': 5}'
 ====
 print("{\"id\": 5}")
 ----
-1:8 A value in a text does not start with `\`. For a plain brace write `\{`.
-Write: \{
+1:8 A value in a text does not start with `\`. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '{"id": 5}'
 ====
 print("{{name}}")
 ----
@@ -57,23 +57,23 @@ Write: \{
 ====
 print("a {color: red}")
 ----
-1:10 A value in a text has no `:` after it. For a plain brace write `\{`. How many digits a float shows is said by `format`, as in `{price.format(2)}`.
-Write: \{
+1:10 A value in a text has no `:` after it. For a plain brace write `\{`, or put the text in `'`, which takes no values. How many digits a float shows is said by `format`, as in `{price.format(2)}`.
+Write: 'a {color: red}'
 ====
 print("{price:.2f}")
 ----
-1:8 A value in a text has no `:` after it. For a plain brace write `\{`. How many digits a float shows is said by `format`, as in `{price.format(2)}`.
+1:8 A value in a text has no `:` after it. For a plain brace write `\{`, or put the text in `'`, which takes no values. How many digits a float shows is said by `format`, as in `{price.format(2)}`.
 Write: \{
 ====
 print("{%s}")
 ----
-1:8 A value in a text does not start with `%`. For a plain brace write `\{`.
-Write: \{
+1:8 A value in a text does not start with `%`. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '{%s}'
 ====
 print("if (x) { return 1 }")
 ----
-1:15 A value in a text does not start with `return`. For a plain brace write `\{`.
-Write: \{
+1:15 A value in a text does not start with `return`. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: 'if (x) { return 1 }'
 ====
 print("function() {
     1
@@ -96,12 +96,14 @@ Write: x
 ====
 let routes = ["/users/{id}", "/posts/{post.id}"]
 ----
-1:24 There is nothing called `id`. If this `{` is meant as it is, write `\{`.
+1:24 There is nothing called `id`. If this `{` is meant as it is, write `\{`, or put the text in `'`.
+Write: '/users/{id}'
 ====
 let time = 5
 print("/{file}")
 ----
-2:10 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size` and `list`. If this `{` is meant as it is, write `\{`.
+2:10 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size` and `list`. If this `{` is meant as it is, write `\{`, or put the text in `'`.
+Write: '/{file}'
 ====
 print("{name(1)}")
 ----
@@ -175,13 +177,13 @@ Write: "
 ====
 let a = f"Hello {name}"
 ----
-1:9 Nothing stands before the `"` of a text. Any text can have values in `{ }`.
+1:9 Nothing stands before a text. Any text in `"` can have values in `{ }`.
 Write: "Hello {name}"
 ====
 let a = r"\d{3}"
 ----
-1:9 Nothing stands before the `"` of a text. Write `\\` for a `\`, and `\{` for a brace.
-Write: "\\d\{3}"
+1:9 Nothing stands before a text. One in `'` is raw: a `\` and a brace in it are only that.
+Write: '\d{3}'
 ====
 fn isPng(body: string): bool { body.startsWith("\x89PNG\r\n\x1a\n") }
 ----
@@ -222,6 +224,86 @@ print("\'")
 ----
 1:8 After a `\` in a text comes n, t, r, `\`, `"`, `{` or `}`. A `'` needs none.
 Write: '
+====
+# Raw texts.
+print('hi)
+print($x)
+----
+1:7 This text is never closed.
+Write: '
+2:7 Pep has no `$` on variables.
+Write: x
+====
+let a = 'one
+two'
+print($x)
+----
+1:9 A text ends on the line where it starts. Write `\n` for a new line, and a `+` at the end of a line to go on with another text.
+Write: "one\n" +
+3:7 Pep has no `$` on variables.
+Write: x
+====
+print('it's here')
+----
+1:10 This `'` ends the text. One that is a part of it is written `\'`.
+Write: \'
+====
+let folder = 'C:\'
+print(folder)
+----
+1:14 This text is never closed: with a `\` before it, a `'` is a part of the text. A `\` at the end of a text is written twice.
+Write: \\'
+====
+print(f'Hello {name}')
+----
+1:7 Nothing stands before a text. Any text in `"` can have values in `{ }`.
+Write: "Hello {name}"
+====
+let path = "/users/{id}/posts/{post}"
+let one = "/{name}/{path}"
+----
+1:21 There is nothing called `id`. If this `{` is meant as it is, write `\{`, or put the text in `'`.
+Write: '/users/{id}/posts/{post}'
+2:14 There is nothing called `name`. If this `{` is meant as it is, write `\{`.
+====
+let id = 5
+print("/users/{id}/posts/{post}")
+----
+2:27 There is nothing called `post`. If this `{` is meant as it is, write `\{`.
+====
+print("body { color: red; } it's {name}")
+----
+1:13 A value in a text has no `:` after it. For a plain brace write `\{`. How many digits a float shows is said by `format`, as in `{price.format(2)}`.
+Write: \{
+====
+print("{id: 5}, {name}")
+----
+1:8 A value in a text has no `:` after it. For a plain brace write `\{`. How many digits a float shows is said by `format`, as in `{price.format(2)}`.
+Write: \{
+====
+print("\\d{3}\"")
+----
+1:11 These braces only put a `3` there, and are not in the text themselves. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '\\d{3}"'
+====
+print("a\n{}")
+----
+1:11 There is nothing between these braces. For a plain brace write `\{`.
+Write: \{}
+====
+match 5 { 'five' -> 1, _ -> 2 }
+let n: int = 'five'
+print("a" + 'b' + 5)
+----
+1:11 This looks for a `string`, and the value is an `int`.
+2:14 `n` is an `int`, but this is a `string`.
+3:19 `+` joins two texts, and this is an `int`.
+Write: "5"
+====
+test 'a' { return 5 }
+----
+1:12 A test gives nothing back. `return` alone ends it.
+Write: return
 ====
 # What can fail, and what may be missing.
 fn handle(request: http.Request): http.Response {

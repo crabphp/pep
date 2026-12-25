@@ -49,9 +49,9 @@ What a value can do is a method of it. One that gives a new value is named after
 
 ## Text
 
-`"Hello {user.name}"` puts a value in a string. `\{` writes a plain brace.
+`"Hello {user.name}"` puts a value in a string. `\{` writes a plain brace. `'/users/{id}'` is raw, with PHP's rule: only `\'` and `\\` are not what is there. Both make the same `string`.
 
-Who forgets the `\` must not get another program without a word, so a value cannot start with a text, but for a method of one, and cannot be only a number: `"{"` followed by anything, `"[0-9]{3}"` and JSON in a text are refused, with the way to write a plain brace.
+Who forgets the `\` must not get another program without a word, so a value cannot start with a text, but for a method of one, and cannot be only a number: `"{"` followed by anything, `"[0-9]{3}"` and JSON in a text are refused, with the way to write a plain brace, or the raw text when nothing in it is a value.
 
 A string holds any bytes, as in PHP, so there is no second type for them. Bytes pass through everywhere; only what demands text looks at them, such as JSON and the head of a request. Places in a string count bytes, and what is about characters says so by its name or in the guide.
 

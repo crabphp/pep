@@ -145,8 +145,8 @@ final class Checker
 
     private bool $isTest = false;
 
-    /** Whether this is a value in a text, where a `{` may have been meant as it is. */
-    private bool $isInText = false;
+    /** The text that this is a value in, where a `{` may have been meant as it is. */
+    private ?Text $inText = null;
 
     /** Whether this is what an assignment changes. */
     private bool $isTarget = false;
@@ -1647,12 +1647,12 @@ final class Checker
             if (is_string($part)) {
                 continue;
             }
-            $outside = $this->isInText;
-            $this->isInText = true;
+            $outside = $this->inText;
+            $this->inText = $node;
             try {
                 $this->shown($part, 'A text');
             } finally {
-                $this->isInText = $outside;
+                $this->inText = $outside;
             }
         }
 
@@ -2157,12 +2157,27 @@ final class Checker
             'null', 'nil', 'undefined' => 'none',
             default => $this->program?->fileToUse($node->name, $node->position),
         };
+        $raw = $this->inText === null ? null : $this->raw($this->inText);
         throw new Problem($node->position, match (true) {
             $this->program?->fileCalled($node->name, $node->position) !== null => "`{$node->name}` is the file `{$this->program->fileCalled($node->name, $node->position)}`. Say what in it, such as `{$node->name}.find(...)`.",
             in_array($node->name, Lexer::MODULES, true) => "There is no such thing in `{$node->name}`. It has " . self::names(array_fill_keys(Library::names($node->name), true)) . '.',
             in_array(strtolower($node->name), ['null', 'nil', 'undefined'], true) => 'Pep has no null. What may be missing has a type like `string?`, and is `none` then.',
             default => "There is nothing called `{$node->name}`.",
-        } . ($this->isInText ? ' If this `{` is meant as it is, write `\{`.' : ''), $write, isset($this->broken[$function]));
+        } . ($this->inText === null ? '' : ' If this `{` is meant as it is, write `\{`' . ($raw === null ? '.' : ', or put the text in `\'`.')), $write ?? $raw, isset($this->broken[$function]));
+    }
+
+    /** `'/users/{id}'` for `"/users/{id}"`, when nothing in its braces is there. */
+    private function raw(Text $text): ?string
+    {
+        $written = '';
+        foreach ($text->parts as $part) {
+            if (!is_string($part) && (!$part instanceof Name || $this->seen($part->name) !== null)) {
+                return null;
+            }
+            $written .= is_string($part) ? strtr($part, ['\\' => '\\\\', "'" => "\\'"]) : "{{$part->name}}";
+        }
+
+        return strlen($written) > 60 || preg_match('/[\x00-\x1F\x7F]/', $written) === 1 ? null : "'{$written}'";
     }
 
     /**

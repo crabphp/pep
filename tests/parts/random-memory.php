@@ -750,7 +750,7 @@ final class RandomMemory
         }
         if ($type === 'T') {
             if ($depth === 0) {
-                return ["\"t{$n}\"", "'t{$n}'"];
+                return $this->text($n);
             }
             [$a, $b] = $this->value('T', $scope, $depth - 1, $functions);
             [$c, $d] = $this->value('T', $scope, $depth - 1, $functions);
@@ -801,6 +801,17 @@ final class RandomMemory
         }
 
         return ['[' . implode(', ', $pep) . ']', '[' . implode(', ', $php) . ']'];
+    }
+
+    /** A text without values, in each way to write one. */
+    private function text(int $n): array
+    {
+        $text = ["t{$n}", "t{$n}", '{t' . $n . '}', "\"{$n}\"", "it's", '\\d{2}\\', ''][mt_rand(0, 6)];
+
+        return [
+            mt_rand(0, 1) ? "'" . strtr($text, ['\\' => '\\\\', "'" => "\\'"]) . "'" : '"' . strtr($text, ['\\' => '\\\\', '"' => '\"', '{' => '\{']) . '"',
+            var_export($text, true),
+        ];
     }
 
     /**

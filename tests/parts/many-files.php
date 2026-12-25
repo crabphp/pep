@@ -234,7 +234,7 @@ foreach ([
         'b.pep:1:12 Names that start with `http.` are those of the library. Choose another name. Write: Request',
         'b.pep:2:8 Names that start with `time.` are those of the library. Choose another name. Write: now',
     ]],
-    'mistakes in the tokens and in the tree of a used file' => [['main.pep' => "use \"b\"\nprint(", 'b.pep' => "let a = 'x'"], ["b.pep:1:9 A text stands in `\"`. Write: \"hello\""]],
+    'mistakes in the tokens and in the tree of a used file' => [['main.pep' => "use \"b\"\nprint(", 'b.pep' => "let a = `x`"], ["b.pep:1:9 A text stands in `\"`, and values in it in `{ }`. Write: \"Hello {name}\""]],
     'a used file that is no text' => [['main.pep' => 'use "b"', 'b.pep' => "\xFF"], ['b.pep:1:1 This file is not valid UTF-8 text.']],
     'a test of a used file is checked' => [['main.pep' => 'use "b"', 'b.pep' => 'test "a" { assert 1 }'], ['b.pep:1:19 An `assert` needs a `bool`, and this is an `int`.']],
     'nothing is wrong with these words' => [['main.pep' => "let use = 1\nvar pub = use\npub = 2\nprint(use + pub)\nlet page = Page { users: [1] }\nprint(page.users.len)\nstruct Page { users: list<int> }"], []],
