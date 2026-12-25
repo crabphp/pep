@@ -128,8 +128,8 @@ final class RandomMemory
 
     /** Values for MySQL, made of others that change afterwards. Only some programs have them, as they need all of that part of the library. */
     private const string VALUES = <<<'PEP'
-        fn laid(v: mysql.Value): string { match v { Null -> "null", Text { value } -> value, Int { value } -> "{value}", Ints { values } -> json.write(values), Texts { values } -> values.join("+"), _ -> "other" } }
-        fn laidOut(t: string, l: list<string>, o: string?): list<mysql.Value> {
+        fn valueText(v: mysql.Value): string { match v { Null -> "null", Text { value } -> value, Int { value } -> "{value}", Ints { values } -> json.write(values), Texts { values } -> values.join("+"), _ -> "other" } }
+        fn valuesOf(t: string, l: list<string>, o: string?): list<mysql.Value> {
         var m = l
         var u = t + "!"
         var all: list<mysql.Value> = [t, m, o, t.len, l.map(fn(x) { x.len }), none, P.P1, [P.P0, P.P1]]
@@ -146,10 +146,10 @@ final class RandomMemory
         all
         }
         fn valued(t: string, l: list<string>, o: string?): string {
-        var all = laidOut(t, l, o)
+        var all = valuesOf(t, l, o)
         let old = all
         all = [old[1]] + all.slice(-3)
-        old.map(laid).join(",") + "{all.len}" + all.map(laid).join(";")
+        old.map(valueText).join(",") + "{all.len}" + all.map(valueText).join(";")
         }
 
         PEP;
