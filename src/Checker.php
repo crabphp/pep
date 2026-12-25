@@ -994,9 +994,6 @@ class Checker
         if (isset($this->around[$name])) {
             throw new Problem($position, "There is already a variable `{$name}` around this function, which sees it. Choose another name.");
         }
-        if ($this->program?->fileCalled($name, $position) !== null) {
-            throw new Problem($position, "`{$name}` is the file `{$this->program->fileCalled($name, $position)}` here. Choose another name for the variable, or for the file with `as`.");
-        }
         $this->variables[$name] = ['type' => $type, 'changes' => $changes];
     }
 
@@ -2080,11 +2077,11 @@ class Checker
     {
         $type = $this->value($node->object);
         if ($type->inner !== null) {
-            Library::refuseHidden($node->object, $node->name);
+            $this->refuseHidden($node->object, $node->name);
             throw $this->maybeMissing($node->object, $type);
         }
         if ($type->isStruct) {
-            isset($type->fields[$node->name]) || Library::refuseHidden($node->object, $node->name);
+            isset($type->fields[$node->name]) || $this->refuseHidden($node->object, $node->name);
 
             return $type->fields[$node->name]['type'] ?? throw $this->noField($type->name, $type->fields, $node->name, $node->position);
         }
@@ -2094,7 +2091,7 @@ class Checker
         if ($type === Type::string() && $node->name === 'charLen') {
             return Type::int();
         }
-        Library::refuseHidden($node->object, $node->name);
+        $this->refuseHidden($node->object, $node->name);
         if ($type->isParameter) {
             throw self::ofAny($node, $type, "nothing is known of its `{$node->name}`", "{$node->name}: fn({$type->name}): string");
         }
@@ -2110,6 +2107,24 @@ class Checker
             ucfirst($type->described()) . " has no `{$node->name}`.",
             Habits::field($type, $node->name),
         );
+    }
+
+    /** `users.find(...)` below a `let users` is about that variable, as with the names of the library. */
+    private function refuseHidden(Expression $object, string $name): void
+    {
+        Library::refuseHidden($object, $name);
+        $file = $object instanceof Name ? $this->program?->fileWith($object->name, $name, $object->position) : null;
+        if ($file !== null) {
+            throw new Problem($object->position, "`{$object->name}` is your variable here, so `{$object->name}.{$name}` is not that of {$file}. Give the variable another name, or the file with `as`.", 'let other = ...');
+        }
+    }
+
+    /** What another file has with this name, if no variable hides that file. Of types it hides none. */
+    private function elsewhere(string $name, Position $position): ?string
+    {
+        $found = $this->program?->elsewhere($name, $position);
+
+        return $found !== null && lcfirst($name) === $name && $this->seen((string) strstr($found, '.', true)) !== null ? null : $found;
     }
 
     private function maybeMissing(Expression $node, Type $type): Problem
@@ -2150,7 +2165,7 @@ class Checker
         }
         $object = $this->value($node->object);
         if ($object->inner !== null || ($object->isStruct && !isset($object->fields[$node->method])) || $object->isEnum) {
-            Library::refuseHidden($node->object, $node->method);
+            $this->refuseHidden($node->object, $node->method);
         }
         if ($object->isParameter) {
             throw self::ofAny($node, $object, "nothing is known of its `{$node->method}`", "{$node->method}: fn({$object->name}): string");
@@ -2253,7 +2268,7 @@ class Checker
             default => [null, null],
         };
         if ($wanted === null) {
-            Library::refuseHidden($node->object, $node->method);
+            $this->refuseHidden($node->object, $node->method);
             if ($object->isStruct || $object->isEnum || $object->function !== null) {
                 throw $this->noMethod($node, $object);
             }
@@ -2308,6 +2323,7 @@ class Checker
         $isSorted = $node->method === 'sorted';
         $write = $isSorted ? 'sorted(' . Habits::less($item) . ')' : "{$node->method}(fn(x) { " . ($node->method === 'map' ? 'x' : 'x == ...') . ' })';
         if (count($node->arguments) !== 1) {
+            $this->refuseHidden($node->object, $node->method);
             throw new Problem($node->position, "`{$node->method}` takes one function, and got " . self::values(count($node->arguments)) . '.', $write);
         }
         $argument = $node->arguments[0];
@@ -2330,6 +2346,7 @@ class Checker
         $type = $this->value($argument, $wanted);
         $function = $type->function;
         if ($function === null) {
+            $this->refuseHidden($node->object, $node->method);
             throw new Problem($argument->position, "`{$node->method}` needs a function, and this is {$type->described()}.", $node->method === 'find' && $type === $item ? Habits::text($node->object) . '.indexOf(' . Habits::text($argument) . ')' : $write);
         }
         if ($function->parameters !== $takes) {
@@ -2450,7 +2467,7 @@ class Checker
             'true' => 'true',
             'false' => 'false',
             'null', 'nil', 'undefined' => 'none',
-            default => $this->program?->elsewhere($node->name, $node->position) ?? $this->program?->fileToUse($node->name, $node->position),
+            default => $this->elsewhere($node->name, $node->position) ?? $this->program?->fileToUse($node->name, $node->position),
         };
         $raw = $this->inText === null ? null : $this->raw($this->inText);
         throw new Problem($node->position, match (true) {
@@ -2625,7 +2642,7 @@ class Checker
             throw new Problem($node->position, "`{$name}` is a constant, and only a function is called. Remove the `( )`.", $name);
         }
         if ($signature === null) {
-            $elsewhere = $this->program?->elsewhere($node->function, $node->position);
+            $elsewhere = $this->elsewhere($node->function, $node->position);
             throw ($elsewhere === null ? Habits::call($node->function, $node->arguments, $node->position) : null) ?? new Problem($node->position, "There is no function `{$node->function}`.", $elsewhere, isset($this->broken[$node->function]));
         }
         $isStatement = in_array($node->function, ['mysql.query', 'mysql.one', 'mysql.run'], true);

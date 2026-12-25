@@ -79,8 +79,13 @@ final class Program
                 // Nobody can declare a `print`, which the checker says.
                 $own[$name] = $name === 'print' ? $name : self::MARK . "{$file->number}.{$name}";
             }
-            $parser = new Parser($isOne ? $file->tokens : $this->joined($file), $own);
+            $wrong = new \SplObjectStorage();
+            $parser = new Parser($isOne ? $file->tokens : $this->joined($file, $wrong), $own, $file->uses);
             $script = $parser->script();
+            foreach ($wrong as $token) {
+                // It is about a variable, or stands in what the parser could not read.
+                isset($parser->ofVariables[$token]) || $this->problems[] = $wrong[$token];
+            }
             array_push($this->problems, ...$parser->problems);
             if ($parser->problems === []) {
                 $this->refuseCode($file, $script);
@@ -147,6 +152,14 @@ final class Program
         $number = $this->at($position)->uses[$name] ?? null;
 
         return $number === null ? null : $this->files[$number]->path;
+    }
+
+    /** The path of that file, if it also gives something with this name to others. */
+    public function fileWith(string $file, string $name, Position $position): ?string
+    {
+        $number = $this->at($position)->uses[$file] ?? null;
+
+        return $number !== null && ($this->files[$number]->declared[$name][1] ?? false) ? $this->files[$number]->path : null;
     }
 
     /** `users.find` for a `find` that is not in this file, but in one that it uses. */
@@ -231,11 +244,12 @@ final class Program
 
     /**
      * `users.find` becomes one name, as names of the standard library are from the start.
-     * No variable can have the name of a file, so this needs no more than the tokens.
+     * Where a variable has the name of the file, the parser takes it apart again.
      *
+     * @param \SplObjectStorage<Token, Problem> $wrong Gets those that the other file does not have, or not for all.
      * @return list<Token>
      */
-    private function joined(SourceFile $file): array
+    private function joined(SourceFile $file, \SplObjectStorage $wrong): array
     {
         $tokens = [];
         $count = count($file->tokens);
@@ -250,28 +264,31 @@ final class Program
                 $tokens[] = $token;
                 continue;
             }
-            $this->needPublic($this->files[$number], $name->text, $token->position);
+            $problem = $this->notPublic($this->files[$number], $name->text, $token->position);
             // One with a capital is wrong where it is declared, and would only be taken for a type here.
             $isConstant = ($this->files[$number]->declared[$name->text][0] ?? '') === 'const';
-            $tokens[] = new Token(TokenKind::Name, self::MARK . "{$number}." . ($isConstant ? Parser::small($name->text) : $name->text), $token->position);
+            $tokens[] = $both = new Token(TokenKind::Name, self::MARK . "{$number}." . ($isConstant ? Parser::small($name->text) : $name->text), $token->position, "{$token->text}.{$name->text}");
+            if ($problem !== null) {
+                $wrong[$both] = $problem;
+            }
             $index += 2;
         }
 
         return $tokens;
     }
 
-    private function needPublic(SourceFile $of, string $name, Position $position): void
+    private function notPublic(SourceFile $of, string $name, Position $position): ?Problem
     {
         [$kind, $isPublic, $place] = $of->declared[$name] ?? [null, false, null];
         if ($isPublic) {
-            return;
+            return null;
         }
         if ($kind !== null) {
-            $this->problems[] = new Problem($position, "`{$name}` is private to its file. Put `pub` before it in {$of->path}, line {$place->line}.", "pub {$kind} {$name}");
-            return;
+            return new Problem($position, "`{$name}` is private to its file. Put `pub` before it in {$of->path}, line {$place->line}.", "pub {$kind} {$name}");
         }
         $names = implode(', ', array_map(static fn(string $name): string => "`{$name}`", array_keys($of->public())));
-        $this->problems[] = new Problem($position, "There is no `{$name}` in {$of->path}. " . ($names === '' ? 'Nothing in it is `pub`.' : "It has {$names}."));
+
+        return new Problem($position, "There is no `{$name}` in {$of->path}. " . ($names === '' ? 'Nothing in it is `pub`.' : "It has {$names}."));
     }
 
     /** Only the file that is started runs code, and only when no other uses it. */

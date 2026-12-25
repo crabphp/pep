@@ -126,8 +126,11 @@ final class Parser
     /** How many `(` and `[` are open. A line does not end inside one. */
     private int $open = 0;
 
-    /** @var array<string, true> The variables here that are called like a part of the library, such as `file`. */
+    /** @var array<string, true> The variables here that are called like a part of the library, such as `file`, or like a file that is used. */
     private array $hiding = [];
+
+    /** @var \SplObjectStorage<Token, true> The names of what is in another file that turned out to be about a variable, as `users.len`. */
+    public \SplObjectStorage $ofVariables;
 
     /** @var array<string, true> The words of the language that were to be the name of something. */
     private array $wrongNames = [];
@@ -141,11 +144,15 @@ final class Parser
     /**
      * @param non-empty-list<Token> $tokens
      * @param array<string, string> $own What the functions and types of this file are called in the whole program.
+     * @param array<string, int> $files The files that it uses, by the name that each has here.
      */
     public function __construct(
         private array $tokens,
         private readonly array $own = [],
-    ) {}
+        private readonly array $files = [],
+    ) {
+        $this->ofVariables = new \SplObjectStorage();
+    }
 
     public function script(): Block
     {
@@ -183,6 +190,10 @@ final class Parser
                 $this->depth = $depth;
                 $this->condition = null;
                 $this->hiding = $hiding;
+                if (in_array($this->tokens[$start]->text, ['let', 'var'], true)) {
+                    // It is a variable all the same, so what comes after it is not wrong because of this.
+                    $this->hide($this->tokens[$start + 1]->text);
+                }
                 $this->open = 0;
                 $this->skipStatement($start);
                 while (($next = $this->operatorAhead()) !== null) {
@@ -202,6 +213,10 @@ final class Parser
             // One is never closed, so only braces count.
             $this->index = $at;
             $this->skipBrackets($start, false);
+        }
+        if ($this->files !== []) {
+            // What is not read could be about any variable with the name of a file.
+            array_map(fn(Token $token) => $this->ofVariables[$token] = true, array_slice($this->tokens, $at, max(0, $this->index - $at)));
         }
     }
 
@@ -524,10 +539,10 @@ final class Parser
         return new Test($position, $name, $this->alone($this->block(...)));
     }
 
-    /** A variable that is called like a part of the library is meant from here on, as in `file.name`. */
+    /** A variable that is called like a part of the library, or like another file, is meant from here on, as in `file.name`. */
     private function hide(string $name): void
     {
-        if ($name === 'int' || in_array($name, Lexer::MODULES, true)) {
+        if ($name === 'int' || isset($this->files[$name]) || in_array($name, Lexer::MODULES, true)) {
             $this->hiding[$name] = true;
         }
     }
@@ -1330,6 +1345,7 @@ final class Parser
     /** `file.name` where `file` is a variable: a field of it, or a method. */
     private function ofVariable(Token $token): Expression
     {
+        $this->ofVariables[$token] = true;
         [$variable, $name] = explode('.', $token->name ?? $token->text);
         $object = new Name($token->position, $variable);
         $at = $token->position;
@@ -1584,6 +1600,10 @@ final class Parser
             $this->close($open, TokenKind::CloseList);
 
             return new Pattern($open->position, items: $items);
+        }
+        if ($this->isHidden($token)) {
+            $this->ofVariables[$token] = true;
+            throw self::noPattern($token->position, $token->name ?? $token->text);
         }
         $name = $this->name('something to compare with');
         if ($name->text === '_') {

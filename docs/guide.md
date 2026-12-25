@@ -54,7 +54,7 @@ Other files see it with a `pub` before it: see [more than one file](#more-than-o
 
 ### Names of variables
 
-A variable may be called like a part of Pep, such as `file` or `time`. Where it can be seen, `file.name` is about the variable: after `let file = file.read(path)?` there is no `file.write`.
+A variable may be called like a part of Pep, such as `file` or `time`. Where it can be seen, `file.name` is about the variable: after `let file = file.read(path)?` there is no `file.write`. So it is with a [file of your own](#more-than-one-file) that is used.
 
 ## Operators
 
@@ -933,7 +933,8 @@ print(users.limit)                                // -> 100
 
 - The path starts from the folder of the file with the `use`, and has no `.pep`: `use "../users"` is one folder up.
 - A path that starts with `/` is looked for from that folder upwards, and the first one with such a file counts: in all files of a project `use "/shop/users"` is the same `shop/users.pep`. It is not looked for above your home folder.
-- `use "shop/users" as buyers` gives it another name, for when two files or a file and a part of Pep, such as `time`, have the same one. No variable can have the name of a file that is used: write `let all = users.all()`.
+- `use "shop/users" as buyers` gives it another name, for when two files or a file and a part of Pep, such as `time`, have the same one.
+- A variable or a parameter may be called like a file that is used. From there to the end of its block `users.len` is about the variable, so after `let users = users.all()` there is no `users.find`. `users.User` is still the type of that file.
 - Only the file that is started runs code. One that another file uses has declarations and tests and nothing else, so put code in a function that others call.
 - A variable cannot be `pub`. What never changes is a [`const`](#constants), and any other value comes from a function.
 - What a `pub` names, such as the types of a function and its `fails`, has to be `pub` as well.

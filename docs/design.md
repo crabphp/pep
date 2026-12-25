@@ -238,7 +238,7 @@ let user = users.find(5)?
 - Only the file that is started runs code. In a file that another uses, code outside functions is refused, and constants are no code: nothing happens because of a `use`, and the order of files means nothing.
 - Files may use each other, and each is read once.
 - What a `pub` names has to be `pub` as well: who calls a function can write down what it takes, gives and fails with.
-- A variable cannot have the name of a file that is used, for the same reason that it cannot have that of another variable. `users.get(1)` never means two things.
+- A variable may have the name of a file that is used, and hides it to the end of its block, as with the parts of the library: files are called `request`, `links` and `user`, and so are variables. Types start with a capital, so `links.Link` never is about a variable. Who meant the file is told why it is not.
 - Not there: private fields, giving on what another file has, and naming single functions in a `use`.
 
 ## Tests

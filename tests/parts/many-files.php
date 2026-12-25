@@ -216,10 +216,6 @@ foreach ([
         'main.pep:3:16 `Users` cannot be the name of a file here: that is a word of your own that starts with a small letter. Give it one with `as`. Write: use "users" as users',
     ]],
     'not at the top' => [['main.pep' => "let a = 1\nuse \"users\""], ['main.pep:2:1 A `use` goes at the top of the file, before all else.']],
-    'a variable with the name of a file' => [['main.pep' => "use \"users\"\nlet users = [users.find()]\nfn f(users: int) { }"], [
-        'main.pep:2:5 `users` is the file `users.pep` here. Choose another name for the variable, or for the file with `as`.',
-        'main.pep:3:6 `users` is the file `users.pep` here. Choose another name for the variable, or for the file with `as`.',
-    ]],
     'a file is no value' => [['main.pep' => "use \"users\"\nprint(users)"], ['main.pep:2:7 `users` is the file `users.pep`. Say what in it, such as `users.find(...)`.']],
     'pub before something else' => [['main.pep' => "pub let a = 1\npub test \"a\" { }\npub a = 1"], [
         'main.pep:1:1 A variable cannot be `pub`. What never changes is a `const`, and a function can give any other value. Write: pub const limit = 100',
