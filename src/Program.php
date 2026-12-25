@@ -28,6 +28,9 @@ final class Program
     /** What every name of a program with more than one file starts with, so that messages can find them. */
     private const string MARK = "\x01";
 
+    /** How many names of a file a message lists at most, and one more when that is the last. */
+    private const int SHOWN = 5;
+
     /** @var list<Problem> */
     public array $problems = [];
 
@@ -122,10 +125,21 @@ final class Program
     /** `2.User` as it is called in the file of this position: `User`, `users.User`, or what comes after its `as`. */
     public function inWordsOf(Position $position, string $text): string
     {
-        $file = $this->at($position);
-        if ($file === null || count($this->files) === 1) {
+        return $position->isLibrary ? $text : $this->inWordsOfFile($this->numberAt($position), $text);
+    }
+
+    /** The number of the file that this position is in, for inWordsOfFile(). */
+    public function numberAt(Position $position): int
+    {
+        return $this->at($position)->number ?? 0;
+    }
+
+    public function inWordsOfFile(int $number, string $text): string
+    {
+        if (count($this->files) === 1) {
             return $text;
         }
+        $file = $this->files[$number];
 
         return (string) preg_replace_callback('/' . self::MARK . '(\d+)\.(\w+)/', function (array $found) use ($file): string {
             $number = (int) $found[1];
@@ -261,7 +275,7 @@ final class Program
                 $tokens[] = $token;
                 continue;
             }
-            $this->needPublic($this->files[$number], $name->text, $token->position);
+            $this->needPublic($this->files[$number], $token->text, $name->text, $token->position);
             // One with a capital is wrong where it is declared, and would only be taken for a type here.
             $isConstant = ($this->files[$number]->declared[$name->text][0] ?? '') === 'const';
             $tokens[] = new Token(TokenKind::Name, self::MARK . "{$number}." . ($isConstant ? Parser::small($name->text) : $name->text), $token->position);
@@ -271,7 +285,8 @@ final class Program
         return $tokens;
     }
 
-    private function needPublic(SourceFile $of, string $name, Position $position): void
+    /** @param string $file What the file is called where the name stands. */
+    private function needPublic(SourceFile $of, string $file, string $name, Position $position): void
     {
         [$kind, $isPublic, $place] = $of->declared[$name] ?? [null, false, null];
         if ($isPublic) {
@@ -281,8 +296,40 @@ final class Program
             $this->problems[] = new Problem($position, "`{$name}` is private to its file. Put `pub` before it in {$of->path}, line {$place->line}.", "pub {$kind} {$name}");
             return;
         }
-        $names = implode(', ', array_map(static fn(string $name): string => "`{$name}`", array_keys($of->public())));
-        $this->problems[] = new Problem($position, "There is no `{$name}` in {$of->path}. " . ($names === '' ? 'Nothing in it is `pub`.' : "It has {$names}."));
+        $names = array_keys($of->public());
+        $near = self::nearest($name, $names);
+        if ($near !== null) {
+            $names = [$near, ...array_diff($names, [$near])];
+        }
+        $more = count($names) - self::SHOWN;
+        $shown = implode(', ', array_map(static fn(string $name): string => "`{$name}`", array_slice($names, 0, $more > 1 ? self::SHOWN : null)));
+        $this->problems[] = new Problem(
+            $position,
+            "There is no `{$name}` in {$of->path}. " . ($names === [] ? 'Nothing in it is `pub`.' : "It has {$shown}" . ($more > 1 ? " and {$more} more." : '.')),
+            $near === null ? null : "{$file}.{$near}",
+        );
+    }
+
+    /**
+     * The name that was likely meant: with other capitals, or with a letter or a few that are wrong, missing or too many.
+     *
+     * @param list<string> $names
+     */
+    private static function nearest(string $wanted, array $names): ?string
+    {
+        // One wrong in three letters.
+        $near = null;
+        $least = [max(1, intdiv(strlen($wanted), 3)) + 1, 0];
+        foreach (strlen($wanted) > 1 ? $names : [] as $name) {
+            [$a, $b] = [strtolower($wanted), strtolower($name)];
+            // Two letters in the wrong order are one mistake. Of `Gone` and `gone` it is the one with the same capitals.
+            $distance = [count_chars($a) === count_chars($b) ? min(1, levenshtein($a, $b)) : levenshtein($a, $b), levenshtein($wanted, $name)];
+            if ($distance < $least) {
+                [$near, $least] = [$name, $distance];
+            }
+        }
+
+        return $near;
     }
 
     /** Only the file that is started runs code, and only when no other uses it. */
