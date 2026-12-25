@@ -1013,8 +1013,8 @@ for ($i = 0; $i < 10; $i++) {
         . "function slice(\$l, \$a, \$b) { \$n = count(\$l); return array_slice(\$l, at(\$a, \$n), max(0, at(\$b, \$n) - at(\$a, \$n))); }\n"
         . "function cut(\$t, \$a, \$b) { \$n = strlen(\$t); return substr(\$t, at(\$a, \$n), max(0, at(\$b, \$n) - at(\$a, \$n))); }\n"
         . "function unique(\$l) { return array_values(array_unique(\$l, is_string(\$l[0] ?? '') ? SORT_STRING : SORT_REGULAR)); }\n"
-        // As texts also where they look like numbers.
-        . "function least(\$l) { sort(\$l, is_string(\$l[0]) ? SORT_STRING : SORT_REGULAR); return \$l[0]; }\nfunction most(\$l) { sort(\$l, is_string(\$l[0]) ? SORT_STRING : SORT_REGULAR); return \$l[count(\$l) - 1]; }\n"
+        // As texts also where they look like numbers. Of equal ones, such as 0.0 and -0.0, the first.
+        . "function least(\$l) { sort(\$l, is_string(\$l[0]) ? SORT_STRING : SORT_REGULAR); return \$l[0]; }\nfunction most(\$l) { \$m = \$l[0]; foreach (\$l as \$x) if ((is_string(\$x) ? strcmp(\$x, \$m) : \$x <=> \$m) > 0) \$m = \$x; return \$m; }\n"
         . "function same(\$a, \$b) { if (!is_array(\$a) || !is_array(\$b)) return is_float(\$a) && is_float(\$b) ? \$a == \$b : \$a === \$b;\nif (count(\$a) !== count(\$b)) return false;\nforeach (\$a as \$k => \$v) if (!array_key_exists(\$k, \$b) || !same(\$v, \$b[\$k])) return false;\nreturn true; }\n"
         . "function place(\$l, \$x) { foreach (\$l as \$k => \$v) if (same(\$v, \$x)) return \$k; return null; }\n"
         . "function mapped(\$l, \$f) { return array_map(\$f, \$l); }\nfunction filtered(\$l, \$f) { return array_values(array_filter(\$l, \$f)); }\nfunction found(\$l, \$f) { foreach (\$l as \$x) if (\$f(\$x)) return \$x; return null; }\n"
