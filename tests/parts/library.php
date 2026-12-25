@@ -318,7 +318,7 @@ foreach ([
     "fn h(r: http.Request): string { \"\" }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[2, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is a `fn(http.Request): string`.', 'fn h(request: http.Request): http.Response {']],
     "error A\nfn h(r: http.Request): http.Response fails A { fail A }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[3, 27, 'This function can fail with `A`, and here it may not fail. Handle it in the function with `catch`.', 'A -> ...']],
     'http.serve("127.0.0.1:1", 5)?' => [[1, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is an `int`.', 'fn(request) { ... }']],
-    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `Client`, `CannotListen`, `text`, `json`, `redirect`, `makeHead`, `client`, `asked`, `header`, `cookie`, `setCookie`, `values`, `allValues`, `fields`, `uploads`, `static`, `serve`, `Call`, `Reason`, `Failed`, `get`, `post`, `postForm`, `isOk`, `headerOf`, `send`, `Server`, `start`, `stop` and `setClient`.', null]],
+    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `Client`, `CannotListen`, `text`, `json`, `redirect`, `makeHead`, `client`, `asked`, `header`, `cookie`, `setCookie`, `values`, `allValues`, `fields`, `uploads`, `static`, `serve`, `Call`, `Reason`, `Failed`, `get`, `post`, `postForm`, `isOk`, `headerOf`, `send`, `makeRequest`, `Server`, `start`, `stop` and `setClient`.', null]],
     'let x = @word("a")' => [[1, 9, 'Pep does not know `@`.', null]],
 ] as $source => $expected) {
     same("refuse {$source}", $expected, array_map(
@@ -489,6 +489,40 @@ foreach ([
     'print(http.makeHead(["A": "b\nX: c"]))' => 'test.pep:1:7  The header `A` has a new line or another control character in its value.',
     'print(http.redirect("/", 200).status)' => 'test.pep:1:7  200 is no status of a redirect. Use 301, 302, 303, 307 or 308.',
     'print(crypto.random(6, 1))' => 'test.pep:1:7  crypto.random needs the smaller number first.',
+// The request that a server gets for a call. tests/client-forms.php compares forms with files with those that are sent.
+$source = <<<'PEP'
+    fn show(call: http.Call) {
+        let request = http.makeRequest(call)
+        print("{request.method} {request.path} [{request.query}] {request.body} " + request.head.replace("\r\n", "|"))
+    }
+    show(http.Call { url: "/" })
+    show(http.Call { url: "/a b?x=1#y", query: ["q": "a b"], token: "t" })
+    show(http.Call { url: "https://shop.example/todos", method: "post", body: "[1]", headers: [http.Header { name: "Cookie", value: "a=b" }] })
+    show(http.Call { url: "/form", method: "POST", form: ["a": "b c"] })
+    let picture = http.Upload { name: "picture", file: "a.png", type: "image/png", body: "\r\n--Pep" }
+    let request = http.makeRequest(http.Call { url: "/", method: "POST", form: ["title": "Crab"], uploads: [picture, http.Upload { name: "none", file: "", body: "" }] })
+    print(http.fields(request)["title"] ?? "none")
+    print(http.uploads(request) == [picture])
+    PEP;
+same('requests of calls', [<<<'TEXT'
+    GET / []  Host: localhost|Connection: close|User-Agent: Pep|
+    GET /a%20b [x=1&q=a%20b]  Host: localhost|Connection: close|Authorization: Bearer t|User-Agent: Pep|
+    POST /todos [] [1] Host: shop.example|Connection: close|Cookie: a=b|User-Agent: Pep|Content-Length: 3|Content-Type: application/json|
+    POST /form [] a=b%20c Host: localhost|Connection: close|User-Agent: Pep|Content-Length: 7|Content-Type: application/x-www-form-urlencoded|
+    Crab
+    true
+
+    TEXT, '', 0], program($source));
+modes('requests of calls and memory', <<<'PEP'
+    var kept: list<http.Request> = []
+    for i in 0..40 {
+        var form = ["n": "{i}"]
+        form["x{i}"] = "y".repeat(i)
+        kept.push(http.makeRequest(http.Call { url: "/{i}", method: "POST", form, uploads: [http.Upload { name: "f", file: "{i}.txt", body: "body {i}" }] }))
+    }
+    print(kept[39].path + (http.fields(kept[39])["n"] ?? "") + http.uploads(kept[7])[0].body + http.uploads(kept[39])[0].file)
+    PEP, "/3939body 739.txt\n");
+
     "let n = 1\nprint(crypto.random(-9223372036854775807, 9223372036854775807))" => 'test.pep:2:7  This result does not fit in an int.',
     "var a = [1]\nlet n = time.now()\na.insert(5, n)" => 'test.pep:3:3  There is no place 5 in this list, whose `len` is 1.',
     "fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serve(\"127.0.0.1:1\", h, http.Settings { bodyLimit: -1 })?" => 'test.pep:2:1  The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is -1.',
@@ -500,3 +534,5 @@ same('a mistake with the library in another file', ['', "times.pep:2:31  This re
     'main.pep' => "use \"times\"\nprint(times.show(9223372036854775807))",
     'times.pep' => "\npub fn show(year: int): int { time.from(time.Date { year: year }) }",
 ]) . ' && ' . realpath(__DIR__ . '/../../bin/pep') . ' run main.pep'));
+    'print(http.makeRequest(http.Call { url: "nowhere" }).path)' => 'test.pep:1:7  An address starts with https:// or http://, and this one is `nowhere`.',
+    'print(http.makeRequest(http.Call { url: "/", uploads: [http.Upload { name: "a", file: "b", body: "" }] }).path)' => 'test.pep:1:7  A call with `uploads` needs a `method` that sends a body, such as "POST".',

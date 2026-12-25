@@ -74,10 +74,8 @@ http.serve(program.env("ADDRESS") ?? "127.0.0.1:8080", handle, http.Settings { b
 // Tests, for a folder that may be written to: FOLDER=/tmp/pictures pep test examples/pictures.pep
 
 fn send(title: string, name: string, type: string, body: string): http.Response {
-    let head = "Content-Type: multipart/form-data; boundary=B\r\n"
-    let field = "--B\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\n{title}\r\n"
-    let sent = "--B\r\nContent-Disposition: form-data; name=\"picture\"; filename=\"{name}\"\r\nContent-Type: {type}\r\n\r\n{body}\r\n"
-    handle(http.Request { method: "POST", head: head, body: field + sent + "--B--\r\n" })
+    let picture = http.Upload { name: "picture", file: name, type, body }
+    handle(http.makeRequest(http.Call { url: "/", method: "POST", form: ["title": title], uploads: [picture] }))
 }
 
 test "a picture is kept, shown and given back" {

@@ -6,7 +6,8 @@
 // Inside, what goes wrong is written down in the connection, and only http.send makes a failure of it: so a
 // connection is always closed again.
 
-// What to ask for. `query` comes after the `?` of the address, and `form` is a body as an HTML form sends it. `seconds` is the
+// What to ask for. `query` comes after the `?` of the address, and `form` is a body as an HTML form sends it, also
+// with files in `uploads`. `seconds` is the
 // time for everything, and `connectSeconds` that until the server is there. With `retries` it asks again after `pause` seconds when the
 // server cannot be reached or has a problem of its own. `limit` is how many bytes the body of the answer may have.
 struct http.Call {
@@ -17,6 +18,7 @@ struct http.Call {
     body: string = ""
     type: string = "application/json"
     form: map<string, string> = []
+    uploads: list<http.Upload> = []
     token: string = ""
     user: string = ""
     password: string = ""
@@ -73,9 +75,34 @@ fn http.send(call: http.Call): http.Response fails http.Failed {
                 continue
             }
         }
-        if left < 1 || !(answer.status == 429 || answer.status >= 500) { return answer }
-        left -= 1
+        if isLast || !(answer.status == 429 || answer.status >= 500) { return answer }
         @client_pause(call.pause)
+    }
+}
+
+// The request that a server gets when this call is sent, for a test that gives it to a handler. So the address may also
+// be only a path.
+fn http.makeRequest(call: http.Call): http.Request {
+    let problem: string = @value(@client_problem(call))
+    if problem != "" { @stop(@place(@word("")), @word(problem)) }
+    let place = @client_place(@word(if call.url.startsWith("/") { "http://localhost" + call.url } else { call.url }))
+    if @load(place) < 0 { @stop(@place(@word("")), @load(place + 8)) }
+    @client_ask_for(place, call.query)
+    let request = @client_request(call, place, call.method.upper(), true, true)
+    let from = request + 16
+    // `POST /path?query HTTP/1.1`, then the headers, an empty line and the body.
+    let line = @find_byte(from, 13, @load(request + 8))
+    let method = @find_byte(from, 32, line)
+    let target = from + method + 1
+    let size = line - method - 10
+    let path = @find_byte(target, 63, size)
+    let end = @find(request, @word("\r\n\r\n"), line) + 2
+    http.Request {
+        method: @value(@copied_text(from, method)),
+        path: @value(@copied_text(target, path)),
+        query: @value(if path == size { @word("") } else { @copied_text(target + path + 1, size - path - 1) }),
+        head: @value(@copied_text(from + line + 2, end - line - 2)),
+        body: @value(@copied_text(from + end + 2, @load(request + 8) - end - 2)),
     }
 }
 
@@ -119,7 +146,7 @@ fn @client_follow(call: http.Call, tries: int): http.Response fails http.Failed 
         if !isThere {
             // The other one is somebody else, whom neither the headers nor the body are for.
             isSame = false
-            if hasBody && (call.body != "" || call.form.len > 0) { fail http.Failed { reason: http.Reason.Answer, problem: "The server sent the call with its body to another host. Ask that one yourself if you trust it." } }
+            if hasBody && (call.body != "" || @client_has_form(call)) { fail http.Failed { reason: http.Reason.Answer, problem: "The server sent the call with its body to another host. Ask that one yourself if you trust it." } }
         }
         address = @value(joined)
     }
@@ -151,16 +178,30 @@ fn @client_problem(call: http.Call): int {
     @http_name_bytes(names)
     let method = @word(call.method)
     if call.method == "" || !@http_is_name(names, method + 16, call.method.len) || call.method == "CONNECT" { return @word("`{call.method}` cannot be the method of a call.") }
+    if call.body != "" && call.uploads.len > 0 { return @word("A call has a `body` or `uploads`, and not both.") }
     if call.body != "" && call.form.len > 0 { return @word("A call has a `body` or a `form`, and not both.") }
     if call.token != "" && call.user != "" { return @word("A call has a `token` or a `user`, and not both.") }
     if call.user.contains(":") { return @word("The `user` of a call cannot have a `:` in it.") }
     if @http_has_control(@word(call.type)) || @http_has_control(@word(call.token)) { return @word("The `type` or the `token` of a call has a new line or another control character in it.") }
+    if call.uploads.len > 0 {
+        let verb = call.method.upper()
+        if verb == "GET" || verb == "HEAD" { return @word("A call with `uploads` needs a `method` that sends a body, such as \"POST\".") }
+        for name, value in call.form {
+            if @http_has_control(@word(name)) { return @word("The name of a field in the `form` of a call has a new line or another control character in it.") }
+        }
+        for upload in call.uploads {
+            if @http_has_control(@word(upload.name)) || @http_has_control(@word(upload.file)) || @http_has_control(@word(upload.type)) {
+                return @word("The `name`, the `file` or the `type` of an upload has a new line or another control character in it.")
+            }
+        }
+    }
     for header in call.headers {
         let name = @word(header.name)
         if header.name == "" || !@http_is_name(names, name + 16, header.name.len) { return @word("`{header.name}` cannot be the name of a header.") }
         if @http_has_control(@word(header.value)) { return @word("The header `{header.name}` has a new line or another control character in it.") }
         let small = header.name.lower()
         if small == "host" || small == "content-length" || small == "transfer-encoding" || small == "connection" { return @word("Pep writes the header `{header.name}` itself.") }
+        if small == "content-type" && call.uploads.len > 0 { return @word("Pep writes the header `{header.name}` of a call with `uploads` itself.") }
         if small == "authorization" && (call.token != "" || call.user != "") { return @word("A call has a `token`, a `user` or the header `Authorization`, and only one of them.") }
     }
     @word("")
@@ -295,6 +336,39 @@ fn @client_values(values: map<string, string>): string {
     parts.join("&")
 }
 
+fn @client_has_form(call: http.Call): bool { call.form.len > 0 || call.uploads.len > 0 }
+
+// What stands between the parts of a form with files. By chance it is in none of them, and that is checked as well.
+fn @client_boundary(call: http.Call): string {
+    let bytes = @scratch(16)
+    while true {
+        @chance(bytes, 16)
+        let boundary: string = @value(@join(@word("Pep"), @hex_text(bytes, 16)))
+        if !call.form.values().any(fn(value) { value.contains(boundary) }) && !call.uploads.any(fn(upload) { upload.body.contains(boundary) }) { return boundary }
+    }
+}
+
+// Writes a form with files, and gives how long it is. To the place 0 it writes nothing.
+fn @client_parts(to: int, call: http.Call, boundary: string): int {
+    var at = 0
+    for name, value in call.form { at = @client_part(to, at, "--{boundary}\r\nContent-Disposition: form-data; name={@client_quoted(name)}\r\n\r\n", value) }
+    for upload in call.uploads {
+        let type = if upload.type == "" { "" } else { "\r\nContent-Type: " + upload.type }
+        at = @client_part(to, at, "--{boundary}\r\nContent-Disposition: form-data; name={@client_quoted(upload.name)}; filename={@client_quoted(upload.file)}{type}\r\n\r\n", upload.body)
+    }
+    let end = "--{boundary}--\r\n"
+    if to != 0 { @http_put(to + at, @word(end)) }
+    at + end.len
+}
+
+fn @client_part(to: int, at: int, head: string, value: string): int {
+    if to != 0 { @http_put(@http_put(@http_put(to + at, @word(head)), @word(value)), @word("\r\n")) }
+    at + head.len + value.len + 2
+}
+
+// As @http_parameter reads it, and most others do.
+fn @client_quoted(text: string): string { "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\"" }
+
 fn @client_ask_for(place: int, query: map<string, string>) {
     if query.len == 0 { return }
     let target: string = @value(@load(place + 24))
@@ -347,6 +421,17 @@ fn @client_request(call: http.Call, place: int, method: string, hasBody: bool, i
         if call.user != "" { text += "Authorization: Basic " + (call.user + ":" + call.password).base64() + "\r\n" }
     }
     if !hasAgent { text += "User-Agent: Pep\r\n" }
+    if hasBody && call.uploads.len > 0 {
+        let boundary = @client_boundary(call)
+        let size = @client_parts(0, call, boundary)
+        text += "Content-Length: {size}\r\nContent-Type: multipart/form-data; boundary={boundary}\r\n\r\n"
+        // The files are only copied once, as they can be large.
+        let request = @scratch(16 + text.len + size)
+        @store(request, 0)
+        @store(request + 8, text.len + size)
+        @client_parts(@http_put(request + 16, @word(text)), call, boundary)
+        return request
+    }
     let body = if !hasBody { "" } else if call.form.len > 0 { @client_values(call.form) } else { call.body }
     if body != "" || method == "POST" || method == "PUT" || method == "PATCH" { text += "Content-Length: {body.len}\r\n" }
     if body != "" && !hasType { text += "Content-Type: " + (if call.form.len > 0 { "application/x-www-form-urlencoded" } else { call.type }) + "\r\n" }

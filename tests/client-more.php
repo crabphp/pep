@@ -111,6 +111,7 @@ $few = [];
 foreach (['the plainest', 'a query', 'headers', 'a form', 'a user'] as $name) {
     $few[] = [$requests[$name][0], '200 ' . $requests[$name][1]];
 }
+$few[] = [$sent(['form' => ['a' => 'b'], 'uploads' => [$upload, $upload]]), "200 POST /a HTTP/1.1\r\n{$host}{$agent}Content-Length: "];
 foreach ($cases as $name => $case) {
     if (str_starts_with($name, 'to ') || str_starts_with($name, 'POST') || $name === 'in circles' || $name === 'nothing listens') {
         $few[] = $case;

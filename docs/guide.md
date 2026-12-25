@@ -1211,6 +1211,22 @@ http.serve("127.0.0.1:8080", handle, http.Settings { bodyLimit: 20 * 1048576, lo
 
 - `bodyLimit` is how many bytes a body may have, up to 100 MB. A larger one is refused with the status 413. All of a body is in memory while its request is answered.
 - `log: true` prints a line for each answer: the time in UTC, the method, the path, the status, the bytes sent and the milliseconds it took, as in `2026-12-25T05:06:07Z GET /todos 200 312 0.42`. The query is left out, as it may have secrets. A request that could not be read has `-` for what is not known.
+`http.makeRequest` makes the whole request out of an [`http.Call`](#calling-other-services), as a server would get it: with a form, files, JSON, a token or a query. Its `url` can be only a path:
+
+```pep
+fn handle(request: http.Request): http.Response {
+    let picture = http.uploads(request).first() ?? return http.Response { status: 422 }
+    http.text("{http.fields(request)["title"] ?? ""}: {picture.file}")
+}
+
+test "an upload" {
+    let picture = http.Upload { name: "picture", file: "crab.png", type: "image/png", body: "not really" }
+    let call = http.Call { url: "/pictures", method: "POST", form: ["title": "Crab"], uploads: [picture] }
+    assert handle(http.makeRequest(call)).body == "Crab: crab.png"
+    assert handle(http.makeRequest(http.Call { ...call, uploads: [] })).status == 422
+}
+```
+
 - `problem` is a function that gives the answer where the server has to make one itself:
 
 ```pep server
@@ -1410,6 +1426,7 @@ mysql.use("mysql://user:password@127.0.0.1:3306/shop")
 print(json.write(cheap(100)))
 print(add("crab", 5) catch { mysql.Duplicate { problem } -> 0 })
 print(show(1).status)
+| `uploads` | | files that go along with the `form`, or alone, as `multipart/form-data`: see below |
 ```
 
 - `mysql.query` gives a list, `mysql.one` the first row or fails with `mysql.NoRow`, and `mysql.run` is for all that gives no rows: it gives `changed`, how many rows it changed, and `id`, the number of a new one. An `update` to what a row has already does not count, so `changed` is no way to ask whether there is such a row.
@@ -1420,6 +1437,24 @@ print(show(1).status)
 - In `in (?)` and `not in (?)` a list is its items: `mysql.query("select * from products where id in (?)", [1, 5])`. It can be a list of `int`, `float`, `string`, `bool` or an enum. With an empty list `in` finds nothing and `not in` everything. The `?` has to be alone in there: `in (?, ?)` with a list is a mistake, as is a list that is `none`. MySQL takes at most 65,535 values in one statement.
 - Whole numbers become `int`, or `float` when the field is one. `FLOAT` and `DOUBLE` become `float`, and a `DECIMAL` a `float` or, with every digit, a `string`. Dates are a `string`: see `time.read`. So is a `BLOB`, with its bytes as they are. A column that can be null needs a type like `string?`, and `none` as a value is written as null.
 - A value inside the text of a statement, `"... where id = {id}"`, is refused. That is how strangers get to write statements of their own.
+A file is an `http.Upload`, the same struct that [`http.uploads`](#forms-and-uploads) gives. Without a `type` it is `application/octet-stream`:
+
+```pep
+fn handle(request: http.Request): http.Response {
+    let picture = http.uploads(request).first() ?? return http.Response { status: 422 }
+    http.text("{http.fields(request)["title"] ?? ""}: {picture.file}, {picture.body.len} bytes")
+}
+
+let server = http.start(handle)
+let answer = http.send(http.Call {
+    url: server.address + "/pictures",
+    method: "POST",
+    form: ["title": "Crab"],
+    uploads: [http.Upload { name: "picture", file: "crab.png", type: "image/png", body: "not really" }],
+})?
+print(answer.body)                                         // -> Crab: crab.png, 10 bytes
+```
+
 - A statement is a [`mysql.Sql`](#statements-in-parts) and no `string`, also in a variable or as the parameter of a function. When it is put together while running, the number of `?` is only checked then.
 - A wrong statement or a database that is gone is not a failure to handle. It ends the request with the status 500 and says why, with the line.
 - For a transaction, `mysql.run("start transaction")` and then `mysql.run("commit")`. One that a request does not end is rolled back.

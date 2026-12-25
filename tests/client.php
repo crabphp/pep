@@ -612,6 +612,33 @@ foreach (call($program, array_column($requests, 0)) as $i => $result) {
 }
 same('what stays of the headers', [[['name' => 'X-A', 'value' => '1'], ['name' => 'x-a', 'value' => '2']], 'text/plain; charset=x'], [$result['headers'], $result['type']]);
 
+// A form with files, as it is sent. What is in it, against PHP, is further down.
+$upload = ['name' => 'f', 'file' => 'a.txt', 'body' => 'A'];
+$sent = static fn(array $form): array => ['url' => "{$url}/a", 'method' => 'POST', ...$form];
+$parts = call($program, [
+    $sent(['form' => ['x' => '1', 'a"\\' => "\r\n"], 'uploads' => [$upload, ['name' => 'g"', 'file' => '', 'type' => '', 'body' => ''], ['name' => 'f', 'file' => 'é"\\.png', 'type' => 'image/png', 'body' => '--']]]),
+    $sent(['uploads' => [$upload], 'token' => 't']), $sent(['uploads' => [$upload]]), $sent(['url' => "{$url}/to/307?" . rawurlencode('/echo'), 'uploads' => [$upload], 'follow' => true]),
+    $sent(['url' => "{$url}/to/303?" . rawurlencode('/echo'), 'uploads' => [$upload], 'follow' => true]), $sent(['url' => "{$url}/to/307?" . rawurlencode("http://localhost:{$other}/echo"), 'uploads' => [$upload], 'follow' => true]),
+]);
+$boundaries = [];
+$withoutChance = static function (array $result) use (&$boundaries): string {
+    preg_match('/boundary=(Pep[0-9a-f]{32})\r/', $result['body'], $found);
+    $boundaries[] = $found[1] ?? '';
+
+    return str_replace($found[1] ?? '-', 'B', shown($result));
+};
+$one = "--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\nContent-Type: application/octet-stream\r\n\r\nA\r\n";
+$all = "--B\r\nContent-Disposition: form-data; name=\"x\"\r\n\r\n1\r\n--B\r\nContent-Disposition: form-data; name=\"a\\\"\\\\\"\r\n\r\n\r\n\r\n{$one}--B\r\nContent-Disposition: form-data; name=\"g\\\"\"; filename=\"\"\r\n\r\n\r\n"
+    . "--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"é\\\"\\\\.png\"\r\nContent-Type: image/png\r\n\r\n--\r\n--B--\r\n";
+$expected = static fn(string $body, string $path = '/a', string $more = ''): string => "200 POST {$path} HTTP/1.1\r\n{$host}{$more}{$agent}Content-Length: " . strlen($body) + 34 * substr_count($body, '--B') . "\r\nContent-Type: multipart/form-data; boundary=B\r\n\r\n{$body}";
+same('a form with files', $expected($all), $withoutChance($parts[0]));
+same('only a file', $expected("{$one}--B--\r\n", '/a', "Authorization: Bearer t\r\n"), $withoutChance($parts[1]));
+same('the same again', $expected("{$one}--B--\r\n"), $withoutChance($parts[2]));
+same('files to another place', $expected("{$one}--B--\r\n", '/echo'), $withoutChance($parts[3]));
+same('each with a boundary of its own', 4, count(array_unique(array_filter($boundaries))));
+same('files are gone after a 303', "200 GET /echo HTTP/1.1\r\n{$host}{$agent}\r\n", shown($parts[4]));
+same('files are not for another host', 'Answer: The server sent the call with its body to another host. Ask that one yourself if you trust it.', shown($parts[5]));
+
 // Calls that cannot be sent.
 $wrong = [
     [['url' => ''], 'An address starts with https:// or http://, and this one is ``.'],
@@ -638,6 +665,12 @@ $wrong = [
     [['url' => $url, 'token' => 'a', 'user' => 'b'], 'A call has a `token` or a `user`, and not both.'],
     [['url' => $url, 'user' => 'a:b'], 'The `user` of a call cannot have a `:` in it.'],
     [['url' => $url, 'body' => 'a', 'form' => ['a' => 'b']], 'A call has a `body` or a `form`, and not both.'],
+    [['url' => $url, 'method' => 'POST', 'body' => 'a', 'uploads' => [$upload]], 'A call has a `body` or `uploads`, and not both.'],
+    [['url' => $url, 'uploads' => [$upload]], 'A call with `uploads` needs a `method` that sends a body, such as "POST".'],
+    [['url' => $url, 'method' => 'head', 'uploads' => [$upload]], 'A call with `uploads` needs a `method` that sends a body, such as "POST".'],
+    [['url' => $url, 'method' => 'POST', 'uploads' => [$upload], 'headers' => [['name' => 'content-type', 'value' => 'a/b']]], 'Pep writes the header `content-type` of a call with `uploads` itself.'],
+    [['url' => $url, 'method' => 'POST', 'uploads' => [$upload], 'form' => ["a\r\nX: b" => '']], 'The name of a field in the `form` of a call has a new line or another control character in it.'],
+    ...array_map(static fn(string $field): array => [['url' => $url, 'method' => 'POST', 'uploads' => [[$field => "a\nb"] + $upload]], 'The `name`, the `file` or the `type` of an upload has a new line or another control character in it.'], ['name', 'file', 'type']),
     [['url' => $url, 'token' => 'a', 'headers' => [['name' => 'authorization', 'value' => 'b']]], 'A call has a `token`, a `user` or the header `Authorization`, and only one of them.'],
 ];
 foreach (call($program, array_column($wrong, 0)) as $i => $result) {
@@ -715,6 +748,8 @@ foreach (array_values($cases) as $i => [$call, $expected]) {
         // The clock of the call ends it to the second.
         same("{$name}: how long", true, $results[$i]['milliseconds'] < 1000 * ($call['connectSeconds'] ?? $call['seconds']) + 700 ?: $results[$i]['milliseconds']);
     }
+    // Redirects are a part of one try.
+    same("{$name}: tries", ['trying again' => 3, 'no use to try again' => 3][$name] ?? 1, $results[$i]['tries']);
     if ($name === 'no use to try again') {
         same('pauses', true, $results[$i]['milliseconds'] >= 2000 && $results[$i]['milliseconds'] < 3000);
     }
@@ -748,8 +783,6 @@ foreach (array_keys($ways) as $i => $how) {
 }
 // Without looking at certificates all of this is still wrong.
 $still = ['the proof of another key', 'the proof of another connection', 'a wrong end', 'the same record twice', 'TLS 1.2', 'a key of zeros', 'a certificate of nothing'];
-    // Redirects are a part of one try.
-    same("{$name}: tries", ['trying again' => 3, 'no use to try again' => 3][$name] ?? 1, $results[$i]['tries']);
 foreach (call($program, array_map(static fn(string $how): array => $secure("way {$how}", ['verify' => false]), $still)) as $i => $result) {
     same("still looked at: {$still[$i]}", $ways[$still[$i]][0], shown($result));
 }
@@ -782,6 +815,7 @@ foreach (array_keys($damages) as $i => $name) {
 // What comes at the very end, such as the goodbye, may be damaged without anybody missing it.
 same('most damage is noticed', true, $whole < count($damages) / 4 ?: $whole);
 
+require __DIR__ . '/client-forms.php';
 require __DIR__ . '/client-more.php';
 
 same('what the servers have to say', '', (string) @file_get_contents("{$directory}/problems"));
