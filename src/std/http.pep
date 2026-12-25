@@ -33,20 +33,52 @@ fn http.json(body: string): http.Response { http.Response { type: "application/j
 // What the client said in a header, or "" when it is not there.
 fn http.header(request: http.Request, name: string): string? { @value(@http_header(@word(request.head), @word(name))) }
 
-// A cookie that the client sent back.
+// A cookie that the client sent back, as http.setCookie got it. What others have set with a `%` that says
+// nothing is given as it came.
 fn http.cookie(request: http.Request, name: string): string? {
     for part in (http.header(request, "Cookie") ?? "").split(";") {
         let cookie = part.trim()
-        if cookie.startsWith(name + "=") { return @value(@part(@word(cookie), name.len + 1, cookie.len)) }
+        if cookie.startsWith(name + "=") {
+            let sent = @part(@word(cookie), name.len + 1, cookie.len)
+            let value = @url_decoded(sent + 16, @load(sent + 8), 0)
+            return @value(if value == 0 { sent } else { value })
+        }
     }
     none
 }
 
 // The header that gives the client a cookie for so many seconds, or takes it away with 0. No script
 // can read it, other sites cannot send it along with their forms, and it never goes over plain HTTP
-// but to this machine itself.
+// but to this machine itself. The value can be any bytes: those that a cookie cannot have are sent as `%3B`.
 fn http.setCookie(name: string, value: string, seconds: int): http.Header {
-    http.Header { name: "Set-Cookie", value: "{name}={value}; Max-Age={seconds}; Path=/; HttpOnly; Secure; SameSite=Lax" }
+    let names = @scratch(256)
+    @fill(names, 0, 256)
+    @http_name_bytes(names)
+    if name == "" || !@http_is_name(names, @word(name) + 16, name.len) { @stop(@word(""), @word("`{name}` cannot be the name of a cookie. Use letters, digits, - and _.")) }
+    let sent: string = @value(@http_cookie_value(@word(value)))
+    http.Header { name: "Set-Cookie", value: "{name}={sent}; Max-Age={seconds}; Path=/; HttpOnly; Secure; SameSite=Lax" }
+}
+
+fn @http_cookie_value(text: int): int {
+    let length = @load(text + 8)
+    let new = @scratch(16 + length * 3)
+    var to = new + 16
+    for i in 0..length {
+        let byte = @load_byte(text + 16 + i)
+        // Not a space, `"`, `%`, `,`, `;` or `\`, and nothing that is no ASCII.
+        if byte > 32 && byte < 127 && byte != 34 && byte != 37 && byte != 44 && byte != 59 && byte != 92 {
+            @store_byte(to, byte)
+            to += 1
+        } else {
+            @store_byte(to, 37)
+            @store_byte(to + 1, @http_digit(byte / 16))
+            @store_byte(to + 2, @http_digit(byte % 16))
+            to += 3
+        }
+    }
+    @store(new, 0)
+    @store(new + 8, to - new - 16)
+    new
 }
 
 // What comes after the `?`, by name: `page=2&q=a+b` is `["page": "2", "q": "a b"]`. The same
@@ -1219,7 +1251,7 @@ fn @http_parse(s: int, data: int, total: int): int {
     if line + 1 >= total { return if line < total && @load_byte(data + line) != 13 { -400 } else { 0 } }
     if @load_byte(data + line) != 13 || @load_byte(data + line + 1) != 10 { return -400 }
     let method = @find_byte(data, 32, line)
-    if method == 0 || method > 20 || method == line || !@http_is_name(s, data, method) { return -400 }
+    if method == 0 || method > 20 || method == line || !@http_is_name(s + 2048, data, method) { return -400 }
     let target = method + 1
     let size = @find_byte(data + target, 32, line - target)
     let version = target + size + 1
@@ -1344,7 +1376,7 @@ fn @http_chunks(s: int, k: int, data: int, total: int) {
             let name = @find_byte(data + at, 58, length)
             let all = @load(k + 32) + length + 2
             @store(k + 32, all)
-            if name == 0 || name == length || !@http_is_name(s, data + at, name) { next = -400 } else if all > 65536 { next = -431 }
+            if name == 0 || name == length || !@http_is_name(s + 2048, data + at, name) { next = -400 } else if all > 65536 { next = -431 }
         }
         at += length + 2
     }
@@ -1385,7 +1417,7 @@ fn @http_move_down(to: int, from: int, length: int) {
 // One line `name: value`. Gives a status when it is wrong, or 0.
 fn @http_field(s: int, from: int, length: int): int {
     let name = @find_byte(from, 58, length)
-    if name == 0 || name == length || !@http_is_name(s, from, name) { return 400 }
+    if name == 0 || name == length || !@http_is_name(s + 2048, from, name) { return 400 }
     if name != 4 && name != 6 && name != 10 && name != 14 && name != 17 { return 0 }
     var value = from + name + 1
     var size = length - name - 1
@@ -1458,9 +1490,9 @@ fn @http_name_bytes(table: int) {
     for i in 0..15 { @store_byte(table + @load_byte(others + 16 + i), 1) }
 }
 
-fn @http_is_name(s: int, from: int, length: int): bool {
+fn @http_is_name(names: int, from: int, length: int): bool {
     for i in 0..length {
-        if @load_byte(s + 2048 + @load_byte(from + i)) == 0 { return false }
+        if @load_byte(names + @load_byte(from + i)) == 0 { return false }
     }
     true
 }
@@ -1646,7 +1678,7 @@ fn @http_respond(s: int, response: http.Response, isHead: bool): bool {
     if @http_has_control(@word(response.type)) { return @http_wrong("The type of a response has a new line or another control character in it.") }
     for header in response.headers {
         let name = @word(header.name)
-        if @load(name + 8) == 0 || !@http_is_name(s, name + 16, @load(name + 8)) { return @http_wrong("`{header.name}` cannot be the name of a header.") }
+        if @load(name + 8) == 0 || !@http_is_name(s + 2048, name + 16, @load(name + 8)) { return @http_wrong("`{header.name}` cannot be the name of a header.") }
         if @http_has_control(@word(header.value)) { return @http_wrong("The header `{header.name}` has a new line or another control character in it.") }
         if @http_is_own(name) { return @http_wrong("The server writes the header `{header.name}` itself.") }
     }

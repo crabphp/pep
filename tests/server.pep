@@ -56,6 +56,11 @@ fn handle(request: http.Request): http.Response {
         for i in 0..number(request.query) { body += "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-\n" }
         return http.text("{turned()} {body.len}")
     }
+    if request.path == "/cookie" {
+        let name = http.values(request.query)["name"] ?? "session"
+        return http.Response { headers: [http.setCookie(name, request.body, 60)], body: http.cookie(request, name) ?? "none" }
+    }
+    if request.path == "/type" { return http.Response { type: request.body, body: "body" } }
     if request.path == "/turns" { return http.text(turned()) }
     if request.path == "/name" { return http.Response { headers: [http.Header { name: request.body, value: "1" }] } }
     if request.path == "/status" { return http.Response { status: number(request.query), body: "body" } }
