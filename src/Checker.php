@@ -2346,7 +2346,8 @@ class Checker
             'true' => 'true',
             'false' => 'false',
             'null', 'nil', 'undefined' => 'none',
-            default => $this->program?->elsewhere($node->name, $node->position) ?? $this->program?->fileToUse($node->name, $node->position),
+            // In the braces of a text it is more likely no name at all.
+            default => $this->inText !== null ? null : $this->program?->elsewhere($node->name, $node->position) ?? $this->program?->fileToUse($node->name, $node->position),
         };
         $raw = $this->inText === null ? null : $this->raw($this->inText);
         throw new Problem($node->position, match (true) {

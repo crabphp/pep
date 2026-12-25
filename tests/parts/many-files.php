@@ -157,6 +157,11 @@ foreach ([
         'main.pep:5:1 There is no `goen` in app.pep. It has `gone`, `Gone`, `get`, `post`, `put` and 2 more. Write: my.gone',
         'main.pep:6:1 There is no `x` in app.pep. It has `Gone`, `gone`, `get`, `post`, `put` and 2 more.',
     ]],
+    'braces in a text with a name that another file has' => [['main.pep' => "use \"app\"\nprint(\"/{id}\")\nprint(\"{id + 1}\")\nprint(id)", 'app.pep' => 'pub fn id(): int { 1 }'], [
+        'main.pep:2:10 There is nothing called `id`. If this `{` is meant as it is, write `\{`, or put the text in `\'`. Write: \'/{id}\'',
+        'main.pep:3:9 There is nothing called `id`. If this `{` is meant as it is, write `\{`.',
+        'main.pep:4:7 There is nothing called `id`. Write: app.id',
+    ]],
     'nothing is there' => [['main.pep' => "use \"empty\"\nempty.x()", 'empty.pep' => 'fn a() { }'], ['main.pep:2:1 There is no `x` in empty.pep. Nothing in it is `pub`.']],
     'no use' => [['main.pep' => "print(users.find().name)"], ['main.pep:1:7 There is nothing called `users`. Write: use "users"']],
     'no use, for a type' => [['main.pep' => "fn f(u: users.User) { }"], ['main.pep:1:9 There is no file `users` here. Name it at the top. Write: use "users"']],
