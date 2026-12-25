@@ -102,7 +102,7 @@ Write: '/users/{id}'
 let time = 5
 print("/{file}")
 ----
-2:10 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size` and `list`. If this `{` is meant as it is, write `\{`, or put the text in `'`.
+2:10 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size` and `list`. If this `{` is meant as it is, write `\{`, or put the text in `'`.
 Write: '/{file}'
 ====
 print("{name(1)}")

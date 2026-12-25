@@ -897,7 +897,7 @@ print(wrong.title)           // -> none
 struct Line { product: string, quantity: int }
 struct Order { lines: list<Line>, note: string? = none }
 
-let sent = "\{\"lines\":[\{\"product\":\"crab\",\"quantity\":\"2\"\},\{\"quantity\":1\}],\"note\":5\}"
+let sent = '{"lines":[{"product":"crab","quantity":"2"},{"quantity":1}],"note":5}'
 let order: Order = json.read(sent) catch {
     json.Invalid { problems } -> {
         for wrong in problems { print("{wrong.field} {wrong.problem}") }
