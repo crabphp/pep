@@ -159,7 +159,7 @@ struct B { a: A }' => [[1, 8, '`A` contains itself, without end. Put it in a lis
     "if true { print(a) }\nprint(1)\nprint(b)" => [[1, 17, 'There is nothing called `a`.', null], [3, 7, 'There is nothing called `b`.', null]],
     "let while = 1" => [[1, 5, '`while` is a word of the language. Choose another name.', null]],
     'print(007)' => [[1, 7, 'A number does not start with 0.', '7']],
-    'print(0x1F)' => [[1, 7, '`0x1F` is not a number. Use only the digits 0 to 9.', null]],
+    'print(1F)' => [[1, 7, '`1F` is not a number. Use only the digits 0 to 9.', null]],
     'print(9223372036854775808)' => [[1, 7, 'This number does not fit in an int. An int goes from -9223372036854775808 to 9223372036854775807.', null]],
     '1 + 2' => [[1, 3, 'This value is not used.', 'print(...)']],
     'print(x)' => [[1, 7, 'There is nothing called `x`.', null]],

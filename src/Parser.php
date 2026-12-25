@@ -25,6 +25,7 @@ use Pep\Ast\FunctionDeclaration;
 use Pep\Ast\IfElse;
 use Pep\Ast\IfLet;
 use Pep\Ast\Integer;
+use Pep\Ast\Invert;
 use Pep\Ast\Item;
 use Pep\Ast\Leave;
 use Pep\Ast\ListOf;
@@ -57,6 +58,8 @@ final class Parser
     private const int MAX_DEPTH = 200;
 
     private const array OTHER_FILE = ['Another file is named at the top with `use`.', 'use "users"'];
+
+    private const array OF_BITS = [TokenKind::Ampersand, TokenKind::Pipe, TokenKind::Caret, TokenKind::ShiftLeft, TokenKind::ShiftRight];
 
     /** First words of statements in other languages. */
     private const array HABITS = [
@@ -93,12 +96,15 @@ final class Parser
     /** How many `(` and `[` are open. A line does not end inside one. */
     private int $open = 0;
 
+    /** What stood in the last `( )`. */
+    private ?Expression $grouped = null;
+
     /**
      * @param non-empty-list<Token> $tokens
      * @param array<string, string> $own What the functions and types of this file are called in the whole program.
      */
     public function __construct(
-        private readonly array $tokens,
+        private array $tokens,
         private readonly array $own = [],
     ) {}
 
@@ -171,6 +177,7 @@ final class Parser
             return;
         }
         $habit = match (true) {
+            $token->text === 'xor' => ['Pep has no `xor`.', 'a != b'],
             $token->text === 'and' => ['Pep writes `&&` for and.', '&&'],
             $token->text === 'or' => ['Pep writes `||` for or.', '||'],
             $token->kind === TokenKind::Assign => ['Only a variable can get a value. To compare, use `==`.', '=='],
@@ -309,7 +316,7 @@ final class Parser
     {
         $sign = $this->take();
         $this->skipNewlines();
-        $operator = $sign->kind === TokenKind::Assign ? null : Operator::from($sign->text[0]);
+        $operator = $sign->kind === TokenKind::Assign ? null : Operator::from(substr($sign->text, 0, -1));
 
         return new Assignment($target->position, $target, $operator, $this->expression());
     }
@@ -555,7 +562,12 @@ final class Parser
                 $this->take();
                 $of[] = $this->nested($this->type(...));
             }
-            $this->expect(TokenKind::Greater);
+            if ($this->at(TokenKind::ShiftRight)) {
+                // The end of two types at once, as in `list<list<int>>`.
+                $this->tokens[$this->index] = new Token(TokenKind::Greater, '>', $this->current()->position);
+            } else {
+                $this->expect(TokenKind::Greater);
+            }
         }
         if ($this->at(TokenKind::OrElse)) {
             throw new Problem($this->current()->position, 'One `?` is enough: a value is there or not.', '?');
@@ -601,6 +613,10 @@ final class Parser
             return new Problem($name->position, "There is no such thing in `{$name->text}`. It has {$names}.");
         }
 
+        if ($name->text === 'int') {
+            return new Problem($name->position, 'The largest `int` is `int.max`, and the smallest `int.min`.', 'int.max');
+        }
+
         return new Problem($name->position, "There is no file `{$name->text}` here. Name it at the top.", "use \"{$name->text}\"");
     }
 
@@ -621,6 +637,7 @@ final class Parser
         $leaves = $this->current()->kind === TokenKind::Keyword && in_array($this->current()->text, ['return', 'break', 'continue'], true);
         // From the right, so that `a ?? b ?? c` tries one after the other.
         $other = $leaves ? $this->statement() : $this->nested($this->expression(...));
+        $this->refuseMixed($other instanceof Expression ? $other : null, $operator);
 
         return new OrElse($operator->position, $value, new Block($other->position, [$other]));
     }
@@ -649,13 +666,16 @@ final class Parser
 
     private function comparison(): Expression
     {
-        $left = $this->sum();
+        $left = $this->bits();
         $comparison = $this->nextComparison();
         if ($comparison === null) {
             return $left;
         }
         $operator = $this->takeOperator();
-        $result = new Compare($operator->position, $comparison, $left, $this->sum());
+        $this->refuseMixed($left, $operator);
+        $right = $this->bits();
+        $this->refuseMixed($right, $operator);
+        $result = new Compare($operator->position, $comparison, $left, $right);
         if ($this->nextComparison() !== null) {
             throw new Problem($this->current()->position, 'Comparisons cannot be chained.', 'a < b && b < c');
         }
@@ -668,6 +688,50 @@ final class Parser
         $this->endOfLineInBrackets();
 
         return Comparison::tryFrom($this->current()->kind->value);
+    }
+
+    /**
+     * `a & b`, and more of the same. PHP, C and Python each have an order of their own between these and all
+     * others, so nobody reads `a & b == c` the same. Here it takes parentheses.
+     */
+    private function bits(): Expression
+    {
+        $left = $this->sum();
+        // The end of a line inside of brackets is behind us already.
+        if (!in_array($this->current()->kind, self::OF_BITS, true)) {
+            return $left;
+        }
+        $first = $this->current();
+        if ($left instanceof Binary && $left !== $this->grouped) {
+            throw self::mixed($left->operator->value, $first->text, $first->position, true);
+        }
+        while ($this->continues(...self::OF_BITS)) {
+            $operator = $this->takeOperator();
+            if ($operator->kind !== $first->kind) {
+                throw self::mixed($first->text, $operator->text, $operator->position, true);
+            }
+            $left = new Binary($operator->position, Operator::from($operator->text), $left, $this->value());
+            if ($this->continues(TokenKind::Plus, TokenKind::Minus, TokenKind::Star, TokenKind::Slash, TokenKind::Percent)) {
+                throw self::mixed($first->text, $this->current()->text, $this->current()->position, false);
+            }
+        }
+
+        return $left;
+    }
+
+    /** For an operator that is next to one of bits without parentheses around that. */
+    private function refuseMixed(?Expression $side, Token $operator): void
+    {
+        if ($side instanceof Binary && $side->operator->isOfBits() && $side !== $this->grouped) {
+            $isLeft = [$side->position->line, $side->position->column] < [$operator->position->line, $operator->position->column];
+            throw $isLeft ? self::mixed($side->operator->value, $operator->text, $operator->position, true) : self::mixed($operator->text, $side->operator->value, $side->position, false);
+        }
+    }
+
+    /** @param bool $isFirst Whether what comes first is likely meant to be first. */
+    private static function mixed(string $first, string $second, Position $position, bool $isFirst): Problem
+    {
+        return new Problem($position, "`{$first}` and `{$second}` together need parentheses, as languages differ in which goes first.", $isFirst ? "(a {$first} b) {$second} c" : "a {$first} (b {$second} c)");
     }
 
     private function sum(): Expression
@@ -714,6 +778,7 @@ final class Parser
                 TokenKind::Decimal => new Decimal($this->take()->position, (float) $token->text),
                 TokenKind::Minus => $this->negative($this->take()),
                 TokenKind::Not => new Not($this->take()->position, $this->value()),
+                TokenKind::Tilde => new Invert($this->take()->position, $this->value()),
                 TokenKind::Open => $this->group($this->take()),
                 TokenKind::Name => $this->nameOrCall($this->take()),
                 TokenKind::Dot => throw $this->startsWithPoint($token),
@@ -759,6 +824,8 @@ final class Parser
                 $value = $this->propagate($value);
             } elseif ($this->atWord('catch')) {
                 $value = $this->catch($value);
+            } elseif ($this->current()->text === 'as' && isset(Habits::CASTS[$this->tokens[$this->index + 1]->text])) {
+                throw new Problem($this->current()->position, 'Pep has no `as` for values.', 'x.' . Habits::CASTS[$this->tokens[$this->index + 1]->text]);
             } else {
                 return $value;
             }
@@ -1111,6 +1178,15 @@ final class Parser
         $expression = $this->expression();
         $this->open--;
         $this->close($open);
+        if (
+            $expression instanceof Name && (isset(Habits::CASTS[$expression->name]) || $expression->name === 'bool')
+            && in_array($this->current()->kind, [TokenKind::Name, TokenKind::Integer, TokenKind::Decimal, TokenKind::Quote, TokenKind::Open], true)
+        ) {
+            $next = $this->current();
+            $text = $next->kind === TokenKind::Name || $next->kind === TokenKind::Integer || $next->kind === TokenKind::Decimal ? $next->text : ($next->kind === TokenKind::Quote ? '"..."' : '(...)');
+            throw new Problem($open->position, "Pep has no `({$expression->name})` before a value.", $expression->name === 'bool' ? "{$text} != 0" : "{$text}." . Habits::CASTS[$expression->name]);
+        }
+        $this->grouped = $expression;
 
         return $expression;
     }
@@ -1127,6 +1203,10 @@ final class Parser
         if (self::isCapital($name->text) && $this->at(TokenKind::Dot)) {
             $this->take();
             $variant = $this->name('a variant');
+            if ($name->text === 'Math' && $this->at(TokenKind::Open)) {
+                // The checker says what to write.
+                return new Call($name->position, "Math.{$variant->text}", $this->arguments());
+            }
             // In `if status == Status.Open {` a block starts, and no block starts with a name and `:`.
             $fields = $this->opensFields() ? $this->structOf($variant)->fields : [];
 

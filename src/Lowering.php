@@ -22,6 +22,7 @@ use Pep\Ast\FunctionDeclaration;
 use Pep\Ast\IfElse;
 use Pep\Ast\IfLet;
 use Pep\Ast\Integer;
+use Pep\Ast\Invert;
 use Pep\Ast\Item;
 use Pep\Ast\Leave;
 use Pep\Ast\ListOf;
@@ -381,7 +382,7 @@ final class Lowering
                 return;
             }
             $before = $this->read($variable, [$node->value]);
-            $this->add(new Calculate($variable, $node->operator, $before, $this->numberAs($type, $node->value), $node->position));
+            $this->calculate($variable, $node->operator, $before, $this->numberAs($type, $node->value), $node->position);
             return;
         }
 
@@ -405,7 +406,7 @@ final class Lowering
                 $before = $this->allocate($type);
                 $this->add(new Load($before, $address, 0));
                 $after = $this->allocate($type);
-                $this->add(new Calculate($after, $node->operator, $before, $value, $node->position));
+                $this->calculate($after, $node->operator, $before, $value, $node->position);
                 $value = $after;
             }
             $this->add(new Store($address, $value, $variable));
@@ -839,6 +840,8 @@ final class Lowering
             $operand = $this->value($node->operand);
             // 0.0 - 0.0 would not be -0.0.
             $this->add($this->program->types[$node] === Type::float() ? new Ir\Call($result, '@float_negate', [$operand]) : new Calculate($result, Operator::Subtract, $this->constant(0), $operand, $node->position));
+        } elseif ($node instanceof Invert) {
+            $this->add(new Calculate($result, Operator::Xor, $this->value($node->operand), $this->constant(-1), $node->position));
         } elseif ($node instanceof Text || ($node instanceof Binary && $this->program->types[$node] === Type::string())) {
             $this->join($result, $this->texts($node));
         } elseif ($node instanceof ListOf && $this->program->types[$node]->key !== null) {
@@ -890,7 +893,7 @@ final class Lowering
             $this->add(new Ir\Compare($result, Comparison::Equal, $same, $wanted));
         } elseif ($node instanceof Binary) {
             [$left, $right] = $this->sides($node, $this->program->types[$node]);
-            $this->add(new Calculate($result, $node->operator, $left, $right, $node->position));
+            $this->calculate($result, $node->operator, $left, $right, $node->position);
         } elseif ($node instanceof Compare) {
             [$left, $right] = $this->sides($node, $this->comparedAs($node));
             $this->add(new Ir\Compare($result, $node->comparison, $left, $right));
@@ -1123,12 +1126,12 @@ final class Lowering
             return;
         }
         $values = $this->operands([$node->object, ...$node->arguments]);
-        if ($type->isNumber()) {
-            $this->add(match ($node->method) {
-                'toInt' => new Ir\ToInt($result, $values[0], $node->position),
-                'toFloat' => new Ir\Call($result, '@float_of', $values),
-                default => new Ir\Call($result, "@float_{$node->method}", $values),
-            });
+        if ($type->isNumber() || $type === Type::bool()) {
+            $this->ofNumber($result, $node, $values, $type);
+            return;
+        }
+        if ($node->method === 'toInt' && count($values) === 2) {
+            $this->add(new Ir\Call($result, '@to_int_in_base', [...$values, $this->placeOf($node->position)]));
             return;
         }
         if ($type->key !== null) {
@@ -1154,6 +1157,102 @@ final class Lowering
             default => $node->method,
         };
         $this->add(new Ir\Call($result, $function, $values, partOf: $isGet ? $values[0] : null));
+    }
+
+    /**
+     * A method of an int, a float or a bool.
+     *
+     * @param list<int> $values The number, and what the method gets.
+     */
+    private function ofNumber(int $result, MethodCall $node, array $values, Type $type): void
+    {
+        switch ($type === Type::int() ? "int {$node->method}" : $node->method) {
+            case 'toInt':
+                $this->add(new Ir\ToInt($result, $values[0], $node->position));
+                break;
+            case 'int toFloat':
+                $this->add(new Ir\Call($result, '@float_of', $values));
+                break;
+            case 'toString':
+            case 'int toString':
+                $this->add(count($values) === 2
+                    ? new Ir\Call($result, '@int_in_base', [...$values, $this->placeOf($node->position)])
+                    : new Copy($result, $this->shown($values[0], $type)));
+                break;
+            case 'min':
+            case 'max':
+            case 'int min':
+            case 'int max':
+                // As PHP has it, also when one is a nan.
+                $this->choose($node->method === 'min' ? Comparison::Less : Comparison::GreaterOrEqual, $values[0], $values[1], $result, fn() => $values[0], fn() => $values[1]);
+                break;
+            case 'int abs':
+                $this->choose(Comparison::Less, $values[0], $this->constant(0), $result, function () use ($values, $node): int {
+                    // The smallest int has no counterpart above 0, and stops the program here.
+                    $this->add(new Calculate($other = $this->allocate(Type::int()), Operator::Subtract, $this->constant(0), $values[0], $node->position));
+
+                    return $other;
+                }, fn() => $values[0]);
+                break;
+            case 'int pow':
+                $this->add(new Ir\Call($result, '@int_pow', [...$values, $this->placeOf($node->position)]));
+                break;
+            case 'isNan':
+                $this->add(new Ir\Compare($result, Comparison::NotEqual, $values[0], $values[0]));
+                break;
+            case 'isFinite':
+                // Neither inf nor nan is at most the largest float.
+                $size = $this->allocate($type);
+                $this->add(new Ir\Call($size, '@float_abs', $values));
+                $largest = $this->allocate($type);
+                $this->add(new Constant($largest, self::bits(PHP_FLOAT_MAX)));
+                $this->add(new Ir\Compare($result, Comparison::LessOrEqual, $size, $largest));
+                break;
+            case 'format':
+                $this->add(new Ir\Call($result, '@float_format', [...$values, $this->placeOf($node->position)]));
+                break;
+            default:
+                $this->add(new Ir\Call($result, "@float_{$node->method}", $values));
+        }
+    }
+
+    /**
+     * One of two values, of which only that one is made.
+     *
+     * @param \Closure(): int $then
+     * @param \Closure(): int $else
+     */
+    private function choose(Comparison $comparison, int $left, int $right, int $result, \Closure $then, \Closure $else): void
+    {
+        $yes = $this->newBlock();
+        $no = $this->newBlock();
+        $after = $this->newBlock();
+        // Into a place of its own, as the result may be one of the two.
+        $chosen = $this->allocate($this->routine->types[$result]);
+        $this->end(new BranchCompare($comparison, $left, $right, $yes, $no));
+        foreach ([[$yes, $then], [$no, $else]] as [$block, $make]) {
+            $this->start($block);
+            $this->add(new Copy($chosen, $make()));
+            $this->end(new Jump($after));
+        }
+        $this->start($after);
+        $this->add(new Copy($result, $chosen));
+    }
+
+    private function calculate(int $result, Operator $operator, int $left, int $right, Position $position): void
+    {
+        $this->add($operator === Operator::Remainder && $this->routine->types[$result] === Type::float()
+            ? new Ir\Call($result, '@float_remainder', [$left, $right, $this->placeOf($position)])
+            : new Calculate($result, $operator, $left, $right, $position));
+    }
+
+    /** For a mistake that the runtime notices: a text that says where this is in the source. */
+    private function placeOf(Position $position): int
+    {
+        $place = $this->allocate(Type::int());
+        $this->add(new Ir\PlaceText($place, $position));
+
+        return $place;
     }
 
     /**
@@ -1308,8 +1407,7 @@ final class Lowering
     /** For a mistake that only the standard library notices: which line asked for it. */
     private function sayPlace(Position $position): void
     {
-        $place = $this->allocate(Type::int());
-        $this->add(new Ir\PlaceText($place, $position));
+        $place = $this->placeOf($position);
         $this->add(new Ir\Call(null, '@set', [$this->constant(60), $place]));
     }
 
@@ -1594,7 +1692,7 @@ final class Lowering
             // This changes a variable by itself.
             $node instanceof MethodCall && ($node->method === 'pop' || $node->method === 'remove') => true,
             $node instanceof Propagate => self::hasBlock($node->call),
-            $node instanceof Negate, $node instanceof Not => self::hasBlock($node->operand),
+            $node instanceof Negate, $node instanceof Not, $node instanceof Invert => self::hasBlock($node->operand),
             $node instanceof Binary, $node instanceof Compare, $node instanceof Logic
                 => self::hasBlock($node->left) || self::hasBlock($node->right),
             $node instanceof Ast\Call => array_any($node->arguments, self::hasBlock(...)),

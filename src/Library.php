@@ -13,7 +13,7 @@ final class Library
     private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash']];
 
     /** What the compiler makes itself: see Checker and Runtime. */
-    private const array MADE = ['json' => ['read', 'write'], 'mysql' => ['query', 'one', 'run']];
+    private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run']];
 
     /** @var array<string, list<string>> */
     private static array $names = [];
@@ -22,7 +22,8 @@ final class Library
     public static function names(string $module): array
     {
         if (!isset(self::$names[$module])) {
-            $source = (string) file_get_contents(__DIR__ . "/std/{$module}.pep");
+            // `math` has only values, which the lexer knows.
+            $source = $module === 'math' ? '' : (string) file_get_contents(__DIR__ . "/std/{$module}.pep");
             preg_match_all("/^(?:fn|struct|error|enum) {$module}\.(\w+)/m", $source, $found);
             self::$names[$module] = [...self::MADE[$module] ?? [], ...$found[1]];
         }

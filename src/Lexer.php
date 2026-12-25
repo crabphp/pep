@@ -29,7 +29,10 @@ final class Lexer
     private array $texts = [];
 
     /** The parts of the standard library. `http.serve` is one name. */
-    public const array MODULES = ['crypto', 'file', 'http', 'json', 'mysql', 'program', 'time'];
+    public const array MODULES = ['crypto', 'file', 'http', 'json', 'math', 'mysql', 'program', 'time'];
+
+    /** Values that are written as a name. The bits of the largest and the smallest int are exact, and those of the others the nearest. */
+    private const array VALUES = ['int.max' => '9223372036854775807', 'int.min' => '-9223372036854775808', 'math.pi' => '3.141592653589793', 'math.e' => '2.718281828459045'];
 
     /**
      * A name of the runtime. One that the compiler makes for a type has that type after a `:`, as in
@@ -107,8 +110,19 @@ final class Lexer
             $this->counted = $this->offset;
             return new Token(TokenKind::Newline, "\n", $position);
         }
+        if ($character === '0' && preg_match('/\G0[xXbBoO][0-9A-Za-z_]*/', $this->source, $match, 0, $this->offset) === 1) {
+            return $this->inOtherBase($match[0], $position);
+        }
         if (preg_match('/\G[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?[0-9A-Za-z_]*/', $this->source, $match, 0, $this->offset) === 1) {
             return $this->number($match[0], $position);
+        }
+        if (
+            ($character === 'i' || $character === 'm')
+            && preg_match('/\G(?:int\.(?:max|min)|math\.(?:pi|e))\b(?!\()/', $this->source, $match, 0, $this->offset) === 1
+            && !in_array($this->source[$this->offset - 1] ?? '', ['.', '@'], true)
+        ) {
+            $this->offset += strlen($match[0]);
+            return new Token($character === 'i' ? TokenKind::Integer : TokenKind::Decimal, self::VALUES[$match[0]], $position);
         }
         // Only the names that are there, so that `file.name` can be the field of a variable.
         if (
@@ -135,7 +149,7 @@ final class Lexer
             }
             $this->texts[$inside] += $character === '{' ? 1 : -1;
         }
-        if (preg_match('/\G(?:\.\.|->|\?\?|&&|\|\||[=!<>+\-*\/%]=|[-+*\/%=<>!:(){}\[\],.?|])/', $this->source, $match, 0, $this->offset) === 1) {
+        if (preg_match('/\G(?:\.\.|->|\?\?|&&|\|\||(?:<<|>>)=?|[=!<>+\-*\/%&|^]=|[-+*\/%=<>!:(){}\[\],.?|&^~])/', $this->source, $match, 0, $this->offset) === 1) {
             return $this->token(TokenKind::from($match[0]), $match[0], $position);
         }
         preg_match('/\G./us', $this->source, $match, 0, $this->offset);
@@ -182,6 +196,13 @@ final class Lexer
 
     private function number(string $text, Position $position): Token
     {
+        $written = $text;
+        if (str_contains($text, '_') && preg_match('/^[0-9_.eE+-]+$/D', $text) === 1) {
+            $text = (string) preg_replace('/(?<=[0-9])_(?=[0-9])/', '', $text);
+            if (str_contains($text, '_')) {
+                throw new Problem($position, 'A `_` in a number stands between two digits.', str_replace('_', '', $text));
+            }
+        }
         if (preg_match('/^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$/D', $text) !== 1) {
             throw new Problem($position, "`{$text}` is not a number. Use only the digits 0 to 9.");
         }
@@ -190,17 +211,57 @@ final class Lexer
         }
         $isWhole = strspn($text, '0123456789') === strlen($text);
         // `1.toFloat()` and `1..5` are right.
-        if ($isWhole && preg_match('/\G\.(?![.A-Za-z_])/', $this->source, $match, 0, $this->offset + strlen($text)) === 1) {
+        if ($isWhole && preg_match('/\G\.(?![.A-Za-z_])/', $this->source, $match, 0, $this->offset + strlen($written)) === 1) {
             throw new Problem($position, 'A float has a digit after its point.', "{$text}.0");
         }
         if ($isWhole) {
-            return $this->token(TokenKind::Integer, $text, $position);
+            $this->offset += strlen($written);
+            return new Token(TokenKind::Integer, $text, $position);
         }
         if (is_infinite((float) $text)) {
             throw new Problem($position, 'This number does not fit in a float. The largest one is 1.7976931348623157e308.');
         }
 
-        return $this->token(TokenKind::Decimal, $text, $position);
+        $this->offset += strlen($written);
+
+        return new Token(TokenKind::Decimal, $text, $position);
+    }
+
+    /** `0xff` and `0b101`. The token has the number in its usual digits. */
+    private function inOtherBase(string $text, Position $position): Token
+    {
+        $kind = strtolower($text[1]);
+        $digits = substr($text, 2);
+        if ($kind === 'o') {
+            throw new Problem($position, 'Pep has no octal numbers.', preg_match('/^[0-7]{1,20}$/D', $digits) === 1 ? (string) octdec($digits) : null);
+        }
+        [$allowed, $bits, $say] = $kind === 'x' ? ['0-9a-fA-F', 4, 'After `0x` come the digits 0 to 9 and a to f.'] : ['01', 1, 'After `0b` come the digits 0 and 1.'];
+        if ($text[1] !== $kind) {
+            throw new Problem($position, "This starts with a small `{$kind}`.", "0{$kind}{$digits}");
+        }
+        if (preg_match("/^[{$allowed}_]*[{$allowed}][{$allowed}_]*$/D", $digits) !== 1) {
+            throw new Problem($position, "`{$text}` is not a number. {$say}");
+        }
+        if (preg_match("/^[{$allowed}]+(?:_[{$allowed}]+)*$/D", $digits) !== 1) {
+            throw new Problem($position, 'A `_` in a number stands between two digits.', "0{$kind}" . str_replace('_', '', $digits));
+        }
+        if (preg_match('/\G\.[0-9]/', $this->source, $match, 0, $this->offset + strlen($text)) === 1) {
+            throw new Problem($position, "A number that starts with `0{$kind}` is an `int`, and has no point.");
+        }
+        $digits = ltrim(str_replace('_', '', $digits), '0');
+        $value = 0;
+        foreach (str_split($digits) as $digit) {
+            $value = ($value << $bits) | hexdec($digit);
+        }
+        $size = $digits === '' ? 0 : strlen(decbin((int) hexdec($digits[0]))) + $bits * (strlen($digits) - 1);
+        if ($size > 63 && !($size === 64 && ($this->runtime || $value === PHP_INT_MIN))) {
+            // The runtime writes all 64 bits like this. A program says what they mean.
+            throw new Problem($position, 'This number does not fit in an int, as its highest bit is the sign.' . ($size === 64 ? ' The int with these bits is below 0.' : ''), $size === 64 ? (string) $value : null);
+        }
+        $this->offset += strlen($text);
+
+        // The one that only fits with a `-` before it: see Parser::integer().
+        return new Token(TokenKind::Integer, $size === 64 && !$this->runtime ? substr((string) $value, 1) : (string) $value, $position);
     }
 
     private function refuseHabit(Position $position): void
@@ -211,7 +272,7 @@ final class Lexer
             preg_match('/^\$([A-Za-z_][A-Za-z0-9_]*)/', $rest, $match) === 1 => ['Pep has no `$` on variables.', $match[1]],
             $rest[0] === ';' => ['Pep has no semicolons. A statement ends with its line.', null],
             $rest[0] === '#', str_starts_with($rest, '/*') => ['A comment starts with `//`.', '// a comment'],
-            str_starts_with($rest, '**') => ['Pep has no `**` operator.', null],
+            str_starts_with($rest, '**') => ['Pep has no `**` operator.', 'x.pow(y)'],
             str_starts_with($rest, '===') => ['Pep compares with `==`. It never converts types.', '=='],
             str_starts_with($rest, '!==') => ['Pep compares with `!=`. It never converts types.', '!='],
             str_starts_with($rest, '++') => ['Pep has no `++`.', 'i += 1'],

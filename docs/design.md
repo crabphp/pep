@@ -35,9 +35,13 @@ Types are inferred for variables, and may be written where there is nothing to i
 
 Built-in types are lowercase; your own are capitalized. There are no implicit conversions between types, except that a `T` is accepted where a `T?` is expected, and that an `int` next to a `float` in a calculation or a comparison becomes a `float`. A whole number that is written, such as `1`, is also accepted where a `float` is expected. An `int` in a variable is not: that takes `.toFloat()`, so that nobody loses a fraction, or the last digits of an id, without seeing it.
 
-Dividing two `int`s gives an `int`, rounded towards zero: `7 / 2` is `3`. `%` gives what is left.
+Dividing two `int`s gives an `int`, rounded towards zero: `7 / 2` is `3`. `%` gives what is left, also of `float`s.
 
-A `float` calculates as IEEE 754 says, with `inf` and `nan`, but for a division by zero: that is a mistake, as with an `int`. It is shown with the fewest digits that read back as the same float, as PHP does, and always with a point. Rounding, cutting, the absolute value and the square root are there. Powers, logarithms and angles are not: processors have no exact instruction for them, so each needs its own proof of how exact it is.
+What a number can do is a method on it: `x.min(y)`, not `min(x, y)`. So there is one place to look, and nothing to import. `math.pi`, `math.e`, `int.max` and `int.min` are values with a fixed name, and cost nothing: the compiler reads them as the number.
+
+`&`, `|`, `^`, `<<` and `>>` need parentheses next to any other operator. In C and PHP `a & b == c` is `a & (b == c)`, in Python and Rust it is `(a & b) == c`: whoever writes it without knowing gets a message and not a wrong answer.
+
+A `float` calculates as IEEE 754 says, with `inf` and `nan`, but for a division by zero: that is a mistake, as with an `int`. It is shown with the fewest digits that read back as the same float, as PHP does, and always with a point. Powers, logarithms and angles come from Pep's own code, as [exact as a float allows](architecture.md#the-runtime) and the same on every processor. `format` rounds a half of what people read and not of the bits, as PHP does: `1.005.format(2)` is `1.01`.
 
 Every value behaves like a copy, as PHP arrays do: after `let b = a`, changing one never changes the other.
 

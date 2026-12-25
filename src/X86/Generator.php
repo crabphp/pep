@@ -548,6 +548,11 @@ final class Generator
             return;
         }
 
+        if ($step->operator === Operator::ShiftLeft || $step->operator === Operator::ShiftRight) {
+            $this->shift($step, $by);
+            return;
+        }
+
         $register = $this->resultIn($step->result);
         if ($register === ($this->registers[$step->right] ?? null) && $register !== ($this->registers[$step->left] ?? null)) {
             // The left side would overwrite it.
@@ -563,21 +568,50 @@ final class Generator
             match ($step->operator) {
                 Operator::Add => $this->assembler->withNumber(0, $register, $by),
                 Operator::Subtract => $this->assembler->withNumber(5, $register, $by),
+                Operator::And => $this->assembler->withNumber(4, $register, $by),
+                Operator::Or => $this->assembler->withNumber(1, $register, $by),
+                Operator::Xor => $this->assembler->withNumber(6, $register, $by),
                 default => $this->assembler->multiply($register, $register, $by),
             };
         } else {
             $opcode = match ($step->operator) {
                 Operator::Add => '03',                      // add register, right
                 Operator::Subtract => '2B',                 // sub register, right
+                Operator::And => '23',                      // and register, right
+                Operator::Or => '0B',                       // or register, right
+                Operator::Xor => '33',                      // xor register, right
                 default => '0F AF',                         // imul register, right
             };
             isset($right) ? $this->assembler->registers($opcode, $register, $right) : $this->with($opcode, $register, $step->right);
         }
-        if (!$this->inRuntime()) {
+        if (!$this->inRuntime() && !$step->operator->isOfBits()) {
             // The runtime only calculates with addresses and lengths, which are far from too large.
             $this->stopIf('0F 80', $step->position, 'This result does not fit in an int.'); // jo
         }
         $this->finish($step->result, $register);
+    }
+
+    /** To the left or, with the sign staying, to the right. The processor would only look at the lowest six bits of how far. */
+    private function shift(Calculate $step, ?int $by): void
+    {
+        $a = $this->assembler;
+        $operation = $step->operator === Operator::ShiftLeft ? 4 : 7;
+        if ($by !== null && $by >= 0 && $by < 64) {
+            $register = $this->resultIn($step->result);
+            $this->move($register, $step->left);
+            $a->registers('C1', $operation, $register);     // shl or sar register, by
+            $a->emit(sprintf('%02X', $by));
+            $this->finish($step->result, $register);
+            return;
+        }
+        $this->move(self::RCX, $step->right);
+        $this->move(self::RAX, $step->left);
+        if (!$this->inRuntime()) {
+            $a->withNumber(7, self::RCX, 63);               // cmp rcx, 63
+            $this->stopIf('0F 87', $step->position, 'A shift goes from 0 to 63 places.'); // ja
+        }
+        $a->registers('D3', $operation, self::RAX);         // shl or sar rax, cl
+        $this->finish($step->result, self::RAX);
     }
 
     /**
@@ -746,7 +780,7 @@ final class Generator
             Operator::Subtract => 'F2 0F 5C',               // subsd xmm0, right
             Operator::Multiply => 'F2 0F 59',               // mulsd xmm0, right
             Operator::Divide => 'F2 0F 5E',                 // divsd xmm0, right
-            Operator::Remainder => throw new \LogicException('No code for % with floats.'),
+            default => throw new \LogicException("No code for {$step->operator->value} with floats."),
         }, 0, $step->right);
         $this->finishFloat($step->result);
     }
@@ -935,6 +969,13 @@ final class Generator
                 $this->move(self::RAX, $arguments[0]);
                 $a->emit('48 F7 E1');                       // mul rcx
                 $this->finish($step->result ?? throw new \LogicException(), self::RDX);
+                break;
+            case '@divide':
+                $this->move(self::RCX, $arguments[2]);
+                $this->move(self::RDX, $arguments[0]);
+                $this->move(self::RAX, $arguments[1]);
+                $a->emit('48 F7 F1');                       // div rcx
+                $this->finish($step->result ?? throw new \LogicException(), self::RAX);
                 break;
             case '@float_negate':
             case '@float_abs':

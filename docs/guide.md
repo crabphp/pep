@@ -13,7 +13,7 @@ print(2 > 1)         // -> true
 
 ## Types
 
-`int` is a whole number, 64-bit, and `float` one with a fraction: see [floats](#floats). `bool` is `true` or `false`. Nothing is converted but an `int` next to a `float`: `if 1 {` is refused, write `if x != 0 {`.
+`int` is a whole number, 64-bit, and `float` one with a fraction: see [whole numbers](#whole-numbers) and [floats](#floats). `bool` is `true` or `false`. Nothing is converted but an `int` next to a `float`: `if 1 {` is refused, write `if x != 0 {`.
 
 `string` is text, `list<int>` is a list of `int`, and `map<string, int>` has an `int` for each `string`. `string?` is a text or nothing: see [missing values](#missing-values). Your own types are structs and enums.
 
@@ -29,11 +29,32 @@ count = count * 2
 print(count)         // -> 10
 ```
 
-Also `-=`, `*=`, `/=` and, for an `int`, `%=`. There is no `++`. A name cannot be used again while the first one can still be seen.
+Also `-=`, `*=`, `/=` and `%=`, and `&=`, `|=`, `^=`, `<<=` and `>>=` for [bits](#whole-numbers). There is no `++`. A name cannot be used again while the first one can still be seen.
 
 ## Operators
 
-From the ones that bind tightest: `-x` `!x`, then `*` `/` `%`, then `+` `-`, then `==` `!=` `<` `<=` `>` `>=`, then `&&`, then `||`, then `??`. Comparisons do not chain: write `a < b && b < c`.
+From the ones that bind tightest: `-x` `!x` `~x`, then `*` `/` `%`, then `+` `-`, then `==` `!=` `<` `<=` `>` `>=`, then `&&`, then `||`, then `??`. Comparisons do not chain: write `a < b && b < c`.
+
+`&`, `|`, `^`, `<<` and `>>` work on the bits of an `int`. They have no place in that order: next to any other operator they need parentheses, as in `(flags & 4) != 0`.
+
+## Whole numbers
+
+```pep
+print(1_000_000 + 0xff + 0b101)      // -> 1000260
+print((-5).abs())                    // -> 5
+print(12.min(10))                    // -> 10
+print(2.pow(10))                     // -> 1024
+print(255.toString(16))              // -> ff
+print("ff".toInt(16) ?? 0)           // -> 255
+print((6 & 3) | (1 << 4))            // -> 18
+print(int.max)                       // -> 9223372036854775807
+```
+
+- `abs()`, `min(other)`, `max(other)` and `pow(n)` give an `int`. `0.max(x).min(100)` keeps x from 0 to 100.
+- `toString()` gives a text, and `toString(base)` one with another base, from 2 to 36. In a text `"{x}"` does the same.
+- A result below `int.min` or above `int.max` is a mistake and stops the program, and so is a power below 0. Nothing wraps around, and nothing becomes a `float`.
+- `~x` turns every bit around. `<<` drops the bits that go out at the top, `>>` keeps the sign, and a shift is from 0 to 63.
+- A `bool` has `toString()` as well. It is no number: write `if b { 1 } else { 0 }`.
 
 ## Floats
 
@@ -53,15 +74,22 @@ print(count.toFloat() / 2)           // -> 1.5
 print(2.7.toInt())                   // -> 2
 print("2.50".toFloat() ?? 0)         // -> 2.5
 print((price * 10).round() / 10)     // -> 20.0
+print((price * count).format(1))     // -> 60.0
+print(7.5 % 2)                       // -> 1.5
+print(2.0.pow(0.5))                  // -> 1.4142135623730951
+print((math.pi / 6).sin().format(3)) // -> 0.500
 ```
 
 An `int` next to a `float` becomes one, and so does a whole number that is written where a float is wanted. For any other `int` write `.toFloat()`. A `float` becomes an `int` only with `.toInt()`, which cuts off what is behind the point.
 
-- `round()`, `floor()`, `ceil()`, `abs()` and `sqrt()` give a `float`. `round` goes away from zero at a half: `2.5.round()` is `3.0`.
+- `format(digits)` gives a text with exactly so many digits after the point, to show a price: `1.005.format(2)` is `1.01`, and `3.0.format(0)` is `3`. `toString()` gives all digits.
+- `round()`, `floor()`, `ceil()`, `abs()`, `sqrt()`, `min(other)`, `max(other)` and `pow(y)` give a `float`. `round` goes away from zero at a half: `2.5.round()` is `3.0`.
 - `/` of two `int`s is an `int`, also in `1 / 2 * price`. Write `price / 2` or `1.0 / 2`.
-- There is no `%`, and a float is no key of a map and nothing for `match`.
+- `exp()`, `log()` with the base e, `log10()` and `log2()`, and `sin()`, `cos()`, `tan()`, `atan()` and `y.atan2(x)` with angles in radians. `math.pi` and `math.e` are values. They round as well as the last digit allows, or one step beside it.
+- `%` gives what is left, exactly, with the sign of the left side.
+- A float is no key of a map and nothing for `match`.
 - Many fractions have no exact float, so compare with a distance: `(a - b).abs() < 0.001`. For money count cents in an `int`.
-- What is too large becomes `inf`, and `inf - inf` is `nan`, which equals nothing, not even itself: `x != x` finds it.
+- What is too large becomes `inf`, and what has no answer, such as `(-1.0).sqrt()`, is `nan`, which equals nothing, not even itself. `isFinite()` is false for both, and `isNan()` finds a `nan`.
 
 ## Text
 
@@ -95,7 +123,7 @@ print("42".toInt() ?? 0)             // -> 42
 print("4 2".toInt() ?? 0)            // -> 0
 ```
 
-`lower` and `upper` change only the letters `a` to `z`. `toInt` gives an `int?`: a number is digits with or without a `-` before them, and nothing else. `toFloat` gives a `float?` and also takes a point with digits after it and an exponent. What is too large is `none` for both.
+`lower` and `upper` change only the letters `a` to `z`. `toInt` gives an `int?`: a number is digits with or without a `-` before them, and nothing else. `toInt(16)` reads them with another base, without a `0x`. `toFloat` gives a `float?` and also takes a point with digits after it and an exponent. What is too large is `none` for both.
 
 ## Lists
 
@@ -638,4 +666,4 @@ One process runs for each processor, and requests share nothing. There is no HTT
 
 ## Mistakes while running
 
-These are not failures, and cannot be caught. A result that does not fit in an `int`, a division by zero, also by `0.0`, a place that is not in a list, calls that go too deep, and values with hundreds of thousands of others inside each other stop the program with the line and exit status 1.
+These are not failures, and cannot be caught. A result that does not fit in an `int`, a division by zero, also by `0.0`, a shift by more than 63, a place that is not in a list, calls that go too deep, and values with hundreds of thousands of others inside each other stop the program with the line and exit status 1.

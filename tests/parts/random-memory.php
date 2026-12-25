@@ -484,7 +484,15 @@ final class RandomMemory
             [$c, $d] = $this->value('T', $scope, $depth - 1, $functions);
             if (mt_rand(0, 5) === 0) {
                 [$r, $s] = $this->value('R', $scope, $depth - 1, $functions);
-                return ["\"{{$r}}\"", "f({$s})"];
+                $digits = mt_rand(0, 3);
+                return [
+                    ["\"{{$r}}\"", "f({$s})"],
+                    ["({$r}).toString()", "f({$s})"],
+                    ["({$r}).format({$digits})", "number_format({$s}, {$digits}, '.', '')"],
+                    ["({$a}).len.toString(2)", "decbin(strlen({$b}))"],
+                    ["(({$a}).len > 4).toString()", "(strlen({$b}) > 4 ? 'true' : 'false')"],
+                    ["(({$r}).toInt().toString(16).toInt(16) ?? 5).toString()", "(string) (int) ({$s})"],
+                ][mt_rand(0, 5)];
             }
             // Cut, as in change().
             return mt_rand(0, 1) ? ["\"{{$n}}{{$a}}.\"", "('{$n}' . {$b} . '.')"] : ["(\"\" + ({$a}) + ({$c}))", "({$b} . {$d})"];
@@ -580,7 +588,14 @@ final class RandomMemory
             ["({$a}).abs().sqrt()", "sqrt(abs({$b}))"],
             ["(-{$a}).round()", "round(-{$b})"],
             ["(({$a}).toInt() + 0.25)", "((int) ({$b}) + 0.25)"],
-        ][mt_rand(0, 6)];
+            // The size of a number, its bits, and what is left of it.
+            ["({$a}).max({$c}).min(1000.0)", "min(max({$b}, {$d}), 1000.0)"],
+            ["(({$a}) % 7.5)", "fmod({$b}, 7.5)"],
+            ["(({$a}).abs() + 1).log().format(6).len.toFloat()", "(float) strlen(number_format(log(abs({$b}) + 1), 6, '.', ''))"],
+            ["(({$a}).toInt() & 0xff).toFloat()", "(float) ((int) ({$b}) & 0xff)"],
+            ["((({$t}).len.min(9) ^ 5) << 2).toFloat()", "(float) ((min(strlen({$u}), 9) ^ 5) << 2)"],
+            ["(({$a}).atan().pow(2).format(9).toFloat() ?? 0)", "(float) number_format(atan({$b}) ** 2, 9, '.', '')"],
+        ][mt_rand(0, 12)];
     }
 
     private function written(float $value): string

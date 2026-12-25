@@ -24,6 +24,7 @@ use Pep\Ast\FunctionDeclaration;
 use Pep\Ast\IfElse;
 use Pep\Ast\IfLet;
 use Pep\Ast\Integer;
+use Pep\Ast\Invert;
 use Pep\Ast\Item;
 use Pep\Ast\Leave;
 use Pep\Ast\ListOf;
@@ -563,8 +564,8 @@ final class Checker
         if ($wanted->inner !== null && $node->operator !== null) {
             throw new Problem($node->position, "`{$name}` may be missing. Say what it starts from.", "({$name} ?? " . match ($wanted->inner) { Type::int() => '0', Type::float() => '0.0', default => '""' } . ") {$node->operator->value}= ...");
         }
-        if ($node->operator !== null && !($wanted->isNumber() && !($wanted === Type::float() && $node->operator === Operator::Remainder)) && !($wanted === Type::string() && $node->operator === Operator::Add)) {
-            throw new Problem($node->position, "`{$node->operator->value}=` works on " . ($node->operator === Operator::Remainder ? '`int`' : '`int` and `float`') . ", and `{$name}` is {$wanted->described()}.");
+        if ($node->operator !== null && !($wanted === Type::int() || ($wanted === Type::float() && !$node->operator->isOfBits())) && !($wanted === Type::string() && $node->operator === Operator::Add)) {
+            throw new Problem($node->position, "`{$node->operator->value}=` works on " . ($node->operator->isOfBits() ? '`int`' : '`int` and `float`') . ", and `{$name}` is {$wanted->described()}.");
         }
         $type = $this->value($node->value, $wanted);
         // As in `x + 1` an int next to a float becomes one.
@@ -656,6 +657,34 @@ final class Checker
         $text = self::text($node);
 
         return (str_starts_with($text, '...') ? '(...)' . substr($text, 3) : $text) . ($wanted === Type::float() ? '.toFloat()' : '.toInt()');
+    }
+
+    /** A value as it stands in a program, for messages. What is long becomes `(...)`. */
+    private static function written(Expression $node): string
+    {
+        return match (true) {
+            $node instanceof Integer => (string) $node->value,
+            $node instanceof Decimal => var_export($node->value, true),
+            $node instanceof Text => count($node->parts) === 1 && is_string($node->parts[0]) && strlen($node->parts[0]) < 20 && preg_match('/[\\\\"{\n\r\t]/', $node->parts[0]) === 0 ? "\"{$node->parts[0]}\"" : '"..."',
+            $node instanceof Binary => '(' . self::written($node->left) . " {$node->operator->value} " . self::written($node->right) . ')',
+            $node instanceof Negate => '(-' . self::written($node->operand) . ')',
+            $node instanceof MethodCall => self::written($node->object) . ".{$node->method}(" . implode(', ', array_map(self::written(...), $node->arguments)) . ')',
+            $node instanceof Field, $node instanceof Item, $node instanceof Name => self::text($node),
+            default => '(...)',
+        };
+    }
+
+    /**
+     * For a function that Pep has as something else.
+     *
+     * @param list<Expression> $arguments
+     */
+    private function refuseHabit(string $function, array $arguments, Position $position): void
+    {
+        $habit = Habits::call($function, array_map(self::written(...), $arguments));
+        if ($habit !== null) {
+            throw new Problem($position, ...$habit);
+        }
     }
 
     private function loop(Block $body): bool
@@ -1030,6 +1059,7 @@ final class Checker
             $node instanceof Name => $this->variable($node),
             $node instanceof Negate => $this->number($node->operand, '`-`'),
             $node instanceof Not => $this->expect($node->operand, Type::bool(), '`!`'),
+            $node instanceof Invert => $this->expect($node->operand, Type::int(), '`~`'),
             $node instanceof Binary => $this->binary($node),
             $node instanceof Logic => $this->both($node->left, $node->right, Type::bool(), $node->and ? '`&&`' : '`||`'),
             $node instanceof Compare => $this->compare($node),
@@ -1087,6 +1117,7 @@ final class Checker
                 match (true) {
                     $actual->inner === $type => self::text($node) . ' ?? ...',
                     $type === Type::bool() && $actual === Type::int() && $node instanceof Name => "{$node->name} != 0",
+                    $type === Type::bool() && $node instanceof Binary && $node->operator->isOfBits() => self::written($node) . ' != 0',
                     default => self::insert($type, $actual, $node),
                 },
             );
@@ -1103,13 +1134,20 @@ final class Checker
     private function binary(Binary $node): Type
     {
         $sign = "`{$node->operator->value}`";
+        if ($node->operator->isOfBits()) {
+            foreach ([$node->left, $node->right] as $side) {
+                $type = $this->value($side);
+                if ($type === Type::bool() && ($node->operator === Operator::And || $node->operator === Operator::Or)) {
+                    throw new Problem($node->position, "{$sign} works on the bits of an `int`. For a `bool` there is `{$node->operator->value}{$node->operator->value}`.", "{$node->operator->value}{$node->operator->value}");
+                }
+                $this->need($side, $type, Type::int(), $sign);
+            }
+
+            return Type::int();
+        }
         if ($node->operator !== Operator::Add) {
             $left = $this->number($node->left, $sign);
             $right = $this->number($node->right, $sign);
-            if ($node->operator === Operator::Remainder && ($left === Type::float() || $right === Type::float())) {
-                $float = $left === Type::float() ? $node->left : $node->right;
-                throw new Problem($float->position, '`%` works on `int`, and this is a `float`.', self::convert(Type::int(), Type::float(), $float));
-            }
 
             return $left === Type::float() ? $left : $right;
         }
@@ -1248,7 +1286,7 @@ final class Checker
     {
         $type = $this->structs[$node->enum] ?? null;
         if ($type === null || !$type->isEnum) {
-            throw new Problem($node->position, "There is no enum `{$node->enum}`.", $this->program?->elsewhere($node->enum, $node->position));
+            throw new Problem($node->position, "There is no enum `{$node->enum}`.", $node->enum === 'Math' && in_array($node->variant, ['PI', 'E'], true) ? 'math.' . strtolower($node->variant) : $this->program?->elsewhere($node->enum, $node->position));
         }
         $fields = $type->variants[$node->variant] ?? throw new Problem($node->position, "`{$type->name}` has no variant `{$node->variant}`, but " . self::names($type->variants) . '.');
         $this->fields($node->fields, $fields, "{$type->name}.{$node->variant}", $node->position);
@@ -1334,6 +1372,9 @@ final class Checker
 
     private function method(MethodCall $node): Type
     {
+        if ($node->object instanceof Name && $node->object->name === 'math' && !isset($this->variables['math'])) {
+            $this->refuseHabit("math.{$node->method}", $node->arguments, $node->object->position);
+        }
         $object = $this->value($node->object);
         $changes = in_array($node->method, ['push', 'pop', 'remove'], true);
         if ($object->inner !== null && $changes) {
@@ -1351,10 +1392,21 @@ final class Checker
             throw new Problem($node->position, 'A list is not sorted where it is. `sorted` gives a new one.', self::text($node->object) . '.sorted()');
         }
         [$wanted, $result] = match (true) {
-            $object === Type::int() => $node->method === 'toFloat' ? [[], Type::float()] : [null, null],
+            $object === Type::int() => match ($node->method) {
+                'toFloat' => [[], Type::float()],
+                'abs' => [[], $object],
+                'min', 'max', 'pow' => [[$object], $object],
+                'toString' => [$node->arguments === [] ? [] : [$object], $string],
+                default => [null, null],
+            },
+            $object === Type::bool() => $node->method === 'toString' ? [[], $string] : [null, null],
             $object === Type::float() => match ($node->method) {
                 'toInt' => [[], Type::int()],
-                'round', 'floor', 'ceil', 'abs', 'sqrt' => [[], $object],
+                'round', 'floor', 'ceil', 'abs', 'sqrt', 'exp', 'log', 'log10', 'log2', 'sin', 'cos', 'tan', 'atan' => [[], $object],
+                'min', 'max', 'pow', 'atan2' => [[$object], $object],
+                'isNan', 'isFinite' => [[], Type::bool()],
+                'format' => [[Type::int()], $string],
+                'toString' => [[], $string],
                 default => [null, null],
             },
             $object === $string => match ($node->method) {
@@ -1362,7 +1414,7 @@ final class Checker
                 'contains', 'startsWith', 'endsWith' => [[$string], Type::bool()],
                 'replace' => [[$string, $string], $string],
                 'trim', 'lower', 'upper' => [[], $string],
-                'toInt' => [[], Type::maybe(Type::int())],
+                'toInt' => [$node->arguments === [] ? [] : [Type::int()], Type::maybe(Type::int())],
                 'toFloat' => [[], Type::maybe(Type::float())],
                 default => [null, null],
             },
@@ -1389,8 +1441,9 @@ final class Checker
                 $object->key !== null && $node->method === 'get' => self::text($node->object) . '[...]',
                 $object->key !== null && in_array($node->method, ['contains', 'exists', 'containsKey'], true) => 'has',
                 $object->key !== null && $node->method === 'delete' => 'remove',
-                $object === Type::int() && in_array($node->method, ['round', 'floor', 'ceil', 'abs', 'sqrt'], true) => self::convert(Type::float(), $object, $node->object) . ".{$node->method}()",
-                $object->isNumber() && in_array($node->method, ['toString', 'toText', 'string', 'format'], true) => self::insert($string, $object, $node->object),
+                $object === Type::int() && in_array($node->method, ['round', 'floor', 'ceil', 'sqrt', 'exp', 'log', 'log10', 'log2', 'sin', 'cos', 'tan', 'atan', 'atan2', 'format'], true) => self::convert(Type::float(), $object, $node->object) . ".{$node->method}(" . implode(', ', array_map(self::written(...), $node->arguments)) . ')',
+                $object->isNumber() => Habits::method($node->method, $object === Type::float(), implode(', ', array_map(self::written(...), $node->arguments))),
+                $object === Type::bool() && $node->method === 'toInt' => 'if ' . self::written($node->object) . ' { 1 } else { 0 }',
                 default => null,
             });
         }
@@ -1398,7 +1451,12 @@ final class Checker
             throw new Problem($node->position, "`{$node->method}` takes " . count($wanted) . (count($wanted) === 1 ? ' value' : ' values') . ', and got ' . count($node->arguments) . '.', $node->method === 'round' ? '(x * 100).round() / 100' : null);
         }
         foreach ($node->arguments as $index => $argument) {
-            $this->expect($argument, $wanted[$index], "`{$node->method}`");
+            $type = $this->value($argument, $wanted[$index]);
+            if ($object === Type::int() && $type === Type::float() && $node->method !== 'toString') {
+                // Not `1.5.toInt()`, which would lose what counts.
+                throw new Problem($argument->position, "`{$node->method}` of an `int` needs an `int`, and this is a `float`.", self::convert(Type::float(), $object, $node->object) . ".{$node->method}(" . self::written($argument) . ')');
+            }
+            $this->need($argument, $type, $wanted[$index], "`{$node->method}`");
         }
         if ($changes) {
             $this->refuseFixed($node->object);
@@ -1457,6 +1515,10 @@ final class Checker
         }
         if (($this->function !== null || $this->isTest) && isset($this->scriptNames[$node->name])) {
             throw $this->outside($node->name, $node->position);
+        }
+        $habit = $this->program?->fileCalled($node->name, $node->position) === null && !isset($this->functions[$node->function ?? $node->name]) ? Habits::value($node->name) : null;
+        if ($habit !== null) {
+            throw new Problem($node->position, ...$habit);
         }
         $write = match (strtolower($node->name)) {
             'true' => 'true',
@@ -1577,6 +1639,9 @@ final class Checker
         }
         $signature = $this->functions[$node->function] ?? null;
         if ($signature === null) {
+            if ($this->program?->elsewhere($node->function, $node->position) === null) {
+                $this->refuseHabit($node->function, $node->arguments, $node->position);
+            }
             throw new Problem($node->position, "There is no function `{$node->function}`.", $this->program?->elsewhere($node->function, $node->position));
         }
         $isStatement = in_array($node->function, ['mysql.query', 'mysql.one', 'mysql.run'], true);

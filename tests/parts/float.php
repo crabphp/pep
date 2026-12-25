@@ -72,7 +72,6 @@ foreach ([
     'print(-.5)' => [1, 8, 'A float has a digit before its point.', '0.5'],
     'print(01.5)' => [1, 7, 'A number does not start with 0.', '1.5'],
     'print(00.5)' => [1, 7, 'A number does not start with 0.', '0.5'],
-    'print(1_000.5)' => [1, 7, '`1_000.5` is not a number. Use only the digits 0 to 9.', null],
     'print(1.5f)' => [1, 7, '`1.5f` is not a number. Use only the digits 0 to 9.', null],
     'print(1e)' => [1, 7, '`1e` is not a number. Use only the digits 0 to 9.', null],
     'print(1e309)' => [1, 7, 'This number does not fit in a float. The largest one is 1.7976931348623157e308.', null],
@@ -101,9 +100,6 @@ foreach ([
     "var x: float? = none\nx += 1" => [2, 1, '`x` may be missing. Say what it starts from.', '(x ?? 0.0) += ...'],
     'let x = if true { 1 } else { 1.5 }' => [1, 9, 'One side of this `if` is `int` and the other `float`.', '1.0'],
     "let i = 1\nlet x = match i { 0 -> 1.5, _ -> i }" => [2, 29, 'This arm gives an `int`, and those before it a `float`.', 'let x: float = match ... {'],
-    'print(1.5 % 2)' => [1, 7, '`%` works on `int`, and this is a `float`.', '1.5.toInt()'],
-    "let x = 1.5\nprint(5 % x)" => [2, 11, '`%` works on `int`, and this is a `float`.', 'x.toInt()'],
-    "var x = 1.5\nx %= 2" => [2, 1, '`%=` works on `int`, and `x` is a `float`.', null],
     "var x = true\nx -= 2" => [2, 1, '`-=` works on `int` and `float`, and `x` is a `bool`.', null],
     'print(1.5 + "a")' => [1, 7, '`+` joins two texts, and this is a `float`.', '"{...}"'],
     "let x = 1.5\nprint(\"a\" + x)" => [2, 13, '`+` joins two texts, and this is a `float`.', '"{x}"'],
@@ -120,9 +116,8 @@ foreach ([
     "let x = [1.5]\nmatch x { [1] -> print(1), _ -> print(2) }" => [2, 12, 'A `float` is not compared by a pattern. Give it a name here, and compare that with an `if`.', 'x'],
     "let x = [1.5]\nmatch x { [-1.5] -> print(1), _ -> print(2) }" => [2, 12, 'A float is no pattern, as two that look the same can differ a little. Compare it with an `if`.', 'if x < 1.5 {'],
     "let i = 2\nprint(i.sqrt())" => [2, 9, 'An `int` has no `sqrt(...)`.', 'i.toFloat().sqrt()'],
-    "let x = 2.5\nprint(x.toString())" => [2, 9, 'A `float` has no `toString(...)`.', '"{x}"'],
     "let x = 2.5\nprint(x.round(2))" => [2, 9, '`round` takes 0 values, and got 1.', '(x * 100).round() / 100'],
-    "let x = 2.5\nprint(x.pow(2))" => [2, 9, 'A `float` has no `pow(...)`.', null],
+    "let x = 2.5\nprint(x.power(2))" => [2, 9, 'A `float` has no `power(...)`.', 'pow(2)'],
 ] as $source => $expected) {
     $problem = (new Compiler($source, 'test.pep'))->check()[0] ?? null;
     same("refuse {$source}", $expected, $problem === null ? null : [$problem->position->line, $problem->position->column, $problem->getMessage(), $problem->write]);

@@ -10,7 +10,7 @@ use Pep\Ir\Release;
 use Pep\Ir\Routine;
 
 /**
- * The runtime is written in Pep, in runtime.pep. The functions that copy and
+ * The runtime is written in Pep, in runtime.pep and numbers.pep. The functions that copy and
  * free each type of a program are written here, also in Pep.
  */
 final class Runtime
@@ -45,6 +45,8 @@ final class Runtime
         '@set' => [2, false],
         // The upper half of a product, both read without sign. The lower one is that of `*`.
         '@high' => [2, true],
+        // (high, low) / by, all read without sign. The high word has to be less than that, or the processor stops the program.
+        '@divide' => [3, true],
         '@float_of' => [1, true],
         '@float_negate' => [1, true],
         '@float_abs' => [1, true],
@@ -295,15 +297,18 @@ final class Runtime
      */
     private function needed(array $names, int $checking): string
     {
-        $all = str_replace('CHECKING', (string) $checking, (string) file_get_contents(__DIR__ . '/runtime.pep')) . $this->source;
-        // Every function starts at the beginning of a line, and comments before it are not needed.
-        preg_match_all('/^fn (' . Lexer::RUNTIME_NAME . ').*?(?=^(?:fn|\/\/)|\z)/ms', $all, $found);
-        $functions = array_combine($found[1], $found[0]);
+        $functions = self::functionsIn(str_replace('CHECKING', (string) $checking, (string) file_get_contents(__DIR__ . '/runtime.pep')) . $this->source);
+        $hasNumbers = false;
         $source = [];
         while ($names !== []) {
             $name = array_pop($names);
             if (isset($source[$name]) || isset(self::RAW[$name]) || isset($this->given[$name]) || in_array($name, ['@word', '@value', '@code'], true)) {
                 continue;
+            }
+            if (!isset($functions[$name]) && !$hasNumbers) {
+                // Most programs need none of these.
+                $functions += self::functionsIn((string) file_get_contents(__DIR__ . '/numbers.pep'));
+                $hasNumbers = true;
             }
             $source[$name] = $functions[$name] ?? throw new \LogicException("The runtime has no {$name}.");
             // An `@` in a text, such as that of an enum, or in a comment names nothing.
@@ -312,6 +317,15 @@ final class Runtime
         }
 
         return implode($source);
+    }
+
+    /** @return array<string, string> The source of each function, by its name. */
+    private static function functionsIn(string $source): array
+    {
+        // Every function starts at the beginning of a line, and comments before it are not needed.
+        preg_match_all('/^fn (' . Lexer::RUNTIME_NAME . ').*?(?=^(?:fn|\/\/)|\z)/ms', $source, $found);
+
+        return array_combine($found[1], $found[0]);
     }
 
     /** @return array<string, true> */

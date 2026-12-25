@@ -44,6 +44,16 @@ enum TokenKind: string
     case Question = '?';
     case OrElse = '??';
     case Pipe = '|';
+    case Ampersand = '&';
+    case Caret = '^';
+    case Tilde = '~';
+    case ShiftLeft = '<<';
+    case ShiftRight = '>>';
+    case AndAssign = '&=';
+    case OrAssign = '|=';
+    case XorAssign = '^=';
+    case ShiftLeftAssign = '<<=';
+    case ShiftRightAssign = '>>=';
 
     /** At both ends of a text. In between are chunks, and values in braces. */
     case Quote = '"';
