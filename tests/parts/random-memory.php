@@ -485,7 +485,7 @@ final class RandomMemory
                 ["({$v}[({$t}).len % 7] ?? []).push({$uc})\n", "\$k = strlen({$u}) % 7; \$u = {$up}; \${$v}[\$k][] = \$u;\n"],
                 ["({$v}[({$t}).len % 5] ?? [{$uc}]).push({$uc})\n", "\$k = strlen({$u}) % 5; \$u = {$up}; if (!isset(\${$v}[\$k])) \${$v}[\$k] = [{$up}]; \${$v}[\$k][] = \$u;\n"],
                 ["{$v}[4] = {$v}[2] ?? [{$uc}]\n", "\$u = \${$v}[2] ?? [{$up}]; \${$v}[4] = \$u;\n"],
-                ["let {$popped} = {$v}.remove(3) ?? [{$uc}]\nprint({$popped}[0]({$t3}))\n", "\${$popped} = \${$v}[3] ?? [{$up}]; unset(\${$v}[3]);\np(\${$popped}[0]({$u3}));\n"],
+                ["let {$popped} = {$v}.remove(3) ?? [{$uc}]\nprint(({$popped}.get(0) ?? up0)({$t3}))\n", "\${$popped} = \${$v}[3] ?? [{$up}]; unset(\${$v}[3]);\np((\${$popped}[0] ?? __NAMESPACE__ . '\\up0')({$u3}));\n"],
             ],
             'Z' => [
                 ["{$v}[{$t}] = {$uc}\n", "\$k = {$u}; \$u = {$up}; \${$v}[\$k] = \$u;\n"],
