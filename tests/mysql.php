@@ -31,7 +31,7 @@ register_shutdown_function(static function () use (&$server, $directory, $pdo): 
     }
     array_map(unlink(...), glob("{$directory}/*") ?: []);
     rmdir($directory);
-    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random, pep_floats, pep_lists');
+    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random, pep_floats, pep_lists, pep_chosen');
 });
 
 function same(string $name, mixed $expected, mixed $actual): void
@@ -184,7 +184,7 @@ foreach ([
     [, $errors, $status] = program("let x: list<int> = {$call}");
     same($call, [true, 1], [str_starts_with($errors, "test.pep:2:20  {$problem}"), $status]);
 }
-same('run with rows', "test.pep:2:1  This statement gives rows. Read them with mysql.query or mysql.one.\n", program('mysql.run("select 1")?')[1]);
+same('run with rows', "test.pep:2:1  This statement gives rows. Read them with mysql.query or mysql.one.\n", program('mysql.run("select 1")')[1]);
 same('a missing column', "test.pep:3:12  This statement gives no column `b`, which the struct has.\n", program("struct R { a: int, b: int }\nlet r: R = mysql.one(\"select 1 a, 2 c\")?")[1]);
 $sql = 'select ?, ?';
 same('a wrong number of values in a text that is not known before', "test.pep:3:22  This statement takes 2 values, and got 1\n", program("let sql = \"select ? \" + \", ?\"\nlet all: list<int> = mysql.query(sql, 1)")[1]);
@@ -208,6 +208,7 @@ foreach ($refusals as $source => $expected) {
 }
 
 require __DIR__ . '/lists-in-queries.php';
+require __DIR__ . '/chosen-values.php';
 
 // Random rows, written by Pep and read by PDO, and the other way around.
 $pdo->exec('drop table if exists pep_random');
@@ -357,6 +358,14 @@ same('what run did', ["1 7\n2 0\nDuplicate entry '7' for key 'pep_types.PRIMARY'
     $pdo->exec('create table pep_types (id int primary key auto_increment, n int) auto_increment = 7');
     return program("let a = mysql.run(\"insert into pep_types (n) values (?)\", 1)?\nprint(\"{a.changed} {a.id}\")\nmysql.run(\"insert into pep_types (n) values (2)\")?\nlet b = mysql.run(\"update pep_types set n = n + 5\")?\nprint(\"{b.changed} {b.id}\")\nmysql.run(\"insert into pep_types (id) values (7)\") catch { mysql.Duplicate { problem } -> print(problem) }");
 })());
+same('statements that cannot fail', ["1\ntrue\n", "test.pep:7:1  MySQL: Duplicate entry '1' for key 'pep_types.n'\n", 1], program(<<<'PEP'
+    mysql.run("delete from pep_types")
+    mysql.run("insert into pep_types values (1, 1), (2, 1)")?
+    print(mysql.run("delete from pep_types where id = ?", 5 - 4).changed)
+    mysql.run("insert into pep_types values (1, 1)")?
+    print(mysql.run("set @a = 1").changed == 0)
+    mysql.run("alter table pep_types add unique (n)")
+    PEP));
 
 // The ways to log in, and what goes wrong with it.
 // Named after the database, so that runs against other databases of the same server stay apart.

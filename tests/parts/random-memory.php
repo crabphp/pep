@@ -70,6 +70,33 @@ final class RandomMemory
         } } }
         fn levels<T>(w: Way<T>): list<Way<T>> { match w { Many { of } -> of, _ -> [w, Way.Gone] } }
         fn reread<T>(x: T): T { json.read(json.write(x)) catch { _ -> program.exit(7) } }
+        struct Gaps<T> { a: json.Field<T>, b: json.Field<T>, c: json.Field<list<T>>, o: string? }
+        fn gapped<T>(x: T, y: T, o: string?): T {
+        var g = Gaps { a: json.Field.Value { value: x }, b: json.Field.Missing, c: json.Field.Value { value: [y, x] }, o }
+        let old = g
+        g.b = old.a
+        g.a = json.Field.Null
+        var back: Gaps<T> = json.read(json.write(g)) catch { _ -> program.exit(8) }
+        let gone: Gaps<T> = json.read(json.write(Gaps { ...g, b: json.Field.Missing, c: json.Field.Null })) catch { _ -> program.exit(8) }
+        g = old
+        if json.isThere(gone.b) || !json.isThere(back.a) || back.o != o || json.isThere(g.b) { program.exit(9) }
+        let items = json.changed(back.c, none) ?? [y]
+        let kept = json.changed(gone.b, y) ?? y
+        back = gone
+        match g.a { Value { value } -> if [value] == [x] && [kept] != [] { items[1] } else { y }, _ -> kept }
+        }
+        struct Partly<T> { x: T, more: list<T>, t: string, n: int = 7, l: list<string> = ["d", "e"] }
+        fn partly<T>(x: T, t: string): T {
+        var text = json.write(x)
+        text = '{"x":' + text + ',"n":"a","more":[' + text + ',' + text + '],"l":[' + json.write(t) + ',5]}'
+        var read: json.Read<Partly<T>> = json.readAll(text) catch { _ -> program.exit(8) }
+        text = "gone"
+        let old = read
+        read.value.l.push(t)
+        read = json.Read { value: old.value }
+        if old.value.l != [t, ""] || old.problems.len != 3 || old.value.n != 7 || old.value.more[1] != x || read.problems.len != 0 { program.exit(9) }
+        if t.len % 2 == 0 { old.value.x } else { read.value.more[0] }
+        }
         fn changed<A, B>(l: list<A>, f: fn(A): B): list<B> {
         var all: list<B> = []
         for x in l { all.push(f(x)) }
@@ -99,6 +126,46 @@ final class RandomMemory
 
         PHP;
 
+    /** Values for MySQL, made of others that change afterwards. Only some programs have them, as they need all of that part of the library. */
+    private const string VALUES = <<<'PEP'
+        fn laid(v: mysql.Value): string { match v { Null -> "null", Text { value } -> value, Int { value } -> "{value}", Ints { values } -> json.write(values), Texts { values } -> values.join("+"), _ -> "other" } }
+        fn laidOut(t: string, l: list<string>, o: string?): list<mysql.Value> {
+        var m = l
+        var u = t + "!"
+        var all: list<mysql.Value> = [t, m, o, t.len, l.map(fn(x) { x.len }), none, P.P1, [P.P0, P.P1]]
+        m.push("later")
+        all.push(u)
+        u = "gone"
+        var v: mysql.Value = if t.len % 2 == 0 { m } else { o }
+        all[0] = v
+        all += [u, m]
+        v = u
+        m = []
+        u = ""
+        all.push(v)
+        all
+        }
+        fn valued(t: string, l: list<string>, o: string?): string {
+        var all = laidOut(t, l, o)
+        let old = all
+        all = [old[1]] + all.slice(-3)
+        old.map(laid).join(",") + "{all.len}" + all.map(laid).join(";")
+        }
+
+        PEP;
+
+    private const string VALUES_PHP = <<<'PHP'
+        function valued($t, $l, $o) {
+        $m = [...$l, 'later'];
+        $x = fn($v) => $v === null ? 'null' : (is_array($v) ? implode('+', $v) : $v);
+        return implode(',', array_map($x, [strlen($t) % 2 === 0 ? $m : $o, $l, $o, strlen($t), json_encode(array_map(strlen(...), $l)), null, 'one', ['P0', 'one'], $t . '!', 'gone', $m, 'gone']))
+            . '4' . implode(';', array_map($x, [$l, 'gone', $m, 'gone']));
+        }
+
+        PHP;
+
+    private bool $hasValues = false;
+
     /** @return array{string, string, string} What it declares, the script, and all of it in PHP. */
     public function make(): array
     {
@@ -116,6 +183,9 @@ final class RandomMemory
         $php = "function badOf(\$t, \$l, \$s) { \$l[] = 'of'; return ['t' => \$t, 'l' => \$l, 's' => \$s]; }\nfunction bad(\$b) { return new Bad(\$b['t'], \$b['s'], \$b['l']); }\nfunction keepS(\$c) { return \$c; }\nfunction tail(\$t, \$l) { return new Remembering('tailed', [\$t, \$l]); }\nfunction tailed(\$t, \$l, \$x) { return \$x . \$t . count(\$l); }\nfunction pick(\$f, \$g, \$t) { return strlen(\$t) % 2 === 0 ? \$f : \$g; }\n";
         $pep .= self::GENERIC;
         $php .= self::GENERIC_PHP;
+        $this->hasValues = mt_rand(0, 2) === 0;
+        $pep .= $this->hasValues ? self::VALUES : '';
+        $php .= $this->hasValues ? self::VALUES_PHP : '';
         // Names for types, fields that are only named, and ways that end the program, which nothing takes.
         $pep .= "type TT = string\ntype TL = list<TT>\ntype TS = S\ntype TM = list<TS>\ntype TO = TT?\ntype TE = E\ntype TD = map<string, TT>\ntype TU = fn(TT): string\ntype TY = TU?\ntype TV = list<TU>\ntype TB = fn(TS): S fails XQ\ntype XP = Plain | Bad\ntype XQ = XP\n"
             . "fn makeS(t: TT, l: TL, n: int): S { TS { t, n, l } }\nfn makeE(t: string, l: list<string>): TE { if t.len % 2 == 0 { E.Two { t, l } } else { TE.Two { l\n t } } }\n"
@@ -992,6 +1062,11 @@ final class RandomMemory
                 [$o, $p] = $this->value('O', $scope, $depth - 1, $functions);
                 return ["sure({$o}, {$a})", "sure({$p}, {$b})"];
             }
+            if ($this->hasValues && mt_rand(0, 7) === 0) {
+                [$o, $p] = $this->value('O', $scope, $depth - 1, $functions);
+                [$e, $f] = $this->value('L', $scope, $depth - 1, $functions);
+                return ["valued({$a}, {$e}, {$o})", "valued({$b}, {$f}, {$p})"];
+            }
             if (mt_rand(0, 5) === 0) {
                 [$r, $s] = $this->value('R', $scope, $depth - 1, $functions);
                 $digits = mt_rand(0, 3);
@@ -1105,6 +1180,11 @@ final class RandomMemory
         ];
         if (str_contains('TLSMODGPQC', $type)) {
             $ways[] = ["reread({$a})", $b];
+            [$c] = $this->value('T', $scope, 0, $functions);
+            [$o, $p] = $this->value('O', $scope, 0, $functions);
+            $ways[] = ["gapped({$a}, {$a}, {$o})", "either({$b}, {$b}, {$p} ?? '')"];
+            // Once, as it may print something.
+            $ways[] = ["partly({$a}, {$c})", "itself({$b})"];
         }
         if ($type === 'L') {
             [$f, $g] = $this->unnamed(['T'], 'T', false, true, $scope);

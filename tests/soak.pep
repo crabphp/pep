@@ -70,7 +70,7 @@ fn amount(id: int): int fails Refused {
 // Moves an amount between two accounts, or stops in the middle in every way there is.
 fn move(request: http.Request): http.Response fails Refused, mysql.Duplicate {
     let move: Move = json.read(request.body) catch { json.Invalid { problem } -> fail Refused { status: 422, problem: problem } }
-    mysql.run("start transaction")?
+    mysql.run("start transaction")
     // Always in the same order, or two of them could wait for each other.
     let first = amount(if move.from < move.to { move.from } else { move.to })?
     let second = amount(if move.from < move.to { move.to } else { move.from })?
@@ -83,10 +83,10 @@ fn move(request: http.Request): http.Response fails Refused, mysql.Duplicate {
     let from = amount(move.from)?
     let to = amount(move.to)?
     if move.how == "rollback" {
-        mysql.run("rollback")?
+        mysql.run("rollback")
         return http.text("rolled back")
     }
-    mysql.run("commit")?
+    mysql.run("commit")
     http.json(json.write(Moved { from: from, to: to }))
 }
 
@@ -143,7 +143,7 @@ fn form(request: http.Request): Form fails file.Problem {
 fn blob(id: int, body: string): http.Response fails mysql.Duplicate {
     mysql.run("insert into pep_soak_blobs values (?, ?)", id, body)?
     let kept: string = mysql.one("select data from pep_soak_blobs where id = ?", id) catch { mysql.NoRow -> "nothing" }
-    mysql.run("delete from pep_soak_blobs where id = ?", id)?
+    mysql.run("delete from pep_soak_blobs where id = ?", id)
     http.Response { type: "application/octet-stream", body: kept }
 }
 
@@ -178,7 +178,7 @@ fn answer(request: http.Request): http.Response fails Refused, mysql.Duplicate, 
             mysql.run("update pep_soak_rows set note = ?, tags = ?, amount = ? where id = ?", changed.note, changed.tags, changed.amount, id)?
             http.json(json.write(changed))
         }
-        "DELETE /row" -> http.text("{mysql.run("delete from pep_soak_rows where id = ?", (values["id"] ?? "").toInt() ?? 0)?.changed}")
+        "DELETE /row" -> http.text("{mysql.run("delete from pep_soak_rows where id = ?", (values["id"] ?? "").toInt() ?? 0).changed}")
         "POST /move" -> move(request)?
         "GET /sleep" -> {
             // Not `select sleep(`, which tests/mysql.php kills wherever it sees it on the same server.

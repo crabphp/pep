@@ -1039,6 +1039,39 @@ let order: Order = json.read(sent) catch {
 
 Where the text is no JSON at all, that is the last problem, as nobody knows how it goes on. After 100 it stops.
 
+`json.readAll` reads as much as fits, so that checks of your own can be told together with what has a wrong type. What does not fit or is missing is the default of its field, or without one `0`, `""`, `false`, `[]`, `none`, the first variant of an enum or a struct of these. It fails as `json.read` does where nothing can be read: the text is no JSON, all of it is something else, or 100 things are wrong.
+
+```pep
+struct Entry { title: string, url: string, tags: list<string> = ["new"] }
+
+let read: json.Read<Entry> = json.readAll('{"title":5,"url":"nowhere","tags":["a",1]}')?
+print(json.write(read.value))    // -> {"title":"","url":"nowhere","tags":["a",""]}
+var problems = read.problems
+if !read.value.url.startsWith("https://") { problems.push(json.Problem { field: "url", problem: "needs https://" }) }
+for wrong in problems { print("{wrong.field} {wrong.problem}") }
+// -> title needs a text
+// -> tags[1] needs a text
+// -> url needs https://
+```
+
+With `string?` a `null` and a field that is not there are the same. Where they are not, as in a `PATCH`, a field is a `json.Field<string>`: `json.Field.Missing`, `json.Field.Null` or `json.Field.Value { value }`. `json.write` leaves one out that is missing.
+
+```pep
+struct Memo { title: string, note: string? }
+struct Changes { title: string?, note: json.Field<string> }
+
+fn change(old: Memo, body: string): Memo fails json.Invalid {
+    let changes: Changes = json.read(body)?
+    Memo { title: changes.title ?? old.title, note: json.changed(changes.note, old.note) }
+}
+
+let memo = Memo { title: "Crabs", note: "They walk sideways" }
+print(change(memo, '{"note":null}')?.note ?? "no note")        // -> no note
+print(change(memo, '{"title":"Shrimps"}')?.note ?? "no note")  // -> They walk sideways
+```
+
+`json.changed(field, old)` is the new value, or the old one where the field was left out. `json.isThere(field)` says whether it was there, also as `null`, and `json.valueOf(field)` is a `string?`.
+
 A `float` is written as it is shown, `1.0`, and read from any number. JSON has no `nan` and no `inf`: writing one stops the program. So does a string that is not UTF-8: write it as `.base64()`.
 
 ## A web server
@@ -1348,7 +1381,9 @@ print(add("crab", 5) catch { mysql.Duplicate { problem } -> 0 })
 print(show(1).status)
 ```
 
-- `mysql.query` gives a list, `mysql.one` the first row or fails with `mysql.NoRow`, and `mysql.run` is for all that gives no rows: it gives `changed`, how many rows it changed, and `id`, the number of a new one. An `update` to what a row has already does not count, so `changed` is no way to ask whether there is such a row. It fails with `mysql.Duplicate` when something may be there only once. For a statement that never can, write `catch { mysql.Duplicate -> {} }`.
+- `mysql.query` gives a list, `mysql.one` the first row or fails with `mysql.NoRow`, and `mysql.run` is for all that gives no rows: it gives `changed`, how many rows it changed, and `id`, the number of a new one. An `update` to what a row has already does not count, so `changed` is no way to ask whether there is such a row.
+- `mysql.run` fails with `mysql.Duplicate` when something may be there only once, so an `insert` and an `update` need a `?` or a `catch`. So does a statement that is not written there as a text, such as one from a variable.
+- A `delete`, `create`, `start transaction` and all else that stores nothing twice needs neither: `mysql.run("delete from products where id = ?", id)`.
 - A row becomes the struct that is written, by the names of its columns. Every field needs a column; other columns are ignored. For one column it can also be an `int`, `float`, `string`, `bool` or an enum.
 - A field that is an enum takes its text. A list, a map or a struct in a field is JSON in the column. Values after the statement go in the same way, so `mysql.run("update todos set tags = ?", ["home"])` is right.
 - In `in (?)` and `not in (?)` a list is its items: `mysql.query("select * from products where id in (?)", [1, 5])`. It can be a list of `int`, `float`, `string`, `bool` or an enum. With an empty list `in` finds nothing and `not in` everything. The `?` has to be alone in there: `in (?, ?)` with a list is a mistake, as is a list that is `none`. MySQL takes at most 65,535 values in one statement.
@@ -1356,7 +1391,38 @@ print(show(1).status)
 - The statement can also come from a variable, such as one that is put together while running or read from a file. Then the number of `?` is only checked when it runs.
 - A value inside the text of a statement, `"... where id = {id}"`, is refused. That is how strangers get to write statements of their own.
 - A wrong statement or a database that is gone is not a failure to handle. It ends the request with the status 500 and says why, with the line.
-- For a transaction, `mysql.run("start transaction")` and `mysql.run("commit")`. One that a request does not end is rolled back.
+- For a transaction, `mysql.run("start transaction")` and then `mysql.run("commit")`. One that a request does not end is rolled back.
+
+Conditions and values can be chosen while the program runs. A `mysql.Value` is made by itself of an `int`, a `float`, a `bool`, a `string`, an enum, one of these that may be missing, or a list of these. A `list<mysql.Value>` after a statement stands for all that is in it, also between other values:
+
+```pep server
+struct Paged<T> { items: list<T>, total: int }
+
+// The values are those of the `?` in `sql`, in the same order.
+fn paged<T>(sql: string, values: list<mysql.Value>, size: int, offset: int): Paged<T> fails mysql.NoRow {
+    let total: int = mysql.one("select count(*) from (" + sql + ") as counted", values)?
+    Paged { items: mysql.query(sql + " limit ? offset ?", values, size, offset), total }
+}
+
+fn search(most: int?, names: list<string>): Paged<string> fails mysql.NoRow {
+    var where = "id > ?"
+    var values: list<mysql.Value> = [0]
+    if let price = most {
+        where += " and price <= ?"
+        values.push(price)
+    }
+    if names.len > 0 {
+        where += " and name in (?)"
+        values.push(names)
+    }
+    paged("select name from products where " + where, values, 20, 0)?
+}
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+print(search(100, ["crab", "shrimp"])?.total)
+```
+
+Only what you wrote yourself becomes part of the statement, and what a client sent is always behind a `?`. A struct or a map goes in with `json.write`, and a `list<int>` becomes a list of values with `ids.map(fn(id): mysql.Value { id })`.
 
 While a request waits for the database, others go on. Each worker opens up to 10 connections. The connection has no TLS, so the network up to the database has to be trusted.
 

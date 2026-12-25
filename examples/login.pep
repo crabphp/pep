@@ -20,11 +20,11 @@ struct Wrong { problem: string }
 
 error Refused { status: int, problem: string }
 
-fn setUp() fails mysql.Duplicate {
-    mysql.run("create table if not exists users (id int primary key auto_increment, email varchar(190) not null unique, password varchar(255) not null, role varchar(10) not null)")?
+fn setUp() {
+    mysql.run("create table if not exists users (id int primary key auto_increment, email varchar(190) not null unique, password varchar(255) not null, role varchar(10) not null)")
     // Only a hash of the token: whoever reads this table cannot log in with it.
-    mysql.run("create table if not exists sessions (token char(64) primary key, user_id int not null, ends bigint not null)")?
-    mysql.run("create table if not exists notes (id int primary key auto_increment, user_id int not null, text text not null, made datetime not null, key (user_id))")?
+    mysql.run("create table if not exists sessions (token char(64) primary key, user_id int not null, ends bigint not null)")
+    mysql.run("create table if not exists notes (id int primary key auto_increment, user_id int not null, text text not null, made datetime not null, key (user_id))")
 }
 
 fn read(request: http.Request): Credentials fails Refused {
@@ -56,14 +56,14 @@ fn login(request: http.Request): http.Response fails Refused {
 
     let token = crypto.token()
     let week = 7 * 86400
-    mysql.run("delete from sessions where ends < ?", time.now()) catch { _ -> {} }
+    mysql.run("delete from sessions where ends < ?", time.now())
     mysql.run("insert into sessions values (?, ?, ?)", crypto.sha256(token), account.id, time.now() + week) catch { _ -> {} }
     http.Response { status: 204, headers: [http.setCookie("session", token, week)] }
 }
 
 fn logout(request: http.Request): http.Response {
     if let token = http.cookie(request, "session") {
-        mysql.run("delete from sessions where token = ?", crypto.sha256(token)) catch { _ -> {} }
+        mysql.run("delete from sessions where token = ?", crypto.sha256(token))
     }
     http.Response { status: 204, headers: [http.setCookie("session", "", 0)] }
 }
@@ -109,7 +109,7 @@ error NoDatabase { write: string }
 
 fn connect() fails NoDatabase, mysql.Duplicate {
     mysql.use(program.env("DATABASE_URL") ?? fail NoDatabase { write: "DATABASE_URL=mysql://user:password@127.0.0.1:3306/notes" })
-    setUp()?
+    setUp()
 }
 
 connect()?
@@ -151,8 +151,8 @@ test "register, log in, write notes and log out" {
     assert ask("POST", "/logout", "", cookie).status == 204
     assert ask("GET", "/me", "", cookie).status == 401
     assert ask("GET", "/me", "", other).status == 200
-    mysql.run("delete users, sessions from users left join sessions on user_id = users.id where users.id >= ?", me.id)?
-    mysql.run("delete from notes where user_id = ?", me.id)?
+    mysql.run("delete users, sessions from users left join sessions on user_id = users.id where users.id >= ?", me.id)
+    mysql.run("delete from notes where user_id = ?", me.id)
 }
 
 test "a wrong login" {
@@ -164,5 +164,5 @@ test "a wrong login" {
     assert ask("POST", "/login", json.write(Credentials { email: email, password: "a wrong password" }), "").status == 401
     assert ask("POST", "/login", json.write(Credentials { email: "x" + email, password: "a long password" }), "").status == 401
     assert ask("GET", "/me", "", "session=guess").status == 401
-    mysql.run("delete from users where email = ?", email)?
+    mysql.run("delete from users where email = ?", email)
 }

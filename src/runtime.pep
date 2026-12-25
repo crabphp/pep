@@ -1539,6 +1539,22 @@ fn @json_error(): int {
     error
 }
 
+// Whether the value that was just read is of another type than is needed, as a whole and not only something in it. That was
+// the last thing written down, and has no field yet.
+fn @json_is_other(): bool {
+    let all = @get(52)
+    if all == 0 { return false }
+    let note = all + 8 + (@load(all) - 1) * 24
+    @load(note) == 0 && @load(note + 16) == @get(54)
+}
+
+fn @json_no_items(): int {
+    let list = @scratch(16)
+    @store(list, 0)
+    @store(list + 8, 0)
+    list
+}
+
 // A value in a row that is not what its field can be. Ends the request, with the place of the statement.
 fn @column_stop(name: int, problem: int) {
     let place = @load(@get(46) + 192)

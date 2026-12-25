@@ -188,13 +188,13 @@ same('the last thing in a file is a text', ['', '', 0], program("let a = \"\"\"\
 // What an agent wrote first, for its table and its queries.
 same('a long statement', [], (new Compiler(<<<'PEP'
     struct User { id: int, name: string, tags: list<string> }
-    fn setUp() fails mysql.Duplicate {
+    fn setUp() {
         mysql.run("""
             create table if not exists trial_todos (
                 id int primary key auto_increment, -- what it is called?
                 title varchar(200) not null
             )
-            """)?
+            """)
     }
     fn users(team: int): list<User> {
         mysql.query("""
@@ -205,6 +205,6 @@ same('a long statement', [], (new Compiler(<<<'PEP'
             order by name
             """, team, 5)
     }
-    setUp()?
+    setUp()
     print(users(1).len)
     PEP, 'test.pep'))->check());

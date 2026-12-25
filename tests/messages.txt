@@ -844,7 +844,7 @@ Write: const hour: float = 3600
 ====
 # What can fail, and what may be missing.
 fn handle(request: http.Request): http.Response {
-    let done = mysql.run("delete from todos where id = ?", 5)
+    let done = mysql.run("update todos set id = 1 where id = ?", 5)
     http.text("{done.changed}")
 }
 ----
@@ -899,13 +899,13 @@ print(problem)
 Write: check(...) catch { ... }
 ====
 fn ignore() {
-    mysql.run("delete from t") catch { mysql.Duplicate -> none }
-    mysql.run("delete from t") catch { _ -> 0 }
+    mysql.run("update t set a=1") catch { mysql.Duplicate -> none }
+    mysql.run("update t set a=1") catch { _ -> 0 }
 }
 ----
-2:59 Nothing takes the value of this arm. One that does nothing is `{}`.
+2:62 Nothing takes the value of this arm. One that does nothing is `{}`.
 Write: mysql.Duplicate -> {}
-3:45 Nothing takes the value of this arm. One that does nothing is `{}`.
+3:48 Nothing takes the value of this arm. One that does nothing is `{}`.
 Write: _ -> {}
 ====
 match 1 { 1 -> print("one"), _ -> none }
@@ -2301,3 +2301,90 @@ f(1)
 ----
 5:1 `f` can fail with `A` and `B`. Pass that on with `?`, or handle it with `catch`.
 Write: f(...)?
+====
+# Values for MySQL that are chosen while running.
+struct Crab { name: string }
+let c = Crab { name: "a" }
+let v: list<mysql.Value> = [1, c]
+----
+3:32 A `mysql.Value` is made of an `int`, a `float`, a `bool`, a `string`, an enum without data, one of these that may be missing, or a list of these, and this is `Crab`.
+Write: json.write(c)
+====
+fn f(tags: list<string>?): mysql.Value { tags }
+----
+1:42 A `mysql.Value` is made of an `int`, a `float`, a `bool`, a `string`, an enum without data, one of these that may be missing, or a list of these, and this is a `list<string>?`. Say with `??` what counts when there is none.
+Write: tags ?? []
+====
+fn all(values: list<mysql.Value>) { }
+let ids = [1, 2]
+all(ids)
+all(5)
+----
+3:5 `all` needs a `list<mysql.Value>`, and this is a `list<int>`.
+Write: ids.map(fn(x): mysql.Value { x })
+4:5 `all` needs a `list<mysql.Value>`, and this is an `int`.
+Write: [5]
+====
+let v: list<mysql.Value> = [1]
+mysql.run("update links set a = ? where id = 5", v, 1, 2)?
+----
+2:1 This statement has 1 `?`, and gets 2 values and those of a list.
+====
+# A statement that cannot store anything twice.
+const gone = "delete from todos"
+fn tidy() {
+    mysql.run(gone)
+    mysql.run("create table a (b int)")
+    mysql.run("-- all of it\n truncate a")
+    let done = mysql.run("start transaction")
+    print(mysql.run("/* x */ DELETE from a").changed)
+    mysql.run("delete from a where b = ?", 5)?
+    mysql.run("drop table a") catch { mysql.Duplicate -> {} }
+    mysql.run("replace into a values (1)")
+    mysql.run("delete from " + "a")
+}
+----
+8:46 `mysql.run` fails only where a statement can store something twice, such as an `insert` or an `update`, and this is a `delete`. Remove the `?`.
+Write: mysql.run(...)
+9:31 `mysql.run` fails only where a statement can store something twice, such as an `insert` or an `update`, and this is a `drop`. Remove the `catch`.
+Write: mysql.run(...)
+10:5 `mysql.run` can fail with `mysql.Duplicate`. Handle it with `catch`. To pass it on with `?`, this function has to say `fails mysql.Duplicate`.
+Write: mysql.run(...) catch { mysql.Duplicate -> ... }
+11:5 `mysql.run` can fail with `mysql.Duplicate`. Handle it with `catch`. To pass it on with `?`, this function has to say `fails mysql.Duplicate`.
+Write: mysql.run(...) catch { mysql.Duplicate -> ... }
+====
+# As much of some JSON as fits.
+let x = json.readAll("1")?
+let y: json.Read<int> = json.readAll("1")
+let z: json.Read<fn(int): int> = json.readAll("1")?
+json.nothing()
+----
+1:9 Nothing here says what `T` of `json.readAll` is. Write the type on the `let`.
+Write: let value: json.Read<int> = json.readAll(...)?
+2:25 `json.readAll` can fail with `json.Invalid`. Pass that on with `?`, or handle it with `catch`.
+Write: json.readAll(...)?
+3:34 `json.readAll` does not work with `T` as a `fn(int): int`. `json.Read<fn(int): int>` has a function in it, which is code and nothing to write down. Leave it out, in a struct of its own.
+4:1 There is no such thing in `json`. It has `read`, `write`, `Problem`, `Invalid`, `Read`, `readAll`, `Field`, `changed`, `isThere` and `valueOf`.
+====
+# Fields that can be left out.
+struct Changes { note: json.Field<string>? }
+let c: Changes = json.read("1")?
+----
+2:18 `json.Field<string>` can be missing by itself, and with a `?` nobody could tell a `null` from that. Remove the `?`.
+Write: json.Field<string>
+====
+struct Changes { note: json.Field<string> }
+let c: Changes = json.read("1")?
+mysql.run("update notes set note = ?", c.note)?
+let values: list<mysql.Value> = [c.note]
+let row: Changes = mysql.one("select note from notes")?
+json.changed(c.note, "a")
+----
+3:42 This is `json.Field<string>`, and a statement can leave nothing out. Ask with `json.isThere` whether it is there, and give its value.
+Write: json.valueOf(c.note)
+4:36 A `mysql.Value` is made of an `int`, a `float`, a `bool`, a `string`, an enum without data, one of these that may be missing, or a list of these, and this is `json.Field<string>`.
+Write: json.valueOf(c.note)
+5:20 A column is always there, and `note` is a `json.Field<string>`. Let it be null with `?`.
+Write: note: string?
+6:1 `json.changed` changes nothing, and what it gives is not used.
+Write: let other = json.changed(c.note, "a")

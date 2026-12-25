@@ -305,7 +305,7 @@ same('an address that is none', ['', "test.pep:2:26  http.CannotListen { address
 // With too few parts: what comes after the address in memory is not looked at.
 foreach (['1.2:80', '1:80', ':80', '1.2.3:80', '1.2.3.:80', '....:80', '1.2.3.4.5:80'] as $address) {
     same("the address {$address}", ['', 'test.pep:2:' . 18 + strlen($address) . "  http.CannotListen { address: {$address}, problem: write it like 127.0.0.1:8080 }\n", 1], program("fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serve(\"{$address}\", h)?"));
-    [, $errors, $status] = program("mysql.use(\"mysql://a:b@{$address}/c\")\nmysql.run(\"select 1\")?");
+    [, $errors, $status] = program("mysql.use(\"mysql://a:b@{$address}/c\")\nmysql.run(\"select 1\")");
     same("the database at {$address}", [1, 1], [$status, preg_match('/^test\.pep:[12]:\d+  /', $errors)]);
 }
 
@@ -329,7 +329,7 @@ foreach ($examples[2] as $index => $example) {
 }
 
 preg_match_all('/```pep server\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);
-same('the servers in the guide', [array_fill(0, 9, []), []], [array_map(static fn(string $example): array => (new Compiler($example, 'guide.pep'))->check(), $examples[1]), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
+same('the servers in the guide', [array_fill(0, 10, []), []], [array_map(static fn(string $example): array => (new Compiler($example, 'guide.pep'))->check(), $examples[1]), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
 
 // Values in a query, against PHP. They can be any bytes, so they are shown in hexadecimal.
 $source = "fn show(values: map<string, string>) {\nvar all = \"\"\nfor name, value in values { all += \"{name.hex()}={value.hex()} \" }\nprint(all) }\n";

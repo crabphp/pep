@@ -15,7 +15,7 @@ final class Library
     private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash']];
 
     /** Other files of a part, as most programs with a server ask nobody else anything: the names in one bring it along. */
-    private const array MORE = ['http' => ['client', 'beside']];
+    private const array MORE = ['http' => ['client', 'beside'], 'json' => ['fields'], 'mysql' => ['values']];
 
     /** What the compiler makes itself: see Checker and Runtime. */
     private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run']];
@@ -30,7 +30,7 @@ final class Library
     public const array ONLY_GIVE = [
         'crypto.random', 'crypto.same', 'crypto.sha256', 'crypto.sign', 'crypto.token', 'file.exists', 'file.isFolder', 'file.isLink',
         'http.allValues', 'http.asked', 'http.client', 'http.cookie', 'http.fields', 'http.header', 'http.headerOf', 'http.isOk', 'http.json', 'http.makeHead', 'http.redirect', 'http.redirectWith', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
-        'json.write', 'program.args', 'program.env', 'shared.count', 'shared.text', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text',
+        'json.changed', 'json.isThere', 'json.valueOf', 'json.write', 'program.args', 'program.env', 'shared.count', 'shared.text', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text',
     ];
 
     /** @var array<string, list<string>> */

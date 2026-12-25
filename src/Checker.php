@@ -195,6 +195,8 @@ class Checker
         if (isset($this->structs['json.Invalid'])) {
             $this->functions['json.write'] = new Signature([Type::anything()], Type::string());
             $this->functions['json.read'] = new Signature([Type::string()], Type::anything(), ['json.Invalid' => $this->structs['json.Invalid']]);
+            // What json.readAll is made of, in std/fields.pep.
+            $this->functions['@json_read_all'] = $this->functions['json.read'];
         }
         if (isset($this->structs['mysql.Done'])) {
             // With as many values as the statement has question marks: see mysql().
@@ -1256,6 +1258,7 @@ class Checker
     {
         $type = $this->anyCall($node->call, true, $this->wantedOf($node->call, $expected));
         $fails = $this->failsOf($node->call);
+        $this->refuseHandled($node->call, $node->position, 'Remove the `?`.');
         if ($fails === []) {
             throw $type->inner === null
                 ? new Problem($node->position, self::nameOf($node->call) . ' cannot fail. Remove the `?`.')
@@ -1326,6 +1329,7 @@ class Checker
     {
         return match (true) {
             isset($this->callees[$call]) => $this->types[$this->callees[$call]]->function->fails ?? [],
+            $call instanceof Call && self::isSure($call) !== null => [],
             $call instanceof Call => $this->functions[$call->function]->fails ?? [],
             default => [],
         };
@@ -1379,6 +1383,7 @@ class Checker
         // So that an arm can say `none` where the call always gives something.
         $type = $wants ? $this->fit($node->call, $type, $expected) : $type;
         $left = $fails = $this->failsOf($node->call);
+        $this->refuseHandled($node->call, $node->position, 'Remove the `catch`.');
         if ($fails === []) {
             throw new Problem($node->position, "{$name} cannot fail. Remove the `catch`.");
         }
@@ -1465,6 +1470,9 @@ class Checker
     /** The type of a value, or what it becomes where a `string?` is wanted. */
     protected function fit(Expression $node, Type $type, ?Type $wanted): Type
     {
+        if ($wanted !== null && $this->isSqlValue($wanted) && !$this->isSqlValue($type)) {
+            return $this->sqlValue($node, $type, $wanted);
+        }
         $function = $wanted?->inner ?? $wanted;
         if ($function !== null && $type !== $function && $type->fitsIn($function)) {
             if ($type->function?->fails === []) {
@@ -1483,6 +1491,27 @@ class Checker
         if ($wanted?->inner === null || $type !== $wanted->inner) {
             return $type;
         }
+        $this->wrapped[$node] = $wanted;
+
+        return $wanted;
+    }
+
+    /** Whether it is the `mysql.Value` that values of several types can become. */
+    private function isSqlValue(?Type $type): bool
+    {
+        return $type !== null && ($type->inner ?? $type) === ($this->structs['mysql.Value'] ?? null);
+    }
+
+    /** A number, a text and so on where a `mysql.Value` is wanted, which it becomes: see Lowering::sqlValue(). */
+    private function sqlValue(Expression $node, Type $type, Type $wanted): Type
+    {
+        $simple = $type->inner ?? $type->item ?? $type;
+        if (!in_array($simple, [Type::int(), Type::float(), Type::bool(), Type::string()], true) && !$simple->isPlainEnum() && !$simple->isParameter && $type !== Type::never()) {
+            $isMissing = $type->inner?->item !== null;
+            throw new Problem($node->position, 'A `mysql.Value` is made of an `int`, a `float`, a `bool`, a `string`, an enum without data, one of these that may be missing, or a list of these, and this is ' . $type->described() . '.'
+                . ($isMissing ? ' Say with `??` what counts when there is none.' : ''), $isMissing ? Habits::text($node) . ' ?? []' : ($type->generic === 'json.Field' ? 'json.valueOf(' : 'json.write(') . Habits::text($node) . ')');
+        }
+        $this->types[$node] = $type;
         $this->wrapped[$node] = $wanted;
 
         return $wanted;
@@ -1718,6 +1747,7 @@ class Checker
             $node instanceof IfLet => $this->ifLet($node, true, $expected),
             $node instanceof MatchOn => $this->match($node, true, $expected),
             $node instanceof OrElse => $this->orElse($node, $expected),
+            $node instanceof Nothing && $this->isSqlValue($expected) => Type::maybe(Type::string()),
             $node instanceof Nothing => $expected?->inner !== null ? $expected : throw ($expected === null || !$expected->hasValue() || $expected === Type::anything()
                 ? new Problem($node->position, '`none` alone does not tell what is missing. Write the type.', 'let note: string? = none')
                 : new Problem($node->position, "Here has to be {$expected->described()}, and `none` is only for a type with a `?`.")),
@@ -1767,6 +1797,7 @@ class Checker
                 "{$who} needs {$type->described()}, and this is {$actual->described()}.",
                 match (true) {
                     $actual->inner === $type => Habits::text($node) . ' ?? ...',
+                    $type->item !== null && $this->isSqlValue($type->item) => $actual->item === null ? '[' . Habits::text($node) . ']' : Habits::text($node) . '.map(fn(x): mysql.Value { x })',
                     $type->function !== null => Habits::example($type, $node instanceof Name && $actual->function !== null ? $node->name : null),
                     $type === Type::bool() && $actual === Type::int() && $node instanceof Name => "{$node->name} != 0",
                     $type === Type::bool() && $node instanceof Binary && $node->operator->isOfBits() => Habits::calculated($node) . ' != 0',
@@ -2543,24 +2574,57 @@ class Checker
             // The one mistake that lets strangers write statements of their own.
             throw new Problem($sql->position, 'Values do not go into the text of a statement. Write `?` for each, and give them after it.', "{$node->function}(\"... where id = ?\", id)");
         }
-        $count = count($node->arguments) - 1;
+        $types = array_map(fn(Expression $value): Type => $this->value($value), array_slice($node->arguments, 1));
+        // Each of these lists has as many values as it happens to have while running.
+        $lists = count(array_filter($types, fn(Type $type): bool => $this->isSqlValue($type->item)));
+        $count = count($types) - $lists;
         if ($sql instanceof Text) {
             // Not those in quotes or comments.
             $outside = (string) preg_replace('/\'(?:[^\'\\\\]++|\\\\.|\'\')*+\'|"(?:[^"\\\\]++|\\\\.|"")*+"|`[^`]*`|--(?=\s)[^\n]*|#[^\n]*|\/\*.*?\*\//s', '', implode('', $sql->parts));
             $marks = substr_count($outside, '?');
-            if ($marks !== $count) {
-                throw new Problem($node->position, "This statement has {$marks} `?`, and gets {$count} " . ($count === 1 ? 'value.' : 'values.'));
+            if ($lists === 0 ? $marks !== $count : $marks < $count) {
+                throw new Problem($node->position, "This statement has {$marks} `?`, and gets {$count} " . ($count === 1 ? 'value' : 'values') . ($lists === 0 ? '.' : ' and those of a list.'));
             }
         }
         $parameters = [Type::string()];
-        foreach (array_slice($node->arguments, 1) as $value) {
-            $type = $this->value($value);
+        $areSqlValues = $lists > 0 || array_any($types, $this->isSqlValue(...));
+        foreach (array_slice($node->arguments, 1) as $index => $value) {
+            $type = $types[$index];
+            if ($areSqlValues) {
+                // Next to a `mysql.Value` everything is one.
+                $parameters[] = $this->isSqlValue($type->item) ? $type : $this->structs['mysql.Value'];
+                continue;
+            }
+            if ($type->generic === 'json.Field') {
+                throw new Problem($value->position, "This is `{$type->name}`, and a statement can leave nothing out. Ask with `json.isThere` whether it is there, and give its value.", 'json.valueOf(' . Habits::text($value) . ')');
+            }
             // Any other value goes in as text: an enum as its name, and all else as JSON.
             $this->needJson($type, $value->position);
             $parameters[] = $type;
         }
 
-        return new Signature($parameters, $signature->result, $signature->fails);
+        return new Signature($parameters, $signature->result, self::isSure($node) === null ? $signature->fails : []);
+    }
+
+    /** The first word of a statement that stores nothing which may be there only once. Null when it may, or when only the running program knows. */
+    private static function isSure(Call $call): ?string
+    {
+        $sql = $call->function === 'mysql.run' ? $call->arguments[0] ?? null : null;
+        if (!$sql instanceof Text || preg_match('/^(?:\s++|\/\*(?!!).*?\*\/|--(?=\s)[^\n]*+|#[^\n]*+)*+([a-z]++)/is', implode('', array_filter($sql->parts, is_string(...))), $found) !== 1) {
+            return null;
+        }
+        $word = strtolower($found[1]);
+
+        return in_array($word, ['alter', 'analyze', 'begin', 'commit', 'create', 'delete', 'drop', 'lock', 'optimize', 'release', 'rename', 'rollback', 'savepoint', 'select', 'set', 'show', 'start', 'truncate', 'unlock', 'use'], true) ? $word : null;
+    }
+
+    /** A `?` or a `catch` for such a statement, which was right before there was a difference. */
+    private function refuseHandled(Expression $call, Position $position, string $remove): void
+    {
+        $word = $call instanceof Call && !isset($this->callees[$call]) ? self::isSure($call) : null;
+        if ($word !== null) {
+            throw new Problem($position, "`mysql.run` fails only where a statement can store something twice, such as an `insert` or an `update`, and this is a `{$word}`. {$remove}", Habits::text($call));
+        }
     }
 
     /** What a row can be: a struct with a simple value for each column, or one such value. */
@@ -2576,7 +2640,10 @@ class Checker
             return;
         }
         if ($row->isStruct && $row->fields !== []) {
-            foreach ($row->fields as $field) {
+            foreach ($row->fields as $name => $field) {
+                if ($field['type']->generic === 'json.Field') {
+                    throw new Problem($node->position, "A column is always there, and `{$name}` is a `{$field['type']->name}`. Let it be null with `?`.", "{$name}: " . Type::maybe($field['type']->arguments[0]->inner ?? $field['type']->arguments[0])->name);
+                }
                 $this->needJson($field['type'], $node->position);
             }
         } elseif (!in_array($row->inner ?? $row, $simple, true) && !($row->inner ?? $row)->isPlainEnum()) {
@@ -2599,6 +2666,13 @@ class Checker
             $seen[] = $part;
             if ($part->function !== null) {
                 throw new Problem($position, ($part === $type ? 'This is a function' : ucfirst($type->described()) . ' has a function in it') . ', which is code and nothing to write down. ' . ($part === $type ? 'Call it.' : 'Leave it out, in a struct of its own.'));
+            }
+            if ($part->inner?->generic === 'json.Field') {
+                throw new Problem($position, "`{$part->inner->name}` can be missing by itself, and with a `?` nobody could tell a `null` from that. Remove the `?`.", $part->inner->name);
+            }
+            if ($part->generic === 'json.Field') {
+                $next[] = $part->arguments[0];
+                continue;
             }
             if ($part->isEnum && !$part->isPlainEnum()) {
                 throw new Problem($position, "`{$part->name}` is an enum with data, which has no usual form in JSON. Put it into a struct of your own.");
@@ -2678,7 +2752,7 @@ class Checker
         }
         if ($result === Type::anything()) {
             $result = $expected ?? throw new Problem($node->position, "`{$node->function}` has to know what to give. Write the type.", "let value: User = {$node->function}(...)" . ($signature->fails === [] ? '' : '?'));
-            if ($node->function === 'json.read') {
+            if ($node->function === 'json.read' || $node->function === '@json_read_all') {
                 $this->needJson($result, $node->position);
             }
             if ($isStatement) {

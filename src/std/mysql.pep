@@ -1320,3 +1320,11 @@ fn @mysql_two(to: int, number: int) {
     @store_byte(to, 48 + number / 10)
     @store_byte(to + 1, 48 + number % 10)
 }
+
+// A statement that the compiler has seen, and that cannot store anything twice, such as a `delete`. If it did after all, by way
+// of a trigger or with a new key for rows that are there, that is a mistake.
+fn @mysql_sure(sql: int, kinds: int, values: int, duplicate: int): int {
+    let done = @mysql_run(sql, kinds, values, duplicate)
+    if @get(6) != 0 { @mysql_stop(@join(@word("MySQL: "), @load(done))) }
+    done
+}
