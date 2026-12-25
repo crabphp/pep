@@ -95,6 +95,9 @@ final class Runtime
     /** The number of the error `json.Invalid`. */
     private int $invalid = 0;
 
+    /** Whether the program reads as much of some JSON as fits. */
+    private bool $readsAll = false;
+
     /**
      * What the standard library can call.
      *
@@ -149,6 +152,12 @@ final class Runtime
     public static function readJson(Type $type): string
     {
         return self::name('parse_json', $type);
+    }
+
+    /** The same for as much as fits. */
+    public static function readAllJson(Type $read): string
+    {
+        return self::name('parse_all_json', $read);
     }
 
     /** Gives what a field is when JSON leaves it out. The lowering makes it, from the source of the program. */
@@ -247,7 +256,7 @@ final class Runtime
     /** Whether a function of the runtime calls itself for values inside of others. */
     public static function goesDeep(string $function): bool
     {
-        return $function === '@json_skip' || preg_match('/^@(?:keep|copy|save|free|write_json|read_json|same|show|care):/', $function) === 1;
+        return $function === '@json_skip' || preg_match('/^@(?:keep|copy|save|free|write_json|read_json|read_all_json|same|show|care):/', $function) === 1;
     }
 
     public static function isKeep(string $function): bool
@@ -304,6 +313,7 @@ final class Runtime
             $calls += self::calls($routine);
         }
         $runtime->calls = $calls;
+        $runtime->readsAll = array_any(array_keys($calls), static fn(string $name): bool => str_starts_with($name, '@parse_all_json:'));
         $runtime->compares = array_any(array_keys($calls), static fn(string $name): bool => preg_match('/^@(?:same_function$|(?:same|find_item|show):)/', $name) === 1);
         foreach ($routines as $routine) {
             foreach ($routine->types as $type) {
@@ -488,6 +498,9 @@ final class Runtime
         if ($this->invalid > 0) {
             $this->json($type);
         }
+        if ($this->readsAll) {
+            $this->allJson($type);
+        }
         if ($this->usesMysql) {
             $this->columns($type);
         }
@@ -560,7 +573,7 @@ final class Runtime
                 . "\n@store_byte(to, 58)\nto = " . self::writeJson($type->value) . "(to + 1, @load(entry + 16))\n}\n}\n@store_byte(to, 125)\nto + 1\n}\n"
                 . "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\nvar map = @map_new(4)\nvar more = @json_first(125)\nwhile more == 1 {\n"
                 . "let name = @json_name()\nif name == 0 {\nmore = @json_more(125)\ncontinue\n}\n"
-                . ($isText ? "let key = name\n" : "let number = @to_int(name)\nif number == 0 {\n@json_wrong(@word(\"needs a whole number as its name\"))\n@json_inside(name)\nmore = @json_more(125)\ncontinue\n}\nlet key = @load(number)\n")
+                . ($isText ? "let key = name\n" : self::numberAsKey())
                 . 'let value = ' . self::name('read_json', $type->value) . "()\n@json_inside(name)\nmap = @map_with(map, key, {$kind}, value)\nmore = @json_more(125)\n}\nmap\n}\n";
         }
         if ($type->isPlainEnum()) {
@@ -574,6 +587,88 @@ final class Runtime
         if ($type->isStruct) {
             $this->jsonOfStruct($type, $read);
         }
+    }
+
+    /**
+     * What reads as much as fits. Where a value is not what is needed, the reader of a number, a text or an enum gives
+     * 0, as always, and whoever asked for it puts something else there: a struct what its field is when it is left out.
+     */
+    private function allJson(Type $type): void
+    {
+        $read = self::name('read_all_json', $type);
+        // What is there in place of an item or a value that does not fit.
+        $orNothing = static fn(Type $inside): string => 'var value = ' . self::readsAll($inside) . "()\nif @json_is_other() { value = " . self::nothing($inside) . " }\n";
+        if ($type->generic === 'json.Read') {
+            $value = $type->fields['value']['type'];
+            $this->source .= 'fn ' . self::readAllJson($type) . "(text: int): int {\n@json_start(text)\nlet value = " . self::readsAll($value) . "()\n"
+                . "if @json_next() != -1 { @json_fail(@word(\"has something after its end\")) }\nif @get(51) == 0 || @json_is_other() {\n"
+                . "let error = @json_error()\n@set(" . self::ERROR . ", {$this->invalid})\nreturn error\n}\n@set(" . self::ERROR . ", 0)\n"
+                . "let read = @scratch(16)\n@store(read, value)\n@store(read + 8, if @get(52) == 0 { @json_no_items() } else { @load(@json_error() + 16) })\nread\n}\n";
+        }
+        if ($type->item !== null) {
+            $this->source .= "fn {$read}(): int {\nif @json_open(91, @word(\"needs a list\")) == 0 { return 0 }\nvar list = @json_no_items()\nvar room = 0\nvar more = @json_first(93)\n"
+                . "while more == 1 {\n{$orNothing($type->item)}let count = @load(list + 8)\nif @get(52) != 0 { @json_item(count) }\n"
+                . "if count == room {\nroom = room * 2 + 8\nlet larger = @scratch(16 + room * 8)\n@copy(larger, list, 16 + count * 8)\nlist = larger\n}\n"
+                . "@set_item(list, count, value)\n@store(list + 8, count + 1)\nmore = @json_more(93)\n}\nlist\n}\n";
+        }
+        if ($type->inner !== null) {
+            $this->source .= "fn {$read}(): int {\nif @json_next() == 110 && @json_word(@word(\"null\"), 4) == 1 { return 0 }\nlet value = " . self::readsAll($type->inner) . "()\n"
+                . ($type->inner->isInMemory() ? 'value' : "let place = @scratch(8)\n@store(place, value)\nplace") . "\n}\n";
+        }
+        if ($type->value !== null) {
+            $isText = $type->key === Type::string();
+            $this->source .= "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\nvar map = @map_new(4)\nvar more = @json_first(125)\nwhile more == 1 {\n"
+                . "let name = @json_name()\nif name == 0 {\nmore = @json_more(125)\ncontinue\n}\n" . ($isText ? "let key = name\n" : self::numberAsKey())
+                . $orNothing($type->value) . "@json_inside(name)\nmap = @map_with(map, key, " . (int) $isText . ", value)\nmore = @json_more(125)\n}\nmap\n}\n";
+        }
+        if ($type->isStruct) {
+            $this->allOfStruct($type, $read);
+        }
+    }
+
+    private function allOfStruct(Type $type, string $read): void
+    {
+        $variables = $keys = $missing = $fill = $empty = '';
+        foreach (array_keys($type->fields) as $number => $name) {
+            $field = $type->fields[$name];
+            $without = $field['default'] === null ? self::nothing($field['type']) : self::default($type, $name) . '()';
+            $variables .= "var f{$number} = 0\nvar has{$number} = 0\n";
+            $keys .= 'if length == ' . strlen($name) . " && @equal(@get(55), @word(\"{$name}\") + 16, " . strlen($name) . ") == 1 {\n"
+                . "f{$number} = " . self::readsAll($field['type']) . "()\nif @json_is_other() { f{$number} = {$without} }\nhas{$number} = 1\n@json_inside(@word(\"{$name}\"))\nmore = @json_more(125)\ncontinue\n}\n";
+            $missing .= "if has{$number} == 0 {\nf{$number} = {$without}\n"
+                . ($field['default'] !== null || $field['type']->inner !== null ? '' : "@json_note(@word(\"{$name}\"), @word(\"is missing\"))\n") . "}\n";
+            $fill .= '@store(new + ' . 8 * $number . ", f{$number})\n";
+            $empty .= '@store(new + ' . 8 * $number . ", {$without})\n";
+        }
+        $new = 'let new = @scratch(' . 8 * max(1, count($type->fields)) . ")\n";
+        $this->source .= "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\n{$variables}var more = @json_first(125)\nwhile more == 1 {\nlet length = @json_key()\n"
+            . "{$keys}@json_skip()\nmore = @json_more(125)\n}\nif @get(51) == 0 { return 0 }\n{$missing}{$new}{$fill}new\n}\n"
+            . 'fn ' . self::name('empty_json', $type) . "(): int {\n{$new}{$empty}new\n}\n";
+    }
+
+    /** The function that reads as much of a value as fits. What has no parts either fits or not. */
+    private static function readsAll(Type $type): string
+    {
+        return self::name($type->isPlainEnum() || !$type->isInMemory() || $type === Type::string() ? 'read_json' : 'read_all_json', $type);
+    }
+
+    /** What a value is where JSON has nothing for it, and the program does not say what then. */
+    private static function nothing(Type $type): string
+    {
+        return match (true) {
+            $type === Type::string() => '@word("")',
+            $type->isEnum => self::variant(0),
+            $type->item !== null => '@json_no_items()',
+            $type->value !== null => '@map_new(4)',
+            $type->isStruct => self::name('empty_json', $type) . '()',
+            default => '0',
+        };
+    }
+
+    /** The key of a map with numbers, out of the `name` of a field. */
+    private static function numberAsKey(): string
+    {
+        return "let number = @to_int(name)\nif number == 0 {\n@json_wrong(@word(\"needs a whole number as its name\"))\n@json_inside(name)\nmore = @json_more(125)\ncontinue\n}\nlet key = @load(number)\n";
     }
 
     /**

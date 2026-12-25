@@ -994,6 +994,21 @@ let order: Order = json.read(sent) catch {
 
 Where the text is no JSON at all, that is the last problem, as nobody knows how it goes on. After 100 it stops.
 
+`json.readAll` reads as much as fits, so that checks of your own can be told together with what has a wrong type. What does not fit or is missing is the default of its field, or without one `0`, `""`, `false`, `[]`, `none`, the first variant of an enum or a struct of these. It fails as `json.read` does where nothing can be read: the text is no JSON, all of it is something else, or 100 things are wrong.
+
+```pep
+struct Entry { title: string, url: string, tags: list<string> = ["new"] }
+
+let read: json.Read<Entry> = json.readAll('{"title":5,"url":"nowhere","tags":["a",1]}')?
+print(json.write(read.value))    // -> {"title":"","url":"nowhere","tags":["a",""]}
+var problems = read.problems
+if !read.value.url.startsWith("https://") { problems.push(json.Problem { field: "url", problem: "needs https://" }) }
+for wrong in problems { print("{wrong.field} {wrong.problem}") }
+// -> title needs a text
+// -> tags[1] needs a text
+// -> url needs https://
+```
+
 A `float` is written as it is shown, `1.0`, and read from any number. JSON has no `nan` and no `inf`: writing one stops the program. So does a string that is not UTF-8: write it as `.base64()`.
 
 ## A web server

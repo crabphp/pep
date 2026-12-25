@@ -188,6 +188,8 @@ class Checker
         if (isset($this->structs['json.Invalid'])) {
             $this->functions['json.write'] = new Signature([Type::anything()], Type::string());
             $this->functions['json.read'] = new Signature([Type::string()], Type::anything(), ['json.Invalid' => $this->structs['json.Invalid']]);
+            // What json.readAll is made of, in std/fields.pep.
+            $this->functions['@json_read_all'] = $this->functions['json.read'];
         }
         if (isset($this->structs['mysql.Done'])) {
             // With as many values as the statement has question marks: see mysql().
@@ -2593,7 +2595,7 @@ class Checker
         }
         if ($result === Type::anything()) {
             $result = $expected ?? throw new Problem($node->position, "`{$node->function}` has to know what to give. Write the type.", "let value: User = {$node->function}(...)" . ($signature->fails === [] ? '' : '?'));
-            if ($node->function === 'json.read') {
+            if ($node->function === 'json.read' || $node->function === '@json_read_all') {
                 $this->needJson($result, $node->position);
             }
             if ($isStatement) {

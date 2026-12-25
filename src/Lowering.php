@@ -2164,8 +2164,8 @@ final class Lowering
             $this->callValue($node, $given);
         } elseif (str_starts_with($function, 'mysql.') && $function !== 'mysql.use') {
             [$function, $arguments] = $this->statementCall($node);
-        } elseif ($function === 'json.read') {
-            $function = Runtime::readJson($this->program->types[$node]);
+        } elseif ($function === 'json.read' || $function === '@json_read_all') {
+            $function = $function === 'json.read' ? Runtime::readJson($this->program->types[$node]) : Runtime::readAllJson($this->program->types[$node]);
             $this->read[] = $this->program->types[$node];
         } elseif ($isOwned) {
             $function .= self::OWNED;

@@ -34,7 +34,7 @@ It is made of blocks. Each ends by going to another block, returning, failing or
 
 It is Pep, in `src/std`, and a program gets the parts whose names it uses, such as `http`. Like the runtime it may use the raw operations; functions that do have names with `@`. Names like `http.serve` are one name to the compiler.
 
-**JSON** is written by the compiler for each type that a program uses, in `Runtime`: one function that writes a struct straight into a text, and one that reads it. Nothing looks at types while running.
+**JSON** is written by the compiler for each type that a program uses, in `Runtime`: one function that writes a struct straight into a text, and one that reads it. Nothing looks at types while running. `json.readAll` has a reader of its own for each type, which puts something in the place of what does not fit; it is in `fields.pep` and only comes along when a program names it.
 
 **HTTP.** One process watches over the workers, one for each processor, which share the listening socket and the numbers of their connections, and nothing else. A worker waits for all its connections with epoll, answers every complete request it has read, and goes on. A connection has memory of its own only while a request or an answer is incomplete.
 

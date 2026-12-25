@@ -2174,3 +2174,16 @@ Write: mysql.run(...)
 Write: mysql.run(...) catch { mysql.Duplicate -> ... }
 11:5 `mysql.run` can fail with `mysql.Duplicate`. Handle it with `catch`. To pass it on with `?`, this function has to say `fails mysql.Duplicate`.
 Write: mysql.run(...) catch { mysql.Duplicate -> ... }
+====
+# As much of some JSON as fits.
+let x = json.readAll("1")?
+let y: json.Read<int> = json.readAll("1")
+let z: json.Read<fn(int): int> = json.readAll("1")?
+json.nothing()
+----
+1:9 Nothing here says what `T` of `json.readAll` is. Write the type on the `let`.
+Write: let value: json.Read<int> = json.readAll(...)?
+2:25 `json.readAll` can fail with `json.Invalid`. Pass that on with `?`, or handle it with `catch`.
+Write: json.readAll(...)?
+3:34 `json.readAll` does not work with `T` as a `fn(int): int`. `json.Read<fn(int): int>` has a function in it, which is code and nothing to write down. Leave it out, in a struct of its own.
+4:1 There is no such thing in `json`. It has `read`, `write`, `Problem`, `Invalid`, `Read` and `readAll`.

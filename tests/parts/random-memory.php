@@ -66,6 +66,18 @@ final class RandomMemory
         } } }
         fn levels<T>(w: Way<T>): list<Way<T>> { match w { Many { of } -> of, _ -> [w, Way.Gone] } }
         fn reread<T>(x: T): T { json.read(json.write(x)) catch { _ -> program.exit(7) } }
+        struct Partly<T> { x: T, more: list<T>, t: string, n: int = 7, l: list<string> = ["d", "e"] }
+        fn partly<T>(x: T, t: string): T {
+        var text = json.write(x)
+        text = '{"x":' + text + ',"n":"a","more":[' + text + ',' + text + '],"l":[' + json.write(t) + ',5]}'
+        var read: json.Read<Partly<T>> = json.readAll(text) catch { _ -> program.exit(8) }
+        text = "gone"
+        let old = read
+        read.value.l.push(t)
+        read = json.Read { value: old.value }
+        if old.value.l != [t, ""] || old.problems.len != 3 || old.value.n != 7 || old.value.more[1] != x || read.problems.len != 0 { program.exit(9) }
+        if t.len % 2 == 0 { old.value.x } else { read.value.more[0] }
+        }
         fn changed<A, B>(l: list<A>, f: fn(A): B): list<B> {
         var all: list<B> = []
         for x in l { all.push(f(x)) }
@@ -1084,6 +1096,8 @@ final class RandomMemory
         ];
         if (str_contains('TLSMODGPQ', $type)) {
             $ways[] = ["reread({$a})", $b];
+            [$c, $d] = $this->value('T', $scope, 0, $functions);
+            $ways[] = ["partly({$a}, {$c})", "either({$b}, {$b}, {$d})"];
         }
         if ($type === 'L') {
             [$f, $g] = $this->unnamed(['T'], 'T', false, true, $scope);

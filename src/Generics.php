@@ -322,7 +322,7 @@ final class Generics
         $chosen = implode(' and ', array_map(static fn(string $name, Type $type): string => "`{$name}` as {$type->described()}", array_keys($types), $types));
         $at = $problem->position;
         $file = $at->file === $origin->file ? '' : ' of ' . ($at->file ?? $this->program?->paths()[0]);
-        $both = new Problem($origin, "`{$name}` does not work with {$chosen}. In line {$at->line}{$file}: {$problem->getMessage()}");
+        $both = new Problem($origin, "`{$name}` does not work with {$chosen}. " . ($at->isLibrary ? '' : "In line {$at->line}{$file}: ") . $problem->getMessage());
         $this->told[$both] = true;
 
         return $both;
