@@ -329,7 +329,7 @@ foreach ($examples[2] as $index => $example) {
 }
 
 preg_match_all('/```pep server\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);
-same('the servers in the guide', [array_fill(0, 8, []), []], [array_map(static fn(string $example): array => (new Compiler($example, 'guide.pep'))->check(), $examples[1]), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
+same('the servers in the guide', [array_fill(0, 9, []), []], [array_map(static fn(string $example): array => (new Compiler($example, 'guide.pep'))->check(), $examples[1]), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
 
 // Values in a query, against PHP. They can be any bytes, so they are shown in hexadecimal.
 $source = "fn show(values: map<string, string>) {\nvar all = \"\"\nfor name, value in values { all += \"{name.hex()}={value.hex()} \" }\nprint(all) }\n";

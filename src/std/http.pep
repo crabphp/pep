@@ -4,7 +4,7 @@
 // themselves, as in runtime.pep. Each has the reason why it is right.
 //
 // One process watches over the workers, one for each processor. They share the
-// listening socket and how many connections each has, and nothing else. A worker reads from any connection that
+// listening socket, how many connections each has and what shared.pep has. A worker reads from any connection that
 // has something and starts a task for each complete request in it. Most are over
 // at once. One that waits, for a database, steps aside until that has answered,
 // and its connection waits with it. A connection only has memory of its own while
