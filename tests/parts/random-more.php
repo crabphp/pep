@@ -1085,10 +1085,10 @@ final class RandomMore
         }
         if (self::isMap($type)) {
             $key = self::key($type) === 'int' ? '$k' : 'substr($k, 1)';
-            return ["var out = \"\{\"\nfor k, y in x { out += \"{k}:\" + {$a} + \",\" }\nout + \"}\"", "\$out = '{'; foreach (\$x as \$k => \$y) \$out .= {$key} . ':' . {$b} . ','; return \$out . '}';"];
+            return ["var out = \"\{\"\nfor k, y in x { out += \"{k}:\" + {$a} + \",\" }\nout + \"}\"", "\$out = '{'; foreach (\$x as \$k => \$y) \$out .= {$key} . ':' . {$b} . ','; return ended(\$out . '}');"];
         }
 
-        return ["var out = \"[\"\nfor y in x { out += {$a} + \",\" }\nout + \"]\"", "\$out = '['; foreach (\$x as \$y) \$out .= {$b} . ','; return \$out . ']';"];
+        return ["var out = \"[\"\nfor y in x { out += {$a} + \",\" }\nout + \"]\"", "\$out = '['; foreach (\$x as \$y) \$out .= {$b} . ','; return ended(\$out . ']');"];
     }
 
     /** The name of a function that makes JSON of a value and reads that again. */
@@ -1112,6 +1112,7 @@ const HELPERS = <<<'PHP'
     function toInt($t) { return preg_match('/^(-?)0*([0-9]+)$/D', $t, $m) === 1 && in_array((string) (int) ($m[1] . $m[2]), [$m[1] . $m[2], '0'], true) ? (int) $t : null; }
     function sorted($l) { is_string($l[0] ?? 0) ? sort($l, SORT_STRING) : sort($l); return $l; }
     function replaced($t, $by) { return str_replace('t', $by, $t); }
+    function ended($t) { return strlen($t) > 500_000 ? throw new Gone('long') : $t; }
     function p($t) { echo $t, "\n"; if (ob_get_length() > 500_000) throw new Gone('long'); }
 
     PHP;
