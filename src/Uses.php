@@ -37,17 +37,18 @@ final class Uses
         if ($write !== $path) {
             throw new Problem($position, 'The `.pep` of a file is not written.', "use \"{$write}\"");
         }
-        if ($path[0] === '/') {
-            throw new Problem($position, 'A path starts from the folder of this file, not with a `/`.', 'use "' . ltrim($path, '/') . '"');
+        $isFromRoot = $path[0] === '/';
+        if ($isFromRoot && preg_match('~^(?:/(?!\.\.?(?:/|$))[^/]+)+$~D', $path) !== 1) {
+            throw new Problem($position, 'After the first `/` come the names of folders and of the file, with one `/` between them and no `..`.', 'use "/shop/users"');
         }
 
-        $target = self::path($file->path, $path);
+        $target = $isFromRoot ? self::above($file->path, $path) ?? throw self::notAbove($file, $path, $position) : self::path($file->path, $path);
         $base = basename($path);
         if (!is_file($target)) {
             if ($path === $base && in_array($base, Lexer::MODULES, true)) {
                 throw new Problem($position, "`{$base}` comes with Pep, and is there without `use`. Remove this line.");
             }
-            throw new Problem($position, "There is no file `{$target}`.", self::fromStart($file, $path, $main));
+            throw new Problem($position, "There is no file `{$target}`.", self::fromStart($file, $path, $main) ?? (!str_contains("/{$path}/", '/../') && self::above($file->path, $path) !== null ? "use \"/{$path}\"" : null));
         }
         $name = self::nameFor($file, $line[4] ?? null, $path, $position);
         $source = @file_get_contents($target);
@@ -107,6 +108,58 @@ final class Uses
         }
 
         return implode('/', $parts);
+    }
+
+    /**
+     * What is looked for from the folder of a file upwards, as `/shop/users`: in the first folder that has it.
+     */
+    private static function above(string $file, string $path): ?string
+    {
+        foreach (array_keys(self::folders($file)) as $up) {
+            $target = self::path($file, $up . ltrim($path, '/'));
+            if (is_file($target)) {
+                return $target;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The folder of a file and those above it, up to the home folder of the user if it is in there. They are those
+     * of its path as it was named, so a link to a folder somewhere else does not lead to what is above that one.
+     *
+     * @return array<string, string> The full path of each, by the way up to it, such as `../../`.
+     */
+    private static function folders(string $file): array
+    {
+        // Without any `..` in it.
+        $folder = dirname(self::path('/', ltrim(($file[0] ?? '') === '/' ? $file : getcwd() . "/{$file}", '/')));
+        $home = realpath(getenv('HOME') ?: '/');
+        $folders = [];
+        for ($up = ''; ; $up .= '../') {
+            $folders[$up] = $folder;
+            if ($folder === dirname($folder) || ($home !== false && realpath($folder) === $home)) {
+                return $folders;
+            }
+            $folder = dirname($folder);
+        }
+    }
+
+    private static function notAbove(SourceFile $file, string $path, Position $position): Problem
+    {
+        $folders = array_values(self::folders($file->path));
+        $shown = implode(', ', array_map(static fn(string $folder): string => "`{$folder}`", array_slice($folders, 0, 3)));
+        $more = count($folders) - 3;
+        $write = null;
+        foreach ($folders as $folder) {
+            // `/home/dau/project/shop/users` in full is `/shop/users`.
+            for ($rest = $path; $rest !== '' && $write === null; $rest = (string) strstr(substr($rest, 1), '/')) {
+                $write = is_file("{$folder}{$rest}.pep") ? "use \"{$rest}\"" : null;
+            }
+        }
+
+        return new Problem($position, 'There is no file `' . substr($path, 1) . ".pep` in the folder of this file or in one above it: {$shown}" . ($more > 0 ? " and {$more} more" : '') . '. The path starts from one of those.', $write);
     }
 
     /** Someone may have written the path from the folder of the file that is started. */

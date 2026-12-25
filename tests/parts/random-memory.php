@@ -189,6 +189,10 @@ final class RandomMemory
                 if (!isset($names[$of])) {
                     $path = str_repeat('../', substr_count($paths[$file], '/')) . $paths[$of];
                     $names[$of] = basename($path);
+                    if (mt_rand(0, 1) && ($paths[$of] !== 'one' || $file < 2)) {
+                        // From the root. Below `sub` that is another `one`.
+                        $path = "/{$paths[$of]}";
+                    }
                     if (mt_rand(0, 2) === 0 || count(array_keys($names, $names[$of], true)) > 1) {
                         $names[$of] = "file{$of}";
                     }

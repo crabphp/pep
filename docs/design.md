@@ -203,6 +203,7 @@ let user = users.find(5)?
 ```
 
 - The path starts from the folder of the file, without `.pep`, so a folder can move as a whole.
+- `use "/crab/app"` goes up from there until a folder has `crab/app.pep`, as Node looks for `node_modules`. So nothing has to say where the root of a project is, and a file can move without a change. It stops at the home folder, and goes by the path that led to the file: a link to a folder elsewhere does not lead to what is above that one.
 - What comes from another file always has the name of that file before it, as with `http.text`. So a reader sees where it comes from, and two files may both have a `find`.
 - Only the file that is started runs code. In a file that another uses, code outside functions is refused, and constants are no code: nothing happens because of a `use`, and the order of files means nothing.
 - Files may use each other, and each is read once.
