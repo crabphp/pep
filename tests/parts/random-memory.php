@@ -36,6 +36,7 @@ final class RandomMemory
                 0 => ["fail {$badPep}", "throw {$badPhp}"],
                 1 => ["if a.len % 3 == 0 { fail Plain }\nreturn {$p}", "if (strlen(\$a) % 3 == 0) throw new Plain();\nreturn {$q}"],
                 2, 3 => ["return {$p}", "return {$q}"],
+                4 => $this->arms($type, $scope, $f),
                 default => [$p, "return {$q}"],
             };
             $pep .= "fn f{$type}(a: string, b: list<string>, c: S, d: list<S>): {$written} fails Plain, Bad {\n{$x}for z in b { var w = z + \"w\"\nif w.len > 9 { {$out} } }\n{$end}\n}\n";
@@ -106,6 +107,21 @@ final class RandomMemory
         }
 
         return [$files, $output];
+    }
+
+    /** The end of a function in two arms, each with a variable of its own that is the result. */
+    private function arms(string $type, array $scope, int $functions): array
+    {
+        $pep = $php = [];
+        for ($i = 0; $i < 2; $i++) {
+            $id = 'v' . $this->names++;
+            [$x, $y] = $this->value($type, $scope, 1, $functions);
+            [$a, $b] = $this->block([...$scope, [$id, $type, true]], 1, $functions);
+            $pep[] = "var {$id}: {$this->type($type)} = {$x}\n{$a}{$id}";
+            $php[] = "\${$id} = {$y};\n{$b}return \${$id};";
+        }
+
+        return ["if a.len % 2 == 0 {\n{$pep[0]}\n} else {\n{$pep[1]}\n}", "if (strlen(\$a) % 2 == 0) {\n{$php[0]}\n}\n{$php[1]}"];
     }
 
     /** A call of the function for this type, with something for its failures. */
@@ -427,6 +443,15 @@ final class RandomMemory
             ],
         };
         $choices[] = ["{$v} = {$x}\n", "\${$v} = {$y};\n"];
+        if ($type === 'G' && $functions < 4) {
+            // The block after the `??` may leave the function while a value waits to be stored.
+            [$t4, $u4] = $this->value('T', $scope, 0, $functions);
+            $or = "if ({$t4}).len > 2 { fail Plain } else { {$l} }";
+            $if = "if (!isset(\${$v}[\$k])) { if (strlen({$u4}) > 2) throw new Plain(); \$m = {$m}; \${$v}[\$k] = \$m; }";
+            $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}).push({$t3})\n", "\$k = strlen({$u}) % 7; \$u = {$u3}; {$if} \${$v}[\$k][] = \$u;\n"];
+            $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}) += [{$t3}, {$t}]\n", "\$k = strlen({$u}) % 7; \$u = [{$u3}, {$u}]; {$if} \${$v}[\$k] = [...\${$v}[\$k], ...\$u];\n"];
+            $choices[] = ["({$v}[({$t}).len % 7] ?? {$or}).insert(0, {$t3})\n", "\$k = strlen({$u}) % 7; \$u = {$u3}; {$if} array_unshift(\${$v}[\$k], \$u);\n"];
+        }
         $choices = $ofLists !== [] && mt_rand(0, 1) ? $ofLists : $choices;
         [$c, $p] = $choices[array_rand($choices)];
         // Lists stay short, for the same reason.

@@ -30,7 +30,7 @@ The two never mix. A scratch value never holds owned memory that it would have t
 
 ## Results
 
-The caller says where a result goes, and that place is outside the function's own scratch. A failure's data goes there too. A result is stored there first, and only then is the function's memory released.
+The caller says where a result goes, and that place is outside the function's own scratch. A failure's data goes there too. A result is stored there first, and only then is the function's memory released. That is one copy, and the same one whether a function ends in `return all`, in `all`, or in an `if` or `match` with `all` in an arm.
 
 ## Every way out
 
@@ -39,6 +39,8 @@ A scope can end by reaching its end, or by `return`, `?`, `fail`, `break` or `co
 1. store the value that leaves, if there is one, in its destination;
 2. free each `var` of every scope being left, exactly once, innermost first;
 3. release the scratch of those scopes.
+
+A value can also be on its way: in `(m[k] ?? f()?).push(x)` a copy of `x` is ready before `f` runs, and `f` may fail. Until it is stored, such a value belongs to the scope like a `var`, and step 2 frees it.
 
 ## When a value is copied
 
@@ -98,6 +100,8 @@ Three more came to light with step 4, all in work that was already done. Two wer
 - after a `return` at the very end of a function, its variables were freed a second time;
 - a list that is made in owned memory is made later than it is written, and by then a place on the stack that it needed could hold something else;
 - for the same reason it could get the new value of a number that had changed in between.
+
+Another came later, also from a random program: a value on its way into a `var`, as above, was never freed when the block after the `??` left. That only wasted memory.
 
 The lesson is about the tests: a random program only finds what it can say. When the language grows, the generator has to grow with it, before the feature counts as done.
 

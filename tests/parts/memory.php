@@ -35,6 +35,8 @@ foreach ([
     'a failure in an argument is not for the catch around it' => [$errors . "fn g(): int fails A, B { f(f(0)?) catch { _ -> 1 } }\nfn h(): int fails A, B { f(f(3)?) catch { _ -> 1 } }\nprint(g() catch { A -> 77, _ -> 0 })\nprint(h() catch { _ -> 0 })", "77\n300\n"],
     'leave a loop from an arm' => [$errors . "var s = \"\"\nfor i in 0..5 { var t = \"{i}\"\n let v = f(i) catch { A -> continue, B { t: u } -> { s += u\n break } }\n s += t }\nprint(s)\nfor i in 2..9 { s += \"{f(i % 4) catch { A -> break, _ -> 0 }}\" }\nprint(s)", "x1\nx12030\n"],
     'a failure gives back a borrowed list' => ["error Kept { l: list<string> }\nfn g(l: list<string>): int fails Kept { fail Kept { l: l } }\nvar s = \"old\"\nlet r = g([s]) catch { Kept { l } -> { s = \"new{1}\"\n l[0].len } }\nprint(r)\nvar k = [\"\"]\ng([s]) catch { Kept { l } -> { k = l\n s = \"later\" } }\nprint(k[0] + s)", "3\nnew1later\n"],
+    'a failure after the ?? while a value waits to be stored' => ["error Plain\nfn f(n: int): list<string> fails Plain { if n > 0 { fail Plain }\n [\"f\"] }\nfn g(n: int): int fails Plain { var held = \"held{n}\"\n var m: map<int, list<string>> = []\n (m[1] ?? f(n)?).push(held)\n (m[1] ?? []).len }\nfor n in 0..2 { print(g(n) catch { _ -> -1 }) }", "2\n-1\n"],
+    'leaving after the ?? while a value waits to be stored' => ["struct T { s: string, l: list<string>? = none }\nfn h(n: int): string { var m: map<int, T> = []\n (m[1] ?? if n > 0 { return \"left {n}\" } else { T { s: \"{n}\" } }).l = [\"a{n}\", \"b\"]\n var deep: map<int, map<int, string>> = []\n (deep[2] ?? if n < 0 { return \"below {n}\" } else { [7: \"x\"] })[3] = \"c{n}\"\n \"{m.len} {deep.len}\" }\nfor n in -1..2 { print(h(n)) }\nfor i in 0..5 { var m: map<int, T> = []\n (m[1] ?? if i == 1 { continue } else if i == 3 { break } else { T { s: \"{i}\" } }).s = \"a{i}\"\n print(i) }", "below -1\n1 1\nleft 1\n0\n2\n"],
     'an error without data after one with' => ["error A\nerror B { t: string }\nfn g(n: int) fails A, B { if n == 1 { fail B { t: \"t{n}\" } }\n fail A }\nfor i in 0..3 { g(i) catch { B { t } -> print(t), A -> print(\"a\") } }", "a\nt1\na\n"],
     'a number changes before a list with it is stored' => ["struct P { x: int, l: list<int> }\nvar n = 1\nlet a = [n, n + 10]\nlet p = P { x: n, l: a }\nn = 2\nvar all = [p]\nprint(all[0].x + all[0].l[0] + all[0].l[1])\nfor i in 0..3 { let q = [i, n]\n n += i\n all.push(P { x: n, l: q }) }\nfor q in all { print(\"{q.x} {q.l[0]} {q.l[1]}\") }", "13\n1 1 11\n2 0 2\n3 1 2\n5 2 3\n"],
     'a variable gives its memory away' => [$user . "var all: list<User> = []\nfor i in 0..3 { var tags = [\"t{i}\"]\n tags.push(\"u\")\n var u = User { name: \"n{i}\", tags: tags }\n u.name += \"!\"\n all.push(u) }\nfor u in all { print(u.name + u.tags[0] + u.tags[1]) }", "n0!t0u\nn1!t1u\nn2!t2u\n"],
@@ -44,6 +46,7 @@ foreach ([
     'given twice at once' => ["var s = \"a{1}\"\nvar both = [s, s]\nboth[0] += \"x\"\nprint(both[0] + both[1])", "a1xa1\n"],
     'given while something reads a part' => [$user . "var u = User { name: \"n{1}\" }\nlet name = u.name\nvar all = [u]\nall[0].name = \"other\"\nprint(name + all[0].name)", "n1other\n"],
     'given to itself' => ["struct Node { name: string, inside: list<Node> = [] }\nvar n = Node { name: \"a\" }\nn.inside.push(n)\nn.inside.push(n)\nn = n\nprint(n.inside.len + n.inside[1].inside.len)", "3\n"],
+    'given to itself and never used again' => ["struct Node { name: string, inside: list<Node> = [] }\nfn f(k: int): int { var n = Node { name: \"a{k}\" }\n n.inside.push(n)\n k }\nprint(f(1))", "1\n"],
     'copies are apart' => [$user . "var a = [User { name: \"a\" }]\nvar b = a\nb[0].name = \"b\"\nb[0].tags.push(\"t\")\nprint(a[0].name + b[0].name + \"{a[0].tags.len}{b[0].tags.len}\")", "ab01\n"],
     'a list of its own kind' => ["struct Node { name: string, inside: list<Node> = [] }\nvar root = Node { name: \"r\" }\nfor i in 0..3 { root = Node { name: \"n{i}\", inside: [root, root] } }\nfn count(n: Node): int { var c = 1\n for i in n.inside { c += count(i) }\n c }\nprint(count(root))", "15\n"],
     'a list built in a function' => ["fn make(n: int): list<string> { var l: list<string> = []\n for i in 0..n { l.push(\"i{i}\") }\n l }\nvar a = make(3)\na.push(make(2)[1])\nfor x in a { print(x) }", "i0\ni1\ni2\ni1\n"],
@@ -66,6 +69,22 @@ foreach ([
 modes('text grows in place', "var s = \"\"\nfor i in 0..100000 { s = s + \"x\" }\nvar t = \"\"\nfor i in 0..100000 { t += \"x\" }\nprint(s.len + t.len)", "200000\n", 2_000_000);
 modes('a list that moves is not copied', "var all = [[1]]\nfor i in 0..10 { var l: list<int> = []\n for j in 0..10000 { l.push(j) }\n all.push(l) }\nprint(all[10].len)", "10000\n", 10 * 320_000);
 modes('list grows in place', "var l: list<int> = []\nfor i in 0..100000 { l.push(i) }\nprint(l.len)", "100000\n", 4_000_000);
+
+// What a function ends in leaves it with one copy, as with `return`: 3.0 MB to make the list, and 2.2 MB for that copy.
+foreach ([
+    'return' => ['', 'return all'],
+    'its name' => ['', 'all'],
+    'if' => ['', 'if n > 5 { all } else { [] }'],
+    'match' => ['', 'match n { 1 -> [], _ -> all }'],
+    'if let' => ['', 'if let x = all.get(n) { [x] } else { all }'],
+    'catch' => ['', 'never(n) catch { _ -> all }'],
+    'a variable of an if' => ['if n < 5 { [] } else {', 'all }'],
+    'a variable of an arm' => ['match n { 1 -> [], _ -> {', 'all } }'],
+] as $name => [$before, $end]) {
+    modes("a list leaves a function: {$name}", "error Never\nfn never(n: int): list<string> fails Never { if n > 0 { fail Never }\n [] }\n"
+        . "fn make(n: int): list<string> { var other = [\"o{n}\"]\n{$before} var all: list<string> = []\n for i in 0..n { all.push(\"x{i}\") }\n other.push(all[n - 1])\n{$end} }\n"
+        . "let l = make(100000)\nprint(\"{l.len} {l[99999]}\")", "100000 x99999\n", 5_400_000);
+}
 
 // Mistakes while running.
 foreach ([
@@ -135,3 +154,73 @@ foreach (['' => $program, ' with lists' => $lists] as $which => $program) {
     proc_close($process);
     same('memory stays flat' . $which, true, $most > 0 && $most < ($which === '' ? 256 : 512));
 }
+
+// A failure in the middle of every kind of expression, after other parts of it are made.
+modes('a failure in the middle', <<<'PEP'
+    error Bad { t: string, l: list<string> }
+    struct S { t: string, l: list<string> = [], o: string? = none }
+    enum E { None, Two { a: string, b: list<string> } }
+    fn t(n: int): string fails Bad { if n == 0 { fail Bad { t: "bad{n}", l: ["x{n}"] } }
+        "t{n}" }
+    fn l(n: int): list<string> fails Bad { ["l{n}", t(n)?] }
+    fn join(a: list<string>, b: string, c: S): string { a.join(b) + c.t }
+    fn try(k: int, a: string): string fails Bad {
+        var s = S { t: a + "s", l: [a, "{k}"] }
+        var all = [s]
+        var m: map<string, list<string>> = ["a": [a]]
+        var deep: map<int, map<string, S>> = []
+        var v = [a, a + "v"]
+        var o: list<string>? = none
+        var e = E.Two { a: a, b: v }
+        match k {
+            0 -> { v.push(a + t(0)?) }
+            1 -> { s = S { t: a + "1", l: [a + "2", t(0)?] } }
+            2 -> { v = [a + "1", a + "2", t(0)?] }
+            3 -> { print(join([a + "1"], a + "2", S { t: t(0)? })) }
+            4 -> { m = [a + "1": [a + "2"], a + "3": l(0)?] }
+            5 -> { m[a + "new"] = [a, t(0)?] }
+            6 -> { m[t(0)?] = [a + "x"] }
+            7 -> { (m[a + "k"] ?? l(0)?).push(a + "p") }
+            8 -> { (m[t(0)?] ?? [a]).push(a + "p") }
+            9 -> { (deep[1] ?? [a: S { t: t(0)? }])["q"] = S { t: a + "q", l: v } }
+            10 -> { ((deep[1] ?? [])[a + "z"] ?? S { t: a, l: l(0)? }).l.push(a + "deep") }
+            11 -> { ((deep[1] ?? [])[a + "z"] ?? S { t: a, l: l(0)? }).l = [a + "deep", a] }
+            12 -> { (o ?? l(0)?).push(a + "o") }
+            13 -> { all[0].l[l(0)?.len] = a + "i" }
+            14 -> { all.push(S { t: a + "p", l: v, o: t(0)? }) }
+            15 -> { e = E.Two { a: a + "e", b: l(0)? } }
+            16 -> { print((a + "x,y").split(t(0)?).len) }
+            17 -> { print("{a}{a + "1"}{t(0)?}") }
+            18 -> { s.t += a + t(0)? }
+            19 -> { ((deep[1] ?? [])[a + "z"] ?? S { t: a, l: l(0)? }).t += a + "more" }
+            20 -> { v[0] = if a.len > 0 { a + t(0)? } else { a } }
+            21 -> { return join(l(1)?, a + "r", S { t: t(0)?, l: v }) }
+            22 -> { v = l(0) catch { Bad { l } -> [l[0], t(0)?] } }
+            23 -> { for x in [a + "f", t(0)?] { print(x) } }
+            24 -> { fail Bad { t: a + "1", l: [a, t(0)?] } }
+            25 -> { (m["g"] ?? [t(0)?]).push(s.t) }
+            26 -> { (m["g"] ?? [t(0)?]).push(v[0]) }
+            _ -> { v.push("fine") }
+        }
+        match e { Two { a: x } -> x + v[0] + s.t, _ -> "" }
+    }
+    for k in 0..28 { print("{k} " + try(k, "a{k}") catch { Bad { t, l } -> t + l[0] }) }
+    PEP, implode('', array_map(static fn(int $i): string => "{$i} bad0x0\n", range(0, 26))) . "27 a27a27a27s\n");
+
+// The same for every way to put something in a list after a `??`.
+modes('a failure while something waits to go in a list', <<<'PEP'
+    error Bad
+    fn f(n: int): list<string> fails Bad { if n == 0 { fail Bad }
+        ["f"] }
+    fn g(k: int, n: int, a: string): int fails Bad {
+        var m: map<int, list<string>> = []
+        var more = [a + "1", a + "2"]
+        if k == 0 { (m[1] ?? f(n)?).insert(0, a + "!") }
+        if k == 1 { (m[1] ?? f(n)?) += [a + "!", a] }
+        if k == 2 { (m[1] ?? f(n)?) += more }
+        if k == 3 { (m[1] ?? f(n)?).push(a + "!") }
+        if k == 4 { (m[1] ?? f(n)?).clear() }
+        (m[1] ?? []).len
+    }
+    for k in 0..5 { print("{g(k, 0, "a{k}") catch { _ -> -1 }} {g(k, 1, "a{k}") catch { _ -> -1 }}") }
+    PEP, "-1 2\n-1 3\n-1 3\n-1 2\n-1 0\n");
