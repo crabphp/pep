@@ -29,7 +29,7 @@ final class Library
      */
     public const array ONLY_GIVE = [
         'crypto.random', 'crypto.same', 'crypto.sha256', 'crypto.sign', 'crypto.token', 'file.exists', 'file.isFolder', 'file.isLink',
-        'http.allValues', 'http.client', 'http.cookie', 'http.fields', 'http.header', 'http.headerOf', 'http.isOk', 'http.json', 'http.makeHead', 'http.redirect', 'http.redirectWith', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
+        'http.allValues', 'http.asked', 'http.client', 'http.cookie', 'http.fields', 'http.header', 'http.headerOf', 'http.isOk', 'http.json', 'http.makeHead', 'http.redirect', 'http.redirectWith', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
         'json.write', 'program.args', 'program.env', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text',
     ];
 
