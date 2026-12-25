@@ -98,6 +98,9 @@ final class Generator
     /** @var list<array{string, string}> */
     private array $stops = [];
 
+    /** @var list<array{string, int, int, string}> For a place that is not in a list: the registers with the list and the place, and where that is in the source. */
+    private array $placeStops = [];
+
     /** @var list<array{string, string, string}> The same in the library: where that is, and what is wrong. */
     private array $libraryStops = [];
 
@@ -146,6 +149,7 @@ final class Generator
             $this->assembler->int32(strlen($text));
             $this->assembler->jump('E9', 'stop');           // jmp stop
         }
+        $this->stopAtPlaces();
         $this->stopInLibrary();
         if (in_array('@release', $names, true)) {
             $this->slowRelease();
@@ -1236,7 +1240,13 @@ final class Generator
     private function checkIndex(int $list, int $index, Position $position): void
     {
         $this->assembler->memory('3B', $index, $list, 8);   // cmp index, [list + 8]
-        $this->stopIf('0F 83', $position, 'There is no such place in this list.'); // jae
+        if ($position->isLibrary && $position->file !== null) {
+            $this->stopIf('0F 83', $position, 'There is no such place in this list.'); // jae
+            return;
+        }
+        $label = 'placeStop' . count($this->placeStops);
+        $this->placeStops[] = [$label, $list, $index, $this->placeOf($position)];
+        $this->assembler->jump('0F 83', $label);            // jae
     }
 
     private function store(Store $step): void
@@ -1327,6 +1337,24 @@ final class Generator
         $this->stops[] = [$label, $text];
 
         return $label;
+    }
+
+    /** With the place that was asked for and the length of the list. Nothing of it runs before there is a mistake. */
+    private function stopAtPlaces(): void
+    {
+        $a = $this->assembler;
+        foreach ($this->placeStops as [$label, $list, $index, $place]) {
+            $a->label($label);
+            $a->emit(($index > 7 ? '41 ' : '') . dechex(0x50 + ($index & 7))); // push index
+            $a->memory('FF', 6, $list, 8);                  // push [list + 8]
+            $a->text('48 8D 1D', $place);                   // lea rbx, where in the source
+            $a->emit('41 BE');                              // mov r14d, its length
+            $a->int32(strlen($place));
+            $a->jump('E9', 'stop.place');                   // jmp stop.place
+        }
+        if ($this->placeStops !== []) {
+            Routines::stopPlace($a);
+        }
     }
 
     /** The line that called the library is what the programmer can change. Only without one it says where in the library. */

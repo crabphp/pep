@@ -50,7 +50,7 @@ A body is collected in memory that belongs to its connection, and is copied into
 
 ## Machine code
 
-A mistake while running says where it is. That is fixed text next to the code that finds it, so it costs nothing until then. In the library it would name a line that nobody who uses it can change, so the program writes down the place of each call into the library, in word 60, and such a mistake says that one. A task takes its place along when it waits.
+A mistake while running says where it is. That is fixed text next to the code that finds it, so it costs nothing until then. For a place that is not in a list, that code also gets the place and the length out of their registers and puts them in the message; a program without such an access does not have it. In the library it would name a line that nobody who uses it can change, so the program writes down the place of each call into the library, in word 60, and such a mistake says that one. A task takes its place along when it waits.
 
 A function that can fail leaves the number of the error in a fixed word of memory, or 0, and gives back its result or the data of the error. The caller looks at the number first. A function that cannot fail leaves nothing there, which nobody looks at. If one of its type is ever used where a function may fail, all of its type write the 0 as well.
 

@@ -637,7 +637,7 @@ final class RandomMore
     {
         [$c, $d] = $this->value('bool', $scope, 2);
         // Only what prints nothing, as PHP stops before any of it.
-        [$i] = $this->value('int', $scope, 0);
+        [$i, $j] = $this->value('int', $scope, 0);
         $lists = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'list<int>' && $v[2]));
         $list = $lists === [] ? null : $lists[array_rand($lists)][0];
         $large = 'This result does not fit in an int.';
@@ -649,8 +649,8 @@ final class RandomMore
             ["5 % ({$i} - {$i})", 'Division by zero.'],
             ["1 << (64 + ({$i} % 5).abs())", 'A shift goes from 0 to 63 places.'],
             ['(1e300 * (' . $i . ' % 5 + 9)).toInt()', 'This float does not fit in an int.'],
-            ["[1, 2][2 + ({$i} % 5).abs()]", 'There is no such place in this list.'],
-            ["\"ab\".byteAt(2 + ({$i} % 5).abs())", 'There is no such place in this string.'],
+            ["[1, 2][2 + ({$i} % 5).abs()]", 'There is no place N in this list, whose `len` is 2.'],
+            ["\"ab\".byteAt(2 + ({$i} % 5).abs())", 'There is no place N in this string, whose `len` is 2.'],
             ["(\"\" + \"a\".repeat(-1 - ({$i} % 1).abs())).len", 'A string cannot be repeated -1 times.'],
             ["[{$i}, 256].fromBytes().len", '256 is not a byte. Those go from 0 to 255.'],
             ['json.write([255].fromBytes()).len', 'JSON is UTF-8 text, and this string has other bytes in it. Write it as `.base64()`.'],
@@ -667,11 +667,13 @@ final class RandomMore
             "print(\"{{$i}} {{$mistake}}\")",
             $list === null ? "print([\"a\"][{$mistake}])" : ["{$list}.push({$mistake})", "{$list} += [{$mistake}]", "{$list}[{$list}.len] = {$i}"][mt_rand(0, 2)],
         ][mt_rand(0, 3)];
+        // Which place it is, only the running program knows.
+        $said = str_replace('place N', "place ' . (2 + abs({$j} % 5)) . '", var_export($message, true));
         if (str_contains($pep, '.len] =')) {
-            $message = 'There is no such place in this list.';
+            $said = "'There is no place ' . count(\${$list}) . ' in this list, whose `len` is ' . count(\${$list}) . '.'";
         }
 
-        return ["if ({$c}) {\n{$pep} // !{$mark}\n}\n", "if ({$d}) { throw new Mistake({$mark}, " . var_export($message, true) . "); }\n"];
+        return ["if ({$c}) {\n{$pep} // !{$mark}\n}\n", "if ({$d}) { throw new Mistake({$mark}, {$said}); }\n"];
     }
 
     /** Changes something in a variable, however deep inside. */

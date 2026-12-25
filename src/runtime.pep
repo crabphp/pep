@@ -463,9 +463,15 @@ fn @new_text(length: int): int {
     text
 }
 
+// The message for a place in a string or a list that is not there. For `list[i]` it is machine code, in Routines.php.
+fn @no_place(at: int, length: int, of: string): int {
+    let text = @join(@join(@word("There is no place "), @int_text(at)), @join(@word(" in this "), @word(of)))
+    @join(text, @join(@word(", whose `len` is "), @join(@int_text(length), @word("."))))
+}
+
 // `where` is the line that asked, for a mistake in it.
 fn @byte_at(text: int, at: int, where: int): int {
-    if at < 0 || at >= @load(text + 8) { @stop(where, @word("There is no such place in this string.")) }
+    if at < 0 || at >= @load(text + 8) { @stop(where, @no_place(at, @load(text + 8), "string")) }
     @load_byte(text + 16 + at)
 }
 
@@ -963,7 +969,7 @@ fn @take_items(place: int, more: int) {
 
 fn @insert(place: int, at: int, value: int, where: int) {
     let length = @load(@load(place) + 8)
-    if at < 0 || at > length { @stop(where, @word("There is no such place in this list.")) }
+    if at < 0 || at > length { @stop(where, @no_place(at, length, "list")) }
     @push(place, value)
     let list = @load(place)
     var i = length

@@ -203,9 +203,9 @@ exec('rm -r ' . escapeshellarg($directory) . '/new-*');
 
 // Mistakes while running.
 foreach ([
-    'print("abc".byteAt(3))' => '1:13  There is no such place in this string.',
-    'print("abc".byteAt(-1))' => '1:13  There is no such place in this string.',
-    'print("".byteAt(0))' => '1:10  There is no such place in this string.',
+    'print("abc".byteAt(3))' => '1:13  There is no place 3 in this string, whose `len` is 3.',
+    'print("abc".byteAt(-1))' => '1:13  There is no place -1 in this string, whose `len` is 3.',
+    'print("".byteAt(0))' => '1:10  There is no place 0 in this string, whose `len` is 0.',
     'print("a".repeat(-1))' => '1:11  A string cannot be repeated -1 times.',
     'print("ab".repeat(9000000000000000000).len)' => null,
     'print("ab".repeat(40000000000).len)' => null,

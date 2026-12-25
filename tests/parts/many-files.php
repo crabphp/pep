@@ -131,8 +131,8 @@ $folder = files([
     'wrong.pep' => "use \"shop/wrong\"\nprint(1 + true)\nlet x = wrong.f(1)",
     'shop/wrong.pep' => "pub fn f(n: int): int {\n    n + \"a\"\n}\nfn g(): int { true }",
 ]);
-same('a mistake while running', ['', "deep.pep:1:41  There is no such place in this list.\n", 1], execute("cd {$folder} && {$pep} run main.pep"));
-same('and from inside a folder', ['', "../deep.pep:1:41  There is no such place in this list.\n", 1], execute("cd {$folder}/shop && {$pep} run ../main.pep"));
+same('a mistake while running', ['', "deep.pep:1:41  There is no place 1 in this list, whose `len` is 1.\n", 1], execute("cd {$folder} && {$pep} run main.pep"));
+same('and from inside a folder', ['', "../deep.pep:1:41  There is no place 1 in this list, whose `len` is 1.\n", 1], execute("cd {$folder}/shop && {$pep} run ../main.pep"));
 same('a failure of another file', ['', "fails.pep:2:13  other.Gone { n: 1 }\n", 1], execute("cd {$folder} && {$pep} run fails.pep"));
 $wrong = "wrong.pep:2:11  `+` needs an `int`, and this is a `bool`.\nshop/wrong.pep:2:5  `+` joins two texts, and this is an `int`.\nWrite: \"{n}\"\nshop/wrong.pep:4:15  `g` gives back an `int`, not a `bool`.\n";
 foreach (['check', 'run', 'build', 'test'] as $command) {

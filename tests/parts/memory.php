@@ -190,9 +190,9 @@ foreach ([
     same($source, $expected, program($source));
 }
 foreach ([
-    "let a = [1]\nprint(a[1])" => "test.pep:2:8  There is no such place in this list.\n",
-    "let a = [1]\nprint(a[-1])" => "test.pep:2:8  There is no such place in this list.\n",
-    "var a = [[1]]\na[0][3] = 2" => "test.pep:2:5  There is no such place in this list.\n",
+    "let a = [1]\nprint(a[1])" => "test.pep:2:8  There is no place 1 in this list, whose `len` is 1.\n",
+    "let a = [1]\nprint(a[-1])" => "test.pep:2:8  There is no place -1 in this list, whose `len` is 1.\n",
+    "var a = [[1]]\na[0][3] = 2" => "test.pep:2:5  There is no place 3 in this list, whose `len` is 1.\n",
 ] as $source => $expected) {
     same($source, ['', $expected, 1], program($source));
 }

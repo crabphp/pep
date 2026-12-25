@@ -478,7 +478,7 @@ foreach (["{$directory}/written", $pipe] as $target) {
     same('how long it took', true, count($hashLines) === 2 && min(array_map(static fn(string $l): float => (float) substr((string) strrchr($l, ' '), 1), $hashLines)) > 50);
     $rest = preg_replace(['/(?<= \d{3} )(?!0$)\d+$/', '/^server.pep:\d+:\d+/'], ['N', 'P'], $rest);
     sort($rest);
-    $all = ['- - 400 N', 'GET /hash 200 0', 'GET /hash 200 N', 'GET /mistake 500 N', 'GET /print 200 N', "Listening on http://127.0.0.1:{$logged}", 'P  There is no such place in this list.', 'POST /large 413 N', 'printed 5', 'stopped'];
+    $all = ['- - 400 N', 'GET /hash 200 0', 'GET /hash 200 N', 'GET /mistake 500 N', 'GET /print 200 N', "Listening on http://127.0.0.1:{$logged}", 'P  There is no place -1 in this list, whose `len` is 1000.', 'POST /large 413 N', 'printed 5', 'stopped'];
     sort($all);
     same('and the others', $all, $rest);
 }

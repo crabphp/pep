@@ -369,8 +369,8 @@ modes('large lists', <<<'PEP'
 
 // Mistakes while running, and both sides of an `assert`.
 foreach ([
-    "var l = [1]\nl.insert(2, 1)" => '2:3  There is no such place in this list.',
-    "var l = [1]\nl.insert(-1, 1)" => '2:3  There is no such place in this list.',
+    "var l = [1]\nl.insert(2, 1)" => '2:3  There is no place 2 in this list, whose `len` is 1.',
+    "var l = [1]\nl.insert(-1, 1)" => '2:3  There is no place -1 in this list, whose `len` is 1.',
     'print([9223372036854775807, 1].sum())' => '1:32  This result does not fit in an int.',
     "assert [1, 2] == [1]" => '1:1  This is not so: [1, 2] == [1]',
     "let a: string? = none\nassert a == \"x\\n\"" => '2:1  This is not so: none == "x\n"',

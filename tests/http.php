@@ -261,7 +261,7 @@ for ($i = 0; $i < 100; $i++) {
 }
 same('4,000 requests with 2,000 mistakes leave no memory behind', true, $memory() - $atFirst < 300);
 same('the workers are the same', $before, $workers());
-same('the mistake is in the log', true, str_contains((string) file_get_contents("{$directory}/log"), 'server.pep:11:9  There is no such place in this list.'));
+same('the mistake is in the log', true, str_contains((string) file_get_contents("{$directory}/log"), 'server.pep:11:9  There is no place '));
 // Two that wait for each other in the same worker, and both make a mistake with the library after that.
 $sockets = array_map(static fn(): mixed => connect(), range(1, 8));
 foreach ($sockets as $index => $socket) {

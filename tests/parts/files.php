@@ -148,7 +148,7 @@ $said = <<<'TEXT'
     program.pep:19:5  This is not so: "ab" == "a"c"
     program.pep:21:16  This is not so
     program.pep:22:36  Few { left: 1 }
-    program.pep:23:30  There is no such place in this list.
+    program.pep:23:30  There is no place 1 in this list, whose `len` is 1.
     program.pep:6:4  Too many calls inside each other.
 
     TEXT;

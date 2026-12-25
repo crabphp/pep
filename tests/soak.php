@@ -854,7 +854,7 @@ while (($line = fgets($file)) !== false) {
     }
 }
 foreach ($log as $line => $times) {
-    if (!in_array($line, ["Listening on http://{$address}", 'stopped'], true) && preg_match('/^soak\.pep:\d+:\d+  There is no such place in this list\.$/', $line) !== 1 && !($isStrict && preg_match('/^0 \d+$/', $line) === 1)) {
+    if (!in_array($line, ["Listening on http://{$address}", 'stopped'], true) && preg_match('/^soak\.pep:\d+:\d+  There is no place -?\d+ in this list, whose `len` is \d+\.$/', $line) !== 1 && !($isStrict && preg_match('/^0 \d+$/', $line) === 1)) {
         $wrong[] = "{$times} times in the log: " . substr($line, 0, 300);
     }
 }

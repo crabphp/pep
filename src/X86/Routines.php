@@ -60,6 +60,68 @@ final class Routines
         $a->emit('0F 05');                                  // syscall
     }
 
+    /** The same for a place that is not in a list, which is on the stack below the length of that. */
+    public static function stopPlace(Assembler $a): void
+    {
+        $push = static function (string $text) use ($a): void {
+            $a->emit('6A ' . bin2hex(chr(strlen($text))));  // push length
+            $a->text('48 8D 05', $text);                    // lea rax, text
+            $a->emit('50');                                 // push rax
+        };
+        $a->label('stop.place');
+        $a->jump('E8', 'flush');                            // call flush
+        $a->emit('41 5C');                                  // pop r12: the length
+        $a->emit('41 5D');                                  // pop r13: the place
+        $a->emit('48 89 E5');                               // mov rbp, rsp
+        $a->emit('48 83 EC 40');                            // sub rsp, 64: room for two numbers
+        // The pieces of the message, the last one first.
+        $push(".\n");
+        $a->emit('4C 89 E0');                               // mov rax, r12
+        $a->emit('48 89 EF');                               // mov rdi, rbp
+        $a->jump('E8', 'stop.digits');                      // call stop.digits
+        $a->emit('52 56');                                  // push rdx, push rsi
+        $push(' in this list, whose `len` is ');
+        $a->emit('4C 89 E8');                               // mov rax, r13
+        $a->emit('48 8D 7D E0');                            // lea rdi, [rbp - 32]
+        $a->jump('E8', 'stop.digits');                      // call stop.digits
+        $a->emit('52 56');                                  // push rdx, push rsi
+        $push('There is no place ');
+        $a->emit('41 56');                                  // push r14: where in the source
+        $a->emit('53');                                     // push rbx
+        $a->emit('BF 02 00 00 00');                         // mov edi, 2
+        $a->emit('48 89 E6');                               // mov rsi, rsp
+        $a->emit('BA 06 00 00 00');                         // mov edx, 6
+        $a->emit('B8 14 00 00 00');                         // mov eax, 20 (writev)
+        $a->emit('0F 05');                                  // syscall
+        $a->jump('E9', 'fail');                             // jmp fail
+
+        // The digits of rax end at rdi. Gives where they start in rsi, and how many there are in rdx.
+        $a->label('stop.digits');
+        $a->emit('49 89 C0');                               // mov r8, rax
+        $a->emit('48 89 FE');                               // mov rsi, rdi
+        $a->emit('48 85 C0');                               // test rax, rax
+        $a->jump('0F 89', 'stop.positive');                 // jns
+        $a->emit('48 F7 D8');                               // neg rax
+        $a->label('stop.positive');
+        $a->emit('B9 0A 00 00 00');                         // mov ecx, 10
+        $a->label('stop.digit');
+        $a->emit('31 D2');                                  // xor edx, edx
+        $a->emit('48 F7 F1');                               // div rcx
+        $a->emit('80 C2 30');                               // add dl, '0'
+        $a->emit('48 FF CE');                               // dec rsi
+        $a->emit('88 16');                                  // mov [rsi], dl
+        $a->emit('48 85 C0');                               // test rax, rax
+        $a->jump('0F 85', 'stop.digit');                    // jnz
+        $a->emit('4D 85 C0');                               // test r8, r8
+        $a->jump('0F 89', 'stop.number');                   // jns
+        $a->emit('48 FF CE');                               // dec rsi
+        $a->emit('C6 06 2D');                               // mov byte [rsi], '-'
+        $a->label('stop.number');
+        $a->emit('48 89 FA');                               // mov rdx, rdi
+        $a->emit('48 29 F2');                               // sub rdx, rsi
+        $a->emit('C3');                                     // ret
+    }
+
     /** Prints the number in rax, or the rdx bytes at rsi, and a new line. */
     private static function print(Assembler $a): void
     {
