@@ -82,6 +82,9 @@ final class Lowering
     /** What the names of the tests start with, and then their number. */
     public const string TEST = 'test ';
 
+    /** The script in a program that runs tests, for those that call `test.run`. It ends like a test. */
+    private const string TESTED = self::TEST . 'script';
+
     /**
      * What comes after the name of a function that leaves its result in owned memory, for a `var` or something
      * in one. It is made next to the usual one, or in place of it, when a program calls it that way.
@@ -177,8 +180,18 @@ final class Lowering
         foreach ($tests as $index => $test) {
             $routines[self::TEST . $index] = $this->routine(self::TEST . $index, $test->body, []);
         }
+        $runs = isset($this->program->functions['test.run']);
+        if ($runs) {
+            $routines[self::TESTED] = $this->routine(self::TESTED, $this->program->script, []);
+        }
         $this->routine = $script;
         $this->start($this->newBlock());
+        if ($runs) {
+            $code = $this->allocate(Type::int());
+            $this->add(new Ir\FunctionAddress($code, self::TESTED));
+            $this->add(new Ir\Call(null, '@test_script', [$code]));
+            $this->called['@test_script'] = true;
+        }
         foreach ($tests as $index => $test) {
             $code = $this->allocate(Type::int());
             $this->add(new Ir\FunctionAddress($code, self::TEST . $index));

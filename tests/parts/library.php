@@ -321,7 +321,7 @@ foreach ($examples[2] as $index => $example) {
     preg_match_all('~// -> (.*)~', $example, $shown);
     [$output, $errors, $status] = program($example, files($others) . '/guide.pep');
     $others = [];
-    same('guide: ' . (string) strtok($example, "\n"), [implode(' ', $shown[1]), '', 0], [strtr(trim($output), "\n", ' '), $errors, $status]);
+    same('guide: ' . (string) strtok($example, "\n"), [implode(' ', $shown[1]), ...str_contains($example, 'test.run(') ? ["Usage: greet NAME\n", 2] : ['', 0]], [strtr(trim($output), "\n", ' '), $errors, $status]);
     if (str_contains($example, 'test "')) {
         [$output, , $status] = execute([(string) realpath(__DIR__ . '/../../bin/pep'), 'test', files(['guide.pep' => $example]) . '/guide.pep']);
         same('tests in the guide: ' . (string) strtok($example, "\n"), 0, $status === 0 && str_contains($output, ' tests passed') ? 0 : $output);

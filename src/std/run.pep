@@ -1,4 +1,4 @@
-// Other programs, run beside this one.
+// Other programs, run beside this one, and in a test the script of its file.
 //
 // There is no shell: Linux gets the arguments one by one. What goes in and what comes out goes through pipes, all at the
 // same time, as a program may write much before it reads. In a server the request waits, and others go on.
@@ -20,6 +20,18 @@ fn program.run(command: string, arguments: list<string> = [], input: string = ""
         files = (program.env("PATH") ?? "/usr/local/bin:/usr/bin:/bin").split(":").filter(fn(folder) { folder != "" }).map(fn(folder) { folder + "/" + command })
     }
     @run(files, command, arguments, input, env, limit)?
+}
+
+// Runs the script of the file that is tested, as `pep run` would, in a process of its own.
+fn test.run(arguments: list<string> = [], input: string = "", env: map<string, string> = []): program.Result {
+    if @get(29) == 0 { @stop(@place(@word("")), @word("`test.run` works only in a test. Elsewhere `program.run` runs another program.")) }
+    // This program once more, with a name that @test_script knows.
+    @run(["/proc/self/exe"], @script_name(), arguments, input, env, 104857600) catch {
+        program.Problem { problem } -> {
+            @stop(@place(@word("")), @word("The script did not run: {problem}."))
+            program.Result { status: 1, output: "", errors: "" }
+        }
+    }
 }
 
 // Starts the first of these files that is there, waits until it is over, and gives all that it printed.

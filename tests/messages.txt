@@ -2715,3 +2715,8 @@ file.lock("notes.json")
 ----
 1:1 `file.lock` can fail with `file.Problem`. Pass that on with `?`, or handle it with `catch`.
 Write: file.lock(...)?
+====
+test "a" { assert test.runn().status == 0 }
+----
+1:19 There is no such thing in `test`. It has `run`.
+Write: test.run

@@ -12,10 +12,10 @@ use Pep\Ast\Node;
 final class Library
 {
     /** What a part needs from others. Those that are not in Lexer::MODULES are only for them. */
-    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash'], 'lines' => ['file'], 'run' => ['file', 'program']];
+    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash'], 'lines' => ['file'], 'run' => ['file', 'program', 'test']];
 
     /** Other files of a part, as most programs with a server ask nobody else anything: the names in one bring it along. */
-    private const array MORE = ['file' => ['lines'], 'http' => ['client', 'beside'], 'json' => ['fields'], 'mysql' => ['values'], 'program' => ['lines', 'run']];
+    private const array MORE = ['file' => ['lines'], 'http' => ['client', 'beside'], 'json' => ['fields'], 'mysql' => ['values'], 'program' => ['lines', 'run'], 'test' => ['run']];
 
     /** What the compiler makes itself: see Checker and Runtime. */
     private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run', 'Sql']];
@@ -99,7 +99,7 @@ final class Library
         $names = array_map(static fn(string $name): string => "`{$name}`", self::names($module));
         $last = array_pop($names);
 
-        return "There is no such thing in `{$module}`. It has " . implode(', ', $names) . " and {$last}.";
+        return "There is no such thing in `{$module}`. It has " . ($names === [] ? '' : implode(', ', $names) . ' and ') . "{$last}.";
     }
 
     /**

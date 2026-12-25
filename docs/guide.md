@@ -907,6 +907,34 @@ There is no `?` after such a call. Without a name any failure will do. When it d
 
 An `assert` that is not so ends its test and shows both sides, as in `This is not so: 4 == 3`, also of lists and structs. A failure that a `?` passes on ends it too. Each test is a process of its own, so nothing is left for the next one. A test sees functions, constants and types, but not the variables of the script.
 
+### Testing a command
+
+`test.run(arguments, input, env)` runs the script of the file, in a process of its own as `pep run` would, and gives a `program.Result` with its `status`, `output` and `errors`, as [`program.run`](#other-programs) does. All three can be left out.
+
+```pep
+let name = program.args().first() ?? {
+    program.warn("Usage: greet NAME")
+    program.exit(2)
+}
+print("{program.env("GREETING") ?? "Hello"} {name}")
+
+test "greets" {
+    assert test.run(["Dau"]).output == "Hello Dau\n"
+    assert test.run(["Dau"], "", ["GREETING": "Ciao"]).output == "Ciao Dau\n"
+}
+
+test "wrong use says how" {
+    let result = test.run()
+    assert result.status == 2
+    assert result.output == ""
+    assert result.errors == "Usage: greet NAME\n"
+}
+```
+
+It runs in the same folder as the test, with the same environment and what `env` adds. It works only in a test, and waits until the script is over, so for a server take [`http.start`](#testing-a-handler). When a test ends, everything that it has started is ended too.
+
+### Many files
+
 `pep test` alone runs the tests of every `.pep` file below this folder, and `pep test shop` of those below `shop`. It ends with one line for all of them, and with status 1 when anything failed. The files are compiled at the same time, on all processors, and run one after the other, as tests of two files may use the same table or folder. Where they do not, `pep test --side-by-side` runs them at the same time as well. The output stays in the order of the files, and there what is written to standard error comes with the rest on standard output.
 
 ## More than one file
