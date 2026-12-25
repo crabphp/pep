@@ -1358,6 +1358,9 @@ class Checker
     /** The type of a value, or what it becomes where a `string?` is wanted. */
     protected function fit(Expression $node, Type $type, ?Type $wanted): Type
     {
+        if ($wanted !== null && $this->isSqlValue($wanted) && !$this->isSqlValue($type)) {
+            return $this->sqlValue($node, $type, $wanted);
+        }
         $function = $wanted?->inner ?? $wanted;
         if ($function !== null && $type !== $function && $type->fitsIn($function)) {
             if ($type->function?->fails === []) {
@@ -1373,6 +1376,27 @@ class Checker
         if ($wanted?->inner === null || $type !== $wanted->inner) {
             return $type;
         }
+        $this->wrapped[$node] = $wanted;
+
+        return $wanted;
+    }
+
+    /** Whether it is the `mysql.Value` that values of several types can become. */
+    private function isSqlValue(?Type $type): bool
+    {
+        return $type !== null && ($type->inner ?? $type) === ($this->structs['mysql.Value'] ?? null);
+    }
+
+    /** A number, a text and so on where a `mysql.Value` is wanted, which it becomes: see Lowering::sqlValue(). */
+    private function sqlValue(Expression $node, Type $type, Type $wanted): Type
+    {
+        $simple = $type->inner ?? $type->item ?? $type;
+        if (!in_array($simple, [Type::int(), Type::float(), Type::bool(), Type::string()], true) && !$simple->isPlainEnum() && !$simple->isParameter && $type !== Type::never()) {
+            $isMissing = $type->inner?->item !== null;
+            throw new Problem($node->position, 'A `mysql.Value` is made of an `int`, a `float`, a `bool`, a `string`, an enum without data, one of these that may be missing, or a list of these, and this is ' . $type->described() . '.'
+                . ($isMissing ? ' Say with `??` what counts when there is none.' : ''), $isMissing ? Habits::text($node) . ' ?? []' : 'json.write(' . Habits::text($node) . ')');
+        }
+        $this->types[$node] = $type;
         $this->wrapped[$node] = $wanted;
 
         return $wanted;
@@ -1608,6 +1632,7 @@ class Checker
             $node instanceof IfLet => $this->ifLet($node, true, $expected),
             $node instanceof MatchOn => $this->match($node, true, $expected),
             $node instanceof OrElse => $this->orElse($node, $expected),
+            $node instanceof Nothing && $this->isSqlValue($expected) => Type::maybe(Type::string()),
             $node instanceof Nothing => $expected?->inner !== null ? $expected : throw ($expected === null || !$expected->hasValue() || $expected === Type::anything()
                 ? new Problem($node->position, '`none` alone does not tell what is missing. Write the type.', 'let note: string? = none')
                 : new Problem($node->position, "Here has to be {$expected->described()}, and `none` is only for a type with a `?`.")),
@@ -1657,6 +1682,7 @@ class Checker
                 "{$who} needs {$type->described()}, and this is {$actual->described()}.",
                 match (true) {
                     $actual->inner === $type => Habits::text($node) . ' ?? ...',
+                    $type->item !== null && $this->isSqlValue($type->item) => $actual->item === null ? '[' . Habits::text($node) . ']' : Habits::text($node) . '.map(fn(x): mysql.Value { x })',
                     $type->function !== null => Habits::example($type, $node instanceof Name && $actual->function !== null ? $node->name : null),
                     $type === Type::bool() && $actual === Type::int() && $node instanceof Name => "{$node->name} != 0",
                     $type === Type::bool() && $node instanceof Binary && $node->operator->isOfBits() => Habits::calculated($node) . ' != 0',
@@ -2410,18 +2436,27 @@ class Checker
             // The one mistake that lets strangers write statements of their own.
             throw new Problem($sql->position, 'Values do not go into the text of a statement. Write `?` for each, and give them after it.', "{$node->function}(\"... where id = ?\", id)");
         }
-        $count = count($node->arguments) - 1;
+        $types = array_map(fn(Expression $value): Type => $this->value($value), array_slice($node->arguments, 1));
+        // Each of these lists has as many values as it happens to have while running.
+        $lists = count(array_filter($types, fn(Type $type): bool => $this->isSqlValue($type->item)));
+        $count = count($types) - $lists;
         if ($sql instanceof Text) {
             // Not those in quotes or comments.
             $outside = (string) preg_replace('/\'(?:[^\'\\\\]++|\\\\.|\'\')*+\'|"(?:[^"\\\\]++|\\\\.|"")*+"|`[^`]*`|--(?=\s)[^\n]*|#[^\n]*|\/\*.*?\*\//s', '', implode('', $sql->parts));
             $marks = substr_count($outside, '?');
-            if ($marks !== $count) {
-                throw new Problem($node->position, "This statement has {$marks} `?`, and gets {$count} " . ($count === 1 ? 'value.' : 'values.'));
+            if ($lists === 0 ? $marks !== $count : $marks < $count) {
+                throw new Problem($node->position, "This statement has {$marks} `?`, and gets {$count} " . ($count === 1 ? 'value' : 'values') . ($lists === 0 ? '.' : ' and those of a list.'));
             }
         }
         $parameters = [Type::string()];
-        foreach (array_slice($node->arguments, 1) as $value) {
-            $type = $this->value($value);
+        $areSqlValues = $lists > 0 || array_any($types, $this->isSqlValue(...));
+        foreach (array_slice($node->arguments, 1) as $index => $value) {
+            $type = $types[$index];
+            if ($areSqlValues) {
+                // Next to a `mysql.Value` everything is one.
+                $parameters[] = $this->isSqlValue($type->item) ? $type : $this->structs['mysql.Value'];
+                continue;
+            }
             // Any other value goes in as text: an enum as its name, and all else as JSON.
             $this->needJson($type, $value->position);
             $parameters[] = $type;

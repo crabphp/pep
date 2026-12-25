@@ -15,7 +15,7 @@ final class Library
     private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash']];
 
     /** A part in two files, as most programs with a server ask nobody else anything: names in the second one bring it along. */
-    private const array SECOND = ['http' => 'client'];
+    private const array SECOND = ['http' => 'client', 'mysql' => 'values'];
 
     /** What the compiler makes itself: see Checker and Runtime. */
     private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run']];

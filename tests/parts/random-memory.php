@@ -94,6 +94,46 @@ final class RandomMemory
 
         PHP;
 
+    /** Values for MySQL, made of others that change afterwards. Only some programs have them, as they need all of that part of the library. */
+    private const string VALUES = <<<'PEP'
+        fn laid(v: mysql.Value): string { match v { Null -> "null", Text { value } -> value, Int { value } -> "{value}", Ints { values } -> json.write(values), Texts { values } -> values.join("+"), _ -> "other" } }
+        fn laidOut(t: string, l: list<string>, o: string?): list<mysql.Value> {
+        var m = l
+        var u = t + "!"
+        var all: list<mysql.Value> = [t, m, o, t.len, l.map(fn(x) { x.len }), none, P.P1, [P.P0, P.P1]]
+        m.push("later")
+        all.push(u)
+        u = "gone"
+        var v: mysql.Value = if t.len % 2 == 0 { m } else { o }
+        all[0] = v
+        all += [u, m]
+        v = u
+        m = []
+        u = ""
+        all.push(v)
+        all
+        }
+        fn valued(t: string, l: list<string>, o: string?): string {
+        var all = laidOut(t, l, o)
+        let old = all
+        all = [old[1]] + all.slice(-3)
+        old.map(laid).join(",") + "{all.len}" + all.map(laid).join(";")
+        }
+
+        PEP;
+
+    private const string VALUES_PHP = <<<'PHP'
+        function valued($t, $l, $o) {
+        $m = [...$l, 'later'];
+        $x = fn($v) => $v === null ? 'null' : (is_array($v) ? implode('+', $v) : $v);
+        return implode(',', array_map($x, [strlen($t) % 2 === 0 ? $m : $o, $l, $o, strlen($t), json_encode(array_map(strlen(...), $l)), null, 'one', ['P0', 'one'], $t . '!', 'gone', $m, 'gone']))
+            . '4' . implode(';', array_map($x, [$l, 'gone', $m, 'gone']));
+        }
+
+        PHP;
+
+    private bool $hasValues = false;
+
     /** @return array{string, string, string} What it declares, the script, and all of it in PHP. */
     public function make(): array
     {
@@ -109,6 +149,9 @@ final class RandomMemory
         $php = "function keepS(\$c) { return \$c; }\nfunction tail(\$t, \$l) { return new Remembering('tailed', [\$t, \$l]); }\nfunction tailed(\$t, \$l, \$x) { return \$x . \$t . count(\$l); }\nfunction pick(\$f, \$g, \$t) { return strlen(\$t) % 2 === 0 ? \$f : \$g; }\n";
         $pep .= self::GENERIC;
         $php .= self::GENERIC_PHP;
+        $this->hasValues = mt_rand(0, 2) === 0;
+        $pep .= $this->hasValues ? self::VALUES : '';
+        $php .= $this->hasValues ? self::VALUES_PHP : '';
         // Names for types, fields that are only named, and ways that end the program, which nothing takes.
         $pep .= "type TT = string\ntype TL = list<TT>\ntype TS = S\ntype TM = list<TS>\ntype TO = TT?\ntype TE = E\ntype TD = map<string, TT>\ntype TU = fn(TT): string\ntype TY = TU?\ntype TV = list<TU>\ntype TB = fn(TS): S fails XQ\ntype XP = Plain | Bad\ntype XQ = XP\n"
             . "fn makeS(t: TT, l: TL, n: int): S { TS { t, n, l } }\nfn makeE(t: string, l: list<string>): TE { if t.len % 2 == 0 { E.Two { t, l } } else { TE.Two { l\n t } } }\n"
@@ -934,6 +977,11 @@ final class RandomMemory
             if (mt_rand(0, 7) === 0) {
                 [$o, $p] = $this->value('O', $scope, $depth - 1, $functions);
                 return ["sure({$o}, {$a})", "sure({$p}, {$b})"];
+            }
+            if ($this->hasValues && mt_rand(0, 7) === 0) {
+                [$o, $p] = $this->value('O', $scope, $depth - 1, $functions);
+                [$e, $f] = $this->value('L', $scope, $depth - 1, $functions);
+                return ["valued({$a}, {$e}, {$o})", "valued({$b}, {$f}, {$p})"];
             }
             if (mt_rand(0, 5) === 0) {
                 [$r, $s] = $this->value('R', $scope, $depth - 1, $functions);

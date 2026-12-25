@@ -1234,6 +1234,37 @@ print(show(1).status)
 - A wrong statement or a database that is gone is not a failure to handle. It ends the request with the status 500 and says why, with the line.
 - For a transaction, `mysql.run("start transaction")` and `mysql.run("commit")`. One that a request does not end is rolled back.
 
+Conditions and values can be chosen while the program runs. A `mysql.Value` is made by itself of an `int`, a `float`, a `bool`, a `string`, an enum, one of these that may be missing, or a list of these. A `list<mysql.Value>` after a statement stands for all that is in it, also between other values:
+
+```pep server
+struct Paged<T> { items: list<T>, total: int }
+
+// The values are those of the `?` in `sql`, in the same order.
+fn paged<T>(sql: string, values: list<mysql.Value>, size: int, offset: int): Paged<T> fails mysql.NoRow {
+    let total: int = mysql.one("select count(*) from (" + sql + ") as counted", values)?
+    Paged { items: mysql.query(sql + " limit ? offset ?", values, size, offset), total }
+}
+
+fn search(most: int?, names: list<string>): Paged<string> fails mysql.NoRow {
+    var where = "id > ?"
+    var values: list<mysql.Value> = [0]
+    if let price = most {
+        where += " and price <= ?"
+        values.push(price)
+    }
+    if names.len > 0 {
+        where += " and name in (?)"
+        values.push(names)
+    }
+    paged("select name from products where " + where, values, 20, 0)?
+}
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+print(search(100, ["crab", "shrimp"])?.total)
+```
+
+Only what you wrote yourself becomes part of the statement, and what a client sent is always behind a `?`. A struct or a map goes in with `json.write`, and a `list<int>` becomes a list of values with `ids.map(fn(id): mysql.Value { id })`.
+
 While a request waits for the database, others go on. Each worker opens up to 10 connections. The connection has no TLS, so the network up to the database has to be trusted.
 
 ## Processes

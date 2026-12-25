@@ -1075,13 +1075,47 @@ final class Lowering
     /** Whether nothing has to be done to have it where it may be missing: in memory it is the same. */
     private function isAsItIs(Expression $node): bool
     {
-        return !isset($this->program->wrapped[$node]) || $this->program->types[$node]->isInMemory();
+        return !isset($this->program->wrapped[$node]) || ($this->program->types[$node]->isInMemory() && !self::becomesSqlValue($this->program->types[$node], $this->program->wrapped[$node]));
+    }
+
+    private static function becomesSqlValue(Type $from, Type $to): bool
+    {
+        return ($to->inner ?? $to)->name === 'mysql.Value' && ($from->inner ?? $from)->name !== 'mysql.Value';
+    }
+
+    /** A `mysql.Value` of anything that can be one: see std/values.pep. */
+    private function sqlValue(int $result, int $value, Type $type): void
+    {
+        $simple = $type->inner ?? $type->item ?? $type;
+        if ($simple->isPlainEnum()) {
+            // Its text, which is part of the program.
+            $text = $this->allocate($type->item === null ? Type::string() : Type::list(Type::string()));
+            if ($type->item === null) {
+                $this->add(new Ir\Call($text, $type->inner === null ? Runtime::nameOf($simple) : Runtime::toColumn($type), [$value]));
+            } else {
+                $this->called['@mysql_names'] = true;
+                $this->add(new Ir\FunctionAddress($name = $this->allocate(Type::int()), Runtime::nameOf($simple)));
+                $this->add(new Ir\Call($text, '@mysql_names', [$value, $name]));
+            }
+            $value = $text;
+            $simple = Type::string();
+        }
+        // In the order of its variants.
+        $number = 1 + (int) array_search($simple, [Type::int(), Type::float(), Type::bool(), Type::string()], true) + ($type->item === null ? 0 : 4);
+        if ($type->inner !== null) {
+            $this->called['@mysql_maybe'] = true;
+            $this->add(new Ir\Call($result, '@mysql_maybe', [$value, $this->constant($number), $this->constant((int) $simple->isInMemory())], partOf: $value));
+            return;
+        }
+        $this->add(new Build($result, false, [$this->constant($number), $value], [Type::int(), $type->item === null ? $simple : Type::list($simple)]));
     }
 
     /** A value where one that may be missing is wanted. A number needs a place, as 0 means that there is none. */
     private function wrap(int $result, int $value): void
     {
-        if ($this->routine->types[$value]->isInMemory()) {
+        if (self::becomesSqlValue($this->routine->types[$value], $this->routine->types[$result])) {
+            $this->sqlValue($result, $value, $this->routine->types[$value]);
+        } elseif ($this->routine->types[$value]->isInMemory()) {
             $this->add(new Copy($result, $value));
         } else {
             $this->add(new Build($result, false, [$value], [$this->routine->types[$value]]));
@@ -1969,6 +2003,9 @@ final class Lowering
             };
         };
         $given = $this->operands($node->arguments);
+        if (array_any(array_slice($node->arguments, 1), fn(Expression $value): bool => ($this->type($value)->item ?? $this->type($value))->name === 'mysql.Value')) {
+            return ['@' . strtr($node->function, '.', '_'), [...$this->sqlValues($node, $given), ...$this->fieldsAndError($node, $letter)]];
+        }
         $kinds = implode('', array_map(fn(Expression $value): string => $letter($this->type($value)), array_slice($node->arguments, 1)));
         $this->sayPlace($node->position);
         $hasList = false;
@@ -2004,6 +2041,62 @@ final class Lowering
                 $this->add(new Ir\Call($arguments[$place] = $this->allocate(Type::int()), '@item', [$all, $this->constant($place)]));
             }
         }
+
+        return ['@' . strtr($node->function, '.', '_'), [...$arguments, ...$this->fieldsAndError($node, $letter)]];
+    }
+
+    /**
+     * The same when the values are of the type `mysql.Value`, some of them in lists: all of them in one list, which
+     * std/values.pep takes apart while running.
+     *
+     * @param list<int> $given
+     * @return list<int>
+     */
+    private function sqlValues(Ast\Call $node, array $given): array
+    {
+        $all = null;
+        $singles = [];
+        $join = function (?int $all, int $more): int {
+            if ($all === null) {
+                return $more;
+            }
+            $this->add(new Ir\Call($both = $this->allocate($this->routine->types[$more]), '@join_lists', [$all, $more], partOf: [$all, $more]));
+
+            return $both;
+        };
+        foreach (array_slice($node->arguments, 1) as $index => $value) {
+            $type = $this->type($value);
+            if ($type->item === null) {
+                $singles[] = $given[$index + 1];
+                $list = Type::list($type);
+            }
+            if ($singles !== [] && ($type->item !== null || $index === count($node->arguments) - 2)) {
+                $this->add(new Build($some = $this->allocate($list ?? $type), true, $singles));
+                $all = $join($all, $some);
+                $singles = [];
+            }
+            $all = $type->item === null ? $all : $join($all, $given[$index + 1]);
+        }
+        $this->sayPlace($node->position);
+        $this->called['@mysql_given'] = true;
+        $this->add(new Ir\Call($apart = $this->allocate(Type::int()), '@mysql_given', [$given[0], $all ?? throw new \LogicException()]));
+        $arguments = [];
+        for ($place = 0; $place < 3; $place++) {
+            $this->add(new Ir\Call($arguments[] = $this->allocate(Type::int()), '@item', [$apart, $this->constant($place)]));
+        }
+
+        return $arguments;
+    }
+
+    /**
+     * What else a statement needs: the fields of a row, and the number of its error.
+     *
+     * @param \Closure(Type): string $letter
+     * @return list<int>
+     */
+    private function fieldsAndError(Ast\Call $node, \Closure $letter): array
+    {
+        $arguments = [];
         if ($node->function !== 'mysql.run') {
             $row = $this->program->types[$node];
             $row = $node->function === 'mysql.query' ? $row->item ?? throw new \LogicException() : $row;
@@ -2018,7 +2111,7 @@ final class Lowering
             $arguments[] = $this->constant($this->program->errors[$error]->error);
         }
 
-        return ['@' . strtr($node->function, '.', '_'), $arguments];
+        return $arguments;
     }
 
     /** Makes enums, lists and so on of the texts that a statement gave for them, where they are. */
@@ -2058,7 +2151,7 @@ final class Lowering
     {
         $given = $this->allocate(Type::resultOrError());
         $function = $node instanceof Ast\Call ? $this->program->called($node) : '';
-        $isOwned = $result !== null && isset($this->routine->owners[$result]) && $this->program->types[$node]->isInMemory() && $this->canGiveOwned($node);
+        $isOwned = $result !== null && isset($this->routine->owners[$result]) && $this->program->types[$node]->isInMemory() && $this->isAsItIs($node) && $this->canGiveOwned($node);
         $arguments = null;
         if (isset($this->program->callees[$node])) {
             $this->callValue($node, $given);
