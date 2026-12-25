@@ -2447,7 +2447,7 @@ Write: let value: json.Read<int> = json.readAll(...)?
 2:25 `json.readAll` can fail with `json.Invalid`. Pass that on with `?`, or handle it with `catch`.
 Write: json.readAll(...)?
 3:34 `json.readAll` does not work with `T` as a `fn(int): int`. `json.Read<fn(int): int>` has a function in it, which is code and nothing to write down. Leave it out, in a struct of its own.
-4:1 There is no such thing in `json`. It has `read`, `write`, `Problem`, `Invalid`, `Read`, `readAll`, `Field`, `changed`, `isThere` and `valueOf`.
+4:1 There is no such thing in `json`. It has `read`, `write`, `Problem`, `Invalid`, `valid`, `Read`, `readAll`, `Field`, `changed`, `isThere` and `valueOf`.
 ====
 # Fields that can be left out.
 struct Changes { note: json.Field<string>? }
@@ -2699,3 +2699,19 @@ Write: ...pages.get(...) ?? Page { ... }
 Write: ...boxes.get(...) ?? Box { ... }
 7:34 This may be missing: it is `Box<int>?`. Say with `??` where the other fields come from then, or use `if let`.
 Write: ...boxes.get(...) ?? Box { ... }
+====
+# Sleeping and any JSON, as others call it.
+let pause = 5
+time.sleep(pause)
+sleep(1)
+if json_validate("[1]") { print(1) }
+json.valid("[1]")
+----
+2:12 `time.sleep` needs a `float`, and this is an `int`.
+Write: pause.toFloat()
+3:1 There is no function `sleep`.
+Write: time.sleep(1)
+4:4 There is no function `json_validate`.
+Write: json.valid("[1]")
+5:1 `json.valid` changes nothing, and what it gives is not used.
+Write: let other = json.valid("[1]")

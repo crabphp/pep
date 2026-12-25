@@ -132,6 +132,31 @@ foreach ([
     $program = "struct Item { name: string, on: bool = true, tags: list<string> = [] }\nstruct Order { id: int, items: list<Item> }\nlet order: Order = json.read(\"" . strtr((string) $text, ['"' => '\\"', '{' => '\\{']) . "\")?";
     same("JSON {$text}", ['', 'test.pep:3:' . (strlen(explode("\n", $program)[2])) . "  json.Invalid { field: {$field}, problem: {$problem}, problems: ... }\n", 1], program($program));
 }
+// Any JSON, against PHP: what is right, damaged, and any bytes. Those are written in hexadecimal.
+$source = "fn check(hex: string) { print(json.valid(hex.fromHex() ?? \"\")) }\n";
+$expected = [];
+$texts = ['', ' ', 'null', 'nul', 'nullx', 'true', 'false', ' 0 ', '-0', '-', '01', '1.', '.5', '1e5', '1E+5', '1e', '1e999', '-1.5e-3', '99999999999999999999', '""', '"a', '"\\u12"', '"\\ud83d\\ude00"', '"\\ude00"', '"\\ud83d"', '"\\x"', "\"\t\"", "\"\x7F\"",
+    "\"\xC3\"", "\"\xED\xA0\x80\"", "\xEF\xBB\xBF1", "1\0", "\v1", '[1,]', '[,1]', '[1 2]', '{"a":1,"a":2}', '{"\\u0000a":1}', '{a:1}', "{'a':1}", '{"a"}', '{"a":}', '{"a":1,}', '{}', '[]', '[}', '1 2', '[] []', '// a', 'NaN',
+    ...array_merge(...array_map(static fn(int $deep): array => [str_repeat('[', $deep) . str_repeat(']', $deep), str_repeat('{"a":', $deep) . '1' . str_repeat('}', $deep)], [99, 100, 101, 100_000]))];
+while (count($texts) < 3_000) {
+    $texts[] = count($texts) % 10 === 0 ? substr(str_shuffle('[]{}",:0123-+.eE truefalsn\\u'), 0, mt_rand(1, 6)) : RandomJson::text();
+}
+foreach ($texts as $text) {
+    $source .= 'check("' . (strlen($text) > 100_000 ? bin2hex($text[0]) . '".repeat(100000) + "' : bin2hex($text)) . "\")\n";
+    // PHP counts one more: with 100 it takes 99 of them.
+    $expected[] = json_validate($text, 101) ? 'true' : 'false';
+}
+foreach ([0, 2] as $checking) {
+    file_put_contents("{$directory}/program", (new Compiler($source, 'test.pep', $checking))->compile());
+    chmod("{$directory}/program", 0o700);
+    [$output] = execute(['timeout', '20', "{$directory}/program"]);
+    $output = explode("\n", rtrim($output, "\n"));
+    $wrong = array_keys(array_diff_assoc($expected, $output));
+    same("any JSON (checking {$checking})", [count($texts), []], [count($output), array_map(static fn(int $i): array => [substr($texts[$i], 0, 200), $expected[$i]], array_slice($wrong, 0, 1))]);
+}
+same('some of it is right and some is not', true, count(array_keys($expected, 'true')) > 500 && count(array_keys($expected, 'false')) > 500);
+modes('any JSON and memory', "var right = 0\nfor i in 0..2000 { if json.valid('[\"' + \"\\\\n\".repeat(i) + '\",{\"a\\n\":[') { right += 1 }\nif json.valid('{\"a\\n\":' + \"{i}\" + '}') { right += 1 } }\nprint(right)", "2000\n");
+
 // All problems of a text, each with its field.
 $start = "enum State { New, Done }\nstruct Line { quantity: int, name: string, tags: list<string> = [] }\nstruct Order { id: int, state: State, lines: list<Line>, prices: map<int, float> = [], notes: map<string, Line>, on: bool?, parent: Order? }\n"
     . "fn all(text: string) {\nlet order: Order = json.read(text) catch { json.Invalid { field, problem, problems } -> {\n"

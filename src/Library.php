@@ -29,8 +29,8 @@ final class Library
      */
     public const array ONLY_GIVE = [
         'crypto.random', 'crypto.same', 'crypto.sha256', 'crypto.sign', 'crypto.token', 'file.exists', 'file.isFolder', 'file.isLink',
-        'http.allValues', 'http.asked', 'http.client', 'http.cookie', 'http.fields', 'http.header', 'http.headerOf', 'http.isOk', 'http.json', 'http.makeHead', 'http.redirect', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
-        'json.changed', 'json.isThere', 'json.valueOf', 'json.write', 'mysql.raw', 'program.args', 'program.env', 'shared.count', 'shared.left', 'shared.text', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text',
+        'http.allValues', 'http.asked', 'http.client', 'http.cookie', 'http.fields', 'http.header', 'http.headerOf', 'http.isOk', 'http.json', 'http.makeHead', 'http.makeRequest', 'http.redirect', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
+        'json.changed', 'json.isThere', 'json.valid', 'json.valueOf', 'json.write', 'mysql.raw', 'program.args', 'program.env', 'shared.count', 'shared.left', 'shared.text', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text',
     ];
 
     /** What had a name of its own before parameters had defaults, and takes the same values under the other one. */

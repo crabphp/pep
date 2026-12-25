@@ -1090,6 +1090,14 @@ print(change(memo, '{"title":"Shrimps"}')?.note ?? "no note")  // -> They walk s
 
 `json.changed(field, old)` is the new value, or the old one where the field was left out. `json.isThere(field)` says whether it was there, also as `null`, and `json.valueOf(field)` is a `string?`.
 
+`json.valid(text)` says whether a text is JSON at all, whatever is in it, by the rules of `json.read`: UTF-8, and at most 100 lists and objects inside each other.
+
+```pep
+print(json.valid('{"any":[1,null]}'))   // -> true
+print(json.valid('"text"'))             // -> true
+print(json.valid('{"any":'))            // -> false
+```
+
 A `float` is written as it is shown, `1.0`, and read from any number. JSON has no `nan` and no `inf`: writing one stops the program. So does a string that is not UTF-8: write it as `.base64()`.
 
 ## A web server

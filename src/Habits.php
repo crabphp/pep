@@ -53,7 +53,7 @@ final class Habits
         'sort' => '$1 = $1.sorted()', 'rsort' => '$1 = $1.sorted().reversed()', 'sorted' => '$1.sorted()', 'range' => '0..10',
         'array_map' => '$2.map($1)', 'array_filter' => '$1.filter($2)', 'array_any' => '$1.any($2)', 'array_all' => '$1.all($2)', 'array_find' => '$1.find($2)', 'map' => '$2.map($1)', 'filter' => '$2.filter($1)',
         'array_reduce' => 'for item in $1 {', 'array_walk' => 'for item in $1 {', 'reduce' => 'for item in $2 {', 'usort' => '$1 = $1.sorted(fn(a, b) { a < b })', 'uasort' => 'for key in $1.keys().sorted() {', 'uksort' => 'for key in $1.keys().sorted() {',
-        'json_encode' => 'json.write($1)', 'json_decode' => 'json.read($1)?',
+        'json_encode' => 'json.write($1)', 'json_decode' => 'json.read($1)?', 'json_validate' => 'json.valid($1)', 'sleep' => 'time.sleep($1)',
         'file_get_contents' => 'file.read($1)?', 'file_put_contents' => 'file.write($1, $2)?', 'file_exists' => 'file.exists($1)', 'is_file' => 'file.exists($1)', 'unlink' => 'file.delete($1)?',
         'mkdir' => 'file.makeFolder($1)?', 'rename' => 'file.rename($1, $2)?', 'scandir' => 'file.list($1)?',
         'time' => 'time.now()', 'var_dump' => 'print($1)', 'print_r' => 'print($1)', 'println' => 'print($1)', 'die' => 'program.exit(1)', 'exit' => 'program.exit(1)', 'getenv' => 'program.env($1)',
