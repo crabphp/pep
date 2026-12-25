@@ -1283,12 +1283,8 @@ fn @http_chunk_size(from: int, length: int): int {
     size
 }
 
-// Less than 8 bytes down, @copy is only right for whole words, or for less than one.
 fn @http_move_down(to: int, from: int, length: int) {
-    if to == from { return }
-    let words = length / 8 * 8
-    @copy(to, from, words)
-    @copy(to + words, from + words, length - words)
+    if to != from { @copy(to, from, length) }
 }
 
 // One line `name: value`. Gives a status when it is wrong, or 0.
