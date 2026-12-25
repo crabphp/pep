@@ -122,7 +122,7 @@ final class Lexer
             && !in_array($this->source[$this->offset - 1] ?? '', ['.', '@'], true)
         ) {
             $this->offset += strlen($match[0]);
-            return new Token($character === 'i' ? TokenKind::Integer : TokenKind::Decimal, self::VALUES[$match[0]], $position);
+            return new Token($character === 'i' ? TokenKind::Integer : TokenKind::Decimal, self::VALUES[$match[0]], $position, $match[0]);
         }
         // Only the names that are there, so that `file.name` can be the field of a variable.
         if (

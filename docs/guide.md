@@ -31,6 +31,8 @@ print(count)         // -> 10
 
 Also `-=`, `*=`, `/=` and `%=`, and `&=`, `|=`, `^=`, `<<=` and `>>=` for [bits](#whole-numbers). There is no `++`. A name cannot be used again while the first one can still be seen.
 
+A variable may be called like a part of Pep, such as `file` or `time`. Where it can be seen, `file.name` is about the variable: after `let file = file.read(path)?` there is no `file.write`.
+
 ## Operators
 
 From the ones that bind tightest: `-x` `!x` `~x`, then `*` `/` `%`, then `+` `-`, then `==` `!=` `<` `<=` `>` `>=`, then `&&`, then `||`, then `??`. Comparisons do not chain: write `a < b && b < c`.

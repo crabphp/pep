@@ -1355,9 +1355,12 @@ final class Checker
     {
         $type = $this->value($node->object);
         if ($type->inner !== null) {
+            Library::refuseHidden($node->object, $node->name);
             throw $this->maybeMissing($node->object, $type);
         }
         if ($type->isStruct) {
+            isset($type->fields[$node->name]) || Library::refuseHidden($node->object, $node->name);
+
             return $type->fields[$node->name]['type'] ?? throw self::noField($type->name, $type->fields, $node->name, $node->position);
         }
         if (($type->item !== null || $type->key !== null || $type === Type::string()) && $node->name === 'len') {
@@ -1366,6 +1369,7 @@ final class Checker
         if ($type === Type::string() && $node->name === 'charLen') {
             return Type::int();
         }
+        Library::refuseHidden($node->object, $node->name);
         throw new Problem(
             $node->position,
             ucfirst($type->described()) . " has no `{$node->name}`.",
@@ -1409,6 +1413,9 @@ final class Checker
             }
         }
         $object = $this->value($node->object);
+        if ($object->inner !== null || $object->isStruct || $object->isEnum) {
+            Library::refuseHidden($node->object, $node->method);
+        }
         $changes = in_array($node->method, ['push', 'pop', 'remove', 'insert', 'clear'], true);
         if ($object->inner !== null && $changes) {
             $text = self::text($node->object);
@@ -1500,6 +1507,7 @@ final class Checker
             default => [null, null],
         };
         if ($wanted === null) {
+            Library::refuseHidden($node->object, $node->method);
             throw new Problem($node->position, ucfirst($object->described()) . " has no `{$node->method}(...)`.", match (true) {
                 $object->key !== null && in_array($node->method, ['set', 'put', 'push', 'add', 'insert'], true) => self::text($node->object) . '[...] = ...',
                 $object->key !== null && $node->method === 'get' => self::text($node->object) . '[...]',
