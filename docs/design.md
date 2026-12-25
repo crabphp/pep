@@ -49,7 +49,7 @@ What a value can do is a method of it. One that gives a new value is named after
 
 ## Text
 
-`"Hello {user.name}"` puts a value in a string. `\{` writes a plain brace. `'/users/{id}'` is raw, with PHP's rule: only `\'` and `\\` are not what is there. Both make the same `string`.
+`"Hello {user.name}"` puts a value in a string. `\{` writes a plain brace. `'/users/{id}'` is raw, with PHP's rule: only `\'` and `\\` are not what is there. Both make the same `string`. Over several lines there are `"""` and `'''`, as in Java and Swift: the indentation of the last quotes is taken away from every line, so that a text can stand where the code around it stands. A line that starts further to the left is refused, and so is anything behind the first quotes: there is one way to write each text. How the file ends its lines makes no difference to a text.
 
 Who forgets the `\` must not get another program without a word, so a value cannot start with a text, but for a method of one, and cannot be only a number: `"{"` followed by anything, `"[0-9]{3}"` and JSON in a text are refused, with the way to write a plain brace, or the raw text when nothing in it is a value.
 

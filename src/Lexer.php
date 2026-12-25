@@ -24,13 +24,21 @@ final class Lexer
     /** @var list<OpenText> The texts around this place, innermost last. */
     private array $texts = [];
 
+    /** @var list<Token> */
+    private array $tokens = [];
+
+    /** Whether there is a text over several lines, whose lines are tokens of their own at first. */
+    private bool $hasLines = false;
+
     /** @var list<Token> What was read along with the last token, and comes next. */
     private array $ready = [];
 
     /** The parts of the standard library. `http.serve` is one name. */
     public const array MODULES = ['crypto', 'file', 'http', 'json', 'math', 'mysql', 'program', 'time'];
 
-    private const array ONE_LINE = ['A text ends on the line where it starts. Write `\n` for a new line, and a `+` at the end of a line to go on with another text.', '"one\n" +'];
+    private const string OVER_LINES = ' over several lines stands between `"""` at the end of a line, and `"""` on a line of its own.';
+
+    private const string OVER_RAW_LINES = " over several lines stands between `'''` at the end of a line, and `'''` on a line of its own.";
 
     /** Letters that other languages have before a text. */
     private const array BEFORE_TEXT = [
@@ -67,28 +75,59 @@ final class Lexer
             return [];
         }
 
-        $tokens = [];
         $length = strlen($this->source);
         while ($this->offset < $length || $this->ready !== []) {
             try {
                 $token = $this->next();
             } catch (Problem $problem) {
                 $this->problems[] = $problem;
-                // One message per line is enough: the rest of it is likely the same mistake.
-                $this->texts = [];
-                $this->offset += strcspn($this->source, "\n", $this->offset);
+                $this->leave();
                 continue;
             }
             if ($token !== null) {
-                $tokens[] = $token;
+                $this->tokens[] = $token;
             }
         }
         if ($this->texts !== []) {
             $this->problems[] = $this->neverClosed($this->position());
         }
-        $tokens[] = new Token(TokenKind::End, '', $this->position());
+        $this->tokens[] = new Token(TokenKind::End, '', $this->position());
+        if ($this->hasLines) {
+            $this->joinLines();
+        }
 
-        return $tokens;
+        return $this->tokens;
+    }
+
+    /** One message per line, and per text over several lines, is enough: the rest of it is likely the same mistake. */
+    private function leave(): void
+    {
+        $long = array_find($this->texts, static fn(OpenText $text): bool => $text->isLong());
+        $this->texts = [];
+        while ($long !== null && $this->offset < strlen($this->source) && !($this->source[$this->offset - 1] === "\n" && $this->endsHere($long) !== null)) {
+            $this->offset += strcspn($this->source, "\n", $this->offset);
+            if ($this->offset < strlen($this->source)) {
+                $this->offset++;
+                $this->newLine();
+            }
+        }
+        $this->offset += strcspn($this->source, "\n", $this->offset);
+    }
+
+    /** What the last quotes of this text are indented with, if they are what this line starts with. */
+    private function endsHere(OpenText $text): ?string
+    {
+        $space = substr($this->source, $this->offset, strspn($this->source, " \t", $this->offset));
+
+        return substr($this->source, $this->offset + strlen($space), 3) === $text->quote ? $space : null;
+    }
+
+    /** For after the end of a line. */
+    private function newLine(): void
+    {
+        $this->line++;
+        $this->column = 1;
+        $this->counted = $this->offset;
     }
 
     private function next(): ?Token
@@ -99,7 +138,7 @@ final class Lexer
         $position = $this->position();
         $around = $this->texts[count($this->texts) - 1] ?? null;
         if ($around !== null && $around->braces === null) {
-            return $this->text($position);
+            return $around->isLong() ? $this->line($around) : $this->text($position);
         }
         $rest = strspn($this->source, " \t\r", $this->offset);
         if ($rest > 0) {
@@ -113,14 +152,20 @@ final class Lexer
 
         $character = $this->source[$this->offset];
         if ($character === "\n") {
-            if ($this->texts !== []) {
+            if ($around?->isLong() === false) {
                 throw $this->neverClosed($position);
             }
             $this->offset++;
-            $this->line++;
-            $this->column = 1;
-            $this->counted = $this->offset;
-            return new Token(TokenKind::Newline, "\n", $position);
+            $this->newLine();
+            if ($around !== null) {
+                // The end of the text is not further to the right than the line with the `{`, as another text in the value is.
+                $indent = $this->endsHere($around);
+                if ($indent !== null && strlen($indent) <= strlen($around->lines[count($around->lines) - 1][1])) {
+                    throw $this->neverClosed($position);
+                }
+            }
+            // A value in a text goes on, as inside of brackets. In a block in it lines end again.
+            return $around?->braces === 0 ? null : new Token(TokenKind::Newline, "\n", $position);
         }
         if ($character === '0' && preg_match('/\G0[xXbBoO][0-9A-Za-z_]*/', $this->source, $match, 0, $this->offset) === 1) {
             return $this->inOtherBase($match[0], $position);
@@ -151,13 +196,12 @@ final class Lexer
             $keyword = in_array($match[0], self::KEYWORDS, true);
             return $this->token($keyword ? TokenKind::Keyword : TokenKind::Name, $match[0], $position);
         }
+        // After an empty text no other can follow, so three are always one.
+        if (preg_match('/\G(?:"""|\'\'\')/', $this->source, $match, 0, $this->offset) === 1) {
+            return $this->longText($match[0], $position);
+        }
         if ($character === '"') {
-            if (substr_compare($this->source, '"""', $this->offset, 3) === 0) {
-                // After an empty text no other can follow, so this is always the habit.
-                $this->leapTo('"""', $this->offset + 3);
-                throw new Problem($position, 'Pep has no `"""`. ' . self::ONE_LINE[0], self::ONE_LINE[1]);
-            }
-            $this->texts[] = new OpenText($this->offset);
+            $this->texts[] = new OpenText('"', $this->offset, $position);
             return $this->token(TokenKind::Quote, '"', $position);
         }
         if ($character === "'") {
@@ -188,9 +232,7 @@ final class Lexer
             return $this->token(TokenKind::Quote, '"', $position);
         }
         if ($character === '{') {
-            $this->refuseBrace($position);
-            $this->texts[count($this->texts) - 1]->braces = 0;
-            return $this->token(TokenKind::OpenValue, '{', $position);
+            return $this->openValue($position);
         }
         if ($character === "\n") {
             throw $this->neverClosed($position);
@@ -204,18 +246,151 @@ final class Lexer
             if (($this->source[$this->offset] ?? '') !== '\\') {
                 break;
             }
-            $escaped = $this->source[$this->offset + 1] ?? '';
-            $text .= match ($escaped) {
-                'n' => "\n",
-                't' => "\t",
-                'r' => "\r",
-                '\\', '"', '{', '}' => $escaped,
-                default => throw $this->unknownEscape($this->position()),
-            };
-            $this->offset += 2;
+            $text .= $this->escaped();
         }
 
         return new Token(TokenKind::Chunk, $text, $position);
+    }
+
+    private function openValue(Position $position): Token
+    {
+        $this->refuseBrace($position);
+        $text = $this->texts[count($this->texts) - 1];
+        $text->braces = 0;
+        $text->value = $position;
+
+        return $this->token(TokenKind::OpenValue, '{', $position);
+    }
+
+    /** What a `\` and the character after it stand for. */
+    private function escaped(): string
+    {
+        $escaped = $this->source[$this->offset + 1] ?? '';
+        $character = match ($escaped) {
+            'n' => "\n",
+            't' => "\t",
+            'r' => "\r",
+            '\\', '"', '{', '}' => $escaped,
+            default => throw $this->unknownEscape($this->position()),
+        };
+        $this->offset += 2;
+
+        return $character;
+    }
+
+    /** The start of a text over several lines, `"""` or `'''`. */
+    private function longText(string $quote, Position $position): Token
+    {
+        $text = new OpenText($quote, $this->offset, $position);
+        if (preg_match('/\G...[ \t\r]*(?:(\n)|([^\n]+))?/', $this->source, $match, 0, $this->offset) === 1 && ($match[2] ?? '') !== '') {
+            $this->offset += 3;
+            $end = strpos($match[2], $quote);
+            $line = $end === false ? '' : substr($match[2], 0, $end);
+            if ($end === false) {
+                // What follows is the text, up to its end.
+                $this->texts[] = $text;
+            }
+            throw new Problem(
+                $position,
+                "After `{$quote}` the line ends, and the text starts on the next one." . ($end === false ? '' : " One on a single line stands in `{$quote[0]}`."),
+                $end === false || strpbrk($line, "{$quote[0]}\\") !== false ? $quote : "{$quote[0]}{$line}{$quote[0]}",
+            );
+        }
+        $this->texts[] = $text;
+        $this->hasLines = true;
+        $this->offset += strlen($match[0]);
+        if (($match[1] ?? '') !== '') {
+            $this->newLine();
+        }
+
+        return new Token(TokenKind::Quote, $quote, $position);
+    }
+
+    /** The next piece inside a text over several lines, which ends with its line at the latest. */
+    private function line(OpenText $text): Token
+    {
+        $piece = '';
+        $isFirst = $this->source[$this->offset - 1] === "\n" && $text->line !== $this->offset;
+        if ($isFirst) {
+            $indent = $this->endsHere($text);
+            if ($indent !== null) {
+                return $this->endOfLines($text, $indent);
+            }
+            $text->line = $this->offset;
+            $piece = substr($this->source, $this->offset, strspn($this->source, " \t", $this->offset));
+            $this->offset += strlen($piece);
+            $isEmpty = preg_match('/\G\r?\n/', $this->source, $match, 0, $this->offset) === 1;
+            $text->lines[] = [count($this->tokens), $piece, $isEmpty, $this->position()];
+        }
+        $position = $this->position();
+        $isRaw = $text->quote === "'''";
+        while ($this->offset < strlen($this->source)) {
+            $length = strcspn($this->source, $isRaw ? "'\n" : "\"\\{\n", $this->offset);
+            $piece .= substr($this->source, $this->offset, $length);
+            $this->offset += $length;
+            $character = $this->source[$this->offset] ?? '';
+            if ($character === $text->quote[0]) {
+                if (substr($this->source, $this->offset, 3) === $text->quote) {
+                    throw new Problem($this->position(), "The closing `{$text->quote}` stands on a line of its own. " . ($isRaw ? "A text with `'''` in it stands between `\"\"\"`." : 'In a text it is `\"""`.'), $text->quote);
+                }
+                $piece .= $character;
+                $this->offset++;
+            } elseif ($character === '\\') {
+                $piece .= $this->escaped();
+            } elseif ($character === "\n") {
+                // The same text, however the file ends its lines.
+                $piece = $this->source[$this->offset - 1] === "\r" ? substr($piece, 0, -1) : $piece;
+                $this->offset++;
+                $this->newLine();
+                return new Token(TokenKind::Chunk, "{$piece}\n", $position);
+            } else {
+                break;
+            }
+        }
+
+        return $piece === '' && !$isFirst && $this->offset < strlen($this->source) ? $this->openValue($position) : new Token(TokenKind::Chunk, $piece, $position);
+    }
+
+    /** Takes the indentation of the last quotes away from every line, and the end from the last line. */
+    private function endOfLines(OpenText $text, string $indent): Token
+    {
+        array_pop($this->texts);
+        $this->offset += strlen($indent);
+        $quote = $this->token(TokenKind::Quote, $text->quote, $this->position());
+        foreach ($text->lines as [$at, $space, $isEmpty, $position]) {
+            if (!str_starts_with($space, $indent) && !$isEmpty) {
+                throw new Problem($position, str_starts_with($indent, $space)
+                    ? "This line starts further to the left than the closing `{$text->quote}`, whose indentation is taken away from every line. Move them to the left, or this line to the right."
+                    : "The spaces and tabs before this line are others than those before the closing `{$text->quote}`, which are taken away from every line. Use the same.");
+            }
+            $token = $this->tokens[$at];
+            $this->tokens[$at] = new Token(TokenKind::Chunk, substr($token->text, str_starts_with($space, $indent) ? strlen($indent) : strlen($space)), $token->position);
+        }
+        if ($text->lines !== []) {
+            $last = count($this->tokens) - 1;
+            $this->tokens[$last] = new Token(TokenKind::Chunk, substr($this->tokens[$last]->text, 0, -1), $this->tokens[$last]->position);
+        }
+
+        return $quote;
+    }
+
+    /** All lines between two values become one piece, once and not for each text in another. */
+    private function joinLines(): void
+    {
+        $tokens = $chunks = [];
+        foreach ($this->tokens as $token) {
+            if ($token->kind === TokenKind::Chunk) {
+                $chunks[] = $token;
+                continue;
+            }
+            $text = implode('', array_column($chunks, 'text'));
+            if ($text !== '') {
+                $tokens[] = new Token(TokenKind::Chunk, $text, $chunks[0]->position);
+            }
+            $chunks = [];
+            $tokens[] = $token;
+        }
+        $this->tokens = $tokens;
     }
 
     /** `'...'`: nothing in it means anything but `\'` and `\\`, as in PHP. */
@@ -239,7 +414,7 @@ final class Lexer
                 $this->leapTo("'", $at);
             }
             throw match (true) {
-                $goesOn => new Problem($position, ...self::ONE_LINE),
+                $goesOn => new Problem($position, "A text in `'` ends on the line where it starts. One" . self::OVER_RAW_LINES, "'''"),
                 preg_match('/\\\\\'[)\],}\s]*$/', substr($this->source, $this->offset, $at - $this->offset)) === 1 => new Problem($position, 'This text is never closed: with a `\` before it, a `\'` is a part of the text. A `\` at the end of a text is written twice.', "\\\\'"),
                 default => new Problem($position, 'This text is never closed.', "'"),
             };
@@ -259,7 +434,16 @@ final class Lexer
     /** A text without its last `"` on the line where it starts, or a value in one without its `}`. */
     private function neverClosed(Position $position): Problem
     {
-        $isInValue = ($this->texts[count($this->texts) - 1] ?? null)?->braces !== null;
+        $text = $this->texts[count($this->texts) - 1];
+        if ($text->isLong()) {
+            // A text that starts in a value is likely the end of the one around it.
+            $open = array_find($this->texts, static fn(OpenText $text): bool => $text->isLong() && $text->braces !== null);
+
+            return $open !== null
+                ? new Problem($open->value, 'The `{` in this text has no `}`. For a plain brace write `\{`.', '\{')
+                : new Problem($text->position, "This text is never closed. It ends with `{$text->quote}` on a line of its own.", $text->quote);
+        }
+        $isInValue = $text->braces !== null;
         $goesOn = $this->goesOn('"', $this->offset);
         if ($goesOn) {
             $this->leapTo('"', $this->offset);
@@ -267,7 +451,7 @@ final class Lexer
 
         return match (true) {
             $isInValue => new Problem($position, 'The `{` in this text has no `}` on its line. For a plain brace write `\{`, and put a long value in a variable first.', '\{'),
-            $goesOn => new Problem($position, ...self::ONE_LINE),
+            $goesOn => new Problem($position, 'A text in `"` ends on the line where it starts. One' . self::OVER_LINES, '"""'),
             default => new Problem($position, 'This text is never closed.', '"'),
         };
     }
@@ -305,7 +489,7 @@ final class Lexer
             throw new Problem($position, 'There is nothing between these braces.' . $plain, $raw ?? '\{}');
         }
         if ($first === '' || $first === "\n" || $first === "\r") {
-            if ($this->goesOn('"', $this->offset)) {
+            if (!$this->texts[count($this->texts) - 1]->isLong() && $this->goesOn('"', $this->offset)) {
                 $this->leapTo('"', $this->offset);
             }
             throw new Problem($position, 'A `{` in a text puts a value there, and the line ends before one.' . $plain, '\{');
@@ -330,8 +514,11 @@ final class Lexer
     /** @return array{string, ?string} How to write a brace that is only one, and the text as a raw one if nothing is put into it. */
     private function plainBrace(): array
     {
-        $start = $this->texts[count($this->texts) - 1]->start;
         $escape = ' For a plain brace write `\{`';
+        if ($this->texts[count($this->texts) - 1]->isLong()) {
+            return ["{$escape}, or put the text between `'''`, which takes no values.", null];
+        }
+        $start = $this->texts[count($this->texts) - 1]->start;
         if (
             preg_match('/\G"((?:[^"\\\\\n]|\\\\.)*)"/', $this->source, $match, 0, $start) !== 1
             || preg_match('/\\\\[^\\\\"{}]/', str_replace('\\\\', '', $match[1])) === 1
@@ -470,13 +657,14 @@ final class Lexer
             $end = strpos($this->source, '`', $this->offset + 1);
             if ($end !== false && str_contains(substr($this->source, $this->offset, $end - $this->offset), "\n")) {
                 $this->leapTo('`', $this->offset + 1);
-                throw new Problem($position, 'A text stands in `"`. ' . self::ONE_LINE[0], self::ONE_LINE[1]);
+                throw new Problem($position, 'A text' . self::OVER_LINES . ' Values in it stand in `{ }`.', '"""');
             }
             throw new Problem($position, 'A text stands in `"`, and values in it in `{ }`.', '"Hello {name}"');
         }
         if (preg_match('/^<<<[-~]?["\']?([A-Za-z_]+)/', $rest, $match) === 1 && preg_match('/\n[ \t]*' . $match[1] . '\b/', $this->source, $found, PREG_OFFSET_CAPTURE, $this->offset) === 1) {
+            $isRaw = str_contains($match[0], "'");
             $this->leapTo($found[0][0], $this->offset);
-            throw new Problem($position, 'Pep has no `<<<`. ' . self::ONE_LINE[0], self::ONE_LINE[1]);
+            throw new Problem($position, 'Pep has no `<<<`. A text' . ($isRaw ? self::OVER_RAW_LINES : self::OVER_LINES . ' Values in it stand in `{ }`.'), $isRaw ? "'''" : '"""');
         }
     }
 

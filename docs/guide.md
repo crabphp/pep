@@ -110,7 +110,7 @@ print("{id}".startsWith('{'))        // -> false
 print('it\'s \d')                    // -> it's \d
 ```
 
-In `"`, after a `\` comes `n` (new line), `r`, `t`, `"`, `\`, `{` or `}`, and nothing else. A text ends on its line: write `"one\n" +` at the end of a line, and go on with another text on the next. All other characters are written as they are, and any byte is made of its number, as in `[0x89].fromBytes() + "PNG"`.
+In `"`, after a `\` comes `n` (new line), `r`, `t`, `"`, `\`, `{` or `}`, and nothing else. All other characters are written as they are, and any byte is made of its number, as in `[0x89].fromBytes() + "PNG"`.
 
 ```pep
 let name = "Dau"
@@ -128,8 +128,35 @@ for word in "a b c".split(" ") {
 ```pep
 let id = 5
 print("\{\"id\":{id}}")               // -> {"id":5}
-print("one, " +
-    "two")                           // -> one, two
+```
+
+**Over several lines** a text stands between `"""`, with values in `{ }`, or between `'''`, where nothing at all has a meaning of its own, also no `\`. It starts on the line after the first quotes. The last ones stand on a line of their own, and their indentation is taken away from every line. Quotes in it need no `\`.
+
+```pep
+let table = "users"
+let page = """
+    <a href="/{table}">
+      All of them
+    </a>
+    """
+print(page)                          // -> <a href="/users">   All of them </a>
+print('''
+    { color: "red" }
+    ''')                             // -> { color: "red" }
+```
+
+That is how to write SQL. There is no new line at its end, unless an empty line stands before the last quotes.
+
+```pep server
+struct User { id: int, name: string }
+
+fn members(team: int): list<User> {
+    mysql.query("""
+        select id, name from users
+        where team = ? and active
+        order by name
+        """, team)
+}
 ```
 
 `.len` counts bytes, so `"é".len` is 2. `.charLen` counts characters.
@@ -1080,7 +1107,6 @@ What people reach for who know other languages, and what to write instead:
 - **Methods on your own types.** A function takes the value: `fn total(cart: Cart): int`, and `total(cart)`. Also no classes, no inheritance and no interfaces: use an `enum`, or a field with a function in it.
 - **Constants that functions see.** A `let` of the script is only for the script. Write a function: `fn day(): int { 86400 }`.
 - **Default values and names for parameters.** Take a struct, whose fields can have defaults.
-- **Texts over several lines.** Join lines with `+`, or read a file.
 - **A condition on an arm** of a `match`, such as `n if n > 3 ->`. Put an `if` behind the `->`.
 - **A pattern for a struct or for what may be missing.** Use the fields, and `if let` or `??`.
 - **Two values from one function.** Give a struct, or a list.

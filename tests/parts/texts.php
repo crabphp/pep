@@ -75,3 +75,136 @@ foreach ([
 ] as $name => [$source, $expected]) {
     modes($name, $source, $expected);
 }
+
+// Over several lines they are what PHP makes of a heredoc and a nowdoc: the indentation of the last line goes away.
+$pieces = ['a', 'b c', ' ', '  ', "\t", '{', '}', '"', '""', "'", "''", '\\', '\\n', '$', 'é', '//', '#', '%'];
+$source = $expected = '';
+for ($i = 0; $i < 300; $i++) {
+    $indent = ["", "  ", "    ", "\t"][mt_rand(0, 3)];
+    $php = '';
+    for ($j = mt_rand(0, 5); $j > 0; $j--) {
+        $line = '';
+        for ($k = mt_rand(0, 4); $k > 0; $k--) {
+            $line .= $pieces[array_rand($pieces)];
+        }
+        // Three quotes in a row would be the end, and an empty line needs no indentation.
+        $line = str_replace(["'''", '"""'], '-', $line);
+        $php .= (trim($line, " \t") === '' && mt_rand(0, 1) ? '' : $indent . $line) . "\n";
+    }
+    $text = eval("return <<<'TEXT'\n{$php}{$indent}TEXT;\n");
+    $escaped = strtr($php, ['\\' => '\\\\', '{' => '\\{']);
+    $source .= "print('''\n{$php}{$indent}'''.hex() + \"\"\"\n{$escaped}{$indent}\"\"\".hex() + \"\"\"\n{$escaped}{$indent}\"\"\"\n    .len.toString())\n";
+    $expected .= str_repeat(bin2hex($text), 2) . strlen($text) . "\n";
+}
+same('texts over several lines', [$expected, '', 0], program($source));
+
+$program = <<<'PEP'
+    struct Page { title: string, body: string = """
+        <p>
+          "none"
+        </p>
+        """, end: string }
+    enum Kind { A, B }
+    fn body(name: string, kind: Kind): string {
+        if name == '' { return """
+            nobody
+            """ }
+        match kind {
+            A -> """
+                <a href="/{name}">
+                    {name}
+                </a>
+                """
+            B -> '''
+                {name}
+                '''
+        }
+    }
+    let page = Page {
+        title: """
+            One
+            """,
+        end: '''
+            '''
+    }
+    print("{page.title}|{page.body}|{page.end}")
+    for kind in [Kind.A, Kind.B] { print(body("crab", kind)) }
+    print(body("", Kind.A))
+    let items = [1, 2]
+    let list = """
+        <ul>
+        {items.map(fn(item) {
+            let shown = "{item}!"
+            """
+              <li>{shown}</li>
+            """
+        }).join("\n")}
+        </ul>
+        \"""{('"') + '}' + "{'}'.trim()}" + '''
+            """
+            '''}\{\t.
+        {items
+            .len}{ (items[0] +
+                items[1]) * 10 }{ [
+            "a", // a comment }
+            "b"
+        ].join("-") }
+
+        """
+    print(list)
+    print("{("""
+        a
+        """ + """
+    b
+    """).len}")
+    print("""
+        """ + '''
+
+        ''' == "")
+    let last = '''
+     x
+      y
+    '''
+    print(last)
+    PEP;
+$shown = "One|<p>\n  \"none\"\n</p>|\n<a href=\"/crab\">\n    crab\n</a>\n{name}\nnobody\n<ul>\n  <li>1!</li>\n  <li>2!</li>\n</ul>\n\"\"\"\"}}\"\"\"{\t.\n230a-b\n\n2\ntrue\n x\n  y\n";
+modes('texts over several lines everywhere', $program, $shown);
+modes('and with the line ends of Windows', str_replace("\n", "\r\n", $program), $shown);
+
+// Lines after one, and in one, are still those of the file.
+foreach ([
+    "let l = [1]\nprint(\"\"\"\n    a\n    b {l[0]} {l[\n        4]}\n    \"\"\")" => "4:16  There is no place 4 in this list, whose `len` is 1.\n",
+    "let l = [1]\nlet t = '''\n    a\n\n    '''\nprint(l[3])" => "6:8  There is no place 3 in this list, whose `len` is 1.\n",
+    "let l = [1]\nlet t = \"\"\"\r\n    {l[0]}\r\n    \"\"\" + \"{l[2]}\"" => "4:14  There is no place 2 in this list, whose `len` is 1.\n",
+    "test \"a\" { }\nassert \"\"\"\n    a\n    \"\"\" == 'b'" => "2:1  This is not so: \"a\" == \"b\"\n",
+] as $source => $mistake) {
+    same('a mistake below ' . substr($source, 0, 30), ['', "test.pep:{$mistake}", 1], program($source));
+}
+foreach (["print('''\n  {a}\n  ''')", "print(\"\"\"\n  \\{a}\n  \"\"\")"] as $source) {
+    same('the last thing in a file, without a line end', ["{a}\n", '', 0], program($source));
+}
+same('the last thing in a file is a text', ['', '', 0], program("let a = \"\"\"\n  a\n  \"\"\""));
+
+// What an agent wrote first, for its table and its queries.
+same('a long statement', [], (new Compiler(<<<'PEP'
+    struct User { id: int, name: string, tags: list<string> }
+    fn setUp() fails mysql.Duplicate {
+        mysql.run("""
+            create table if not exists trial_todos (
+                id int primary key auto_increment, -- what it is called?
+                title varchar(200) not null
+            )
+            """)?
+    }
+    fn users(team: int): list<User> {
+        mysql.query("""
+            select id, name, tags from users
+            where team = ? and active -- or not?
+              and name <> '?' # or this?
+              and id > ?
+            order by name
+            """, team, 5)
+    }
+    setUp()?
+    print(users(1).len)
+    PEP, 'test.pep'))->check());

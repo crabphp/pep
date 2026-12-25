@@ -770,6 +770,10 @@ final class RandomMemory
                     ["(({$r}).toInt().toString(16).toInt(16) ?? 5).toString()", "(string) (int) ({$s})"],
                 ][mt_rand(0, 5)];
             }
+            if (mt_rand(0, 5) === 0) {
+                // Values in a text over several lines can go over several lines as well.
+                return ["\"\"\"\n  <{ ({$a}) }>\"{$n}\"\n    { ({$c})\n+ 'x' }{ ({$n}) }\n  \"\"\"", "('<' . {$b} . \">\\\"{$n}\\\"\\n  \" . {$d} . 'x{$n}')"];
+            }
             // Cut, as in change().
             // No line ends inside a text.
             return !str_contains($a, "\n") && mt_rand(0, 1) ? ["\"{({$n})}{({$a})}.\"", "('{$n}' . {$b} . '.')"] : ["(\"\" + ({$a}) + ({$c}))", "({$b} . {$d})"];
@@ -807,6 +811,18 @@ final class RandomMemory
     private function text(int $n): array
     {
         $text = ["t{$n}", "t{$n}", '{t' . $n . '}', "\"{$n}\"", "it's", '\\d{2}\\', ''][mt_rand(0, 6)];
+        if (mt_rand(0, 9) === 0) {
+            // Over two lines, or with an empty one at the end.
+            $isRaw = mt_rand(0, 1) === 1;
+            $indent = ['', '  ', "\t"][mt_rand(0, 2)];
+            $quote = $isRaw ? "'''" : '"""';
+            $second = mt_rand(0, 1) ? '' : "  <{$n}>";
+
+            return [
+                "{$quote}\n{$indent}" . ($isRaw ? $text : strtr($text, ['\\' => '\\\\', '{' => '\\{'])) . "\n" . ($second === '' ? '' : $indent . $second) . "\n{$indent}{$quote}",
+                var_export("{$text}\n{$second}", true),
+            ];
+        }
 
         return [
             mt_rand(0, 1) ? "'" . strtr($text, ['\\' => '\\\\', "'" => "\\'"]) . "'" : '"' . strtr($text, ['\\' => '\\\\', '"' => '\"', '{' => '\{']) . '"',

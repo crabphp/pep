@@ -124,8 +124,8 @@ mysql.run("create table todos (
 )")
 print($x)
 ----
-1:32 A text ends on the line where it starts. Write `\n` for a new line, and a `+` at the end of a line to go on with another text.
-Write: "one\n" +
+1:32 A text in `"` ends on the line where it starts. One over several lines stands between `"""` at the end of a line, and `"""` on a line of its own.
+Write: """
 4:7 Pep has no `$` on variables.
 Write: x
 ====
@@ -135,8 +135,6 @@ let a = """
   """
 print($x)
 ----
-1:9 Pep has no `"""`. A text ends on the line where it starts. Write `\n` for a new line, and a `+` at the end of a line to go on with another text.
-Write: "one\n" +
 5:7 Pep has no `$` on variables.
 Write: x
 ====
@@ -144,8 +142,8 @@ let a = `one
 two`
 print($x)
 ----
-1:9 A text stands in `"`. A text ends on the line where it starts. Write `\n` for a new line, and a `+` at the end of a line to go on with another text.
-Write: "one\n" +
+1:9 A text over several lines stands between `"""` at the end of a line, and `"""` on a line of its own. Values in it stand in `{ }`.
+Write: """
 3:7 Pep has no `$` on variables.
 Write: x
 ====
@@ -159,8 +157,8 @@ one
 TEXT
 print($x)
 ----
-1:9 Pep has no `<<<`. A text ends on the line where it starts. Write `\n` for a new line, and a `+` at the end of a line to go on with another text.
-Write: "one\n" +
+1:9 Pep has no `<<<`. A text over several lines stands between `"""` at the end of a line, and `"""` on a line of its own. Values in it stand in `{ }`.
+Write: """
 4:7 Pep has no `$` on variables.
 Write: x
 ====
@@ -238,8 +236,8 @@ let a = 'one
 two'
 print($x)
 ----
-1:9 A text ends on the line where it starts. Write `\n` for a new line, and a `+` at the end of a line to go on with another text.
-Write: "one\n" +
+1:9 A text in `'` ends on the line where it starts. One over several lines stands between `'''` at the end of a line, and `'''` on a line of its own.
+Write: '''
 3:7 Pep has no `$` on variables.
 Write: x
 ====
@@ -304,6 +302,216 @@ test 'a' { return 5 }
 ----
 1:12 A test gives nothing back. `return` alone ends it.
 Write: return
+====
+# Texts over several lines.
+let a = """hi there"""
+let b = '''{a}'''
+let c = """say "hi" {"""
+----
+1:9 After `"""` the line ends, and the text starts on the next one. One on a single line stands in `"`.
+Write: "hi there"
+2:9 After `'''` the line ends, and the text starts on the next one. One on a single line stands in `'`.
+Write: '{a}'
+3:9 After `"""` the line ends, and the text starts on the next one. One on a single line stands in `"`.
+Write: """
+====
+let a = """select id
+    from users
+    """
+print($x)
+----
+1:9 After `"""` the line ends, and the text starts on the next one.
+Write: """
+4:7 Pep has no `$` on variables.
+Write: x
+====
+let sql = """
+    select id
+    from users""")
+    where id = {id}
+    """
+print($x)
+----
+3:15 The closing `"""` stands on a line of its own. In a text it is `\"""`.
+Write: """
+6:7 Pep has no `$` on variables.
+Write: x
+====
+let sql = '''
+    it'''s
+    '''
+print($x)
+----
+2:7 The closing `'''` stands on a line of its own. A text with `'''` in it stands between `"""`.
+Write: '''
+4:7 Pep has no `$` on variables.
+Write: x
+====
+let a = """
+    one
+  two
+three
+    """
+let b = """
+	one
+    two
+	"""
+let c = '''
+  one
+	two
+  '''
+print($x)
+----
+3:3 This line starts further to the left than the closing `"""`, whose indentation is taken away from every line. Move them to the left, or this line to the right.
+8:5 The spaces and tabs before this line are others than those before the closing `"""`, which are taken away from every line. Use the same.
+12:2 The spaces and tabs before this line are others than those before the closing `'''`, which are taken away from every line. Use the same.
+14:7 Pep has no `$` on variables.
+Write: x
+====
+print(1)
+let a = """
+    one
+    two
+print($x)
+----
+2:9 This text is never closed. It ends with `"""` on a line of its own.
+Write: """
+====
+let a = '''
+    one'''
+print($x)
+----
+2:8 The closing `'''` stands on a line of its own. A text with `'''` in it stands between `"""`.
+Write: '''
+====
+let a = """
+----
+1:9 This text is never closed. It ends with `"""` on a line of its own.
+Write: """
+====
+let a = """
+    {name
+    """
+print($x)
+----
+2:5 The `{` in this text has no `}`. For a plain brace write `\{`.
+Write: \{
+4:7 Pep has no `$` on variables.
+Write: x
+====
+let a = """
+    { [1, 2].map(fn(x) {
+        x
+    """
+print($x)
+----
+2:5 The `{` in this text has no `}`. For a plain brace write `\{`.
+Write: \{
+5:7 Pep has no `$` on variables.
+Write: x
+====
+let a = """
+    fn() {
+        return 1
+    }
+    """
+print($x)
+----
+2:10 A `{` in a text puts a value there, and the line ends before one. For a plain brace write `\{`, or put the text between `'''`, which takes no values.
+Write: \{
+6:7 Pep has no `$` on variables.
+Write: x
+====
+let page = """
+    <style>
+        body { color: red }
+    </style>
+    <p>{name}</p>
+    """
+----
+3:14 A value in a text has no `:` after it. For a plain brace write `\{`, or put the text between `'''`, which takes no values. How many digits a float shows is said by `format`, as in `{price.format(2)}`.
+Write: \{
+====
+let page = """
+    \{ {
+        one +
+          two
+    }
+    """
+----
+2:8 A `{` in a text puts a value there, and the line ends before one. For a plain brace write `\{`, or put the text between `'''`, which takes no values.
+Write: \{
+====
+let page = """
+
+    {"a".upper()} {nobody}
+    """
+----
+3:20 There is nothing called `nobody`. If this `{` is meant as it is, write `\{`.
+====
+let page = """
+    a \d
+    \x
+    """
+print($x)
+----
+2:7 After a `\` in a text comes n, t, r, `\`, `"`, `{` or `}`. For the `\` itself write two.
+Write: \\d
+5:7 Pep has no `$` on variables.
+Write: x
+====
+let page = """
+    { [1, 2].map(fn(x) {
+        let y = $x
+        "{y}"
+    }).join("") }
+    """
+print($x)
+----
+3:17 Pep has no `$` on variables.
+Write: x
+7:7 Pep has no `$` on variables.
+Write: x
+====
+let sql = <<<'SQL'
+select 1
+SQL
+----
+1:11 Pep has no `<<<`. A text over several lines stands between `'''` at the end of a line, and `'''` on a line of its own.
+Write: '''
+====
+let id = 5
+mysql.query("""
+    select id from users
+    where id = {id}
+    """)
+mysql.run("""
+    delete from users -- all of them?
+    where id = ? # or not?
+      and name = '?'
+    """)?
+----
+2:13 Values do not go into the text of a statement. Write `?` for each, and give them after it.
+Write: mysql.query("... where id = ?", id)
+6:1 This statement has 1 `?`, and gets 0 values.
+====
+let page = """
+    {items.map(fn(item) {
+        """
+        <li>{item}</li>
+        """
+    }).join("")}
+    """
+----
+2:6 There is nothing called `items`. If this `{` is meant as it is, write `\{`.
+====
+let page = """
+    <b>{(
+        """
+print($x)
+----
+2:8 The `{` in this text has no `}`. For a plain brace write `\{`.
+Write: \{
 ====
 # What can fail, and what may be missing.
 fn handle(request: http.Request): http.Response {
