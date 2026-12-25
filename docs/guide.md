@@ -849,7 +849,7 @@ There is no `?` after such a call. Without a name any failure will do. When it d
 
 An `assert` that is not so ends its test and shows both sides, as in `This is not so: 4 == 3`, also of lists and structs. A failure that a `?` passes on ends it too. Each test is a process of its own, so nothing is left for the next one. A test sees functions, constants and types, but not the variables of the script.
 
-`pep test` alone runs the tests of every `.pep` file below this folder, and `pep test shop` of those below `shop`. It ends with one line for all of them, and with status 1 when anything failed.
+`pep test` alone runs the tests of every `.pep` file below this folder, and `pep test shop` of those below `shop`. It ends with one line for all of them, and with status 1 when anything failed. The files are compiled at the same time, on all processors, and run one after the other, as tests of two files may use the same table or folder. Where they do not, `pep test --side-by-side` runs them at the same time as well. The output stays in the order of the files, and there what is written to standard error comes with the rest on standard output.
 
 ## More than one file
 
@@ -942,6 +942,8 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 ## Passwords and tokens
 
 - `crypto.hashPassword(password)` gives the hash to keep, and `crypto.checkPassword(password, hash)` says whether a password is right. The hashes are bcrypt, so those of PHP's `password_hash` work and the other way around. Only the first 72 bytes of a password count. Each takes about 0.4 seconds on purpose, in which a server goes on with other requests.
+- `crypto.hashPasswordWith(password, 13)` has a cost of your own, from 10 to 20. `hashPassword` has 12, and each one more takes twice as long. `checkPassword` reads the cost from the hash.
+- Under `pep test` both make hashes with the cost 4, the lowest there is, so that a login in a test takes almost no time. That is decided when a program is compiled: one that `pep run` or `pep build` makes has no such code in it. A hash that stands in the source, or that the application stored, takes as long to check as ever. A cheap one that a test leaves in a database stays cheap, so give tests a database of their own.
 - `crypto.token()` is a text that nobody can guess, for a session or a link in a mail. Keep only its `crypto.sha256(token)` in the database.
 - `crypto.random(1, 6)` is any of these numbers.
 - `crypto.sign(text, key)` is an HMAC with SHA-256, for example of a webhook. Compare it with `crypto.same(a, b)`.
@@ -1046,7 +1048,7 @@ http.serve("127.0.0.1:8080", handle)?
 `http.serve` calls the function for each request, until Ctrl+C or a TERM signal. It fails with `http.CannotListen`, which has the `address` and the `problem`, when it cannot start, such as when something else uses the port. A function around it lists that: `fn start() fails http.CannotListen`. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
 
 - `http.Request` has `method`, `path`, `query` (what comes after the `?`), `head` (all headers, as they were sent) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, and `http.cookie(request, "session")` a cookie.
-- `http.client()` says who sent the request that is being answered: an `http.Client` with `address`, such as `192.0.2.5`, and `port`. Behind a proxy that is the proxy. What a proxy says about the client is in a header such as `X-Forwarded-For`, which anybody can send, so read it only when the address is that of your own proxy. In a test and in the script it is `127.0.0.1` with the port 0.
+- `http.client()` says who sent the request that is being answered: an `http.Client` with `address`, such as `192.0.2.5`, and `port`. Behind a proxy that is the proxy. What a proxy says about the client is in a header such as `X-Forwarded-For`, which anybody can send, so read it only when the address is that of your own proxy. In the script it is `127.0.0.1` with the port 0, and in a test as well until [http.setClient](#testing-a-handler) says otherwise.
 - `http.setCookie("session", token, 86400)` makes the header that gives a client a cookie for a day, and 0 seconds take it away. It adds `Path=/; HttpOnly; Secure; SameSite=Lax`: the cookie is for the whole site, no script can read it, and browsers send it only over HTTPS or to `localhost`. The value can be any text: what a cookie cannot have, such as `;`, a space or a new line, is sent as `%3B`, and `http.cookie` gives back the original. The name can have letters, digits and signs such as `-` and `_`; any other is a mistake.
 - `http.Response` has `status` (200), `type` (`text/plain; charset=utf-8`), `body` (empty) and `headers`, a `list<http.Header>` with `name` and `value`. `http.text(body)` and `http.json(body)` make one. `http.redirect("/login")` sends the client elsewhere with the status 303, and `http.redirectWith("/new", 301)` with another one. To add a header, put the response in a `var`: `response.headers.push(http.setCookie(...))`. With a new line in a header or in the type the client gets the status 500 instead, so what a stranger wrote cannot add a header.
 - `path` and `query` are as they were sent, with `%20` for a space. `http.values(request.query)` makes a `map<string, string>` of `page=2&search=red+crab`. Of a name that is there twice the last counts, and `http.allValues(request.query, "tag")` gives both of `tag=a&tag=b` as a `list<string>`. HTML forms send their body in the same form.
@@ -1096,6 +1098,39 @@ test "a form" {
     assert handle(http.Request { method: "POST", head, body: "text=a+b" }).body == "Hello Dau, a b"
 }
 ```
+
+`http.setClient` says who `http.client()` gives for the rest of the test, also in the servers below. It works only in a test:
+
+```pep
+fn handle(request: http.Request): http.Response {
+    if http.client().address == "203.0.113.9" { http.Response { status: 403 } } else { http.text("Hello") }
+}
+
+test "one address is blocked" {
+    assert handle(http.Request {}).status == 200
+    http.setClient(http.Client { address: "203.0.113.9" })
+    assert handle(http.Request {}).status == 403
+}
+```
+
+What only a server does, such as the status 413, needs one. `http.start` serves on a free port of this machine, beside the test, and gives an `http.Server` with its `address`:
+
+```pep
+fn handle(request: http.Request): http.Response { http.text("{100 / request.body.len}") }
+
+test "what the server answers itself" {
+    let server = http.start(handle, http.Settings { bodyLimit: 100 })
+    assert http.post(server.address + "/notes", "x".repeat(50))?.body == "2"
+    assert http.post(server.address + "/notes", "x".repeat(500))?.status == 413
+    assert http.get(server.address)?.status == 500
+}
+```
+
+- It is ready when `http.start` returns, and gone when the test ends, however it ends. `http.stop(server)` stops it earlier: what has started still gets its answer, for up to two seconds.
+- What it prints, with its log and the mistakes in the handler, is shown only when the test fails.
+- It has one worker. `http.startWith(handle, settings, 4)` starts four.
+- It is a process of its own, with a copy of what the test had when it started: so call `mysql.use` before it, and the test does not see what the handler changes in memory, but for what is in `shared`.
+- In a script it works too, until the end of the program. There it prints like the rest of the program.
 
 ### Settings
 

@@ -21,6 +21,7 @@ final class Compiler
      * @param int $checking 1 or 2 to fill freed memory with junk and report what is left; see runtime.pep.
      * @param bool $copyAll Copy also where it is not needed, to compare with.
      * @param bool $tests Make a program that runs the tests, instead of the script.
+     * @param bool $isBeside Whether that is to end with the process that starts it.
      */
     public function __construct(
         private readonly string $source,
@@ -28,12 +29,33 @@ final class Compiler
         private readonly int $checking = 0,
         private readonly bool $copyAll = false,
         private readonly bool $tests = false,
+        private readonly bool $isBeside = false,
     ) {}
+
+    /**
+     * @param bool $tests As above.
+     * @param bool $isBeside Whether the program is to end with the process that starts it.
+     */
+    public static function ofFile(string $file, bool $tests = false, bool $isBeside = false): self
+    {
+        $source = is_file($file) ? @file_get_contents($file) : false;
+        if ($source === false) {
+            throw new \RuntimeException("Cannot read {$file}.");
+        }
+
+        return new self($source, $file, tests: $tests, isBeside: $isBeside);
+    }
+
+    /** Reads what the program is made of, so that this and other programs of this process and its copies need not. */
+    public function prepare(): void
+    {
+        Library::load(new Program($this->source, $this->file)->tokens(), $this->tests, $this->isBeside);
+    }
 
     /** The same program under other rules for memory, without reading it again. */
     public function with(int $checking, bool $copyAll): self
     {
-        $other = new self($this->source, $this->file, $checking, $copyAll, $this->tests);
+        $other = new self($this->source, $this->file, $checking, $copyAll, $this->tests, $this->isBeside);
         $other->front = $this->front();
         $other->program = $this->program;
 
@@ -114,7 +136,7 @@ final class Compiler
      */
     private function checked(Ast\Block $script, array $tokens): array
     {
-        $library = Library::load($tokens, $this->tests);
+        $library = Library::load($tokens, $this->tests, $this->isBeside);
         $isGeneric = array_any([...$script->statements, ...$library], static fn(Ast\Node $node): bool => ($node->types ?? []) !== []);
         $checker = new ($isGeneric ? GenericChecker::class : Checker::class)($library === [] ? [] : Runtime::signatures(), $this->program);
         $checked = $checker->check($library === [] ? $script : new Ast\Block($script->position, [...$script->statements, ...$library]));

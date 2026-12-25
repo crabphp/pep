@@ -14,8 +14,8 @@ final class Library
     /** What a part needs from others. Those that are not in Lexer::MODULES are only for them. */
     private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash']];
 
-    /** A part in two files, as most programs with a server ask nobody else anything: names in the second one bring it along. */
-    private const array SECOND = ['http' => 'client', 'json' => 'fields', 'mysql' => 'values'];
+    /** Other files of a part, as most programs with a server ask nobody else anything: the names in one bring it along. */
+    private const array MORE = ['http' => ['client', 'beside'], 'json' => ['fields'], 'mysql' => ['values']];
 
     /** What the compiler makes itself: see Checker and Runtime. */
     private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run']];
@@ -36,13 +36,16 @@ final class Library
     /** @var array<string, list<string>> */
     private static array $names = [];
 
+    /** @var array<string, list<Node>> What stands in each file that was read. */
+    private static array $statements = [];
+
     /** @return list<string> What can stand after `file.` and so on. */
     public static function names(string $module): array
     {
         if (!isset(self::$names[$module])) {
             $names = in_array($module, self::ONLY_VALUES, true) ? [] : self::namesIn($module, $module);
-            $second = isset(self::SECOND[$module]) ? self::namesIn(self::SECOND[$module], $module) : [];
-            self::$names[$module] = [...self::MADE[$module] ?? [], ...$names, ...$second];
+            $more = array_map(static fn(string $file): array => self::namesIn($file, $module), self::MORE[$module] ?? []);
+            self::$names[$module] = [...self::MADE[$module] ?? [], ...$names, ...array_merge(...$more)];
         }
 
         return self::$names[$module];
@@ -70,9 +73,10 @@ final class Library
     /**
      * @param list<Token> $tokens Of the program.
      * @param bool $tests Whether its tests are to run.
+     * @param bool $isBeside Whether that ends with the process that starts it.
      * @return list<Node> The structs, errors and functions of the parts it uses.
      */
-    public static function load(array $tokens, bool $tests): array
+    public static function load(array $tokens, bool $tests, bool $isBeside = false): array
     {
         $modules = $tests ? ['test' => true] : [];
         $names = [];
@@ -86,25 +90,39 @@ final class Library
                 $names[$module][] = $name;
             }
         }
-        foreach (self::SECOND as $module => $second) {
-            if (array_intersect($names[$module] ?? [], isset($names[$module]) ? self::namesIn($second, $module) : []) !== []) {
-                $modules[$second] = true;
+        foreach (self::MORE as $module => $files) {
+            foreach (isset($names[$module]) ? $files : [] as $file) {
+                if (array_intersect($names[$module], self::namesIn($file, $module)) !== []) {
+                    $modules[$file] = true;
+                }
             }
         }
         foreach (array_keys($modules) as $module) {
             $modules += array_fill_keys(self::NEEDS[$module] ?? [], true);
         }
-        $statements = [];
-        foreach (array_keys($modules) as $module) {
+
+        return array_merge(...array_map(static fn(string $module): array => self::statements($module, $tests ? ['// TEST: ', ...$isBeside ? ['// BESIDE: '] : []] : []), array_keys($modules)));
+    }
+
+    /**
+     * What stands in one file of the library. Every other program of this process gets the same tree.
+     *
+     * @param list<string> $marks What follows one of these in a line is only for a program that runs tests. In any other it is a comment.
+     * @return list<Node>
+     */
+    private static function statements(string $module, array $marks): array
+    {
+        return self::$statements[$module . implode($marks)] ??= (static function () use ($module, $marks): array {
             $file = "{$module}.pep";
-            $lexer = new Lexer((string) file_get_contents(__DIR__ . "/std/{$file}"), true, $file);
+            $source = (string) file_get_contents(__DIR__ . "/std/{$file}");
+            $lexer = new Lexer(str_replace($marks, "\n", $source), true, $file);
             $parser = new Parser($lexer->tokens());
-            array_push($statements, ...$parser->script()->statements);
+            $statements = $parser->script()->statements;
             foreach ([...$lexer->problems, ...$parser->problems] as $problem) {
                 throw new \LogicException("{$file}:{$problem->position->line}: {$problem->getMessage()}");
             }
-        }
 
-        return $statements;
+            return $statements;
+        })();
     }
 }
