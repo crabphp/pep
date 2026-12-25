@@ -161,6 +161,9 @@ class Checker
     /** The text that this is a value in, where a `{` may have been meant as it is. */
     private ?Text $inText = null;
 
+    /** The value for a `?` of a statement that is being looked at, where one list for all of them may have been meant. */
+    private ?Expression $ofStatement = null;
+
     /** Whether this is what an assignment changes. */
     private bool $isTarget = false;
 
@@ -1518,6 +1521,14 @@ class Checker
     /** A number, a text and so on where a `mysql.Value` is wanted, which it becomes: see Lowering::sqlValue(). */
     private function sqlValue(Expression $node, Type $type, Type $wanted): Type
     {
+        $list = $type->inner ?? $type;
+        if ($list->item !== null && $this->isSqlValue($list->item)) {
+            // `ids.map(fn(x): mysql.Value { x })`, where `ids` alone would do.
+            $made = $node instanceof MethodCall && $node->method === 'map' ? $node->arguments[0] ?? null : null;
+            $only = $made instanceof FunctionOf && count($made->body->statements) === 1 ? $made->body->statements[0] : null;
+            throw new Problem($node->position, "One `mysql.Value` can be a list of plain values, such as a `list<int>`, and this is {$type->described()}. For `in (?)` give the plain list as it is. To add each of these for a `?` of its own, join the lists: `values += more`.",
+                $only instanceof Name && $only->name === ($made->parameters[0]->name ?? null) ? Habits::text($node->object) : null);
+        }
         $simple = $type->inner ?? $type->item ?? $type;
         if (!in_array($simple, [Type::int(), Type::float(), Type::bool(), Type::string()], true) && !$simple->isPlainEnum() && !$simple->isParameter && $type !== Type::never()) {
             $isMissing = $type->inner?->item !== null;
@@ -2000,10 +2011,16 @@ class Checker
         }
         $item = $expected?->item;
         foreach ($node->items as $index => $value) {
+            if ($item !== null && $item->inner === null && $value instanceof Nothing && $node === $this->ofStatement) {
+                throw self::severalTypes($node, $item, '`none`');
+            }
             $type = $this->value($value, $item);
             $item ??= $type;
             if ($expected === null && $this->areFloats(array_slice($node->items, 0, $index), $item, $type)) {
                 $item = $type;
+            }
+            if ($type !== $item && $type->hasValue() && $node === $this->ofStatement) {
+                throw self::severalTypes($node, $item, $type->described());
             }
             if ($type !== $item) {
                 throw new Problem($value->position, "This list has {$item->described()} in it, and this is {$type->described()}.", self::convert($item, $type, $value));
@@ -2014,6 +2031,14 @@ class Checker
         }
 
         return Type::list($item);
+    }
+
+    /** `[1, "a"]` after a statement, as PHP gives all the values. */
+    private static function severalTypes(ListOf $node, Type $item, string $other): Problem
+    {
+        $values = implode(', ', array_map(static fn(Expression $value): string => $value instanceof Nothing ? 'none' : Habits::calculated($value), $node->items));
+
+        return new Problem($node->position, "This list has {$item->described()} and {$other} in it. The values for several `?` need no list: write them one after the other. A list with several types is a `list<mysql.Value>`, which has to be written: `let values: list<mysql.Value> = [...]`.", strlen($values) > 60 || str_contains($values, '...') ? null : $values);
     }
 
     /**
@@ -2587,7 +2612,11 @@ class Checker
             // The one mistake that lets strangers write statements of their own.
             throw new Problem($sql->position, 'Values do not go into the text of a statement. Write `?` for each, and give them after it.', "{$node->function}(\"... where id = ?\", id)");
         }
-        $types = array_map(fn(Expression $value): Type => $this->value($value), array_slice($node->arguments, 1));
+        $types = array_map(function (Expression $value): Type {
+            $this->ofStatement = $value;
+
+            return $this->value($value);
+        }, array_slice($node->arguments, 1));
         // Each of these lists has as many values as it happens to have while running.
         $lists = count(array_filter($types, fn(Type $type): bool => $this->isSqlValue($type->item)));
         $count = count($types) - $lists;
