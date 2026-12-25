@@ -216,15 +216,28 @@ $cases = [
     'chunks that are too large' => ["POST /a HTTP/1.1\r\n{$head}Transfer-Encoding: chunked\r\n{$origin}\r\n3E9\r\n" . str_repeat('a', 1001) . "\r\n0\r\n\r\n", $known(413, 'POST', '/a', '', "{$head}Transfer-Encoding: chunked\r\n{$origin}", '0', 'https://a.example')],
     'an expectation after chunks' => ["POST /a HTTP/1.1\r\n{$head}Transfer-Encoding: chunked\r\nExpect: gold\r\n{$origin}\r\n", $known(417, 'POST', '/a', '', "{$head}Transfer-Encoding: chunked\r\nExpect: gold\r\n{$origin}", '0', 'https://a.example')],
     'another encoding' => ["PUT /? HTTP/1.1\r\nTransfer-Encoding: gzip\r\n{$head}\r\n", $known(501, 'PUT', '/', '', "Transfer-Encoding: gzip\r\n{$head}")],
-    'a head without its end' => ["POST /a HTTP/1.1\r\nContent-Length: 1001\r\n{$origin}", $known(413, 'POST', '/a')],
-    'a head that ends in a line' => ["POST /a HTTP/1.1\r\nContent-Length: 1001\r\nOrigin: https", $known(413, 'POST', '/a')],
-    'something wrong after the length' => ["POST /a HTTP/1.1\r\nContent-Length: 1001\r\n{$origin}a b: c\r\n\r\n", $known(413, 'POST', '/a')],
-    'two lengths' => ["POST /a HTTP/1.1\r\nContent-Length: 1001\r\n{$origin}Content-Length: 5\r\nContent-Length: 6\r\n\r\n", $known(413, 'POST', '/a')],
-    'a head that is no text' => ["POST /a HTTP/1.1\r\nContent-Length: 1001\r\n{$origin}X: \xFF\r\n\r\n", $known(413, 'POST', '/a')],
+    // The lines that are right, up to the first that is not.
+    'a head without its end' => ["POST /a HTTP/1.1\r\nContent-Length: 1001\r\n{$origin}", $known(413, 'POST', '/a', '', "Content-Length: 1001\r\n{$origin}", '0', 'https://a.example')],
+    'a head that ends in a line' => ["POST /a HTTP/1.1\r\nContent-Length: 1001\r\nOrigin: https", $known(413, 'POST', '/a', '', "Content-Length: 1001\r\n")],
+    'a head that ends in the end of a line' => ["POST /a HTTP/1.1\r\nContent-Length: 1001\r\nOrigin: https\r", $known(413, 'POST', '/a', '', "Content-Length: 1001\r\n")],
+    'something wrong after the length' => ["POST /a HTTP/1.1\r\nContent-Length: 1001\r\n{$origin}a b: c\r\nX: a\r\n\r\n", $known(413, 'POST', '/a', '', "Content-Length: 1001\r\n{$origin}", '0', 'https://a.example')],
+    'two lengths' => ["POST /a HTTP/1.1\r\nContent-Length: 5\r\n{$origin}Content-Length: 6\r\nX: a\r\n\r\n", $known(400, 'POST', '/a', '', "Content-Length: 5\r\n{$origin}", '0', 'https://a.example')],
+    'a head that is no text' => ["POST /a HTTP/1.1\r\nContent-Length: 1001\r\n{$origin}X: \xFF\r\n\r\n", $known(413, 'POST', '/a', '', "Content-Length: 1001\r\n{$origin}", '0', 'https://a.example')],
+    'a line that is no text' => ["GET /a HTTP/1.1\r\n{$head}{$origin}X: \xFF\r\nY: a\r\n\r\n", $known(400, 'GET', '/a', '', "{$head}{$origin}", '0', 'https://a.example')],
+    'two hosts' => ["GET /a HTTP/1.1\r\n{$head}{$origin}Host: y\r\nX: a\r\n\r\n", $known(400, 'GET', '/a', '', "{$head}{$origin}", '0', 'https://a.example')],
+    'a length and chunks' => ["POST /a HTTP/1.1\r\n{$head}{$origin}Content-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", $known(400, 'POST', '/a', '', "{$head}{$origin}Content-Length: 5\r\n", '0', 'https://a.example')],
+    'chunks in an old version' => ["POST /a HTTP/1.0\r\n{$origin}Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n", $known(400, 'POST', '/a', '', $origin, '0', 'https://a.example')],
+    'chunks that are wrong' => ["POST /a HTTP/1.1\r\n{$head}{$origin}Transfer-Encoding: chunked\r\n\r\nxyz\r\n", $known(400, 'POST', '/a', '', "{$head}{$origin}Transfer-Encoding: chunked\r\n", '0', 'https://a.example')],
+    'a new line without a return' => ["GET /a HTTP/1.1\r\n{$origin}X: a\nY: b\r\n\r\n", $known(400, 'GET', '/a', '', $origin, '0', 'https://a.example')],
+    // None of it is done: no go for the body, no other request, and the connection closes.
+    'wishes of its own' => ["POST /a HTTP/1.1\r\n{$head}{$origin}Connection: keep-alive\r\nExpect: 100-continue\r\nContent-Length: 40\r\na b: c\r\n\r\nGET /b HTTP/1.1\r\nHost: x\r\n\r\n", $known(400, 'POST', '/a', '', "{$head}{$origin}Connection: keep-alive\r\nExpect: 100-continue\r\nContent-Length: 40\r\n", '0', 'https://a.example')],
     'a path that is no text' => ["POST /\xFF HTTP/1.1\r\nContent-Length: 1001\r\n{$origin}\r\n", $known(413)],
-    'a wrong line' => ["GET /a?b HTTP/1.1\r\n{$origin}a b: c\r\n\r\n", $known(400, 'GET', '/a', 'b')],
-    'no host' => ["GET /a HTTP/1.1\r\n{$origin}\r\n", $known(400, 'GET', '/a')],
-    'a head that is too large' => ["GET /a HTTP/1.1\r\n{$origin}" . str_repeat('A: ' . str_repeat('b', 100) . "\r\n", 700) . "\r\n", $known(431, 'GET', '/a')],
+    'a wrong line' => ["GET /a?b HTTP/1.1\r\n{$origin}a b: c\r\n\r\n", $known(400, 'GET', '/a', 'b', $origin, '0', 'https://a.example')],
+    'a first line of the head that is wrong' => ["GET /a?b HTTP/1.1\r\na b: c\r\n{$origin}\r\n", $known(400, 'GET', '/a', 'b')],
+    'no host' => ["GET /a HTTP/1.1\r\n{$origin}\r\n", $known(400, 'GET', '/a', '', $origin, '0', 'https://a.example')],
+    // 65536 bytes with the first line of 17: after the origin 623 lines of 105.
+    'a head that is too large' => ["GET /a HTTP/1.1\r\n{$origin}" . str_repeat('A: ' . str_repeat('b', 100) . "\r\n", 700) . "\r\n", $known(431, 'GET', '/a', '', $origin . str_repeat('A: ' . str_repeat('b', 100) . "\r\n", intdiv(65536 - 17 - strlen($origin), 105)), '0', 'https://a.example')],
+    'a cookie that is too large' => ["GET /a HTTP/1.1\r\n{$origin}Cookie: " . str_repeat('b', 70_000) . "\r\nX: a\r\n\r\n", $known(431, 'GET', '/a', '', $origin, '0', 'https://a.example')],
     'a wrong first line' => ["nonsense\r\n{$origin}\r\n", $known(400)],
     'another version' => ["GET /a HTTP/2.0\r\n{$origin}\r\n", $known(505)],
     'a mistake of the handler' => ["POST /mistake?q HTTP/1.1\r\n{$head}{$origin}Content-Length: 3\r\n\r\nabc", $known(500, 'POST', '/mistake', 'q', "{$head}{$origin}Content-Length: 3\r\n", '3', 'https://a.example')],
@@ -235,6 +248,9 @@ foreach (['as it is' => 0, 'with junk in freed memory' => 2] as $kind => $checki
         $response = ask($bytes, $port);
         same("what is known of a request with {$name}, {$kind}", $expected, [$response[0] ?? null, json_decode($response[2] ?? '', true)]);
     }
+    $socket = connect($port);
+    fwrite($socket, $cases['wishes of its own'][0]);
+    same("nothing that a refused head says is done, {$kind}", [400, 'close', null], [($answer = response($socket))[0], $answer[1]['connection'] ?? null, response($socket)]);
     // All at once, each after a right one on its connection and one of another kind on the next.
     $wrong = [];
     for ($round = 0; $round < 5; $round++) {

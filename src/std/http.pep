@@ -1725,7 +1725,7 @@ fn @http_answer_refused(s: int, status: int, isTask: bool) {
     let path = if size == 0 { @word("-") } else { @copied_text(target, @find_byte(target, 63, size)) }
     var address = 0
     if isTask {
-        let request = @http_known(s, status)
+        let request = @http_known(s)
         @store(task + 232, @word(request))
         address = @http_ask_program(s, status)
     }
@@ -1743,42 +1743,43 @@ fn @http_answer_refused(s: int, status: int, isTask: bool) {
     @release(scratch)
 }
 
-// What is known for sure of a request that is refused. The method and the path when its first line is right. The head only
-// when all of it is there, and what is wrong is not in it: a client may get as far as a length that is too large, and not
-// have sent the rest. The body never.
-fn @http_known(s: int, status: int): http.Request {
+// What is known for sure of a request that is refused. The method and the path when its first line is right. The head up to the
+// first line that is wrong, that has not arrived or that is too much. The body never.
+fn @http_known(s: int): http.Request {
     let size = @load(s + 216)
     let target = @load(s + 208)
     if size == 0 || !@is_utf8(target, size) { return http.Request { method: "", path: "" } }
     let path = @find_byte(target, 63, size)
-    let head = if status == 400 || status == 431 { 0 } else { @http_known_head(s, target + size + 11, @load(s + 416)) }
     http.Request {
         method: @value(@copied_text(target - @load(s + 200) - 1, @load(s + 200))),
         path: @value(@copied_text(target, path)),
         query: @value(if path == size { @word("") } else { @copied_text(target + path + 1, size - path - 1) }),
-        head: @value(if head == 0 { @word("") } else { head }),
+        head: @value(@http_known_head(s, target + size + 11, target - @load(s + 200) - 1 + 65536)),
     }
 }
 
-// The lines from here to the empty one, or 0. They were only read up to the one for which the request is refused, so the
-// others get the same checks now.
-fn @http_known_head(s: int, from: int, end: int): int {
+// The lines from here that are right, up to the most that a head can have. They were only read up to the one for which the request
+// is refused, so all of them get the same checks now. What they say is only for the program: the connection closes anyway.
+fn @http_known_head(s: int, from: int, most: int): int {
+    let end = if @load(s + 416) < most { @load(s + 416) } else { most }
     @store(s + 232, 0)
+    @store(s + 264, 0)
     @store(s + 272, 0)
     @store(s + 360, 0)
     var at = from
-    while at - from < 65536 {
+    while at < end {
         var length = @find_control(at, end - at)
         while at + length < end && @load_byte(at + length) == 9 {
             length += 1
             length += @find_control(at + length, end - at - length)
         }
-        if at + length + 1 >= end || @load_byte(at + length) != 13 || @load_byte(at + length + 1) != 10 { return 0 }
-        if length == 0 { return if @is_utf8(from, at - from) { @copied_text(from, at - from) } else { 0 } }
-        if @http_field(s, at, length) == 400 { return 0 }
+        if length == 0 || at + length + 1 >= end || @load_byte(at + length) != 13 || @load_byte(at + length + 1) != 10 { break }
+        if @http_field(s, at, length) == 400 || !@is_utf8(at, length) { break }
+        // A second host, or chunks where they cannot be.
+        if @load(s + 264) > 1 || (@load(s + 360) == 1 && (@load(s + 272) == 1 || @load(s + 256) == 0)) { break }
         at += length + 2
     }
-    0
+    @copied_text(from, at - from)
 }
 
 // The answer of the program for a status that the server gives by itself, or 0: when it has none, or makes a mistake.
