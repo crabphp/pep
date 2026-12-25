@@ -72,6 +72,8 @@ final class Parser
 
     private const array CONSTANT = ['What never changes, and every function sees, is a `const` at the top level of a file.', 'const limit = 100'];
 
+    private const array SPREAD = ['`...` stands only at the start of a struct, and gives it the fields of another one. Two lists are joined with `+`.', 'User { ...user, name: "Dau" }'];
+
     /** Words before the name of a field in other languages. */
     private const array BEFORE_FIELD = ['pub', 'public', 'private', 'protected', 'readonly', 'static', 'let', 'var', 'const', 'mut', 'final'];
 
@@ -267,6 +269,7 @@ final class Parser
             $token->text === 'or' => ['Pep writes `||` for or.', '||'],
             $token->kind === TokenKind::Assign => ['Only a variable can get a value. To compare, use `==`.', '=='],
             isset(self::HABITS[$token->text]) => self::HABITS[$token->text],
+            $token->kind === TokenKind::Spread => self::SPREAD,
             default => ["Expected the end of the line, found {$token->describe()}.", null],
         };
         throw new Problem($token->position, $habit[0], $habit[1]);
@@ -406,12 +409,24 @@ final class Parser
         if ($this->at(TokenKind::OpenBlock)) {
             throw new Problem($name->position, 'What has fields is a `struct`. A `type` gives another name to a type.', "struct {$name->text} {");
         }
-        $type = $this->type();
-        if ($this->at(TokenKind::Pipe)) {
-            throw new Problem($this->current()->position, 'What can be one of several is an `enum`.', "enum {$name->text} { ... }");
+        $type = $first = $this->type();
+        $errors = [];
+        while ($this->at(TokenKind::Pipe)) {
+            $pipe = $this->takeOperator();
+            $next = $this->type();
+            foreach ($errors === [] ? [$first, $next] : [$next] as $one) {
+                if (!self::isCapital($one->name) || $one->of !== [] || $one->isMaybe) {
+                    throw new Problem($pipe->position, 'A `|` stands only between the names of errors. What can be one of several is an `enum`.', "enum {$name->text} { ... }");
+                }
+                $errors[] = [$one->position, $one->name];
+            }
         }
 
-        return new TypeDeclaration($name->position, $this->own($name->text), $type, $types);
+        if ($errors !== [] && $types !== []) {
+            throw new Problem($types[0][0], 'A set of errors takes no types in `< >`, as an error has none.', "type {$name->text} = ...");
+        }
+
+        return new TypeDeclaration($name->position, $this->own($name->text), $type, $errors, $types);
     }
 
     /** `const limit = 100`, or `const rate: float = 0.21`. */
@@ -673,6 +688,9 @@ final class Parser
                 $this->takeOperator();
             }
         } while ($more);
+        if ($this->at(TokenKind::Pipe)) {
+            throw new Problem($this->current()->position, 'After `fails` a comma stands between two errors. A `|` stands between them where a `type` gives them a name.', 'fails ' . implode(', ', [...array_column($fails, 1), $this->tokens[$this->index + 1]->text]));
+        }
 
         return $fails;
     }
@@ -1051,6 +1069,9 @@ final class Parser
         if ($token->kind === TokenKind::Keyword) {
             throw $this->wordOfTheLanguage($token, $isNew);
         }
+        if ($token->kind === TokenKind::Spread) {
+            throw new Problem($token->position, ...self::SPREAD);
+        }
         if ($token->kind !== TokenKind::Name) {
             throw new Problem($token->position, "Expected {$what}, found {$token->describe()}.");
         }
@@ -1274,6 +1295,8 @@ final class Parser
                 TokenKind::Open => $this->group($this->take()),
                 TokenKind::Name => $this->nameOrCall($this->take()),
                 TokenKind::Dot => throw $this->startsWithPoint($token),
+                TokenKind::Spread => throw new Problem($token->position, ...self::SPREAD),
+                TokenKind::OpenBlock => throw $this->withoutName($token),
                 TokenKind::Pipe, TokenKind::Or => throw new Problem($token->position, ...Habits::FUNCTION),
                 default => throw new Problem($token->position, "Expected a value, found {$token->describe()}."),
             });
@@ -1297,6 +1320,16 @@ final class Parser
         $position = new Position($at->line, $at->column + strlen($variable) + 1, $at->file, $at->isLibrary);
 
         return $this->at(TokenKind::Open) ? new MethodCall($position, $object, $name, $this->arguments()) : new Field($position, $object, $name);
+    }
+
+    /** `{ ...user, name: "Dau" }`, as in JavaScript. */
+    private function withoutName(Token $open): Problem
+    {
+        for ($next = $this->index + 1; $this->tokens[$next]->kind === TokenKind::Newline; $next++);
+
+        return $this->tokens[$next]->kind === TokenKind::Spread
+            ? new Problem($open->position, 'Before the `{` stands which struct it is.', self::SPREAD[1])
+            : new Problem($open->position, "Expected a value, found {$open->describe()}.");
     }
 
     /** What comes after a value: `.name`, `.method(...)` and `[index]`, as often as wanted. */
@@ -1422,7 +1455,7 @@ final class Parser
         $this->open++;
         $this->skipNewlines();
         while (!$this->at(TokenKind::CloseBlock)) {
-            if ($this->at(TokenKind::Range)) {
+            if ($this->at(TokenKind::Range) || $this->at(TokenKind::Spread)) {
                 throw new Problem($open->position, 'Only the fields that are used have to be named. Without any there are no braces.', "{$of} -> ...");
             }
             $field = $this->ownName('the name of a field');
@@ -1568,6 +1601,9 @@ final class Parser
         $fail = $this->take();
         $name = $this->name('the name of an error');
         $error = $this->at(TokenKind::OpenBlock) ? $this->structOf($name) : new StructOf($name->position, $this->own($name->text), []);
+        if ($error->from !== null) {
+            throw new Problem($error->from->position, 'An error is no value, so none can be made from another. Name its fields.', "fail {$name->text} { ... }");
+        }
 
         return new Fail($fail->position, $error);
     }
@@ -1668,10 +1704,25 @@ final class Parser
         $open = $this->take();
         $this->open++;
         $fields = [];
+        $from = null;
         $this->skipNewlines();
+        if ($this->at(TokenKind::Spread)) {
+            $this->take();
+            $from = $this->expression();
+            $this->skipNewlines();
+            if ($this->at(TokenKind::Comma)) {
+                $this->take();
+                $this->skipNewlines();
+            } elseif (!$this->at(TokenKind::CloseBlock) && $this->tokens[$this->index - 1]->kind !== TokenKind::Newline) {
+                throw new Problem($this->current()->position, "Expected `,`, found {$this->current()->describe()}.", "{$name->text} { ..." . Habits::text($from) . ', ... }');
+            }
+        }
         while (!$this->at(TokenKind::CloseBlock)) {
             if ($this->at(TokenKind::Range)) {
-                throw new Problem($this->current()->position, 'A struct with other values is a copy of it in a `var`, changed.', 'var other = user');
+                throw new Problem($this->current()->position, 'The other fields of a struct come from another one with `...`.', "{$name->text} { ...other }");
+            }
+            if ($this->at(TokenKind::Spread)) {
+                throw new Problem($this->current()->position, 'The `...` stands once in a struct, before all of its fields.', "{$name->text} { ...other, " . ($fields[0][1] ?? 'name') . ': ... }');
             }
             $field = $this->name('a field');
             if ($this->at(TokenKind::Colon)) {
@@ -1698,7 +1749,7 @@ final class Parser
         $this->open--;
         $this->close($open, TokenKind::CloseBlock);
 
-        return new StructOf($name->position, $this->own($name->text), $fields);
+        return new StructOf($name->position, $this->own($name->text), $fields, $from);
     }
 
     /**
@@ -1798,7 +1849,11 @@ final class Parser
                 // The checker says what to write.
                 return new Call($name->position, "Math.{$variant->text}", $this->arguments());
             }
-            $fields = $this->opensFields() ? $this->structOf($variant)->fields : [];
+            $given = $this->opensFields() ? $this->structOf($variant) : null;
+            if ($given?->from !== null) {
+                throw new Problem($given->from->position, 'Only a struct is made from another one, as an enum may be another variant. Take the fields out with `match`.', "{$variant->text} { ... } -> {$name->text}.{$variant->text} { ... }");
+            }
+            $fields = $given->fields ?? [];
 
             return new VariantOf($name->position, $this->own($name->text), $variant->text, $fields);
         }
@@ -1838,6 +1893,9 @@ final class Parser
             return false;
         }
         for ($next = $this->index + 1; $this->tokens[$next]->kind === TokenKind::Newline; $next++);
+        if ($this->tokens[$next]->kind === TokenKind::Spread) {
+            return true;
+        }
         // No block has a name and a `:` or a comma. After a condition `{ side }` is one.
         return $this->tokens[$next]->kind === TokenKind::Name
             && ($this->condition !== $this->open || in_array($this->tokens[$next + 1]->kind, [TokenKind::Colon, TokenKind::Comma], true));

@@ -347,6 +347,20 @@ print(before.tags[0])                // -> admin
 
 Where a variable has the name of the field, the name alone is enough: `User { name, age: 20 }`.
 
+`...` makes a struct from another one of the same type, with some fields changed. It stands first, and once:
+
+```pep
+struct Request { path: string, body: string = "", user: string? = none }
+
+let request = Request { path: "/orders", body: "tea" }
+let user = "Dau"
+let next = Request { ...request, user }
+print("{next.path} {next.body} {next.user ?? "nobody"}") // -> /orders tea Dau
+print(request.user ?? "nobody")                         // -> nobody
+```
+
+This copies no more than writing all fields would: nothing in a `let` or for a call, and nothing when a `var` is made from another `var` that is not used again, as in `request = Request { ...request, user }`. If both go on, the `var` gets copies of the fields it takes over.
+
 Every value is a copy of its own: changing `user` does not change `before`. Only a `var`, or something in one, can change. Lists, maps and structs cannot be printed as a whole; `json.write` makes a text of them.
 
 `==` compares values, and all that is in them. It works on two of any type:
@@ -618,7 +632,7 @@ print(wrapped(home, [])(Request { path: "/" }).status)        // -> 200
 print(wrapped(home, [closed])(Request { path: "/" }).status)  // -> 503
 ```
 
-It is only another name: a `Handler` and an `fn(Request): Response` are the same type. It can stand for any type, `type Tags = list<string>`, and be used wherever a type is. It cannot have itself in it, which only a struct or an enum can.
+It is only another name: a `Handler` and an `fn(Request): Response` are the same type. It can stand for any type, `type Tags = list<string>`, and be used wherever a type is. [Errors](#failures) can have a name together in the same way. It cannot have itself in it, which only a struct or an enum can.
 
 ### Types for any type
 
@@ -658,6 +672,7 @@ print(empty == Loaded.Found { value: 1 })                       // -> false
 - Nothing is known of a `T`. It can be stored, passed on, given back and compared with `==`, and it can go into a text, `json.write`, `json.read` and MySQL. For all else take a function, as `find` does, or `less: fn(T, T): bool`.
 - Some types cannot do what a function does with its `T`, such as a function in `json.write` or a `bool` as the key of a `map<K, int>`. The message names the line that chose the type, and the line that it does not work in.
 - A function like this is a value where the type says which one: `let f: fn(list<int>): int? = first`.
+- `Page { ...page, total: 5 }` gives a page of the same type as `page`.
 - `T?` is the `T` itself when that is a type like `string?`, as nothing can be missing twice.
 - Each use with other types is compiled as if you had written it out, so it is as fast.
 - Not there: asking for more of a `T`, types that are left out, and an `error` or a `const` with a `T`. What needs itself with a larger type each time, such as a `Page<T>` with a `Page<list<T>>` in it, is refused.
@@ -770,6 +785,31 @@ let text = file.read("/there/is/no/{name}") catch {
 print(text)
 ```
 
+A `type` gives a name to errors that come together again and again, with a `|` between them:
+
+```pep
+error NotFound
+error TooFew { left: int }
+error Closed
+
+type Problems = NotFound | TooFew
+
+fn take(stock: int, count: int): int fails Problems {
+    if stock == 0 { fail NotFound }
+    if count > stock { fail TooFew { left: stock } }
+    stock - count
+}
+
+fn order(isOpen: bool, count: int): int fails Problems, Closed {
+    if !isOpen { fail Closed }
+    take(3, count)?
+}
+
+print(order(true, 5) catch { TooFew { left } -> left, _ -> 0 })  // -> 3
+```
+
+It stands only after `fails`, also in the type of a function, in another such `type`, or next to other errors. It means the same as writing them all, so `fail`, `catch` and messages name the errors themselves.
+
 An arm names the fields it uses, `TooFew { left }`, and can give one another name, `TooFew { left: rest }`. There are no exceptions, no `try` and no `throw`.
 
 ## Tests
@@ -850,6 +890,7 @@ print(users.limit)                                // -> 100
 ```
 
 - The path starts from the folder of the file with the `use`, and has no `.pep`: `use "../users"` is one folder up.
+- A path that starts with `/` is looked for from that folder upwards, and the first one with such a file counts: in all files of a project `use "/shop/users"` is the same `shop/users.pep`. It is not looked for above your home folder.
 - `use "shop/users" as buyers` gives it another name, for when two files or a file and a part of Pep, such as `time`, have the same one. No variable can have the name of a file that is used: write `let all = users.all()`.
 - Only the file that is started runs code. One that another file uses has declarations and tests and nothing else, so put code in a function that others call.
 - A variable cannot be `pub`. What never changes is a [`const`](#constants), and any other value comes from a function.
@@ -1217,7 +1258,7 @@ What people reach for who know other languages, and what to write instead:
 - **Two values from one function.** Give a struct, or a list.
 - **`null`, exceptions, `try` and `throw`.** See [missing values](#missing-values) and [failures](#failures).
 - **`? :`, `++`, `;`, `/* */`, `while let` and `0..=3`.** Write an `if` with a value, `i += 1`, nothing, `//`, `?? break` and `0..4`.
-- **A copy with other fields**, such as `{ ...user, name }`. Write `var other = user` and change it. That copies all of it. When it holds something large, such as the body of a request, build a new one from its fields, which copies nothing: `Request { body: old.body, user }`.
+- **`...` anywhere but in a struct.** Lists are joined with `+` and maps with `merged`. An enum or an error is not made from another one.
 - **`async` and threads.** Each request of a server is on its own, and others go on while it waits.
 - **Regular expressions.** Use `split`, `indexOf`, `slice` and `match` on a list.
 - **Transactions as a block, an ORM and migrations.** Write the SQL.

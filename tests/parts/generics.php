@@ -188,6 +188,39 @@ modes('next to the rest of the language', <<<'PEP'
 
     TEXT);
 
+// Made from another one with `...`, and failing with a set of errors.
+modes('with sets of errors and other fields', <<<'PEP'
+    error A
+    error B { n: int }
+    type Bad = A | B
+    struct Page<T> { items: list<T>, total: int = 0, next: T? = none }
+    fn more<T>(p: Page<T>, x: T): Page<T> { Page { ...p, items: p.items + [x], next: x } }
+    fn sure<T>(x: T, n: int): T fails Bad { if n == 0 { fail A }
+    if n == 1 { fail B { n } }
+    x }
+    type Work<T> = fn(T): T fails Bad
+    fn go<T>(w: Work<T>, x: T): T fails Bad { w(x)? }
+    let p = more(Page { items: ["a"], total: 3 }, "b")
+    print("{p.items.join("")}{p.total}{p.next ?? "-"}")
+    let q: Page<string> = Page { ...p, next: none }
+    print(q.next == none)
+    print(sure("x", 2) catch { _ -> "bad" })
+    print(sure("x", 1) catch { A -> "a", B { n } -> "b{n}" })
+    print(go(fn(x) { if x > 3 { fail A }
+    x }, 5) catch { _ -> 0 })
+    var v = more(p, "c")
+    v = Page { ...v, total: 9 }
+    print(json.write(v))
+    PEP, <<<'TEXT'
+    ab3b
+    true
+    x
+    b1
+    0
+    {"items":["a","b","c"],"total":9,"next":"c"}
+
+    TEXT);
+
 $files = [
     'db.pep' => <<<'PEP'
         use "links"

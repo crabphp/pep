@@ -319,7 +319,7 @@ final class Program
                 array_unshift($types, ...$type->of, ...array_filter([$type->result]));
                 array_push($names, ...$type->fails);
             }
-            array_push($names, ...($node instanceof FunctionDeclaration ? $node->fails : []));
+            array_push($names, ...($node instanceof FunctionDeclaration ? $node->fails : []), ...($node instanceof TypeDeclaration ? array_slice($node->errors, 1) : []));
             foreach ($names as [$position, $name]) {
                 $own = self::MARK . "{$file->number}.";
                 $name = str_starts_with($name, $own) ? substr($name, strlen($own)) : $name;

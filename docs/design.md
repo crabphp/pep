@@ -76,6 +76,9 @@ let shape = Shape.Square { side: 3 }
 ```
 
 A field may be left out only if it has a default. `Todo { title }` takes the variable of that name, as a pattern does. After a condition, where a `{` starts a block, a variant with fields stands in parentheses.
+
+`Todo { ...todo, done: true }` is `todo` with another `done`. The `...` stands first and once, takes the same type, and must be a struct: an enum may be another variant, and an error is no value. The name of the struct is always there, as everywhere else. It means the same as writing all other fields, and costs the same, but a field that is added later is not forgotten.
+
 There are no classes and no inheritance.
 
 ## Functions
@@ -197,6 +200,8 @@ let b = take(stock, "crab", 2) catch { // handle each one
 
 `catch` must cover every failure; `_ -> 0` covers the rest, and a `?` after the closing `}` passes the rest on. `??` does not catch failures, because "not there" and "could not look" are different things. A call that has both reads `find(1)? ?? "none"`.
 
+Errors can have a name together, `type Problems = NotFound | OutOfStock`, that stands only after `fails`. The compiler puts the errors in its place, so it is no type, no value and nothing in the running program. In a `catch` each error still has its own arm. Two sets may share an error. For values a `|` is refused, as an `enum` does that.
+
 Every function lists what it `fails` with. A failure that reaches the top of the script is printed, and the program ends with status 1.
 
 An arm or a `??` can leave with `return`, `break`, `continue`, `fail` or `program.exit(1)`. The last is a call, but the compiler knows that nothing comes after it. What stands after it is let through, as it can only be there for a compiler that did not know. In the script, which gives nothing back, a `return` would be a second way to say `program.exit(0)`, so it is refused. In a test it ends the test.
@@ -215,6 +220,7 @@ let user = users.find(5)?
 ```
 
 - The path starts from the folder of the file, without `.pep`, so a folder can move as a whole.
+- `use "/crab/app"` goes up from there until a folder has `crab/app.pep`, as Node looks for `node_modules`. So nothing has to say where the root of a project is, and a file can move without a change. It stops at the home folder, and goes by the path that led to the file: a link to a folder elsewhere does not lead to what is above that one.
 - What comes from another file always has the name of that file before it, as with `http.text`. So a reader sees where it comes from, and two files may both have a `find`.
 - Only the file that is started runs code. In a file that another uses, code outside functions is refused, and constants are no code: nothing happens because of a `use`, and the order of files means nothing.
 - Files may use each other, and each is read once.

@@ -57,7 +57,7 @@ The compiler copies when:
 
 A text that is written in the program is never copied: it is there as long as the program and never changes.
 
-The first needs no copy in three cases. A `var` that is not used again gives its memory away, as in `all.push(user)` at the end of a round, or where a side of an `if` ends in one: `var l = if a { var all = ... all } else { [] }`. A struct or list that is only made to be stored is made in owned memory to begin with. And so is the result of a function, as [above](#results). Not yet when it is a part of something new: `var s = S { items: make() }` still copies it.
+The first needs no copy in four cases. A `var` that is not used again gives its memory away, as in `all.push(user)` at the end of a round, or where a side of an `if` ends in one: `var l = if a { var all = ... all } else { [] }`. A struct or list that is only made to be stored is made in owned memory to begin with. And so is the result of a function, as [above](#results). Last, `R { ...r, n: 1 }` that is stored takes its fields out of the `var` `r` when that is not used again, also in `r = R { ...r, n: 1 }`. They hold 0 from then on, so that freeing `r` frees only what is left in it. This is only for all of a `var`: from a `let`, or from something inside a `var` such as `list[0]`, the fields are copied. Not yet when it is a part of something new: `var s = S { items: make() }` still copies it.
 
 A `for` loop uses its list until the last round, so changing that list in the loop makes the loop run over a copy. In an assignment, the new value is complete before the old one is freed; so `xs.push(xs[0])` and `xs = [xs[1]]` are safe.
 

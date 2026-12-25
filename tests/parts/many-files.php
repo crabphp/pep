@@ -188,7 +188,13 @@ foreach ([
         'a/b/one.pep:2:5 There is no file `a/b/users.pep`. Write: use "../../users"',
     ]],
     'with .pep' => [['main.pep' => 'use "users.pep"'], ['main.pep:1:5 The `.pep` of a file is not written. Write: use "users"']],
-    'from the root' => [['main.pep' => 'use "/users"'], ['main.pep:1:5 A path starts from the folder of this file, not with a `/`. Write: use "users"']],
+    'from the root, written wrong' => [['main.pep' => "use \"/\"\nuse \"/../users\"\nuse \"//users\"\nuse \"/shop/\"\nuse \"/users.pep\"\nuse \"/time\"", 'time.pep' => ''], [
+        ...array_map(static fn(int $line): string => "main.pep:{$line}:5 After the first `/` come the names of folders and of the file, with one `/` between them and no `..`. Write: use \"/shop/users\"", [1, 2, 3, 4]),
+        'main.pep:5:5 The `.pep` of a file is not written. Write: use "/users"',
+        'main.pep:6:5 `time` is a part of Pep. Give the file another name with `as`. Write: use "/time" as otherTime',
+    ]],
+    'a path that would be right from the root' => [['main.pep' => 'use "a/b/one"', 'a/b/one.pep' => 'use "deep/two"', 'a/deep/two.pep' => ''], ['a/b/one.pep:1:5 There is no file `a/b/deep/two.pep`. Write: use "/deep/two"']],
+    'one file by two ways' => [['main.pep' => 'use "a/one"', 'a/one.pep' => "use \"../users\"\nuse \"/users\" as people"], ['a/one.pep:2:5 This file is there already, as `users`. Remove this line.']],
     'no quotes' => [['main.pep' => "use users"], ['main.pep:1:5 The file to use stands in `"`. Write: use "users"']],
     'no path' => [['main.pep' => "use \"\"\nuse \"a{(1)}\""], ['main.pep:1:5 After `use` comes the path of a file, as a plain text. Write: use "users"', 'main.pep:2:5 After `use` comes the path of a file, as a plain text. Write: use "users"']],
     'something after it' => [['main.pep' => "use \"users\" for people\nuse \"users\" as\nuse \"users\" as a b"], [
@@ -251,6 +257,36 @@ same('a file that may not be read', "main.pep:1:5  Cannot read `b.pep`. Is this 
 chmod("{$folder}/b.pep", 0o600);
 symlink('b.pep', "{$folder}/link.pep");
 same('a link to a file is that file', "c.pep:2:5  This file is there already, as `link`. Remove this line.\n", execute("cd {$folder} && {$pep} check c.pep")[1]);
+
+// From the root: the first folder above that has the file, however the program is started.
+$folder = files([
+    'home/project/main.pep' => "use \"shop/deep/orders\"\nprint(orders.all())",
+    'home/project/shop/deep/orders.pep' => "use \"/crab/app\"\nuse \"/shop/users\"\nuse \"/near\"\npub fn all(): string { app.name() + users.one() + near.here() }\ntest \"all\" { assert all() == \"crab one deep\" }",
+    'home/project/shop/users.pep' => "use \"/crab/app\"\npub fn one(): string { if app.name() == \"crab \" { \"one \" } else { \"\" } }",
+    'home/project/crab/app.pep' => "use \"/crab/more\"\npub fn name(): string { more.name }",
+    'home/project/crab/more.pep' => "pub const name = \"crab \"",
+    'home/project/near.pep' => "pub fn here(): string { \"far\" }",
+    'home/project/shop/deep/near.pep' => "pub fn here(): string { \"deep\" }",
+    'home/project/shop/missing.pep' => "use \"/crab/nothing\"\nuse \"/outside\"\nuse \"/home/me/project/crab/app\"",
+    'outside.pep' => '',
+    'elsewhere/part/one.pep' => "use \"/near\"\npub fn one(): string { near.here() }",
+    'elsewhere/near.pep' => "pub fn here(): string { \"elsewhere\" }",
+    'home/project/linked.pep' => "use \"link/one\"\nprint(one.one())",
+]);
+symlink("{$folder}/elsewhere/part", "{$folder}/home/project/link");
+$root = "{$folder}/home/project";
+$at = static fn(string $where, string $command): array => execute("cd {$where} && HOME={$folder}/home {$pep} {$command}");
+same('from the root', ["crab one deep\n", '', 0], $at($root, 'run main.pep'));
+same('from the root, started in another folder', ["crab one deep\n", '', 0], $at("{$root}/crab", 'run ../main.pep'));
+same('from the root, by its full path', ["crab one deep\n", '', 0], $at('/', "run {$root}/main.pep"));
+same('from the root, tests of a folder', ["shop/deep/orders.pep\nok      all\n1 of 1 tests passed in 1 file\n", '', 0], $at($root, 'test shop/deep'));
+same('from the root, tests from inside', ["orders.pep\nok      all\n1 of 1 tests passed in 1 file\n", '', 0], $at("{$root}/shop/deep", 'test'));
+same('from the root, check and build', ['', '', 0], $at("{$root}/shop", "check deep/orders.pep && {$pep} build ../main.pep -o {$folder}/out"));
+same('from the root, built', ["crab one deep\n", '', 0], execute("{$folder}/out"));
+same('a link does not lead to what is above its end', ["far\n", '', 0], $at($root, 'run linked.pep'));
+$looked = "in the folder of this file or in one above it: `{$root}/shop`, `{$root}`, `{$folder}/home`. The path starts from one of those.\n";
+same('not there from the root, and not looked for above home', ['', "shop/missing.pep:1:5  There is no file `crab/nothing.pep` {$looked}shop/missing.pep:2:5  There is no file `outside.pep` {$looked}shop/missing.pep:3:5  There is no file `home/me/project/crab/app.pep` {$looked}Write: use \"/crab/app\"\n", 1], $at($root, 'check shop/missing.pep'));
+same('outside of home it goes on', ['', "shop/missing.pep:1:5  There is no file `crab/nothing.pep` in the folder of this file or in one above it: `{$root}/shop`, `{$root}`, `{$folder}/home` and " . (substr_count($folder, '/') + 1) . " more. The path starts from one of those.\n", 1], execute("cd {$root} && echo 'use \"/crab/nothing\"' > shop/missing.pep && HOME=/nowhere {$pep} check shop/missing.pep"));
 
 // A function of another file answers requests, and rows become a struct of one.
 $web = [

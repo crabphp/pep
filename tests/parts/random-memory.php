@@ -110,10 +110,10 @@ final class RandomMemory
         $pep .= self::GENERIC;
         $php .= self::GENERIC_PHP;
         // Names for types, fields that are only named, and ways that end the program, which nothing takes.
-        $pep .= "type TT = string\ntype TL = list<TT>\ntype TS = S\ntype TM = list<TS>\ntype TO = TT?\ntype TE = E\ntype TD = map<string, TT>\ntype TU = fn(TT): string\ntype TY = TU?\ntype TV = list<TU>\ntype TB = fn(TS): S fails Plain, Bad\n"
+        $pep .= "type TT = string\ntype TL = list<TT>\ntype TS = S\ntype TM = list<TS>\ntype TO = TT?\ntype TE = E\ntype TD = map<string, TT>\ntype TU = fn(TT): string\ntype TY = TU?\ntype TV = list<TU>\ntype TB = fn(TS): S fails XQ\ntype XP = Plain | Bad\ntype XQ = XP\n"
             . "fn makeS(t: TT, l: TL, n: int): S { TS { t, n, l } }\nfn makeE(t: string, l: list<string>): TE { if t.len % 2 == 0 { E.Two { t, l } } else { TE.Two { l\n t } } }\n"
             . "fn sure(o: TO, t: string): string { o ?? if t.len < 0 { program.exit(9) } else { t } }\nfn longer(l: TL): TL {\nvar m = l\nm.push(\"z\")\nif m.len > 0 { return m }\nprogram.exit(9)\n}\n"
-            . "fn never(t: string, l: list<string>, s: S): S fails Plain, Bad {\nvar kept = l\nkept.push(t)\nif t.len % 2 == 0 { fail Plain }\nfail Bad { t, l: kept, s }\n}\nfn onlyBad(t: TT, l: TL, s: TS): string fails Bad { fail Bad { t, s, l } }\n";
+            . "fn never(t: string, l: list<string>, s: S): S fails Plain, Bad {\nvar kept = l\nkept.push(t)\nif t.len % 2 == 0 { fail Plain }\nfail Bad { t, l: kept, s }\n}\ntype XB = Bad\nfn onlyBad(t: TT, l: TL, s: TS): string fails XB { fail Bad { t, s, l } }\n";
         $php .= "function makeS(\$t, \$l, \$n) { return ['t' => \$t, 'l' => \$l, 'n' => \$n, 'o' => null, 'f' => 1.0]; }\nfunction makeE(\$t, \$l) { return [1, \$t, \$l]; }\nfunction sure(\$o, \$t) { return \$o ?? \$t; }\nfunction longer(\$l) { \$l[] = 'z'; return \$l; }\nfunction nothing(...\$given) {}\n";
         for ($i = 0; $i < 3; $i++) {
             [$x, $y] = $i === 0 ? ['', ''] : $this->block([['a', 'T', false]], 0, 0);
@@ -126,7 +126,7 @@ final class RandomMemory
         [$x, $y] = $this->block([['c', 'S', false]], 0, 0);
         [$p, $q] = $this->value('S', [['c', 'S', false]], 1, 0);
         [$badPep, $badPhp] = $this->bad([['c', 'S', false]], 0);
-        $pep .= "fn isLong(s: S): bool { s.t.len + s.l.join(\"\").len + (s.o ?? \"\").len > 60 }\nfn odd(c: S): S fails Plain, Bad {\nif isLong(c) { return S { t: \"long\" } }\n{$x}if c.n % 3 == 0 { fail Plain }\nif c.t.len % 3 == 0 { fail {$badPep} }\n{$p}\n}\n";
+        $pep .= "fn isLong(s: S): bool { s.t.len + s.l.join(\"\").len + (s.o ?? \"\").len > 60 }\nfn odd(c: S): S fails XP, Plain {\nif isLong(c) { return S { t: \"long\" } }\n{$x}if c.n % 3 == 0 { fail Plain }\nif c.t.len % 3 == 0 { fail {$badPep} }\n{$p}\n}\n";
         $php .= "function isLong(\$s) { return strlen(\$s['t'] . implode('', \$s['l']) . \$s['o']) > 60; }\nfunction odd(\$c) {\nif (isLong(\$c)) return ['t' => 'long', 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0];\n{$y}if (\$c['n'] % 3 === 0) throw new Plain();\nif (strlen(\$c['t']) % 3 === 0) throw {$badPhp};\nreturn {$q};\n}\n";
         $this->hasOdd = true;
         foreach (str_split($this->given) as $f => $type) {
@@ -147,7 +147,7 @@ final class RandomMemory
                 4 => $this->arms($type, $scope, $f),
                 default => [$p, "return {$q}"],
             };
-            $pep .= "fn f{$type}(a: string, b: list<string>, c: S, d: list<S>): {$written} fails Plain, Bad {\n{$x}for z in b { var w = z + \"w\"\nif w.len > 9 { {$out} } }\n{$end}\n}\n";
+            $pep .= "fn f{$type}(a: string, b: list<string>, c: S, d: list<S>): {$written} fails {$this->fails()} {\n{$x}for z in b { var w = z + \"w\"\nif w.len > 9 { {$out} } }\n{$end}\n}\n";
             $php .= "function f{$type}(\$a, \$b, \$c, \$d) {\n{$y}foreach (\$b as \$z) { \$w = \$z . 'w'; if (strlen(\$w) > 9) {$gone}; }\n{$last};\n}\n";
         }
         $this->mayFail = false;
@@ -245,7 +245,7 @@ final class RandomMemory
         for ($file = 0; $file <= $count; $file++) {
             $uses = $names = [];
             $body = ($bodies[$file] ?? '') . ($file === 0 ? $script : '');
-            $body = preg_replace_callback('/(?<![\w.])(?:' . implode('|', array_keys($places)) . ')\b/', static function (array $found) use ($places, $paths, $file, &$uses, &$names): string {
+            $body = preg_replace_callback('/(?:(?<![\w.])|(?<=\.{3}))(?:' . implode('|', array_keys($places)) . ')\b/', static function (array $found) use ($places, $paths, $file, &$uses, &$names): string {
                 $of = $places[$found[0]];
                 if ($of === $file) {
                     return $found[0];
@@ -253,6 +253,10 @@ final class RandomMemory
                 if (!isset($names[$of])) {
                     $path = str_repeat('../', substr_count($paths[$file], '/')) . $paths[$of];
                     $names[$of] = basename($path);
+                    if (mt_rand(0, 1) && ($paths[$of] !== 'one' || $file < 2)) {
+                        // From the root. Below `sub` that is another `one`.
+                        $path = "/{$paths[$of]}";
+                    }
                     if (mt_rand(0, 2) === 0 || count(array_keys($names, $names[$of], true)) > 1) {
                         $names[$of] = "file{$of}";
                     }
@@ -320,6 +324,12 @@ final class RandomMemory
         return ["{$call} catch { {$arms} }", "c({$called}, {$handler})"];
     }
 
+    /** Both errors, one by one or by the name of a set. */
+    private function fails(): string
+    {
+        return ['Plain, Bad', 'Bad, Plain', 'XP', 'XQ', 'XB, Plain', 'XB, XP'][mt_rand(0, 5)];
+    }
+
     /** @return array{string, string} */
     private function bad(array $scope, int $functions): array
     {
@@ -340,7 +350,7 @@ final class RandomMemory
             return (str_contains('wyz', $type) ? 'Way' : 'Box') . "<{$this->type(self::INSIDE[$type])}>";
         }
 
-        return ['T' => 'string', 'L' => 'list<string>', 'S' => 'S', 'M' => 'list<S>', 'O' => 'string?', 'X' => 'S?', 'I' => 'int?', 'E' => 'E', 'D' => 'map<string, string>', 'G' => 'map<int, list<string>>', 'P' => 'P', 'Q' => 'list<P>', 'R' => 'float', 'F' => 'list<float>', 'H' => 'map<string, float>', 'J' => 'float?', 'U' => 'fn(string): string', 'V' => 'list<fn(string): string>', 'W' => 'F', 'Y' => '(fn(string): string)?', 'Z' => 'map<string, fn(string): string>', 'B' => 'fn(S): S fails Plain, Bad', 'A' => 'map<int, list<fn(string): string>>'][$type];
+        return ['T' => 'string', 'L' => 'list<string>', 'S' => 'S', 'M' => 'list<S>', 'O' => 'string?', 'X' => 'S?', 'I' => 'int?', 'E' => 'E', 'D' => 'map<string, string>', 'G' => 'map<int, list<string>>', 'P' => 'P', 'Q' => 'list<P>', 'R' => 'float', 'F' => 'list<float>', 'H' => 'map<string, float>', 'J' => 'float?', 'U' => 'fn(string): string', 'V' => 'list<fn(string): string>', 'W' => 'F', 'Y' => '(fn(string): string)?', 'Z' => 'map<string, fn(string): string>', 'B' => "fn(S): S fails {$this->fails()}", 'A' => 'map<int, list<fn(string): string>>'][$type];
     }
 
     private function block(array $scope, int $depth, int $functions): array
@@ -630,6 +640,8 @@ final class RandomMemory
             'O', 'X', 'I', 'E', 'P', 'U', 'Y', 'B', 'w', 'y', 'z' => [],
             'k', 's', 'u', 'o', 'l' => [
                 ["{$v}.one = {$a}\n", "\$u = {$b}; \${$v}['one'] = \$u;\n"],
+                ["{$v} = Box { ...{$v}, all: [{$a}, {$v}.one] }\n", "\$u = {$b}; \${$v}['all'] = [\$u, \${$v}['one']];\n"],
+                ["let {$popped} = Box { ...{$v}, one: {$a} }\n{$v}.all.push({$popped}.one)\n{$v} = Box { ...{$popped}, all: {$v}.all.slice(0, 3) }\n", "\$u = {$b}; \${$v}['one'] = \$u; \${$v}['all'][] = \$u; \${$v}['all'] = array_slice(\${$v}['all'], 0, 3);\n"],
                 ["{$v}.o = {$a}\n", "\$u = {$b}; \${$v}['o'] = \$u;\n"],
                 ["{$v}.all.push({$a})\nif {$v}.all.len > 9 { {$v}.all = [{$v}.one] }\n", "\$u = {$b}; \${$v}['all'][] = \$u; if (count(\${$v}['all']) > 9) \${$v}['all'] = [\${$v}['one']];\n"],
                 ["{$v}.more[\"m\"] = {$a}\nlet {$popped} = {$v}\n{$v}.more.remove(\"a\")\n{$v}.one = unboxed({$popped}, 2)\n", "\$u = {$b}; \${$v}['more']['m'] = \$u; \$u = unboxed(\${$v}, 2); unset(\${$v}['more']['a']); \${$v}['one'] = \$u;\n"],
@@ -704,6 +716,11 @@ final class RandomMemory
                 ["{$v}.o = {$x2}\n", "\$u = {$y2}; \${$v}['o'] = \$u;\n"],
                 ["{$v}.l = {$l}\n", "\$u = {$m}; \${$v}['l'] = \$u;\n"],
                 ["let f{$popped} = keepS\nlet {$popped} = f{$popped}({$v})\n{$v}.t += \"+\"\n{$v}.l = {$l}\nprint({$popped}.t + {$popped}.l.join(\"\"))\n", "\${$popped} = \${$v};\n\${$v}['t'] .= '+'; \$u = {$m}; \${$v}['l'] = \$u;\np(\${$popped}['t'] . implode('', \${$popped}['l']));\n"],
+                // Made from itself, and from one that gets another value then, or is not used again.
+                ["{$v} = S { ...{$v}, t: {$t}, l: {$l} }\n", "\${$v} = array_replace(\${$v}, ['t' => {$u}, 'l' => {$m}]);\n"],
+                ["{$v} = S { ...{$v}, t: {$v}.t + {$v}.l.join(\"\").slice(0, 9), o: {$x2} }\nif {$v}.t.len > 200 { {$v}.t = \"cut\" }\n", "\${$v} = array_replace(\${$v}, ['t' => \${$v}['t'] . substr(implode('', \${$v}['l']), 0, 9), 'o' => {$y2}]);\nif (strlen(\${$v}['t']) > 200) \${$v}['t'] = 'cut';\n"],
+                ["var {$popped} = [S { ...{$v}, n: 3 }, S { ...{$v}, o: {$x2} }]\n{$v} = {$x}\n{$popped}[1].l.push({$t3})\n{$popped}[0].t += \"+\"\nprint({$popped}[0].t + {$popped}[1].t + {$popped}[1].l.join(\"\"))\n", "\${$popped} = [array_replace(\${$v}, ['n' => 3]), array_replace(\${$v}, ['o' => {$y2}])];\n\${$v} = {$y};\n\$u = {$u3}; \${$popped}[1]['l'][] = \$u;\n\${$popped}[0]['t'] .= '+';\np(\${$popped}[0]['t'] . \${$popped}[1]['t'] . implode('', \${$popped}[1]['l']));\n"],
+                ["var {$popped} = S { ...{$v}, l: {$l} }\n{$v} = {$x}\n{$popped}.t += {$popped}.o ?? \"+\"\nprint({$popped}.t)\n", "\${$popped} = array_replace(\${$v}, ['l' => {$m}]);\n\${$v} = {$y};\n\${$popped}['t'] .= \${$popped}['o'] ?? '+';\np(\${$popped}['t']);\n"],
                 ["{$v}.l.push({$t})\n{$v}.n += 1\n", "\$u = {$u}; \${$v}['l'][] = \$u; \${$v}['n']++;\n"],
             ],
             'M' => [
@@ -949,7 +966,12 @@ final class RandomMemory
             [$c, $d] = $this->value('L', $scope, max(0, $depth - 1), $functions);
             [$e, $f] = $this->value('O', $scope, max(0, $depth - 1), $functions);
             [$r, $s] = $this->value('R', $scope, max(0, $depth - 1), $functions);
-            return match (mt_rand(0, 5)) {
+            [$g, $h] = $depth > 0 ? $this->value('S', $scope, $depth - 1, $functions) : ['keepS(S { t: "from", n: 4 })', "['t' => 'from', 'l' => [], 'n' => 4, 'o' => null, 'f' => 1.0]"];
+            return match (mt_rand(0, 8)) {
+                // From another one, of which a field may change while the others are worked out.
+                6 => ["S { ...{$g}, t: {$a} }", "array_replace({$h}, ['t' => {$b}])"],
+                7 => ["S { ...{$g}\nl: {$c}, n: {$number} }", "array_replace({$h}, ['l' => {$d}, 'n' => {$same}])"],
+                8 => ["S { ...{$g}, o: {$e}, t: {$a}, f: {$r} }", "array_replace({$h}, ['o' => {$f}, 't' => {$b}, 'f' => {$s}])"],
                 5 => ["makeS({$a}, {$c}, {$number})", "makeS({$b}, {$d}, {$same})"],
                 0 => ["S { t: {$a} }", "['t' => {$b}, 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0]"],
                 3 => ["S { t: {$a}, f: {$r} }", "['t' => {$b}, 'l' => [], 'n' => 7, 'o' => null, 'f' => {$s}]"],
@@ -982,7 +1004,9 @@ final class RandomMemory
                 ["Box { one: {$a} }", "box({$b})"],
                 ["Box { all: [{$c}, {$a}], one: {$a}, how: itself }", "box({$b}, [{$d}, {$b}])"],
                 ["through(boxed({$a}, {$c}))", "boxed({$b}, {$d})"],
-            ][mt_rand(0, 3)];
+                // With the other fields of one that is made for it.
+                ["Box { ...boxed({$a}, {$c}), one: {$c} }", "[...boxed({$b}, {$d}), 'one' => {$d}]"],
+            ][mt_rand(0, 4)];
         }
         [$w, $x] = $depth > 0 ? $this->value($type, $scope, $depth - 1, $functions) : ['Way.Gone', '[0]'];
 

@@ -68,6 +68,47 @@ foreach ([
 // Growing does not copy everything each time: 100,000 letters, and far less than their square.
 modes('text grows in place', "var s = \"\"\nfor i in 0..100000 { s = s + \"x\" }\nvar t = \"\"\nfor i in 0..100000 { t += \"x\" }\nprint(s.len + t.len)", "200000\n", 2_000_000);
 modes('a list that moves is not copied', "var all = [[1]]\nfor i in 0..10 { var l: list<int> = []\n for j in 0..10000 { l.push(j) }\n all.push(l) }\nprint(all[10].len)", "10000\n", 10 * 320_000);
+
+// A struct made from another one: a text of 1,000,000 bytes is copied only when both go on in a `var`.
+$request = "struct User { name: string }\nstruct Request { path: string, body: string, tags: list<string> = [], n: int = 0, user: User? = none }\n"
+    . "fn size(r: Request): int { r.body.len + r.path.len + r.tags.len + (r.user ?? User { name: \"\" }).name.len }\nlet user = User { name: \"Dau\" }\n"
+    . "var body = \"\"\nfor i in 0..1000 { body += \"x\" }\nvar large = \"\"\nfor i in 0..1000 { large += body }\nvar old = Request { path: \"/a\", body: large, tags: [\"t\"] }\n";
+// Making it takes 2,000,000 and some, as the text grows.
+$before = 2_100_000;
+foreach ([
+    'in a let' => ["let new = Request { ...old, user }\nprint(size(new))\nprint(size(old))", "1000006\n1000003\n", 0],
+    'for a call' => ["fn next(r: Request, user: User): int { size(Request { ...r, user }) }\nprint(next(old, user))\nprint(size(old))", "1000006\n1000003\n", 0],
+    'in a var, and the old one is not used again' => ["var new = Request { ...old, user }\nnew.n += 1\nprint(size(new))", "1000006\n", 0],
+    'in a var, and the old one is used again' => ["var new = Request { ...old, user }\nnew.path += \"b\"\nprint(size(new))\nprint(size(old))", "1000007\n1000003\n", 1],
+    'in the same var' => ["old = Request { ...old, user }\nprint(size(old))", "1000006\n", 0],
+    'in the same var, again and again' => ["for i in 0..100 { old = Request { ...old, n: old.n + i, path: old.path + \"b\" } }\nprint(size(old) + old.n)", "1005053\n", 0],
+    'only some fields' => ["var new = Request { ...old, body: \"\" }\nnew.n += 1\nprint(size(new))\nprint(size(old))", "3\n1000003\n", 0],
+    'next to all of it' => ["struct Both { a: Request, b: Request, c: list<Request> }\nvar both = Both { a: old, b: Request { ...old, n: 1 }, c: [Request { ...old, user }] }\nboth.b.n += 1\nprint(size(both.a) + size(both.b) + size(both.c[0]))", "3000012\n", 2],
+    'twice, and all of it last' => ["struct Both { a: Request, b: Request, c: list<Request> }\nvar both = Both { a: Request { ...old, n: 1 }, b: Request { ...old, user }, c: [old] }\nboth.b.n += 1\nprint(size(both.a) + size(both.b) + size(both.c[0]))", "3000012\n", 2],
+    'and a field of it in another one' => ["var new = Request { ...old, path: old.body }\nnew.n += 1\nprint(size(new))", "2000001\n", 1],
+    'from one that changes on the way' => ["var new = Request { ...old, n: if old.n == 0 { old.path = \"/changed\"\n old = Request { path: \"/z\", body: \"\" }\n 5 } else { 6 } }\nnew.n += 1\nprint(\"{new.path} {old.path} {new.n} {size(new)}\")", "/a /z 6 1000003\n", 2],
+    'from what a call gives' => ["fn make(): Request { Request { path: \"/m\", body: \"m\" + \"n\" } }\nlet new = Request { ...make(), user }\nprint(size(new))", "7\n", 0],
+] as $name => [$source, $expected, $copies]) {
+    modes("a struct from another one, {$name}", $request . $source, $expected, $before + $copies * 1_000_000);
+}
+modes('what is missing, functions, enums and maps go along', <<<'PEP'
+    enum Kind { Empty, Named { name: string } }
+    struct All { a: string? = none, b: int? = none, f: fn(string): string, k: Kind = Kind.Empty, m: map<string, list<string>> = [], x: float = 1, s: string }
+    let tail = "t" + "{(1)}"
+    var all = All { a: "a" + "b", b: 5, f: fn(x) { x + tail }, k: Kind.Named { name: "k" + "n" }, m: ["m": ["l" + "i"]], s: "s" + "t" }
+    fn show(all: All): string { "{all.a ?? "none"} {all.b ?? -1} {(all.f)("f")} {match all.k { Empty -> "empty", Named { name } -> name }} {(all.m["m"] ?? []).join(",")} {all.x} {all.s}" }
+    var more = All { ...all
+        s: "new" }
+    more.a = none
+    print(show(more))
+    all = All { ...more, x: 2.5, k: Kind.Empty }
+    print(show(all))
+    all = All { ...all }
+    var last: list<All?> = [none, All { ...all, b: none, f: fn(x) { x } }]
+    if let one = last[1] { print(show(one)) }
+    print(show(All { ...if all.x > 2 { all } else { fail Never }, a: "z" }))
+    error Never
+    PEP, "none 5 ft1 kn li 1.0 new\nnone 5 ft1 empty li 2.5 new\nnone -1 f empty li 2.5 new\nz 5 ft1 empty li 2.5 new\n");
 modes('list grows in place', "var l: list<int> = []\nfor i in 0..100000 { l.push(i) }\nprint(l.len)", "100000\n", 4_000_000);
 
 // What a function ends in leaves it with one copy, as with `return`: 3.0 MB to make the list, and 2.2 MB for that copy.

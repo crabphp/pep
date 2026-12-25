@@ -259,7 +259,7 @@ final class GenericChecker extends Checker
             throw new Problem($node->position, "`{$node->struct}` is {$open->described()}, and no struct.");
         }
 
-        return $this->filled($node->struct, $open, $node->fields, $open->fields, $node->struct, $expected, $node->position);
+        return $this->filled($node->struct, $open, $node->fields, $open->fields, $node->struct, $expected, $node->position, $node->from);
     }
 
     protected function variantOf(VariantOf $node, ?Type $expected): Type
@@ -286,11 +286,12 @@ final class GenericChecker extends Checker
      *
      * @param list<array{Position, string, Expression}> $written
      * @param array<string, array{type: Type, default: ?Expression}> $fields
+     * @param ?Expression $from What the other fields come from, which has to be of the same type.
      */
-    private function filled(string $name, Type $open, array $written, array $fields, string $owner, ?Type $expected, Position $position): Type
+    private function filled(string $name, Type $open, array $written, array $fields, string $owner, ?Type $expected, Position $position, ?Expression $from = null): Type
     {
-        $given = [];
-        $this->fields($written, $fields, $owner, $position, $given);
+        $given = $from === null ? [] : [[$from, $open, 'What stands behind `...`']];
+        $this->fields($written, $fields, $owner, $position, $from !== null, $given);
 
         return $this->generics->typeOf($name, $this->generics->solve($name, $given, $open, $expected, $position), $position);
     }

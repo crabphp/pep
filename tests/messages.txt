@@ -1060,17 +1060,6 @@ let order = Order { id: 1 }
 2:13 `Order` needs its field `note`. It may be left out when the struct says `note: string? = none`.
 Write: note: none
 ====
-struct Order { id: int, note: string? }
-let order = Order { ..other, id: 1 }
-----
-2:21 A struct with other values is a copy of it in a `var`, changed.
-Write: var other = user
-====
-let all = [...some, 1]
-----
-1:12 Pep has no `...`. Two lists are joined with `+`, and a struct with other values is a copy of it in a `var`, changed.
-Write: a + b
-====
 # A line that starts with an operator.
 let routes = [1]
     + [
@@ -1288,9 +1277,9 @@ let n: N? = none
 Write: N
 ====
 error E
-type F = E
+type F = list<E>
 ----
-2:10 `E` is an error, and those are only for `fail`, `fails` and `catch`.
+2:15 `E` is an error, and those are only for `fail`, `fails` and `catch`.
 ====
 if true { type G = int }
 ----
@@ -1313,7 +1302,7 @@ Write: struct Handler {
 ====
 type Id = int | string
 ----
-1:15 What can be one of several is an `enum`.
+1:15 A `|` stands only between the names of errors. What can be one of several is an `enum`.
 Write: enum Id { ... }
 ====
 type Handler fn(int): int
@@ -1407,6 +1396,218 @@ assert take(1) fails TooFew { left: 3 }
 ----
 3:29 `fails` takes the name of one error. To look at what is in it, use `catch`.
 Write: let left = take(9) catch { TooFew { left } -> left }
+====
+# A struct made from another one.
+struct User { name: string, age: int = 1 }
+struct Todo { title: string }
+let user = User { name: "Dau" }
+let b = User { ..user, age: 2 }
+let c = User { age: 2, ...user }
+let d = User { ...user, ...user }
+let g = { ...user, age: 2 }
+let h = User { ...user age: 2 }
+let i = User { ... }
+----
+4:16 The other fields of a struct come from another one with `...`.
+Write: User { ...other }
+5:24 The `...` stands once in a struct, before all of its fields.
+Write: User { ...other, age: ... }
+6:25 The `...` stands once in a struct, before all of its fields.
+Write: User { ...other, name: ... }
+7:9 Before the `{` stands which struct it is.
+Write: User { ...user, name: "Dau" }
+8:24 Expected `,`, found `age`.
+Write: User { ...user, ... }
+9:20 Expected a value, found `}`.
+====
+struct User { name: string, age: int = 1 }
+let users = [User { name: "Dau" }]
+let a = User { ...users.first(), age: 2 }
+let b = User { ...none, age: 2 }
+let c = User { ...users[0].name, age: 2 }
+----
+3:25 This may be missing: it is `User?`. Use `if let`, or give another value with `??`.
+Write: if let value = users.first() {
+4:19 Here has to be `User`, and `none` is only for a type with a `?`.
+5:28 The other fields of a `User` come from another `User`, and this is a `string`.
+====
+enum Shape { Square { side: int }, Empty }
+error Gone { id: int, tag: string }
+let shape = Shape.Square { side: 1 }
+let a = Shape.Square { ...shape, side: 2 }
+if shape == Shape.Square { ...shape } { print(1) }
+fn f(id: int) fails Gone { fail Gone { ...id, tag: "a" } }
+let side = match shape { Square { side, ... } -> side, Empty -> 0 }
+----
+4:27 Only a struct is made from another one, as an enum may be another variant. Take the fields out with `match`.
+Write: Square { ... } -> Shape.Square { ... }
+5:31 Only a struct is made from another one, as an enum may be another variant. Take the fields out with `match`.
+Write: Square { ... } -> Shape.Square { ... }
+6:43 An error is no value, so none can be made from another. Name its fields.
+Write: fail Gone { ... }
+7:33 Only the fields that are used have to be named. Without any there are no braces.
+Write: Square -> ...
+====
+let some = [1]
+let all = [...some, 1]
+print(...some)
+fn sum(...all: int): int { 1 }
+let l = match some { [first, ...rest] -> first, _ -> 0 }
+let x = some ...some
+----
+2:12 `...` stands only at the start of a struct, and gives it the fields of another one. Two lists are joined with `+`.
+Write: User { ...user, name: "Dau" }
+3:7 `...` stands only at the start of a struct, and gives it the fields of another one. Two lists are joined with `+`.
+Write: User { ...user, name: "Dau" }
+4:8 `...` stands only at the start of a struct, and gives it the fields of another one. Two lists are joined with `+`.
+Write: User { ...user, name: "Dau" }
+5:30 `...` stands only at the start of a struct, and gives it the fields of another one. Two lists are joined with `+`.
+Write: User { ...user, name: "Dau" }
+6:14 `...` stands only at the start of a struct, and gives it the fields of another one. Two lists are joined with `+`.
+Write: User { ...user, name: "Dau" }
+====
+struct User { name: string, age: int = 1 }
+struct Todo { title: string }
+let user = User { name: "Dau" }
+let a = User { ...Todo { title: "a" }, age: 2 }
+let b = User { ...user, agee: 2 }
+let c = User { ...user, city }
+let d = User { ...user, age: "2" }
+let e = User { ...user, age: 2, age: 3 }
+let f = User { ...other, age: 2 }
+----
+4:19 The other fields of a `User` come from another `User`, and this is `Todo`.
+5:25 `User` has no field `agee`. It has `name`, `age`.
+6:25 `User` has no field `city`. It has `name`, `age`.
+7:30 `age` needs an `int`, and this is a `string`.
+8:33 `age` is given twice.
+9:19 There is nothing called `other`.
+====
+# A set of errors.
+error Stop { status: int = 400 }
+error Gone
+struct User { name: string }
+type Id = int | string
+type Some = Stop | User
+type Maybe = Stop | Gone?
+type Many = list<int> | Gone
+type Other = Stop | Nothing
+type Id2 = int
+type More = Gone | Id2
+fn a(): int fails Some { 1 }
+fn b(): int fails Id2 { 1 }
+----
+4:15 A `|` stands only between the names of errors. What can be one of several is an `enum`.
+Write: enum Id { ... }
+6:19 A `|` stands only between the names of errors. What can be one of several is an `enum`.
+Write: enum Maybe { ... }
+7:23 A `|` stands only between the names of errors. What can be one of several is an `enum`.
+Write: enum Many { ... }
+====
+error Stop { status: int = 400 }
+error Gone
+struct User { name: string }
+type Some = Stop | User
+type Other = Stop | Nothing
+type Id = int
+type More = Gone | Id
+type Twice = Gone | Gone
+fn a(): int fails Some { 1 }
+fn b(): int fails Id { 1 }
+fn c(): int fails User { 1 }
+----
+4:20 `User` is no error, and a `|` stands only between the names of errors. What can be one of several is an `enum`.
+Write: enum Some { ... }
+5:21 There is no error `Nothing`.
+Write: error Nothing
+7:20 `Id` is no error, and a `|` stands only between the names of errors. What can be one of several is an `enum`.
+Write: enum More { ... }
+8:21 `Gone` is listed twice.
+10:19 `Id` is a type, not an error.
+Write: type Id = NotFound | ...
+11:19 `User` is a struct, not an error.
+Write: error User
+====
+error Stop { status: int = 400 }
+error Gone
+type A = B | Stop
+type B = Gone | A
+type C = C | Gone
+type D = E
+type E = D
+----
+3:6 `A` would have itself in it, without end. Name the errors.
+5:6 `C` would have itself in it, without end. Name the errors.
+6:6 `D` would have itself in it, without end. Only a `struct` or an `enum` can have that.
+====
+error Stop { status: int = 400 }
+error Gone
+type Problems = Stop | Gone
+type One = Gone
+fn a(problem: Problems): int { 1 }
+fn b(): list<One> { [] }
+fn c(n: int): int fails Problems { if n == 1 { fail Problems }
+    if n == 2 { fail Problems { status: 1 } }
+    fail Gone }
+fn d(): int fails Problems, Problems { 1 }
+fn e(): int fails Stop { c(1)? }
+let x: Problems = 1
+let y = Problems { status: 1 }
+let z = c(1)
+let w = c(1) catch { Problems -> 1 }
+let v = c(1) catch { Gone -> 1 }
+let u = c(1) catch { Other -> 1 }
+assert c(1) fails Problems
+struct User { problem: Problems? }
+const limit: Problems = 1
+type Read = fn(): int fails Problems
+let read: Read = fn() { 1 }
+let never: fn(): int = c
+----
+5:15 `Problems` is a set of errors, and stands only after `fails`.
+Write: fails Problems
+6:14 `One` is a set of errors, and stands only after `fails`.
+Write: fails One
+7:53 `Problems` is a set of errors, and here stands the name of one.
+Write: Stop
+8:22 `Problems` is a set of errors, and here stands the name of one.
+Write: Stop
+10:29 `Problems` is listed twice.
+11:30 This function has to say that it can fail with `Gone`.
+Write: fails Stop, Gone
+12:8 `Problems` is a set of errors, and stands only after `fails`.
+Write: fails Problems
+13:9 `Problems` is a set of errors, and stands only after `fails`.
+Write: fails Problems
+14:9 `c` can fail with `Stop` and `Gone`. Pass that on with `?`, or handle it with `catch`.
+Write: c(...)?
+15:22 `Problems` is a set of errors, and an arm is for one. All that are left have the arm `_`.
+Write: _ -> ...
+16:14 `c` can also fail with `Stop`. Handle it, or pass it on with `?` after the `}`.
+Write: Stop -> ...
+17:22 `c` does not fail with `Other`, but with `Stop` and `Gone`.
+18:19 `Problems` is a set of errors, and here stands the name of one.
+Write: Stop
+19:24 `Problems` is a set of errors, and stands only after `fails`.
+Write: fails Problems
+20:14 A constant is an `int`, a `float`, a `bool` or a `string`. Let a function give any other value.
+23:24 `never` is a `fn(): int`, but this is a `fn(int): int fails Gone, Stop`.
+====
+error Gone
+type Problems = Gone
+const limit: Problems = 1
+let x = Problems.Gone
+----
+3:14 A constant is an `int`, a `float`, a `bool` or a `string`. Let a function give any other value.
+4:9 `Problems` is a set of errors, and stands only after `fails`.
+Write: fails Problems
+====
+error Gone
+error Closed
+fn a(): int fails Gone | Closed { 1 }
+----
+3:24 After `fails` a comma stands between two errors. A `|` stands between them where a `type` gives them a name.
+Write: fails Gone, Closed
 ====
 # Generics: what is wrong for every type is told once, also when nothing uses it.
 fn first<T>(items: list<T>): T? { itms.get(0) }
@@ -1882,3 +2083,43 @@ fn f<T>(x: T?): T { x }
 fn f<T>(x: T): bool { x == none }
 ----
 1:25 This is a `T`, and always there.
+====
+struct Page<T> { items: list<T>, total: int }
+let p = Page { items: [1], total: 1 }
+let q = Page { ...p, items: ["a"] }
+----
+3:30 This list has an `int` in it, and this is a `string`.
+====
+struct Page<T> { items: list<T>, total: int }
+let p = Page { ...5, total: 1 }
+----
+2:19 What stands behind `...` needs `Page<T>`, and this is an `int`.
+====
+struct Page<T> { items: list<T>, total: int }
+let all = [Page { items: [1], total: 1 }]
+let p = Page { ...all.get(0), total: 1 }
+----
+3:23 What stands behind `...` needs `Page<T>`, and this is `Page<int>?`.
+====
+error A
+error B
+type Bad<T> = A | B
+----
+3:10 A set of errors takes no types in `< >`, as an error has none.
+Write: type Bad = ...
+====
+error A
+error B
+type Bad<T> = T | B
+----
+3:10 A set of errors takes no types in `< >`, as an error has none.
+Write: type Bad = ...
+====
+error A
+error B
+type Bad = A | B
+fn f<T>(x: T): T fails Bad { fail A }
+f(1)
+----
+5:1 `f` can fail with `A` and `B`. Pass that on with `?`, or handle it with `catch`.
+Write: f(...)?
