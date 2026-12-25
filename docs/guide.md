@@ -326,7 +326,7 @@ A list can give the place as well: `for i, name in names {`.
 
 ## Structs
 
-Names of types start with a capital, all other names do not. A field with a default may be left out. Fields stand on their own lines or have commas between them.
+Names of types start with a capital, all other names do not. A field with a default may be left out; the default sees no variables, calls no function and cannot fail. Fields stand on their own lines or have commas between them.
 
 ```pep
 struct User {

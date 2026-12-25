@@ -2388,3 +2388,29 @@ Write: json.valueOf(c.note)
 Write: note: string?
 6:1 `json.changed` changes nothing, and what it gives is not used.
 Write: let other = json.changed(c.note, "a")
+====
+# The default of a field cannot leave.
+error Bad
+struct S { n: int = if 1 == 2 { 1 } else { fail Bad } }
+struct R { n: int = if true { 1 } else { return 5 }, l: list<int> = [1].map(fn(x): int fails Bad { fail Bad })? }
+struct Box<T> { one: T? = none, n: int = if 1 == 2 { 1 } else { fail Bad } }
+struct Open<T> { one: T? = none, n: int = x, m: int = 1 }
+enum E { A { n: int = if 1 == 2 { 1 } else { fail Bad }, f: fn(): int fails Bad = fn() { fail Bad } }, B }
+error Worse { n: int = if 1 == 2 { 1 } else { fail Bad } }
+fn f(x: int): int { x }
+let box: Box<int> = Box { }
+let open: Open<int> = Open { }
+print(f(1))
+----
+2:44 A default cannot fail, and this one can with `Bad`. Handle it here with `catch`.
+Write: Bad -> ...
+3:42 A default gives a value, and has nothing to return from.
+3:77 This function can fail with `Bad`, and here it may not fail. Handle it in the function with `catch`.
+Write: Bad -> ...
+4:65 A default cannot fail, and this one can with `Bad`. Handle it here with `catch`.
+Write: Bad -> ...
+5:43 There is nothing called `x`.
+6:46 A default cannot fail, and this one can with `Bad`. Handle it here with `catch`.
+Write: Bad -> ...
+7:47 A default cannot fail, and this one can with `Bad`. Handle it here with `catch`.
+Write: Bad -> ...

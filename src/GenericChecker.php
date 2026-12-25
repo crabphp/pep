@@ -179,15 +179,13 @@ final class GenericChecker extends Checker
                 $this->with($types, fn() => $this->bodyOf($node, $signature, $name));
             }),
             fn(StructDeclaration|EnumDeclaration $node, Type $type, array $types): array => $found(function () use ($node, $type, $types): void {
-                $this->isDefault = true;
                 foreach ($node instanceof StructDeclaration ? [$type->fields] : $type->variants as $fields) {
                     foreach ($fields as $name => $field) {
                         if ($field['default'] !== null) {
-                            $this->attempt(fn() => $this->with($types, fn() => $this->expect($field['default'], $field['type'], "`{$name}`")));
+                            $this->attempt(fn() => $this->with($types, fn() => $this->defaultOfField($field['default'], $field['type'], $name)));
                         }
                     }
                 }
-                $this->isDefault = false;
             }),
             $this->problems,
         );

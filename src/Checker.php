@@ -206,9 +206,7 @@ class Checker
         }
         $this->signatures();
         // Only now, as a function can be one.
-        $this->isDefault = true;
         $this->defaults($script);
-        $this->isDefault = false;
         $this->block($script, false);
         foreach ($script->statements as $statement) {
             if ($statement instanceof Declaration) {
@@ -328,10 +326,25 @@ class Checker
             foreach ($all as [$declared, $fields]) {
                 foreach ($declared as [, $name, , $default]) {
                     if ($default !== null && isset($fields[$name])) {
-                        $this->attempt(fn() => $this->expect($default, $fields[$name]['type'], "`{$name}`"));
+                        $this->attempt(fn() => $this->defaultOfField($default, $fields[$name]['type'], $name));
                     }
                 }
             }
+        }
+    }
+
+    /** What a field is when it is left out. It is worked out where that happens, so it sees no variables and cannot leave, as that of a parameter. */
+    protected function defaultOfField(Expression $default, Type $type, string $name): void
+    {
+        $outside = [$this->variables, $this->loops, $this->function];
+        $this->variables = $this->loops = [];
+        $this->function = new Signature([], Type::nothing());
+        $this->isDefault = true;
+        try {
+            $this->expect($default, $type, "`{$name}`");
+        } finally {
+            [$this->variables, $this->loops, $this->function] = $outside;
+            $this->isDefault = false;
         }
     }
 
@@ -1180,7 +1193,7 @@ class Checker
                 ? new Problem($node->position, 'A test gives nothing back. `return` alone ends it.', 'return')
                 : new Problem($node->position, '`return` works only in a function. The script ends with `program.exit`.', 'program.exit(' . ($node->value instanceof Integer ? $node->value->value : 0) . ')');
         }
-        if ($this->ofParameter !== null) {
+        if ($this->isDefault || $this->ofParameter !== null) {
             throw new Problem($node->position, 'A default gives a value, and has nothing to return from.');
         }
         $result = $this->function->result;
@@ -1233,7 +1246,7 @@ class Checker
     private function needListed(array $errors, Position $position): void
     {
         $missing = $this->function === null ? [] : array_diff_key($errors, $this->function->fails);
-        if ($missing !== [] && $this->ofParameter !== null) {
+        if ($missing !== [] && ($this->isDefault || $this->ofParameter !== null)) {
             throw new Problem($position, 'A default cannot fail, and this one can with ' . self::names($missing) . '. Handle it here with `catch`.', array_key_first($missing) . ' -> ...');
         }
         if ($missing !== [] && $this->isGivenAway) {
@@ -1296,7 +1309,7 @@ class Checker
         $write = "{$call} catch { " . implode(', ', array_map(static fn(string $name): string => "{$name} -> ...", array_keys($fails))) . ' }';
 
         return new Problem($node->position, $who . match (true) {
-            $this->ofParameter !== null => ' Handle it with `catch`, as a default cannot fail.',
+            $this->isDefault, $this->ofParameter !== null => ' Handle it with `catch`, as a default cannot fail.',
             $this->isGivenAway => ' Handle it with `catch`, as nothing does where this function goes.',
             default => ' Handle it with `catch`. To pass it on with `?`, this function has to say `fails ' . implode(', ', array_keys($this->function->fails + $fails)) . '`.',
         }, $write);

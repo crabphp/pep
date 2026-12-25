@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-// Parameters with a default, which a call may leave out from the end.
+// Parameters with a default, which a call may leave out from the end, and fields with one.
 
 use Pep\Compiler;
 
@@ -88,6 +88,30 @@ modes('defaults of another file', "use \"app\"\nfn mark(): string { \"mine\" }\n
     fn all(): list<Field> { [Field { name: mark() }] }
     pub fn problem(status: int, message: string = mark(), fields: list<Field> = all()): string { "{status} {message} {fields.len}" }
     PEP]) . '/main.pep');
+
+// The names in a default are its own, wherever a field is left out.
+modes('defaults of fields see nothing of the place', <<<'PEP'
+    enum E { A { x: int }, B }
+    struct S { n: int = match E.A { x: 5 } { A { x } -> x, B -> 0 }, t: string = if let n = ["a" + "b"].get(0) { n } else { "" } }
+    struct Box<T> { one: T, n: int = match E.A { x: 6 } { A { x } -> x, B -> 0 }, s: S = S { } }
+    enum Way { Out { n: int = match E.A { x: 7 } { A { x } -> x, B -> 0 } }, In }
+    error Bad { n: int = match E.A { x: 8 } { A { x } -> x, B -> 0 } }
+    fn bad(x: int): int fails Bad { if x == 1 { fail Bad }
+        if x == 2 { fail Bad { } }
+        x }
+    let x = 1
+    let n = 2
+    let s = S { }
+    print("{x} {n} {s.n} {s.t}")
+    let b = Box { one: "a" + "{x}" }
+    print("{x} {n} {b.one} {b.n} {b.s.n} {b.s.t}")
+    let way = Way.Out
+    match way { Out { n: m } -> print("{x} {n} {m}"), In -> {} }
+    for i in 1..4 { print("{bad(i) catch { Bad { n: m } -> m }} {x} {n}") }
+    let read: S = json.read("\{}")?
+    let all: json.Read<Box<int>> = json.readAll('{"one": 3, "n": "a"}')?
+    print("{read.n} {read.t} {all.value.n} {all.value.s.n} {x} {n}")
+    PEP, "1 2 5 ab\n1 2 a1 6 5 ab\n1 2 7\n8 1 2\n8 1 2\n3 1 2\n5 ab 6 5 1 2\n");
 
 // A mistake that only shows while running is told where the default stands.
 same('a mistake in a default', ['', "test.pep:2:17  Division by zero.\n", 1], program("fn zero(): int { 0 }\nfn f(a: int = 5 / zero()): int { a }\nprint(f(1) - f())"));
