@@ -8,7 +8,7 @@ namespace Pep;
 final class Lexer
 {
     public const array KEYWORDS = [
-        'let', 'var', 'fn', 'struct', 'enum', 'match', 'assert', 'none', 'fail', 'fails', 'catch', 'return', 'if', 'else', 'while', 'for', 'in', 'break', 'continue', 'true', 'false',
+        'let', 'var', 'fn', 'struct', 'enum', 'match', 'assert', 'none', 'fail', 'fails', 'catch', 'return', 'defer', 'if', 'else', 'while', 'for', 'in', 'break', 'continue', 'true', 'false',
     ];
 
     /** @var list<Problem> */

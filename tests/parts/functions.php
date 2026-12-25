@@ -168,7 +168,7 @@ foreach ([
     'let f: fn(int) -> int = double' => '1:16 The result type of a function comes after `:`. Write: fn(int): string',
     'let f: fn(Usr): int = double' => '1:11 There is no type `Usr`.',
     'let f: fn(int): int fails User = double' => '1:27 `User` is a struct, not an error. Write: error User',
-    'fn a(): fn(int): int fails Bad { risky }' => '1:9 This `fails` could be of either function. Put the type of the inner one in parentheses. Write: (fn(int): int) fails NotFound',
+    'fn a(): fn(int): int fails Bad { risky }' => '1:9 This `fails` could be of either function. Put the type of the one that is given back in parentheses: without the `fails` if this function fails, and with it if that one does. Write: fn a(): (fn(int): int) fails Bad {',
     // Without a name.
     'let f = fn(x) { x }' => '1:12 Nothing here says what `x` is, so it needs a type. Write: x: int',
     'let f = fn(x: int) { x }' => '1:22 This value is not used. To give it back, the function needs a result type. Write: ): int {',

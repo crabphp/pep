@@ -54,6 +54,8 @@ Other files see it with a `pub` before it: see [more than one file](#more-than-o
 
 ### Names of variables
 
+The words of the language cannot be names: `let`, `var`, `fn`, `struct`, `enum`, `match`, `assert`, `none`, `fail`, `fails`, `catch`, `return`, `defer`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true` and `false`.
+
 A variable may be called like a part of Pep, such as `file` or `time`. Where it can be seen, `file.name` is about the variable: after `let file = file.read(path)?` there is no `file.write`. So it is with a [file of your own](#more-than-one-file) that is used.
 
 ## Operators
@@ -632,10 +634,29 @@ print((byPath[request.path] ?? missing)(request))                   // -> Welcom
 ```
 
 - A function that can [fail](#failures) says so in its type, `fn(int): string fails NotFound`, and is called with `?` or `catch`. One that fails with less can be where one that fails with more is wanted.
-- One that may be missing is `(fn(int): string)?`, in parentheses, as `fn(int): string?` gives a `string?`. They are also needed around the type of a function that another one gives back, when one of them has a `fails`.
+- One that may be missing is `(fn(int): string)?`, in parentheses, as `fn(int): string?` gives a `string?`. They are also needed around the type of a function that another one gives back, when one of them has a `fails`: see below.
 - What comes out of a call or a map is called at once: `make()(1)`, `(routes[path] ?? missing)(request)`. In a field it looks like a method: `route.handle(request)`.
 - `==` says whether two are the same function, and remember the same. A function cannot be printed, be JSON, be stored in a database or be the key of a map.
 - Those of another file are values too, `users.find`, and so are those of Pep, such as `time.iso`. `print`, `json.write` and the like take more than one type, and the methods of a value belong to it: write a function that calls them.
+
+A function that gives a handler and can fail itself has the type of the handler in parentheses, and its own `fails` after them:
+
+```pep
+struct Request { path: string }
+error NoRoute
+
+fn home(request: Request): string { "Welcome to {request.path}" }
+
+fn route(path: string): (fn(Request): string) fails NoRoute {
+    if path != "/" { fail NoRoute }
+    home
+}
+
+let handle = route("/")?
+print(handle(Request { path: "/" }))        // -> Welcome to /
+```
+
+When it is the handler that can fail, the `fails` stands in the parentheses: `fn route(path: string): (fn(Request): string fails NoRoute)`.
 
 ### Names for types
 
@@ -869,6 +890,48 @@ print(notFound("a") == notFound("b"))    // -> false
 Making one does nothing else: only `fail` leaves the function, which still lists the error after its `fails`. The value of a `fail` is always one error, as no value can be one of several: for that there is an `enum`.
 
 A function can also fail with the errors of the library: `fail json.Invalid { field: "name", problem: "is taken", problems: [] }` in one that `fails json.Invalid`.
+
+### Cleaning up
+
+`defer { ... }` says what has to happen when the block it stands in is left, however that happens: at its end, with `return`, `fail` or a `?`, and out of a loop with `break` or `continue`.
+
+```pep
+fn count(path: string): int fails file.Problem {
+    file.write(path, "milk\nbread\n")?
+    defer {
+        file.delete(path) catch { _ -> {} }
+        print("cleaned up")
+    }
+    let lines = file.read(path)?.lines()
+    if lines.len > 5 { return 5 }
+    lines.len
+}
+
+print(count("/tmp/pep-guide-defer.txt")?)         // -> cleaned up 2
+print(file.exists("/tmp/pep-guide-defer.txt"))    // -> false
+```
+
+So a transaction is rolled back on every way out but the last:
+
+```pep server
+error Short
+
+fn move(from: int, to: int, amount: int) fails Short, mysql.Duplicate {
+    mysql.run("start transaction")
+    defer { mysql.run("rollback") }          // after a commit this does nothing
+    let has: int = mysql.one("select amount from accounts where id = ? for update", from) catch { mysql.NoRow -> 0 }
+    if has < amount { fail Short }
+    mysql.run("update accounts set amount = amount - ? where id = ?", amount, from)?
+    mysql.run("update accounts set amount = amount + ? where id = ?", amount, to)?
+    mysql.run("commit")
+}
+```
+
+- It belongs to the block it is written in, also to an `if`, a round of a loop or the script, and not to the whole function. Several run in the opposite order. One that was not reached, as there was a `return` before it, does not run.
+- What the block gives is worked out before, and a `defer` cannot change it. It sees the variables above it as they are when it runs, and can change a `var`.
+- It cannot leave: no `return`, `fail` or `?`, no `break` or `continue` for a loop around it, and no other `defer` in it. A call that can fail is handled there with `catch`.
+- In a [test](#tests) it also runs when an `assert` in that test is not so, after the message.
+- It does not run when the program or the request is stopped: by a [mistake](#mistakes-while-running), `program.exit`, a signal, or a failure that nothing in the script handles. A transaction that a request left open is rolled back by the server.
 
 ## Tests
 
@@ -1413,7 +1476,7 @@ print(show(1).status)
 - A value inside the text of a statement, `"... where id = {id}"`, is refused. That is how strangers get to write statements of their own.
 - A statement is a [`mysql.Sql`](#statements-in-parts) and no `string`, also in a variable or as the parameter of a function. When it is put together while running, the number of `?` is only checked then.
 - A wrong statement or a database that is gone is not a failure to handle. It ends the request with the status 500 and says why, with the line.
-- For a transaction, `mysql.run("start transaction")` and then `mysql.run("commit")`. One that a request does not end is rolled back.
+- For a transaction, `mysql.run("start transaction")` and then `mysql.run("commit")`. One that a request does not end is rolled back, and a [`defer`](#cleaning-up) does it on every way out of a function.
 
 ### Statements in parts
 
@@ -1495,7 +1558,7 @@ What people reach for who know other languages, and what to write instead:
 - **A condition on an arm** of a `match`, such as `n if n > 3 ->`. Put an `if` behind the `->`.
 - **A pattern for a struct or for what may be missing.** Use the fields, and `if let` or `??`.
 - **Two values from one function.** Give a struct, or a list.
-- **`null`, exceptions, `try` and `throw`.** See [missing values](#missing-values) and [failures](#failures).
+- **`null`, exceptions, `try`, `finally` and `throw`.** See [missing values](#missing-values), [failures](#failures) and [`defer`](#cleaning-up).
 - **`? :`, `++`, `;`, `/* */`, `while let` and `0..=3`.** Write an `if` with a value, `i += 1`, nothing, `//`, `?? break` and `0..4`.
 - **`...` anywhere but in a struct.** Lists are joined with `+` and maps with `merged`. An enum is not made from another one.
 - **`async` and threads.** Each request of a server is on its own, and others go on while it waits.

@@ -26,9 +26,7 @@ fn @test_run(code: int, name: string) {
         if @syscall(110, 0, 0, 0, 0, 0, 0) != runner { @syscall(231, 1, 0, 0, 0, 0, 0) }
         @guarded(code, 0)
         // Only a mistake comes back here, and has said what it was.
-        @flush()
-        @test_servers()
-        @syscall(231, 1, 0, 0, 0, 0, 0)
+        @test_failed()
     }
     @set(10, @get(10) + 1)
     if child < 0 {
@@ -67,6 +65,22 @@ fn @test_servers() {
         @syscall(1, 2, room, count, 0, 0, 0)
         from += count
     }
+}
+
+// What went wrong, for a test that still has something deferred to run.
+fn @test_says(place: int, text: string) {
+    // What was printed before comes out before it.
+    @flush()
+    let where: string = @value(place)
+    let line = where + text + "\n"
+    @syscall(1, 2, @word(line) + 16, line.len, 0, 0, 0)
+}
+
+// The end of a test that failed.
+fn @test_failed() {
+    @flush()
+    @test_servers()
+    @syscall(231, 1, 0, 0, 0, 0, 0)
 }
 
 // The last step of each test.

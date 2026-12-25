@@ -29,6 +29,14 @@ final class RandomMemory
     /** Whether a `?` can stand here. */
     private bool $mayFail = false;
 
+    /** What a `return` gives here, or null where there can be none. */
+    private ?string $result = null;
+
+    private bool $inLoop = false;
+
+    /** Whether a `defer` can stand here: not in another one. */
+    private bool $mayDefer = true;
+
     /** @var array<string, list<array{string, string}>> The constants by type, and their values in PHP. */
     private array $constants = ['T' => [], 'N' => [], 'R' => [], 'B' => []];
 
@@ -195,8 +203,11 @@ final class RandomMemory
 
     private bool $hasValues = false;
 
-    /** @return array{string, string, string} What it declares, the script, and all of it in PHP. */
-    public function make(): array
+    /**
+     * @param bool $hasMore Whether something comes after the script, so that a `defer` in it would not be the last.
+     * @return array{string, string, string} What it declares, the script, and all of it in PHP.
+     */
+    public function make(bool $hasMore): array
     {
         // One gives a function or a struct with one, which may remember what was there.
         $this->given = str_shuffle(substr(str_shuffle('TLSM'), 0, 3) . 'UWC'[mt_rand(0, 2)]);
@@ -221,13 +232,15 @@ final class RandomMemory
             . "fn sure(o: TO, t: string): string { o ?? if t.len < 0 { program.exit(9) } else { t } }\nfn longer(l: TL): TL {\nvar m = l\nm.push(\"z\")\nif m.len > 0 { return m }\nprogram.exit(9)\n}\n"
             . "fn never(t: string, l: list<string>, s: S): S fails Plain, Bad {\nvar kept = l\nkept.push(t)\nif t.len % 2 == 0 { fail Plain }\nfail Bad { t, l: kept, s }\n}\ntype XB = Bad\nfn onlyBad(t: TT, l: TL, s: TS): string fails XB { fail Bad { t, s, l } }\n";
         $php .= "function makeS(\$t, \$l, \$n) { return ['t' => \$t, 'l' => \$l, 'n' => \$n, 'o' => null, 'f' => 1.0]; }\nfunction makeE(\$t, \$l) { return [1, \$t, \$l]; }\nfunction sure(\$o, \$t) { return \$o ?? \$t; }\nfunction longer(\$l) { \$l[] = 'z'; return \$l; }\nfunction nothing(...\$given) {}\n";
+        $this->result = 'T';
         for ($i = 0; $i < 3; $i++) {
-            [$x, $y] = $i === 0 ? ['', ''] : $this->block([['a', 'T', false]], 0, 0);
+            [$x, $y, $close] = $i === 0 ? ['', '', ''] : $this->block([['a', 'T', false]], 0, 0, true);
             [$p, $q] = $this->value('T', [['a', 'T', false]], $i, 0);
             $pep .= "fn up{$i}(a: string): string {\nif a.len > 60 { return \"long\" }\n{$x}{$p}\n}\n";
-            $php .= "function up{$i}(\$a) {\nif (strlen(\$a) > 60) return 'long';\n{$y}return {$q};\n}\n";
+            $php .= "function up{$i}(\$a) {\nif (strlen(\$a) > 60) return 'long';\n{$y}return {$q};\n{$close}}\n";
             $this->ups++;
         }
+        $this->result = null;
         // What a call leaves out is worked out there each time. It has names of its own in it, and calls other functions.
         $given = '';
         $defaults = [];
@@ -239,15 +252,17 @@ final class RandomMemory
         $pep .= "fn laid(t: string{$given}): S {\nif isLong(p1) || t.len > 60 { return S { t: \"long\" } }\nvar kept = p0\nkept.push(p2(t))\nS { ...p1, t: t + (p3 ?? p1.t), l: kept }\n}\n";
         $php .= "function laid(\$t, \$l, \$s, \$u, \$o) {\nif (isLong(\$s) || strlen(\$t) > 60) return ['t' => 'long', 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0];\n\$l[] = \$u(\$t);\nreturn array_replace(\$s, ['t' => \$t . (\$o ?? \$s['t']), 'l' => \$l]);\n}\n";
         $this->mayFail = true;
-        [$x, $y] = $this->block([['c', 'S', false]], 0, 0);
+        $this->result = 'S';
+        [$x, $y, $close] = $this->block([['c', 'S', false]], 0, 0, true);
         [$p, $q] = $this->value('S', [['c', 'S', false]], 1, 0);
         [$badPep, $badPhp] = $this->bad([['c', 'S', false]], 0);
         $pep .= "fn isLong(s: S): bool { s.t.len + s.l.join(\"\").len + (s.o ?? \"\").len > 60 }\nfn odd(c: S): S fails XP, Plain {\nif isLong(c) { return S { t: \"long\" } }\n{$x}if c.n % 3 == 0 { fail {$this->plain()} }\nif c.t.len % 3 == 0 { fail {$badPep} }\n{$p}\n}\n";
-        $php .= "function isLong(\$s) { return strlen(\$s['t'] . implode('', \$s['l']) . \$s['o']) > 60; }\nfunction odd(\$c) {\nif (isLong(\$c)) return ['t' => 'long', 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0];\n{$y}if (\$c['n'] % 3 === 0) throw new Plain();\nif (strlen(\$c['t']) % 3 === 0) throw {$badPhp};\nreturn {$q};\n}\n";
+        $php .= "function isLong(\$s) { return strlen(\$s['t'] . implode('', \$s['l']) . \$s['o']) > 60; }\nfunction odd(\$c) {\nif (isLong(\$c)) return ['t' => 'long', 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0];\n{$y}if (\$c['n'] % 3 === 0) throw new Plain();\nif (strlen(\$c['t']) % 3 === 0) throw {$badPhp};\nreturn {$q};\n{$close}}\n";
         $this->hasOdd = true;
         foreach (str_split($this->given) as $f => $type) {
             $scope = [['a', 'T', false], ['b', 'L', false], ['c', 'S', false], ['d', 'M', false]];
-            [$x, $y] = $this->block($scope, 2, $f);
+            $this->result = $type;
+            [$x, $y, $close] = $this->block($scope, 2, $f, true);
             // What is only there for a round, and may be remembered by a function that leaves.
             [$early, $late] = $this->value($type, [...$scope, ['z', 'T', false], ['w', 'T', true]], 1, $f);
             [$p, $q] = $this->value($type, $scope, 2, $f);
@@ -264,11 +279,13 @@ final class RandomMemory
                 default => [$p, "return {$q}"],
             };
             $pep .= "fn f{$type}(a: string, b: list<string>, c: S, d: list<S>): {$written} fails {$this->fails()} {\n{$x}for z in b { var w = z + \"w\"\nif w.len > 9 { {$out} } }\n{$end}\n}\n";
-            $php .= "function f{$type}(\$a, \$b, \$c, \$d) {\n{$y}foreach (\$b as \$z) { \$w = \$z . 'w'; if (strlen(\$w) > 9) {$gone}; }\n{$last};\n}\n";
+            $php .= "function f{$type}(\$a, \$b, \$c, \$d) {\n{$y}foreach (\$b as \$z) { \$w = \$z . 'w'; if (strlen(\$w) > 9) {$gone}; }\n{$last};\n{$close}}\n";
         }
         $this->mayFail = false;
+        $this->result = null;
         $count = strlen($this->given);
-        [$x, $y] = $this->block([], 3, $count);
+        [$x, $y, $close] = $this->block([], 3, $count, !$hasMore);
+        $x = $hasMore ? "if 1 == 1 {\n{$x}}\n" : $x;
         // Each function several times more, so that most programs meet a failure.
         for ($i = 0; $i < 2 * $count; $i++) {
             $type = $this->given[$i % $count];
@@ -280,7 +297,7 @@ final class RandomMemory
         }
 
         // They count wherever they stand.
-        return [mt_rand(0, 1) ? $constants . $pep : $pep . $constants, $x, $this->unnamed . $php . $y];
+        return [mt_rand(0, 1) ? $constants . $pep : $pep . $constants, $x, $this->unnamed . $php . $y . ($hasMore ? '' : $close)];
     }
 
     /** Constants of every type, which can need each other. */
@@ -412,9 +429,9 @@ final class RandomMemory
         for ($i = 0; $i < 2; $i++) {
             $id = 'v' . $this->names++;
             [$x, $y] = $this->value($type, $scope, 1, $functions);
-            [$a, $b] = $this->block([...$scope, [$id, $type, true]], 1, $functions);
+            [$a, $b, $close] = $this->block([...$scope, [$id, $type, true]], 1, $functions, true);
             $pep[] = "var {$id}: {$this->type($type)} = {$x}\n{$a}{$id}";
-            $php[] = "\${$id} = {$y};\n{$b}return \${$id};";
+            $php[] = "\${$id} = {$y};\n{$b}return \${$id};\n{$close}";
         }
 
         return ["if a.len % 2 == 0 {\n{$pep[0]}\n} else {\n{$pep[1]}\n}", "if (strlen(\$a) % 2 == 0) {\n{$php[0]}\n}\n{$php[1]}"];
@@ -498,10 +515,37 @@ final class RandomMemory
         return ['T' => 'string', 'L' => 'list<string>', 'S' => 'S', 'M' => 'list<S>', 'O' => 'string?', 'X' => 'S?', 'I' => 'int?', 'E' => 'E', 'C' => 'Bad', 'D' => 'map<string, string>', 'G' => 'map<int, list<string>>', 'P' => 'P', 'Q' => 'list<P>', 'R' => 'float', 'F' => 'list<float>', 'H' => 'map<string, float>', 'J' => 'float?', 'U' => 'fn(string): string', 'V' => 'list<fn(string): string>', 'W' => 'F', 'Y' => '(fn(string): string)?', 'Z' => 'map<string, fn(string): string>', 'B' => "fn(S): S fails {$this->fails()}", 'A' => 'map<int, list<fn(string): string>>'][$type];
     }
 
-    private function block(array $scope, int $depth, int $functions): array
+    /**
+     * @param bool $goesOn Whether more of the same block comes after this.
+     * @return array{string, string, string} In Pep, in PHP, and what closes it there after what comes: a `defer` is the `finally` of all that is behind it.
+     */
+    private function block(array $scope, int $depth, int $functions, bool $goesOn = false): array
     {
-        $pep = $php = '';
-        for ($i = mt_rand(2, 6); $i > 0; $i--) {
+        $pep = $php = $close = '';
+        for ($i = $this->mayDefer ? mt_rand(2, 6) : mt_rand(1, 2); $i > 0; $i--) {
+            if ($this->mayDefer && mt_rand(0, 11) === 0) {
+                $outside = [$this->mayFail, $this->result, $this->inLoop];
+                [$this->mayFail, $this->result, $this->inLoop, $this->mayDefer] = [false, null, false, false];
+                [$c, $p] = $this->block($scope, (int) (mt_rand(0, 3) === 0), $functions);
+                [$this->mayFail, $this->result, $this->inLoop] = $outside;
+                $this->mayDefer = true;
+                $pep .= "defer {\n{$c}}\n";
+                $php .= "try {\n";
+                $close = "} finally { if (empty(\$GLOBALS['isOver'])) {\n{$p}} }\n{$close}";
+                $ways = [...($this->mayFail ? ['fail', 'fail'] : []), ...($this->result !== null ? ['return', 'return'] : []), ...($this->inLoop ? ['break', 'continue'] : [])];
+                if ($ways !== [] && mt_rand(0, 2) > 0) {
+                    // Some of the time it leaves early, with what the `defer` may change.
+                    [$t, $u] = $this->value('T', $scope, 0, $functions);
+                    $way = $ways[array_rand($ways)];
+                    [$c, $p] = match ($way) {
+                        'fail' => $this->bad($scope, $functions),
+                        'return' => $this->value($this->result ?? '', $scope, 1, $functions),
+                        default => ['', ''],
+                    };
+                    $pep .= "if ({$t}).len % 3 == 0 { " . rtrim("{$way} {$c}") . " }\n";
+                    $php .= "if (strlen({$u}) % 3 === 0) " . rtrim(($way === 'fail' ? 'throw' : $way) . " {$p}") . ";\n";
+                }
+            }
             if (mt_rand(0, 3) === 0) {
                 // Numbers that change, for the `n` of a struct.
                 $numbers = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'N' && $v[0][0] === 'n' && !isset($v[3])));
@@ -572,8 +616,9 @@ final class RandomMemory
                 $of = ['O', 'X', 'I', 'J', 'Y'][mt_rand(0, 4)];
                 [$o, $m] = $this->value($of, $scope, 2, $functions);
                 [$a, $b] = $this->block([...$scope, [$id, ['O' => 'T', 'X' => 'S', 'I' => 'N', 'J' => 'R', 'Y' => 'U'][$of], false]], $depth - 1, $functions);
-                [$c, $d] = $this->block($scope, $depth - 1, $functions);
-                if ($of !== 'I' && mt_rand(0, 2) === 0) {
+                $isOther = $of !== 'I' && mt_rand(0, 2) === 0;
+                [$c, $d, $closeOther] = $this->block($scope, $depth - 1, $functions, $isOther);
+                if ($isOther) {
                     // The same with a block after `??`, that makes the value and gives it away, or leaves.
                     $is = ['O' => 'T', 'X' => 'S', 'J' => 'R', 'Y' => 'U'][$of];
                     [$e, $f] = $this->value($is, $scope, 2, $functions);
@@ -581,7 +626,7 @@ final class RandomMemory
                     [$leave, $same] = $this->mayFail ? ["if ({$t}).len > 2 { fail Plain }\n", "if (strlen({$u}) > 2) throw new Plain();\n"] : ['', ''];
                     $made = 'v' . $this->names++;
                     $pep .= "let m{$id}: {$this->type($of)} = {$o}\nvar {$id} = m{$id} ?? {\n{$c}var {$made} = {$e}\n{$leave}{$made}\n}\n";
-                    $php .= "if ((\${$id} = {$m}) === null) {\n{$d}\${$made} = {$f};\n{$same}\${$id} = \${$made};\n}\n";
+                    $php .= "if ((\${$id} = {$m}) === null) {\n{$d}\${$made} = {$f};\n{$same}\${$id} = \${$made};\n{$closeOther}}\n";
                     $scope[] = [$id, $is, true];
                     continue;
                 }
@@ -618,7 +663,10 @@ final class RandomMemory
                 $lists = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'L' || $v[1] === 'M'));
                 $list = $lists === [] ? null : $lists[array_rand($lists)];
                 [$l, $m] = $list === null ? $this->value('M', $scope, 1, $functions) : [$list[0], "\${$list[0]}"];
+                $inLoop = $this->inLoop;
+                $this->inLoop = true;
                 [$a, $b] = $this->block([...$scope, [$id, ($list[1] ?? 'M') === 'L' ? 'T' : 'S', false]], $depth - 1, $functions);
+                $this->inLoop = $inLoop;
                 $leave = mt_rand(0, 1) ? 'break' : 'continue';
                 $count = 'k' . $this->names++;
                 $pep .= "var {$count} = 0\nfor {$id} in {$l} {\n{$count} += 1\nif {$count} > 3 { {$leave} }\n{$a}}\n";
@@ -633,7 +681,7 @@ final class RandomMemory
             }
         }
 
-        return [$pep, $php];
+        return [$pep, $goesOn ? $php : $php . $close, $close];
     }
 
     /** Whether a variable is the same as another value, or a list has that in it. */
@@ -1323,27 +1371,27 @@ final class RandomMemory
      */
     private function unnamed(array $takes, string $gives, bool $mayFail, bool $isKnown, array $around): array
     {
-        $outside = $this->mayFail;
-        $this->mayFail = $mayFail;
+        $outside = [$this->mayFail, $this->result, $this->inLoop];
+        [$this->mayFail, $this->result, $this->inLoop] = [$mayFail, null, false];
         $names = $own = [];
         foreach ($takes as $type) {
             $own[] = [$names[] = 'x' . $this->names++, $type, false];
         }
         // Its own come twice, as it is to use them too.
         $scope = [...$this->remembered($around), ...$own, ...$own];
-        [$x, $y] = mt_rand(0, 3) === 0 ? $this->block($scope, 0, 0) : ['', ''];
+        [$x, $y, $close] = mt_rand(0, 3) === 0 ? $this->block($scope, 0, 0, true) : ['', '', ''];
         [$p, $q] = $this->value($gives, $scope, 1, 0);
         // A text that goes through functions again and again must not double its way out of memory.
         [$c, $d] = $takes[0] === 'T' ? ["{$names[0]}.len > 60", "strlen(\${$names[0]}) > 60"] : ["isLong({$names[0]})", "isLong(\${$names[0]})"];
         [$e, $f] = $gives === 'T' ? ['"long"', "'long'"] : ['S { t: "long" }', "['t' => 'long', 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0]"];
         [$p, $q] = ["if {$c} { {$e} } else { {$p} }", "({$d} ? {$f} : {$q})"];
-        $this->mayFail = $outside;
+        [$this->mayFail, $this->result, $this->inLoop] = $outside;
         $isWritten = !$isKnown || mt_rand(0, 1);
         $given = implode(', ', array_map(fn(array $one): string => $one[0] . ($isWritten ? ": {$this->type($one[1])}" : ''), $own));
 
         return [
             "fn({$given})" . ($isWritten ? ": {$this->type($gives)}" . ($mayFail ? ' fails Plain, Bad' : '') : '') . ($x === '' ? " { {$p} }" : " {\n{$x}{$p}\n}"),
-            $this->inPhp($names, "{$y}return {$q};", $around),
+            $this->inPhp($names, "{$y}return {$q};\n{$close}", $around),
         ];
     }
 
@@ -1609,9 +1657,11 @@ final class RandomMemory
 }
 
 for ($i = 0; $i < 10; $i++) {
-    [$declared, $script, $php] = (new RandomMemory())->make();
-    [$files, $more] = mt_rand(0, 1) === 0 ? RandomMemory::spread($declared, $script) : [['main.pep' => $declared . $script], ''];
+    $isSpread = mt_rand(0, 1) === 0;
+    [$declared, $script, $php] = (new RandomMemory())->make($isSpread);
+    [$files, $more] = $isSpread ? RandomMemory::spread($declared, $script) : [['main.pep' => $declared . $script], ''];
     ob_start();
+    $GLOBALS['isOver'] = false;
     $twin = "class Plain extends \\Exception {}\nclass Bad extends \\Exception { public function __construct(public \$t, public \$s, public \$l) {} }\n"
         . "function c(\$f, \$a, \$g) { try { return \$f(...\$a); } catch (Plain | Bad \$e) { return \$g(\$e); } }\n"
         . "function toInt(\$t) { return preg_match('/^(-?)0*([0-9]+)$/D', \$t, \$m) === 1 && in_array((string) (int) (\$m[1] . \$m[2]), [\$m[1] . \$m[2], '0'], true) ? (int) \$t : null; }\n"
@@ -1626,13 +1676,13 @@ for ($i = 0; $i < 10; $i++) {
         . "function least(\$l) { sort(\$l, is_string(\$l[0]) ? SORT_STRING : SORT_REGULAR); return \$l[0]; }\nfunction most(\$l) { \$m = \$l[0]; foreach (\$l as \$x) if ((is_string(\$x) ? strcmp(\$x, \$m) : \$x <=> \$m) > 0) \$m = \$x; return \$m; }\n"
         // A copy of each value, as PHP's closures have with `use`, and to compare.
         . "final class Remembering { private static int \$calls = 0; public function __construct(public readonly string \$name, public readonly array \$values) {}\n"
-        . "public function __invoke(...\$given) { if (++self::\$calls > 20000) throw new \\OverflowException(); \$result = (__NAMESPACE__ . '\\\\' . \$this->name)(...\$this->values, ...\$given);\n"
-        . "if (is_string(\$result) && strlen(\$result) > 5000) throw new \\OverflowException(); return \$result; } }\n"
+        . "public function __invoke(...\$given) { if (++self::\$calls > 20000) { \$GLOBALS['isOver'] = true; throw new \\OverflowException(); } \$result = (__NAMESPACE__ . '\\\\' . \$this->name)(...\$this->values, ...\$given);\n"
+        . "if (is_string(\$result) && strlen(\$result) > 5000) { \$GLOBALS['isOver'] = true; throw new \\OverflowException(); } return \$result; } }\n"
         . "function same(\$a, \$b) { if (\$a instanceof Remembering && \$b instanceof Remembering) return \$a->name === \$b->name && same(\$a->values, \$b->values);\nif (!is_array(\$a) || !is_array(\$b)) return is_float(\$a) && is_float(\$b) ? \$a == \$b : \$a === \$b;\nif (count(\$a) !== count(\$b)) return false;\nforeach (\$a as \$k => \$v) if (!array_key_exists(\$k, \$b) || !same(\$v, \$b[\$k])) return false;\nreturn true; }\n"
         . "function place(\$l, \$x) { foreach (\$l as \$k => \$v) if (same(\$v, \$x)) return \$k; return null; }\n"
         . "function mapped(\$l, \$f) { return array_map(\$f, \$l); }\nfunction filtered(\$l, \$f) { return array_values(array_filter(\$l, \$f)); }\nfunction found(\$l, \$f) { foreach (\$l as \$x) if (\$f(\$x)) return \$x; return null; }\n"
         . "function all(\$l, \$f) { foreach (\$l as \$x) if (!\$f(\$x)) return false; return true; }\nfunction by(\$l, \$k, \$way) { usort(\$l, fn(\$a, \$b) => \$way * (is_string(\$k(\$a)) ? strcmp(\$k(\$a), \$k(\$b)) : \$k(\$a) <=> \$k(\$b))); return \$l; }\n"
-        . "function p(\$v) { static \$lines = 0; if (++\$lines > 50000) throw new \\OverflowException(); echo is_bool(\$v) ? (\$v ? 'true' : 'false') : (is_float(\$v) ? f(\$v) : \$v), \"\\n\"; }\n{$php}";
+        . "function p(\$v) { static \$lines = 0; if (++\$lines > 50000) { \$GLOBALS['isOver'] = true; throw new \\OverflowException(); } echo is_bool(\$v) ? (\$v ? 'true' : 'false') : (is_float(\$v) ? f(\$v) : \$v), \"\\n\"; }\n{$php}";
     try {
         eval("namespace Memory{$i};\n{$twin}");
     } catch (OverflowException) {
