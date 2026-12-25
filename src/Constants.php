@@ -289,7 +289,7 @@ final class Constants
         for ($i = 0; isset($this->types[$name->name]) && !$name->isMaybe && $i < 100; $i++) {
             $name = $this->types[$name->name];
         }
-        $basic = ['int' => Type::int(), 'float' => Type::float(), 'bool' => Type::bool(), 'string' => Type::string()][$name->name] ?? null;
+        $basic = ['int' => Type::int(), 'float' => Type::float(), 'bool' => Type::bool(), 'string' => Type::string(), 'mysql.Sql' => Type::string()][$name->name] ?? null;
         if ($basic !== null && !$name->isMaybe && $name->of === []) {
             return $basic;
         }

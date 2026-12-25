@@ -18,7 +18,7 @@ final class Library
     private const array MORE = ['http' => ['client', 'beside'], 'json' => ['fields'], 'mysql' => ['values']];
 
     /** What the compiler makes itself: see Checker and Runtime. */
-    private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run']];
+    private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run', 'Sql']];
 
     /** Parts without a file: all in them is a value that the lexer knows. */
     private const array ONLY_VALUES = ['math'];
@@ -30,7 +30,7 @@ final class Library
     public const array ONLY_GIVE = [
         'crypto.random', 'crypto.same', 'crypto.sha256', 'crypto.sign', 'crypto.token', 'file.exists', 'file.isFolder', 'file.isLink',
         'http.allValues', 'http.asked', 'http.client', 'http.cookie', 'http.fields', 'http.header', 'http.headerOf', 'http.isOk', 'http.json', 'http.makeHead', 'http.redirect', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
-        'json.changed', 'json.isThere', 'json.valueOf', 'json.write', 'program.args', 'program.env', 'shared.count', 'shared.left', 'shared.text', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text',
+        'json.changed', 'json.isThere', 'json.valueOf', 'json.write', 'mysql.raw', 'program.args', 'program.env', 'shared.count', 'shared.left', 'shared.text', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text',
     ];
 
     /** What had a name of its own before parameters had defaults, and takes the same values under the other one. */

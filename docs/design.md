@@ -35,7 +35,7 @@ Types are inferred for variables, and may be written where there is nothing to i
 | `map<K, V>` | keys and values, in the order they were added |
 | `T?` | a `T`, or `none` |
 
-Built-in types are lowercase; your own are capitalized. There are no implicit conversions between types, except that a `T` is accepted where a `T?` is expected, that a simple value becomes a `mysql.Value` where one is expected, and that an `int` next to a `float` in a calculation or a comparison becomes a `float`. A whole number that is written, such as `1`, is also accepted where a `float` is expected. An `int` in a variable is not: that takes `.toFloat()`, so that nobody loses a fraction, or the last digits of an id, without seeing it.
+Built-in types are lowercase; your own are capitalized. There are no implicit conversions between types, except that a text that is written becomes a `mysql.Sql` where one is expected or next to one, that a `T` is accepted where a `T?` is expected, that a simple value becomes a `mysql.Value` where one is expected, and that an `int` next to a `float` in a calculation or a comparison becomes a `float`. A whole number that is written, such as `1`, is also accepted where a `float` is expected. An `int` in a variable is not: that takes `.toFloat()`, so that nobody loses a fraction, or the last digits of an id, without seeing it.
 
 Dividing two `int`s gives an `int`, rounded towards zero: `7 / 2` is `3`. `%` gives what is left, also of `float`s.
 
