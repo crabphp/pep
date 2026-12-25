@@ -587,9 +587,10 @@ fn @signature_number(n: int, size: int, from: int, length: int): int {
 }
 
 // RSA: what the key makes of a signature, as many bytes as the key has, or 0. That is the hash with something around it.
-// The key is no larger than 8192 bits and odd, and its other number has at most four bytes: see @certificate_key.
+// The other number of the key has at most four bytes: see @certificate_key.
 fn @rsa(key: int, keyLength: int, power: int, powerLength: int, from: int, length: int): int {
-    if length != keyLength { return 0 }
+    // Smaller than any that is still in use, and larger than what is around a hash.
+    if length != keyLength || keyLength < 128 || keyLength > 1024 || @load_byte(key) == 0 || @load_byte(key + keyLength - 1) % 2 == 0 { return 0 }
     let m = @modulus(key, keyLength)
     let x = @residue(m, from, length)
     if x == 0 { return 0 }
@@ -645,6 +646,7 @@ fn @rsa_pss(key: int, keyLength: int, power: int, powerLength: int, hash: int, s
     @store_byte(data, @load_byte(data) & (255 >> unused))
     // Zeros, a 1 and the salt.
     let zeros = dataLength - size - 1
+    if zeros < 0 { return false }
     var isRight = @load_byte(data + zeros) == 1
     for i in 0..zeros { if @load_byte(data + i) != 0 { isRight = false } }
     if !isRight { return false }

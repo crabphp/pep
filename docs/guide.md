@@ -844,6 +844,70 @@ http.serve("127.0.0.1:8080", handle)?
 
 [examples/pictures.pep](../examples/pictures.pep) puts these together.
 
+## Calling other services
+
+```pep client
+struct User { id: int, name: string }
+
+let answer = http.get("https://api.example.com/users/5")?
+print(answer.status)                                       // -> 200
+let user: User = json.read(answer.body)?
+print(user.name)                                           // -> Dau
+let made = http.post("https://api.example.com/users", json.write(User { id: 6, name: "Bang" }))?
+print(http.isOk(made))                                     // -> true
+print(http.headerOf(made, "Location") ?? "nowhere")        // -> /users/6
+
+let gone = http.get("https://api.example.com/users/7") catch {
+    http.Failed { reason, problem } -> {
+        print("{reason}: {problem}")
+        http.Response { status: 502 }
+    }
+}
+print("{gone.status} {gone.body}")                         // -> 404 no such user
+```
+
+- `http.get(url)`, `http.post(url, body)`, which says that the body is JSON, and `http.postForm(url, ["name": "Dau"])` give an `http.Response`, the same struct as a server gives, also for a status like 404 or 500. `http.isOk(answer)` is true for 200 to 299. `type` is the Content-Type, and `http.headerOf(answer, name)` gives any other header. A handler can return the answer as it is.
+- They fail with `http.Failed` when there is no complete answer. `problem` says why, for people, and `reason` for programs: `Call` when it cannot be sent, `Host` when there is no such host, `Connection`, `Time`, `Certificate`, `Answer` when that is broken, and `Size`.
+- In a server the request waits, as for a database, and others go on. Each call has a connection of its own.
+
+`http.send` takes an `http.Call` with everything else there is to say:
+
+```pep client
+let answer = http.send(http.Call {
+    url: "https://api.example.com/search",
+    query: ["text": "red crab", "page": "2"],
+    headers: [http.Header { name: "Accept", value: "application/json" }],
+    token: "secret",
+    seconds: 5,
+    retries: 2,
+})?
+print(answer.body)                                         // -> [2]
+```
+
+| Field | Without it | |
+| --- | --- | --- |
+| `url` | | with `https://` or `http://` |
+| `method` | `GET` | |
+| `query` | | goes behind the `?` of the address, with the signs that need it as `%20` |
+| `headers` | | `Host`, `Connection` and the length are written by Pep |
+| `body`, `type` | `""`, `application/json` | |
+| `form` | | in place of a `body`: as an HTML form sends it |
+| `token` | | for `Authorization: Bearer` |
+| `user`, `password` | | for `Authorization: Basic` |
+| `connectSeconds` | 10 | until the server is there, with its certificate |
+| `seconds` | 30 | for all of it |
+| `retries`, `pause` | 0, 1 | asks again so many times, with so many seconds in between, when the host cannot be found or reached, the time is over, or the status is 429 or from 500 on. Also a `POST`, so the service has to be fine with getting it twice |
+| `follow` | `false` | goes where a redirect leads, up to 5 times. Never from `https` to `http`, and headers, token and password are not for another host |
+| `limit` | 10 MB | how large the body of the answer may be, up to 100 MB |
+| `trust` | | a file with certificates to trust besides those of the machine, such as one of your own |
+| `verify` | `true` | `false` takes any certificate. Then anybody on the way can read and change everything, so it is only for tests |
+
+An address from a stranger can lead to services inside of your own network. Check its host first.
+
+**HTTPS.** Pep speaks TLS 1.3 only: a server that knows nothing newer than 1.2 is refused, and says so. The certificate has to lead to a root that this machine trusts, count today and be for this host. TLS is written in Pep itself, is new, and nobody else has checked it. It keeps secrets from those who read or change what goes over the network. It does not look at whether a certificate was revoked, and does not protect against programs on the same machine that measure its time and memory, although its ciphers and keys take the same steps for every secret. For a lot of money, put a proxy that you trust in between.
+
+[examples/prices.pep](../examples/prices.pep) puts these together.
+
 ## MySQL
 
 `mysql.use` says which database, once. A statement has a `?` for each value, and the values come after it.
@@ -885,7 +949,7 @@ While a request waits for the database, others go on. Each worker opens up to 10
 
 ## Processes
 
-One process runs for each processor, and requests share nothing. There is no HTTPS: put a proxy such as Caddy in front.
+One process runs for each processor, and requests share nothing. The server has no HTTPS: put a proxy such as Caddy in front.
 
 ## Mistakes while running
 
