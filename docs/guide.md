@@ -999,6 +999,26 @@ file.delete(path)?
 - The file is closed after its last line. Who leaves the loop earlier writes `file.close(log)`, or it stays open until the end of the program. A closed one gives no more lines.
 - `program.line()` is the same for standard input: `let line = program.line() ?? break`.
 
+### One at a time
+
+Two runs of a command that read a file, change it and write it can lose what the other one did. With a lock on the file the second one waits:
+
+```pep
+let path = "/tmp/pep-guide-count.txt"
+file.lock(path)?
+let count = if file.exists(path) { file.read(path)?.toInt() ?? 0 } else { 0 }
+file.write(path, "{count + 1}")?
+file.unlock(path)
+print(file.read(path)?)                           // -> 1
+file.delete(path)?
+```
+
+- `file.lock(path)` waits until no other program has this lock. `file.unlock(path)` gives it back, and so does the end of the program, however it ends.
+- It only keeps out those who ask for the lock as well. Lock before you read, not only before you write.
+- The file does not have to be there, and may be replaced or deleted. The lock is on a file beside it with `.lock` behind its name, `count.txt.lock`, which is made and stays there.
+- To lock a file twice without giving it back is a mistake.
+- It is for commands and for short moments. In a [server](#a-web-server) the whole worker waits meanwhile, with all its requests, and a request that ends without `file.unlock` keeps the lock. There use the database or [`shared`](#what-all-workers-share).
+
 ## Time
 
 A moment is an `int`: the seconds since the start of 1970, in UTC. So a difference is a plain `-`, and tomorrow is `+ 86400`.
