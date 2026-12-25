@@ -751,7 +751,7 @@ foreach (['the clients' => 0, 'a peak' => 60] as $what => $many) {
     sleep(8);
     foreach ($workers as $worker) {
         $quiet[$what][] = $now = $look($worker)['KB'] ?? -1;
-        if (!$isStrict && $now > 5_000) {
+        if (!$isStrict && $now > 2_000) {
             $wrong[] = "worker {$worker} keeps {$now} KB after {$what}, when all is quiet";
         }
     }
