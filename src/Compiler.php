@@ -10,6 +10,9 @@ use Pep\X86\Generator;
 /** Every stage in order. */
 final class Compiler
 {
+    /** Only when there is more than one file, or a mistake. */
+    private ?Program $program = null;
+
     /** @var ?array{?Checked, list<Problem>} What reading and checking the source gave. */
     private ?array $front = null;
 
@@ -32,6 +35,7 @@ final class Compiler
     {
         $other = new self($this->source, $this->file, $checking, $copyAll, $this->tests);
         $other->front = $this->front();
+        $other->program = $this->program;
 
         return $other;
     }
@@ -63,6 +67,20 @@ final class Compiler
         return Elf::build($assembler);
     }
 
+    /** @return list<string> The files that the program is made of, the one that is started first. */
+    public function files(): array
+    {
+        $this->front();
+
+        return $this->program?->paths() ?? [$this->file];
+    }
+
+    /** Whether there are tests in the file itself. */
+    public function hasTests(): bool
+    {
+        return array_any($this->front()[0]->script->statements ?? [], static fn(Ast\Node $node): bool => $node instanceof Ast\Test && $node->position->file === null);
+    }
+
     /** @return array{?Checked, list<Problem>} */
     private function front(): array
     {
@@ -72,25 +90,38 @@ final class Compiler
     /** @return array{?Checked, list<Problem>} */
     private function read(): array
     {
-        $lexer = new Lexer($this->source);
-        $tokens = $lexer->tokens();
-        if ($lexer->problems !== []) {
-            return [null, $lexer->problems];
+        // Most programs are one file without mistakes, and start sooner without what they do not need.
+        if (preg_match('/^\s*(?:use|pub)\b/m', $this->source) !== 1) {
+            $lexer = new Lexer($this->source);
+            $tokens = $lexer->tokens();
+            $parser = $lexer->problems === [] ? new Parser($tokens) : null;
+            $script = $parser?->script();
+            $read = $parser?->problems === [] ? $this->checked($script, $tokens) : null;
+            if ($read !== null && $read[1] === []) {
+                return $read;
+            }
         }
-        $parser = new Parser($tokens);
-        $script = $parser->script();
-        if ($parser->problems !== []) {
-            return [null, $parser->problems];
-        }
+        $this->program = new Program($this->source, $this->file);
+        $script = $this->program->script();
+
+        return $script === null ? [null, $this->program->problems] : $this->checked($script, $this->program->tokens());
+    }
+
+    /**
+     * @param list<Token> $tokens
+     * @return array{?Checked, list<Problem>}
+     */
+    private function checked(Ast\Block $script, array $tokens): array
+    {
         $library = Library::load($tokens, $this->tests);
-        $checker = new Checker($library === [] ? [] : Runtime::signatures());
+        $checker = new Checker($library === [] ? [] : Runtime::signatures(), $this->program);
         $checked = $checker->check($library === [] ? $script : new Ast\Block($script->position, [...$script->statements, ...$library]));
         foreach ($checker->problems as $problem) {
-            if ($problem->position->file !== null) {
+            if ($problem->position->isLibrary) {
                 throw new \LogicException("{$problem->position->file}:{$problem->position->line}: {$problem->getMessage()}");
             }
         }
 
-        return [$checker->problems === [] ? $checked : null, $checker->problems];
+        return [$checker->problems === [] ? $checked : null, $this->program?->inOrder($checker->problems) ?? $checker->problems];
     }
 }

@@ -129,7 +129,7 @@ final class Lowering
      */
     private function tests(): array
     {
-        $tests = array_values(array_filter($this->program->script->statements, static fn(Node $node): bool => $node instanceof Test));
+        $tests = array_values(array_filter($this->program->script->statements, static fn(Node $node): bool => $node instanceof Test && $node->position->file === null));
         $routines = [self::SCRIPT => $script = new Routine(self::SCRIPT, $this->program->script->position)];
         foreach ($tests as $index => $test) {
             $routines[self::TEST . $index] = $this->routine(self::TEST . $index, $test->body, []);
@@ -829,7 +829,7 @@ final class Lowering
             $this->add(new Constant($result, (int) $node->value));
         } elseif ($node instanceof Name && $this->type($node) === Type::functionName()) {
             $this->called[$node->name] = true;
-            $this->add(new Ir\FunctionAddress($result, $node->name));
+            $this->add(new Ir\FunctionAddress($result, $node->function ?? $node->name));
         } elseif ($node instanceof Name) {
             $this->add(new Copy($result, $this->variables[$node->name]));
         } elseif ($node instanceof Negate) {
@@ -1459,7 +1459,7 @@ final class Lowering
             $this->leave($data, $error->error);
             return;
         }
-        $texts = [$this->staticText($error->name)];
+        $texts = [$this->staticText($this->program->program?->inWordsOf($position, $error->name) ?? $error->name)];
         foreach (array_values($error->fields) as $index => $field) {
             $texts[] = $this->staticText(($index === 0 ? ' { ' : ', ') . array_keys($error->fields)[$index] . ': ');
             if ($field['type']->isInMemory() && $field['type'] !== Type::string() && !$field['type']->isPlainEnum()) {

@@ -24,10 +24,9 @@ v0.1 is done when:
 
 Simple code, written by a normal developer or an agent, answers requests faster than the same simple code in other languages. To know early whether that can work, a web server, JSON, tasks that wait and MySQL came before the rest of v0.1. **The [comparison](../bench/web/README.md) says it can**, also with a query in each request.
 
-The language has caught up with its server. Two applications with their tests, [todos](../examples/todos.pep) and one with a [login](../examples/login.pep), showed what was missing. Enums and JSON in MySQL rows, time, password hashes, tokens and cookies are done. What comes next:
+The language has caught up with its server. Two applications with their tests, [todos](../examples/todos.pep) and one with a [login](../examples/login.pep), showed what was missing. Enums and JSON in MySQL rows, time, password hashes, tokens and cookies are done, and so are [programs of more than one file](guide.md#more-than-one-file) with `use`, `pub` and `pep test` for a folder. What comes next:
 
-1. More than one file for a program
-2. `float`
+1. `float`
 
 ## Later
 

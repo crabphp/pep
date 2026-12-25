@@ -15,6 +15,7 @@ final readonly class Checked
      * @param array<string, Signature> $functions
      * @param array<string, Type> $errors
      * @param ?\SplObjectStorage<Expression, Type> $wrapped The values that become one that may be missing, and that type.
+     * @param ?Program $program The files it came from. The runtime has none.
      */
     public function __construct(
         public Block $script,
@@ -22,5 +23,6 @@ final readonly class Checked
         public array $functions,
         public array $errors = [],
         public ?\SplObjectStorage $wrapped = null,
+        public ?Program $program = null,
     ) {}
 }

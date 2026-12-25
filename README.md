@@ -27,6 +27,7 @@ bin/pep run examples/server.pep           # a small API on http://127.0.0.1:8080
 bin/pep build examples/fib.pep -o fib     # one small file that needs nothing else
 bin/pep check examples/fib.pep --json
 bin/pep test examples/todos.pep           # run the tests in a file, here with a MySQL database
+bin/pep test examples/shop                # run the tests of all files in a folder
 bin/pep guide
 php tests/run.php
 php tests/http.php

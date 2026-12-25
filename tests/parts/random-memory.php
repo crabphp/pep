@@ -14,7 +14,7 @@ final class RandomMemory
 {
     private int $names = 0;
 
-    /** @return array{string, string} */
+    /** @return array{string, string, string} What it declares, the script, and all of it in PHP. */
     public function make(): array
     {
         $pep = "enum P { P0, P1 = \"one\", P2 }\nfn readP(n: int): P { json.read([\"\\\"P0\\\"\", \"\\\"one\\\"\", \"\\\"P2\\\"\"][n % 3]) catch { _ -> P.P0 } }\nstruct S { t: string, l: list<string> = [], n: int = 7, o: string? = none }\nenum E { Empty, Two { t: string, l: list<string> }, One { s: S }, More { of: list<E>, o: string? } }\nerror Plain\nerror Bad { t: string, l: list<string>, s: S }\n";
@@ -50,7 +50,60 @@ final class RandomMemory
             $y .= "\${$id} = {$p};\n{$same}";
         }
 
-        return [$pep . $x, $php . $y];
+        return [$pep, $x, $php . $y];
+    }
+
+    /**
+     * The same program over several files, which use each other in circles.
+     *
+     * @return array{array<string, string>, string} The files, with the script in main.pep, and what more it prints.
+     */
+    public static function spread(string $declared, string $script): array
+    {
+        $paths = ['main', 'one', 'sub/one', 'sub/more/two'];
+        $count = mt_rand(1, 3);
+        $places = $bodies = [];
+        foreach (preg_split('/^(?=(?:fn|struct|enum|error) )/m', $declared, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $part) {
+            preg_match('/^\w+ (\w+)/', $part, $name);
+            // Nobody can use the file with the script, and only the script calls fM.
+            $places[$name[1]] = mt_rand($name[1] === 'fM' ? 0 : 1, $count);
+            $bodies[$places[$name[1]]] = ($bodies[$places[$name[1]]] ?? '') . "pub {$part}";
+        }
+        $output = '';
+        for ($file = 1; $file <= $count; $file++) {
+            // A type with the same name and other fields in each file, which is private.
+            $fields = implode(', ', array_map(static fn(int $i): string => "f{$i}: string", range(0, $file)));
+            $values = implode(', ', array_map(static fn(int $i): string => "f{$i}: t + \"{$i}\"", range(0, $file)));
+            $bodies[$file] = ($bodies[$file] ?? '') . "struct Own { {$fields}, l: list<string> = [] }\n"
+                . "pub fn own{$file}(t: string): string {\nvar o = Own { {$values} }\nlet old = o\no.f{$file} += \"+\"\no.l.push(old.f0)\nold.f{$file} + o.f{$file} + o.l.join(\"\")\n}\n";
+            $places["own{$file}"] = $file;
+            $script .= "print(own{$file}(\"x\" + \"y\"))\n";
+            $output .= "xy{$file}xy{$file}+xy0\n";
+        }
+        $files = [];
+        for ($file = 0; $file <= $count; $file++) {
+            $uses = $names = [];
+            $body = ($bodies[$file] ?? '') . ($file === 0 ? $script : '');
+            $body = preg_replace_callback('/(?<![\w.])(?:' . implode('|', array_keys($places)) . ')\b/', static function (array $found) use ($places, $paths, $file, &$uses, &$names): string {
+                $of = $places[$found[0]];
+                if ($of === $file) {
+                    return $found[0];
+                }
+                if (!isset($names[$of])) {
+                    $path = str_repeat('../', substr_count($paths[$file], '/')) . $paths[$of];
+                    $names[$of] = basename($path);
+                    if (mt_rand(0, 2) === 0 || count(array_keys($names, $names[$of], true)) > 1) {
+                        $names[$of] = "file{$of}";
+                    }
+                    $uses[] = "use \"{$path}\"" . ($names[$of] === basename($path) ? '' : " as {$names[$of]}") . "\n";
+                }
+
+                return "{$names[$of]}.{$found[0]}";
+            }, $body);
+            $files["{$paths[$file]}.pep"] = implode($uses) . $body;
+        }
+
+        return [$files, $output];
     }
 
     /** A call of the function for this type, with something for its failures. */
@@ -478,7 +531,8 @@ final class RandomMemory
 }
 
 for ($i = 0; $i < 10; $i++) {
-    [$pep, $php] = (new RandomMemory())->make();
+    [$declared, $script, $php] = (new RandomMemory())->make();
+    [$files, $more] = mt_rand(0, 1) === 0 ? RandomMemory::spread($declared, $script) : [['main.pep' => $declared . $script], ''];
     ob_start();
     $twin = "class Plain extends \\Exception {}\nclass Bad extends \\Exception { public function __construct(public \$t, public \$s, public \$l) {} }\n"
         . "function c(\$f, \$a, \$g) { try { return \$f(...\$a); } catch (Plain | Bad \$e) { return \$g(\$e); } }\n"
@@ -487,12 +541,15 @@ for ($i = 0; $i < 10; $i++) {
         . "function showE(\$e) { return match (\$e[0]) { 0 => 'empty', 1 => \$e[1] . '|' . implode(',', \$e[2]), 2 => 'one ' . \$e[1]['t'] . count(\$e[1]['l']) . (\$e[1]['o'] ?? '-'), 3 => '(' . implode('', array_map(showE(...), \$e[1])) . (\$e[2] ?? 'none') . ')' }; }\n"
         . "function p(\$v) { echo is_bool(\$v) ? (\$v ? 'true' : 'false') : \$v, \"\\n\"; }\n{$php}";
     eval("namespace Memory{$i};\n{$twin}");
-    if (!modes("random memory {$i}", $pep, (string) ob_get_clean())) {
+    if (!modes("random memory {$i}", $files['main.pep'], ob_get_clean() . $more, file: files($files) . '/main.pep')) {
         // With the same program in PHP beside it, to look into.
         $place = sys_get_temp_dir() . "/pep-failed-{$seed}-{$share}";
-        file_put_contents("{$place}.pep", $pep);
+        @mkdir("{$place}/sub/more", 0o700, true);
+        foreach ($files as $path => $source) {
+            file_put_contents("{$place}/{$path}", $source);
+        }
         file_put_contents("{$place}.php", "<?php\n{$twin}");
-        echo "  the program is {$place}.pep, and {$place}.php does the same\n";
+        echo "  the program is {$place}/main.pep, and {$place}.php does the same\n";
         break;
     }
 }

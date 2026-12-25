@@ -213,7 +213,7 @@ final class Runtime
             return self::name($work, $type->value) . "_map_{$type->key?->name}";
         }
 
-        return $type->item !== null ? self::name($work, $type->item) . '_list' : "@{$work}_" . strtr($type->name, '.', '_');
+        return $type->item !== null ? self::name($work, $type->item) . '_list' : "@{$work}_" . strtr($type->name, ['.' => '_', "\x01" => '']);
     }
 
     /**

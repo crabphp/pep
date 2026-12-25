@@ -55,6 +55,8 @@ final class Parser
 {
     private const int MAX_DEPTH = 200;
 
+    private const array OTHER_FILE = ['Another file is named at the top with `use`.', 'use "users"'];
+
     /** First words of statements in other languages. */
     private const array HABITS = [
         'echo' => ['Pep has no `echo`.', 'print(1 + 2)'],
@@ -69,10 +71,20 @@ final class Parser
         'switch' => ['Pep has no `switch`.', 'match status {'],
         'elseif' => ['Pep has no `elseif`.', '} else if x > 1 {'],
         'elif' => ['Pep has no `elif`.', '} else if x > 1 {'],
+        'import' => self::OTHER_FILE,
+        'require' => self::OTHER_FILE,
+        'include' => self::OTHER_FILE,
+        'export' => ['What other files may use has `pub` before it.', 'pub fn add(a: int, b: int): int {'],
+        'public' => ['What other files may use has `pub` before it.', 'pub fn add(a: int, b: int): int {'],
+        'private' => ['Without `pub` before it, everything is private to its file. Remove `private`.', null],
+        'namespace' => ['A file has the names in it for itself. Remove this line.', null],
     ];
 
     /** @var list<Problem> */
     public array $problems = [];
+
+    /** @var list<Node> The declarations with a `pub`. */
+    public array $public = [];
 
     private int $index = 0;
     private int $depth = 0;
@@ -80,9 +92,13 @@ final class Parser
     /** How many `(` and `[` are open. A line does not end inside one. */
     private int $open = 0;
 
-    /** @param non-empty-list<Token> $tokens */
+    /**
+     * @param non-empty-list<Token> $tokens
+     * @param array<string, string> $own What the functions and types of this file are called in the whole program.
+     */
     public function __construct(
         private readonly array $tokens,
+        private readonly array $own = [],
     ) {}
 
     public function script(): Block
@@ -206,6 +222,12 @@ final class Parser
             if ($token->text === 'test' && $next->kind === TokenKind::Quote) {
                 return $this->test();
             }
+            if ($token->text === 'pub' && in_array($next->kind, [TokenKind::Name, TokenKind::Keyword], true)) {
+                return $this->public();
+            }
+            if ($token->text === 'use' && in_array($next->kind, [TokenKind::Name, TokenKind::Keyword, TokenKind::Quote], true)) {
+                throw new Problem($token->position, 'A `use` goes at the top of the file, before all else.');
+            }
             // As a name of your own, such as in `class = 1`, the word is fine.
             if (isset(self::HABITS[$token->text]) && in_array($next->kind, [TokenKind::Name, TokenKind::Integer, TokenKind::Quote, TokenKind::Keyword], true)) {
                 throw new Problem($token->position, ...self::HABITS[$token->text]);
@@ -215,6 +237,26 @@ final class Parser
         $changes = $expression instanceof Name || $expression instanceof Field || $expression instanceof Item || $expression instanceof OrElse;
 
         return $changes && $this->atAssignment() ? $this->assignment($expression) : $expression;
+    }
+
+    /** `pub fn ...`: other files may use it. */
+    private function public(): Node
+    {
+        $pub = $this->take();
+        $token = $this->current();
+        if (!in_array($token->text, ['fn', 'struct', 'enum', 'error'], true)) {
+            throw in_array($token->text, ['let', 'var'], true)
+                ? new Problem($pub->position, 'A variable cannot be `pub`. Let a function give it.', 'pub fn limit(): int { 100 }')
+                : new Problem($pub->position, '`pub` goes before `fn`, `struct`, `enum` or `error`.', 'pub fn add(a: int, b: int): int {');
+        }
+
+        return $this->public[] = $this->statement();
+    }
+
+    /** What this file calls `User` may have another name in a program of many files. */
+    private function own(string $name): string
+    {
+        return $this->own[$name] ?? $name;
     }
 
     private function atAssignment(): bool
@@ -301,7 +343,7 @@ final class Parser
             throw new Problem($this->current()->position, 'The result type of a function comes after `:`.', 'fn add(a: int, b: int): int {');
         }
 
-        return new FunctionDeclaration($name->position, $name->text, $parameters, $result, $this->fails(), $this->block());
+        return new FunctionDeclaration($name->position, $this->own($name->text), $parameters, $result, $this->fails(), $this->block());
     }
 
     /** @return list<array{Position, string}> */
@@ -319,7 +361,7 @@ final class Parser
         $fails = [];
         do {
             $name = $this->name('the name of an error');
-            $fails[] = [$name->position, $name->text];
+            $fails[] = [$name->position, $this->own($name->text)];
             $more = $this->at(TokenKind::Comma);
             if ($more) {
                 $this->takeOperator();
@@ -339,9 +381,9 @@ final class Parser
             throw new Problem($name->position, "The name of a {$kind} starts with a capital.", "{$kind} " . ucfirst($name->text) . ($isError ? '' : ' {'));
         }
         if ($isError && !$this->at(TokenKind::OpenBlock)) {
-            return new StructDeclaration($name->position, $name->text, [], true);
+            return new StructDeclaration($name->position, $this->own($name->text), [], true);
         }
-        return new StructDeclaration($name->position, $name->text, $this->declaredFields(), $isError);
+        return new StructDeclaration($name->position, $this->own($name->text), $this->declaredFields(), $isError);
     }
 
     /** @return list<array{Position, string, TypeName, ?Expression}> */
@@ -388,7 +430,7 @@ final class Parser
             $variants[] = [$variant->position, $variant->text, $fields, $text];
         });
 
-        return new EnumDeclaration($name->position, $name->text, $variants);
+        return new EnumDeclaration($name->position, $this->own($name->text), $variants);
     }
 
     /**
@@ -501,6 +543,9 @@ final class Parser
     private function type(): TypeName
     {
         $name = $this->name('a type');
+        if ($this->at(TokenKind::Dot)) {
+            throw self::unknownFile($name);
+        }
         $of = [];
         if ($this->at(TokenKind::Less)) {
             $this->take();
@@ -519,7 +564,7 @@ final class Parser
             $this->take();
         }
 
-        return new TypeName($name->position, $name->text, $of, $isMaybe);
+        return new TypeName($name->position, self::isCapital($name->text) ? $this->own($name->text) : $name->text, $of, $isMaybe);
     }
 
     private function name(string $what): Token
@@ -544,6 +589,18 @@ final class Parser
         }
 
         return $name;
+    }
+
+    /** `users.User` without a `use "users"`. With it that is one name: see Program. */
+    private static function unknownFile(Token $name): Problem
+    {
+        if (in_array($name->text, Lexer::MODULES, true)) {
+            $names = implode(', ', array_map(static fn(string $one): string => "`{$one}`", Library::names($name->text)));
+
+            return new Problem($name->position, "There is no such thing in `{$name->text}`. It has {$names}.");
+        }
+
+        return new Problem($name->position, "There is no file `{$name->text}` here. Name it at the top.", "use \"{$name->text}\"");
     }
 
     private static function isCapital(string $name): bool
@@ -740,9 +797,12 @@ final class Parser
     private function arm(): CatchArm
     {
         $name = $this->name('the name of an error');
+        if ($this->at(TokenKind::Dot)) {
+            throw self::unknownFile($name);
+        }
         $fields = $this->at(TokenKind::OpenBlock) ? $this->boundFields() : [];
 
-        return new CatchArm($name->position, $name->text === '_' ? null : $name->text, $fields, $this->armBody("{$name->text} -> ..."));
+        return new CatchArm($name->position, $name->text === '_' ? null : $this->own($name->text), $fields, $this->armBody("{$name->text} -> ..."));
     }
 
     private function armBody(string $write): Block
@@ -866,7 +926,7 @@ final class Parser
     {
         $fail = $this->take();
         $name = $this->name('the name of an error');
-        $error = $this->at(TokenKind::OpenBlock) ? $this->structOf($name) : new StructOf($name->position, $name->text, []);
+        $error = $this->at(TokenKind::OpenBlock) ? $this->structOf($name) : new StructOf($name->position, $this->own($name->text), []);
 
         return new Fail($fail->position, $error);
     }
@@ -983,7 +1043,7 @@ final class Parser
         $this->open--;
         $this->close($open, TokenKind::CloseBlock);
 
-        return new StructOf($name->position, $name->text, $fields);
+        return new StructOf($name->position, $this->own($name->text), $fields);
     }
 
     /**
@@ -1040,21 +1100,24 @@ final class Parser
     private function nameOrCall(Token $name): Expression
     {
         if ($this->at(TokenKind::Open)) {
-            return new Call($name->position, $name->text, $this->arguments());
+            return new Call($name->position, $this->own($name->text), $this->arguments());
         }
 
+        if (!self::isCapital($name->text) && $this->at(TokenKind::Dot) && $this->tokens[$this->index + 1]->kind === TokenKind::Name && self::isCapital($this->tokens[$this->index + 1]->text)) {
+            throw self::unknownFile($name);
+        }
         if (self::isCapital($name->text) && $this->at(TokenKind::Dot)) {
             $this->take();
             $variant = $this->name('a variant');
             // In `if status == Status.Open {` a block starts, and no block starts with a name and `:`.
             $fields = $this->opensFields() ? $this->structOf($variant)->fields : [];
 
-            return new VariantOf($name->position, $name->text, $variant->text, $fields);
+            return new VariantOf($name->position, $this->own($name->text), $variant->text, $fields);
         }
 
         return self::isCapital($name->text) && $this->at(TokenKind::OpenBlock)
             ? $this->structOf($name)
-            : new Name($name->position, $name->text);
+            : new Name($name->position, $name->text, $this->own[$name->text] ?? null);
     }
 
     private function opensFields(): bool

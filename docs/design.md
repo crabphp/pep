@@ -138,6 +138,25 @@ Every function lists what it `fails` with. A failure that reaches the top of the
 
 A mistake in the program is not a failure and is never listed: a list index out of range, a number that overflows, a division by zero. It stops the program with a message and the line. When Pep gets servers, it will end only the request it happened in.
 
+## Files
+
+One file is one module. What stands in it is private, unless it has `pub` before it.
+
+```
+use "shop/users"
+use "admin/users" as admins
+
+let user = users.find(5)?
+```
+
+- The path starts from the folder of the file, without `.pep`, so a folder can move as a whole.
+- What comes from another file always has the name of that file before it, as with `http.text`. So a reader sees where it comes from, and two files may both have a `find`.
+- Only the file that is started runs code. In a file that another uses, code outside functions is refused: nothing happens because of a `use`, and the order of files means nothing.
+- Files may use each other, and each is read once.
+- What a `pub` names has to be `pub` as well: who calls a function can write down what it takes, gives and fails with.
+- A variable cannot have the name of a file that is used, for the same reason that it cannot have that of another variable. `users.get(1)` never means two things.
+- Not there: private fields, giving on what another file has, and naming single functions in a `use`.
+
 ## Tests
 
 ```
@@ -168,11 +187,10 @@ Pointers, manual memory, null, exceptions, classes, inheritance, macros, build s
 
 ## Decided for later
 
-- **Files:** one file is one module, private unless marked `pub`.
 - **Functions as values:** only passed to a call, such as `users.filter(...)`, never stored.
 - **Generics** for your own types: not until real libraries need them.
 
 ## Undecided
 
 - **Services.** Shared state for servers, and whether functions state what they use (`needs`). Waits until there are servers.
-- **Using another file or package:** what it looks like.
+- **Packages:** using files of other people, and their versions.

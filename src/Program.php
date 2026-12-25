@@ -1,0 +1,303 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Pep;
+
+use Pep\Ast\Block;
+use Pep\Ast\EnumDeclaration;
+use Pep\Ast\FunctionDeclaration;
+use Pep\Ast\Node;
+use Pep\Ast\StructDeclaration;
+use Pep\Ast\Test;
+use Pep\Ast\TypeName;
+
+/**
+ * The files of a program, as one tree.
+ *
+ * Two files may both have a `User`. In a program of more than one file, what
+ * stands in file 2 is `2.User` from here on, with a byte before it that no
+ * source has in a name, and `users.User` in another file is turned into that as
+ * well. Only messages turn it back: see inWordsOf().
+ */
+final class Program
+{
+    /** What every name of a program with more than one file starts with, so that messages can find them. */
+    private const string MARK = "\x01";
+
+    /** @var list<Problem> */
+    public array $problems = [];
+
+    /** @var list<SourceFile> The one that is started first. */
+    private array $files = [];
+
+    /** @var array<string, int> The number of each file, by where it really is. */
+    private array $numbers = [];
+
+    /** @var array<string, int> And by its path in messages. */
+    private array $shown = [];
+
+    /** @param string $path Of the file that is started. It does not have to be there. */
+    public function __construct(string $source, string $path)
+    {
+        $this->add($source, $path, null);
+        // It grows while it goes on.
+        for ($number = 0; $number < count($this->files); $number++) {
+            $this->takeUses($this->files[$number]);
+        }
+    }
+
+    /** @return list<string> */
+    public function paths(): array
+    {
+        return array_column($this->files, 'path');
+    }
+
+    /** @return list<Token> Of all files. */
+    public function tokens(): array
+    {
+        return count($this->files) === 1 ? $this->files[0]->tokens : array_merge(...array_column($this->files, 'tokens'));
+    }
+
+    /** What all files declare, and then the script. Null when something is wrong. */
+    public function script(): ?Block
+    {
+        if ($this->problems !== []) {
+            return null;
+        }
+        $isOne = count($this->files) === 1;
+        if (!$isOne) {
+            array_walk($this->files, static fn(SourceFile $file) => $file->look());
+        }
+        $statements = [];
+        foreach ($this->files as $file) {
+            $own = [];
+            foreach ($isOne ? [] : $file->declared as $name => $declared) {
+                // Nobody can declare a `print`, which the checker says.
+                $own[$name] = $name === 'print' ? $name : self::MARK . "{$file->number}.{$name}";
+            }
+            $parser = new Parser($isOne ? $file->tokens : $this->joined($file), $own);
+            $script = $parser->script();
+            array_push($this->problems, ...$parser->problems);
+            if ($parser->problems === []) {
+                $this->refuseCode($file, $script);
+                $this->refusePrivate($file, $parser->public);
+            }
+            $statements[] = $script->statements;
+        }
+        $this->problems = $this->inOrder($this->problems);
+        // The script comes last: nothing is reached after one that never ends.
+        $statements[] = array_shift($statements);
+
+        return $this->problems === [] ? new Block(new Position(1, 1), array_merge(...$statements)) : null;
+    }
+
+    /**
+     * @param list<Problem> $problems
+     * @return list<Problem> By file and by place, in the words of the file each is in.
+     */
+    public function inOrder(array $problems): array
+    {
+        if (count($this->files) === 1) {
+            return $problems;
+        }
+        $problems = array_map(fn(Problem $problem): Problem => new Problem(
+            $problem->position,
+            $this->inWordsOf($problem->position, $problem->getMessage()),
+            $problem->write === null ? null : $this->inWordsOf($problem->position, $problem->write),
+        ), $problems);
+        usort($problems, fn(Problem $a, Problem $b): int =>
+            [$this->at($a->position)?->number, $a->position->line, $a->position->column] <=> [$this->at($b->position)?->number, $b->position->line, $b->position->column]);
+
+        return $problems;
+    }
+
+    /** `2.User` as it is called in the file of this position: `User`, `users.User`, or what comes after its `as`. */
+    public function inWordsOf(Position $position, string $text): string
+    {
+        $file = $this->at($position);
+        if ($file === null || count($this->files) === 1) {
+            return $text;
+        }
+
+        return (string) preg_replace_callback('/(\b[Aa]n? `)?' . self::MARK . '(\d+)\.(\w+)/', function (array $found) use ($file): string {
+            $number = (int) $found[2];
+            // One that comes along in the type of something else has no name here.
+            $of = array_search($number, $file->uses, true) ?: basename($this->files[$number]->path, '.pep');
+            $name = $number === $file->number ? $found[3] : "{$of}.{$found[3]}";
+            $article = $found[1] === '' ? '' : $found[1][0] . (preg_match('/^[aeiou]/i', $name) === 1 ? 'n' : '') . ' `';
+
+            return $article . $name;
+        }, $text);
+    }
+
+    /** The path of the file that has this name at this place, if one has. */
+    public function fileCalled(string $name, Position $position): ?string
+    {
+        $number = $this->at($position)->uses[$name] ?? null;
+
+        return $number === null ? null : $this->files[$number]->path;
+    }
+
+    /** `users.find` for a `find` that is not in this file, but in one that it uses. */
+    public function elsewhere(string $name, Position $position): ?string
+    {
+        foreach ($this->at($position)->uses ?? [] as $file => $number) {
+            if ($this->files[$number]->declared[$name][1] ?? false) {
+                return "{$file}.{$name}";
+            }
+        }
+
+        return null;
+    }
+
+    /** What to write at the top, when there is such a file. */
+    public function fileToUse(string $name, Position $position): ?string
+    {
+        $file = $this->at($position);
+
+        return $file !== null && !isset($file->uses[$name]) && is_file(Uses::path($file->path, $name)) ? "use \"{$name}\"" : null;
+    }
+
+    private function at(Position $position): ?SourceFile
+    {
+        return $position->isLibrary ? null : $this->files[$position->file === null ? 0 : $this->shown[$position->file]];
+    }
+
+    private function add(string $source, string $path, ?string $shown): int
+    {
+        $lexer = new Lexer($source, file: $shown);
+        $number = count($this->files);
+        $this->files[] = new SourceFile($number, $path, $lexer->tokens());
+        $this->numbers[realpath($path) ?: $path] = $number;
+        $this->shown[$path] = $number;
+        array_push($this->problems, ...$lexer->problems);
+
+        return $number;
+    }
+
+    /** Reads the lines with `use`, takes them away, and adds the files they name. */
+    private function takeUses(SourceFile $file): void
+    {
+        $tokens = $file->tokens;
+        $start = $index = 0;
+        while ($tokens !== []) {
+            while ($tokens[$index]->kind === TokenKind::Newline) {
+                $index++;
+            }
+            if (
+                $tokens[$index]->kind !== TokenKind::Name || $tokens[$index]->text !== 'use'
+                || !in_array($tokens[$index + 1]->kind, [TokenKind::Quote, TokenKind::Name, TokenKind::Keyword], true)
+            ) {
+                break;
+            }
+            $start = ++$index;
+            while (!in_array($tokens[$index]->kind, [TokenKind::Newline, TokenKind::End], true)) {
+                $index++;
+            }
+            try {
+                [$name, $target, $source, $number] = Uses::read($file, array_slice($tokens, $start, $index - $start), $this->numbers, $this->files[0]->path);
+                $file->uses[$name] = $number ?? $this->add($source, $target, $target);
+            } catch (Problem $problem) {
+                $this->problems[] = $problem;
+            }
+        }
+        if ($start > 0) {
+            $file->tokens = array_slice($tokens, $index);
+        }
+    }
+
+    /**
+     * `users.find` becomes one name, as names of the standard library are from the start.
+     * No variable can have the name of a file, so this needs no more than the tokens.
+     *
+     * @return list<Token>
+     */
+    private function joined(SourceFile $file): array
+    {
+        $tokens = [];
+        $count = count($file->tokens);
+        for ($index = 0; $index < $count; $index++) {
+            $token = $file->tokens[$index];
+            $number = $token->kind === TokenKind::Name ? $file->uses[$token->text] ?? null : null;
+            $name = $file->tokens[$index + 2] ?? null;
+            if (
+                $number === null || $file->tokens[$index + 1]->kind !== TokenKind::Dot || $name?->kind !== TokenKind::Name
+                || ($index > 0 && $file->tokens[$index - 1]->kind === TokenKind::Dot)
+            ) {
+                $tokens[] = $token;
+                continue;
+            }
+            $this->needPublic($this->files[$number], $name->text, $token->position);
+            $tokens[] = new Token(TokenKind::Name, self::MARK . "{$number}.{$name->text}", $token->position);
+            $index += 2;
+        }
+
+        return $tokens;
+    }
+
+    private function needPublic(SourceFile $of, string $name, Position $position): void
+    {
+        [$kind, $isPublic, $place] = $of->declared[$name] ?? [null, false, null];
+        if ($isPublic) {
+            return;
+        }
+        if ($kind !== null) {
+            $this->problems[] = new Problem($position, "`{$name}` is private to its file. Put `pub` before it in {$of->path}, line {$place->line}.", "pub {$kind} {$name}");
+            return;
+        }
+        $names = implode(', ', array_map(static fn(string $name): string => "`{$name}`", array_keys($of->public())));
+        $this->problems[] = new Problem($position, "There is no `{$name}` in {$of->path}. " . ($names === '' ? 'Nothing in it is `pub`.' : "It has {$names}."));
+    }
+
+    /** Only the file that is started runs code, and only when no other uses it. */
+    private function refuseCode(SourceFile $file, Block $script): void
+    {
+        $user = array_find($this->files, static fn(SourceFile $other): bool => in_array($file->number, $other->uses, true));
+        $code = array_find($script->statements, static fn(Node $node): bool =>
+            !$node instanceof FunctionDeclaration && !$node instanceof StructDeclaration && !$node instanceof EnumDeclaration && !$node instanceof Test);
+        if ($user !== null && $code !== null) {
+            $this->problems[] = new Problem($code->position, "{$user->path} uses this file, so it cannot run code of its own. Put this in a function.", 'pub fn start() {');
+        }
+    }
+
+    /**
+     * Who may use a function has to be able to name what it takes and gives.
+     *
+     * @param list<Node> $public
+     */
+    private function refusePrivate(SourceFile $file, array $public): void
+    {
+        if ($public === []) {
+            return;
+        }
+        if ($file->declared === []) {
+            $file->look();
+        }
+        foreach ($public as $node) {
+            /** @var list<array{Position, string}> $names */
+            $names = [];
+            $types = match (true) {
+                $node instanceof FunctionDeclaration => [...array_column($node->parameters, 'type'), ...array_filter([$node->result])],
+                $node instanceof StructDeclaration => array_column($node->fields, 2),
+                $node instanceof EnumDeclaration => array_column(array_merge(...array_column($node->variants, 2)), 2),
+                default => [],
+            };
+            while ($types !== []) {
+                /** @var TypeName $type */
+                $type = array_shift($types);
+                $names[] = [$type->position, $type->name];
+                array_unshift($types, ...$type->of);
+            }
+            array_push($names, ...($node instanceof FunctionDeclaration ? $node->fails : []));
+            foreach ($names as [$position, $name]) {
+                $own = self::MARK . "{$file->number}.";
+                $name = str_starts_with($name, $own) ? substr($name, strlen($own)) : $name;
+                [$kind, $isPublic] = $file->declared[$name] ?? [null, true];
+                if (!$isPublic && $kind !== 'fn') {
+                    $this->problems[] = new Problem($position, "`{$name}` is private to this file, and `{$node->name}` is `pub`. What a `pub` names has to be `pub` as well.", "pub {$kind} {$name}");
+                }
+            }
+        }
+    }
+}

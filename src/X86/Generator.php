@@ -1040,11 +1040,12 @@ final class Generator
 
     private function placeOf(Position $position): string
     {
-        if ($position->file !== null) {
+        if ($position->file !== null && $position->isLibrary) {
             return "{$position->file}:{$position->line}  ";
         }
+        $file = $position->file ?? $this->file;
 
-        return $this->inRuntime() ? "runtime.pep:{$position->line}  " : "{$this->file}:{$position->line}:{$position->column}  ";
+        return $this->inRuntime() ? "runtime.pep:{$position->line}  " : "{$file}:{$position->line}:{$position->column}  ";
     }
 
     /** The label of code that prints this and ends the program. */

@@ -95,6 +95,7 @@ final class Checker
     /** @param array<string, Signature> $functions Those that exist from the start. */
     public function __construct(
         private array $functions = [],
+        private readonly ?Program $program = null,
     ) {
         $this->types = new \SplObjectStorage();
         $this->wrapped = new \SplObjectStorage();
@@ -134,7 +135,7 @@ final class Checker
         usort($this->problems, static fn(Problem $a, Problem $b): int =>
             [$a->position->line, $a->position->column] <=> [$b->position->line, $b->position->column]);
 
-        return new Checked($script, $this->types, $this->functions, array_filter($this->structs, static fn(Type $type): bool => $type->error > 0), $this->wrapped);
+        return new Checked($script, $this->types, $this->functions, array_filter($this->structs, static fn(Type $type): bool => $type->error > 0), $this->wrapped, $this->program);
     }
 
     private function structs(Block $script): void
@@ -273,7 +274,7 @@ final class Checker
     {
         $type = $this->structs[$name] ?? null;
         if ($type === null || $type->error === 0) {
-            throw new Problem($position, $type === null ? "There is no error `{$name}`." : "`{$name}` is a struct, not an error.", "error {$name}");
+            throw new Problem($position, $type === null ? "There is no error `{$name}`." : "`{$name}` is a struct, not an error.", $this->program?->elsewhere($name, $position) ?? "error {$name}");
         }
 
         return $type;
@@ -281,7 +282,7 @@ final class Checker
 
     private function type(TypeName $name): Type
     {
-        if ($name->name === 'http.Handler' && $name->position->file !== null) {
+        if ($name->name === 'http.Handler' && $name->position->isLibrary) {
             return Type::handler();
         }
         if ($name->isMaybe) {
@@ -322,7 +323,7 @@ final class Checker
             'string', 'str' => 'string',
             'list', 'array', 'vec' => 'list<int>',
             'dict', 'hash', 'object', 'hashmap' => 'map<string, int>',
-            default => null,
+            default => $this->program?->elsewhere($name->name, $name->position),
         };
         $message = match (strtolower($name->name)) {
             'float' => "This version of Pep does not have `{$name->name}` yet.",
@@ -529,6 +530,9 @@ final class Checker
     {
         if (isset($this->variables[$name])) {
             throw new Problem($position, "There is already a variable `{$name}` here. Choose another name.");
+        }
+        if ($this->program?->fileCalled($name, $position) !== null) {
+            throw new Problem($position, "`{$name}` is the file `{$this->program->fileCalled($name, $position)}` here. Choose another name for the variable, or for the file with `as`.");
         }
         $this->variables[$name] = ['type' => $type, 'changes' => $changes];
     }
@@ -1136,7 +1140,7 @@ final class Checker
 
     private function structOf(StructOf $node): Type
     {
-        $type = $this->structs[$node->struct] ?? throw new Problem($node->position, "There is no struct `{$node->struct}`.");
+        $type = $this->structs[$node->struct] ?? throw new Problem($node->position, "There is no struct `{$node->struct}`.", $this->program?->elsewhere($node->struct, $node->position));
         if ($type->error > 0) {
             throw new Problem($node->position, "`{$node->struct}` is an error.", "fail {$node->struct}");
         }
@@ -1149,7 +1153,7 @@ final class Checker
     {
         $type = $this->structs[$node->enum] ?? null;
         if ($type === null || !$type->isEnum) {
-            throw new Problem($node->position, "There is no enum `{$node->enum}`.");
+            throw new Problem($node->position, "There is no enum `{$node->enum}`.", $this->program?->elsewhere($node->enum, $node->position));
         }
         $fields = $type->variants[$node->variant] ?? throw new Problem($node->position, "`{$type->name}` has no variant `{$node->variant}`, but " . self::names($type->variants) . '.');
         $this->fields($node->fields, $fields, "{$type->name}.{$node->variant}", $node->position);
@@ -1350,10 +1354,11 @@ final class Checker
             'true' => 'true',
             'false' => 'false',
             'null', 'nil', 'undefined' => 'none',
-            default => null,
+            default => $this->program?->fileToUse($node->name, $node->position),
         };
         throw new Problem($node->position, match (true) {
-            isset($this->functions[$node->name]) => "`{$node->name}` is a function. Call it with `{$node->name}(...)`.",
+            isset($this->functions[$node->function ?? $node->name]) => "`{$node->name}` is a function. Call it with `{$node->name}(...)`.",
+            $this->program?->fileCalled($node->name, $node->position) !== null => "`{$node->name}` is the file `{$this->program->fileCalled($node->name, $node->position)}`. Say what in it, such as `{$node->name}.find(...)`.",
             in_array($node->name, Lexer::MODULES, true) => "There is no such thing in `{$node->name}`. It has " . self::names(array_fill_keys(Library::names($node->name), true)) . '.',
             in_array(strtolower($node->name), ['null', 'nil', 'undefined'], true) => 'Pep has no null. What may be missing has a type like `string?`, and is `none` then.',
             default => "There is nothing called `{$node->name}`.",
@@ -1415,7 +1420,7 @@ final class Checker
     /** The name of a function, given to another that will call it. */
     private function handler(Expression $node, string $for): void
     {
-        $name = $node instanceof Name && !isset($this->variables[$node->name]) ? $node->name : '';
+        $name = $node instanceof Name && !isset($this->variables[$node->name]) ? $node->function ?? $node->name : '';
         $signature = $this->functions[$name]
             ?? throw new Problem($node->position, "`{$for}` takes the name of a function here.", 'handle');
         $wanted = [$this->structs['http.Request']];
@@ -1464,7 +1469,7 @@ final class Checker
         }
         $signature = $this->functions[$node->function] ?? null;
         if ($signature === null) {
-            throw new Problem($node->position, "There is no function `{$node->function}`.");
+            throw new Problem($node->position, "There is no function `{$node->function}`.", $this->program?->elsewhere($node->function, $node->position));
         }
         $isStatement = in_array($node->function, ['mysql.query', 'mysql.one', 'mysql.run'], true);
         if ($isStatement) {

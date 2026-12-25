@@ -152,10 +152,17 @@ foreach ([
 same('an address that is none', ['', "test.pep:2:26  http.CannotListen { address: 1.2.3:80, problem: write it like 127.0.0.1:8080 }\n", 1], program("fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serve(\"1.2.3:80\", h)?"));
 
 // The guide shows what its examples print.
-preg_match_all('/```pep\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);
-foreach ($examples[1] as $example) {
+// One with the name of a file, as in "```pep shop/users.pep", is for the next one without.
+preg_match_all('/```pep(?: (\S+\.pep))?\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);
+$others = [];
+foreach ($examples[2] as $index => $example) {
+    if ($examples[1][$index] !== '') {
+        $others[$examples[1][$index]] = $example;
+        continue;
+    }
     preg_match_all('~// -> (.*)~', $example, $shown);
-    [$output, $errors, $status] = program($example);
+    [$output, $errors, $status] = program($example, files($others) . '/guide.pep');
+    $others = [];
     same('guide: ' . (string) strtok($example, "\n"), [implode(' ', $shown[1]), '', 0], [strtr(trim($output), "\n", ' '), $errors, $status]);
 }
 

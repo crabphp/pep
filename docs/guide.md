@@ -372,7 +372,55 @@ test "adds" {
 
 An `assert` that is not so ends its test and shows both sides, as in `This is not so: 4 == 3`. A failure that a `?` passes on ends it too. Each test is a process of its own, so nothing is left for the next one. A test sees functions and types, but not the variables of the script.
 
-## Files
+`pep test` alone runs the tests of every `.pep` file below this folder, and `pep test shop` of those below `shop`. It ends with one line for all of them, and with status 1 when anything failed.
+
+## More than one file
+
+A file gives others what has `pub` before it: a `fn`, a `struct`, an `enum` or an `error`. This is `shop/users.pep`:
+
+```pep shop/users.pep
+pub struct User { name: string, level: Level = Level.Low }
+pub enum Level { High, Low }
+pub error NotFound
+
+pub fn find(id: int): User fails NotFound {
+    if id != 5 { fail NotFound }
+    User { name: clean(" Dau ") }
+}
+
+// Without `pub` it is private to this file.
+fn clean(name: string): string { name.trim() }
+
+test "names are clean" { assert clean(" a ") == "a" }
+```
+
+Another file names it at its top with `use`, and then writes the name of the file before all that comes from there:
+
+```pep
+use "shop/users"
+
+fn greet(user: users.User): string { "Hello {user.name}" }
+
+print(greet(users.find(5)?))                      // -> Hello Dau
+print(greet(users.User { name: "Bang", level: users.Level.High })) // -> Hello Bang
+let user = users.find(1) catch {
+    users.NotFound -> users.User { name: "nobody" }
+}
+print(user.name)                                  // -> nobody
+print(user.level == users.Level.Low)              // -> true
+```
+
+- The path starts from the folder of the file with the `use`, and has no `.pep`: `use "../users"` is one folder up.
+- `use "shop/users" as buyers` gives it another name, for when two files or a file and a part of Pep, such as `time`, have the same one. No variable can have the name of a file that is used: write `let all = users.all()`.
+- Only the file that is started runs code. One that another file uses has declarations and tests and nothing else, so put code in a function that others call.
+- A variable cannot be `pub`. Let a function give the value: `pub fn limit(): int { 100 }`.
+- What a `pub` names, such as the types of a function and its `fails`, has to be `pub` as well.
+- Two files may use each other. A `use` is only for the file it stands in.
+- `pep test shop/users.pep` runs the tests of that file, and not of those it uses. `pep check`, `run` and `build` take the file that is started, and find the others.
+
+[examples/shop](../examples/shop/main.pep) is a small program of four files.
+
+## Reading and writing files
 
 ```pep
 let path = "/tmp/pep-guide.txt"

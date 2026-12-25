@@ -7,7 +7,7 @@ namespace Pep;
 /** Text to tokens. Habits from other languages are answered here, where they are easiest to see. */
 final class Lexer
 {
-    private const array KEYWORDS = [
+    public const array KEYWORDS = [
         'let', 'var', 'fn', 'struct', 'enum', 'match', 'assert', 'none', 'fail', 'fails', 'catch', 'return', 'if', 'else', 'while', 'for', 'in', 'break', 'continue', 'true', 'false',
     ];
 
@@ -33,7 +33,7 @@ final class Lexer
 
     /**
      * @param bool $runtime Whether names may start with `@`, as those of the runtime do.
-     * @param ?string $file The file, when it is one of the standard library.
+     * @param ?string $file The file, when it is not the one that is started.
      */
     public function __construct(
         private readonly string $source,
@@ -45,7 +45,7 @@ final class Lexer
     public function tokens(): array
     {
         if (preg_match('//u', $this->source) !== 1) {
-            $this->problems[] = new Problem(new Position(1, 1), 'This file is not valid UTF-8 text.');
+            $this->problems[] = new Problem($this->position(), 'This file is not valid UTF-8 text.');
             return [];
         }
 
@@ -228,6 +228,6 @@ final class Lexer
             }
         }
 
-        return new Position($this->line, $this->column, $this->file);
+        return new Position($this->line, $this->column, $this->file, $this->runtime);
     }
 }

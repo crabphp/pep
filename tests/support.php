@@ -21,13 +21,38 @@ $directory = '/dev/shm/peptest-' . bin2hex(random_bytes(6));
 mkdir($directory, 0o700);
 register_shutdown_function(static function () use ($directory): void {
     global $checks, $failed;
-    array_map(unlink(...), glob("{$directory}/*") ?: []);
-    rmdir($directory);
+    removeAll($directory);
     // The last line is for run.php, which has to miss it when this part broke off.
     if (error_get_last() === null || !in_array(error_get_last()['type'], [E_ERROR, E_PARSE, E_COMPILE_ERROR], true)) {
         echo "{$failed} of {$checks}\n";
     }
 });
+
+function removeAll(string $directory): void
+{
+    foreach (array_diff(scandir($directory) ?: [], ['.', '..']) as $name) {
+        is_dir("{$directory}/{$name}") && !is_link("{$directory}/{$name}") ? removeAll("{$directory}/{$name}") : unlink("{$directory}/{$name}");
+    }
+    rmdir($directory);
+}
+
+/**
+ * Writes the files of a program into a folder of their own.
+ *
+ * @param array<string, string> $files
+ * @return string The folder.
+ */
+function files(array $files): string
+{
+    global $directory;
+    $folder = "{$directory}/" . bin2hex(random_bytes(4));
+    foreach ($files as $path => $source) {
+        @mkdir(dirname("{$folder}/{$path}"), 0o700, true);
+        file_put_contents("{$folder}/{$path}", $source);
+    }
+
+    return $folder;
+}
 
 /** @param list<string>|string $command @return array{string, string, int} */
 function execute(array|string $command): array
@@ -58,10 +83,10 @@ function same(string $name, mixed $expected, mixed $actual): void
 }
 
 /** @return array{string, string, int} */
-function program(string $source): array
+function program(string $source, string $file = 'test.pep'): array
 {
     global $directory;
-    $program = (new Compiler($source, 'test.pep'))->compile();
+    $program = (new Compiler($source, $file))->compile();
     if (is_array($program)) {
         return ['', 'refused: ' . $program[0]->getMessage(), -1];
     }
@@ -73,10 +98,10 @@ function program(string $source): array
 
 // Memory. Each program runs in every mode, and must print the same: as users get it, with every copy
 // made, and with freed memory filled with junk, once never used again and once used again at once.
-function modes(string $name, string $source, string $expected, int $copiedAtMost = PHP_INT_MAX): bool
+function modes(string $name, string $source, string $expected, int $copiedAtMost = PHP_INT_MAX, string $file = 'test.pep'): bool
 {
     global $directory;
-    $compiler = new Compiler($source, 'test.pep');
+    $compiler = new Compiler($source, $file);
     foreach (['normal' => [0, false], 'copy all' => [0, true], 'junk' => [1, false], 'junk and reuse' => [2, false], 'junk, copy all' => [2, true]] as $mode => [$checking, $copyAll]) {
         if ($copyAll && str_starts_with($name, 'large')) {
             // Copies all of a large list for every item that is read, which takes hours.
@@ -84,7 +109,7 @@ function modes(string $name, string $source, string $expected, int $copiedAtMost
         }
         $program = $compiler->with($checking, $copyAll)->compile();
         if (is_array($program)) {
-            same("{$name}: compiles", '', $program[0]->position->line . ': ' . $program[0]->getMessage());
+            same("{$name}: compiles", '', $program[0]->position->file . ':' . $program[0]->position->line . ': ' . $program[0]->getMessage());
             return false;
         }
         file_put_contents("{$directory}/program", $program);
