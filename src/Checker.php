@@ -86,8 +86,20 @@ final class Checker
     /** @var array<string, true> The types, without what they fail with, of functions of the library that are values. */
     private array $ofLibrary = [];
 
-    /** @var array<string, true> The variables around a function without a name, which it does not see. */
+    /** @var array<string, array{type: ?Type, changes: bool}> The variables around a function without a name, of which it remembers those that it uses. */
     private array $around = [];
+
+    /** @var array<string, Type> What this function has used of them so far. */
+    private array $remembered = [];
+
+    /** @var array<string, array<string, Type>> What each function without a name remembers, by the name of the function, if it is anything. */
+    private array $remembering = [];
+
+    /** The variable whose first value this is. */
+    private ?string $declaring = null;
+
+    /** @var array<string, true> Those that this function is, or is a part of, the first value of: it cannot see them. */
+    private array $unfinished = [];
 
     /** Whether this function has to live with what the place it is for allows it to fail with. */
     private bool $isGivenAway = false;
@@ -175,7 +187,7 @@ final class Checker
         usort($this->problems, static fn(Problem $a, Problem $b): int =>
             [$a->position->line, $a->position->column] <=> [$b->position->line, $b->position->column]);
 
-        return new Checked($script, $this->types, $this->functions, array_filter($this->structs, static fn(Type $type): bool => $type->error > 0), $this->wrapped, $this->program, $this->names, $this->callees, array_values($this->unnamed), $this->loose, $this->ofLibrary);
+        return new Checked($script, $this->types, $this->functions, array_filter($this->structs, static fn(Type $type): bool => $type->error > 0), $this->wrapped, $this->program, $this->names, $this->callees, array_values($this->unnamed), $this->loose, $this->ofLibrary, $this->remembering);
     }
 
     private function structs(Block $script): void
@@ -469,9 +481,11 @@ final class Checker
         $result = $node->result !== null ? $this->type($node->result) : $wanted?->result ?? Type::nothing();
         $signature = new Signature($parameters, $result, $node->fails !== [] ? $this->errors($node->fails) : $wanted?->fails ?? []);
 
-        $outside = [$this->variables, $this->around, $this->loops, $this->function, $this->isTest, $this->isTarget, $this->isGivenAway, $this->isDefault];
-        $this->around += array_fill_keys(array_keys($this->variables), true);
-        $this->variables = $this->loops = [];
+        $outside = [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isTarget, $this->isGivenAway, $this->isDefault];
+        $this->around = $this->variables + $this->around;
+        $this->unfinished += $this->declaring === null ? [] : [$this->declaring => true];
+        $this->declaring = null;
+        $this->variables = $this->remembered = $this->loops = [];
         $this->function = $signature;
         $this->isTest = $this->isTarget = $this->isDefault = false;
         $this->isGivenAway = $wanted !== null && $node->fails === [];
@@ -490,7 +504,8 @@ final class Checker
                 $this->body($node->body, $result, 'This function', $node->position);
             }
         } finally {
-            [$this->variables, $this->around, $this->loops, $this->function, $this->isTest, $this->isTarget, $this->isGivenAway, $this->isDefault] = $outside;
+            $remembered = $this->remembered;
+            [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isTarget, $this->isGivenAway, $this->isDefault] = $outside;
         }
         if ($before !== count($this->problems)) {
             throw array_pop($this->problems);
@@ -499,6 +514,11 @@ final class Checker
         $name = $this->names[$node] ?? 'fn ' . count($this->unnamed);
         $this->names[$node] = $name;
         $this->functions[$name] = $signature;
+        if ($remembered !== []) {
+            $this->remembering[$name] = $remembered;
+            // What is further out than the function around this one has to come through that one.
+            $this->remembered += array_diff_key($remembered, $this->variables);
+        }
         $this->unnamed[$name] = new FunctionDeclaration($node->position, $name, $node->parameters, $node->result, $node->fails, $node->body);
 
         return Type::function($signature);
@@ -673,6 +693,8 @@ final class Checker
     private function declaration(Declaration $node): void
     {
         $type = null;
+        $outside = $this->declaring;
+        $this->declaring = $node->name;
         try {
             $given = $node->type === null ? null : $this->type($node->type);
             $type = $given;
@@ -681,14 +703,18 @@ final class Checker
                 throw new Problem($node->value->position, "`{$node->name}` is {$given->described()}, but this is {$type->described()}.", self::convert($given, $type, $node->value));
             }
         } finally {
+            $this->declaring = $outside;
             $this->declare($node->name, $node->position, $type, $node->changes);
         }
     }
 
     private function declare(string $name, Position $position, ?Type $type, bool $changes): void
     {
-        if (isset($this->variables[$name]) || isset($this->around[$name])) {
+        if (isset($this->variables[$name])) {
             throw new Problem($position, "There is already a variable `{$name}` here. Choose another name.");
+        }
+        if (isset($this->around[$name])) {
+            throw new Problem($position, "There is already a variable `{$name}` around this function, which sees it. Choose another name.");
         }
         if ($this->program?->fileCalled($name, $position) !== null) {
             throw new Problem($position, "`{$name}` is the file `{$this->program->fileCalled($name, $position)}` here. Choose another name for the variable, or for the file with `as`.");
@@ -750,8 +776,11 @@ final class Checker
         if (!$root instanceof Name) {
             throw new Problem($target->position, 'Only a variable, or something in one, can change.');
         }
+        if (isset($this->around[$root->name]) && !isset($this->variables[$root->name])) {
+            throw new Problem($root->position, "This function has a copy of `{$root->name}`, so a change would not be seen outside it. Give the new value back, or pass `{$root->name}` as a parameter.");
+        }
         if (!isset($this->variables[$root->name])) {
-            throw isset($this->around[$root->name]) || (isset($this->scriptNames[$root->name]) && ($this->function !== null || $this->isTest))
+            throw isset($this->scriptNames[$root->name]) && ($this->function !== null || $this->isTest)
                 ? $this->outside($root->name, $root->position)
                 : new Problem($root->position, "There is no variable `{$root->name}`.", "var {$root->name} = ...");
         }
@@ -1655,7 +1684,7 @@ final class Checker
     /** @param bool $isHandled Whether a `?` or a `catch` is there for its failures. */
     private function method(MethodCall $node, bool $isHandled, ?Type $expected): Type
     {
-        if ($node->object instanceof Name && $node->object->name === 'math' && !isset($this->variables['math'])) {
+        if ($node->object instanceof Name && $node->object->name === 'math' && $this->seen('math') === null) {
             $habit = Habits::call("math.{$node->method}", $node->arguments, $node->object->position);
             if ($habit !== null) {
                 throw $habit;
@@ -1883,11 +1912,17 @@ final class Checker
 
     private function variable(Name $node): Type
     {
-        if (isset($this->variables[$node->name])) {
+        $seen = $this->seen($node->name);
+        if ($seen !== null) {
             // Its own line has a mistake. Any type will do, as nothing gets compiled.
-            return $this->variables[$node->name]['type'] ?? throw new Problem($node->position, "`{$node->name}` has a mistake in its own line.");
+            $type = $seen['type'] ?? throw new Problem($node->position, "`{$node->name}` has a mistake in its own line.");
+            if (!isset($this->variables[$node->name])) {
+                $this->remembered[$node->name] = $type;
+            }
+
+            return $type;
         }
-        if (isset($this->around[$node->name]) || (($this->function !== null || $this->isTest) && isset($this->scriptNames[$node->name]))) {
+        if (($this->function !== null || $this->isTest) && isset($this->scriptNames[$node->name])) {
             throw $this->outside($node->name, $node->position);
         }
         $function = $node->function ?? $node->name;
@@ -1907,6 +1942,9 @@ final class Checker
         if ($function === 'print') {
             throw new Problem($node->position, '`print` is no value, as it takes more than one type. Write a function that calls it.', 'fn(x: int) { print(x) }');
         }
+        if (isset($this->unfinished[$node->name])) {
+            throw self::itself($node->name, $node->position);
+        }
         $habit = $this->program?->fileCalled($node->name, $node->position) === null ? Habits::value($node->name) : null;
         if ($habit !== null) {
             throw new Problem($node->position, ...$habit);
@@ -1925,12 +1963,24 @@ final class Checker
         }, $write);
     }
 
+    /**
+     * The variable with this name, here or around the function without a name that this is in.
+     *
+     * @return ?array{type: ?Type, changes: bool}
+     */
+    private function seen(string $name): ?array
+    {
+        return $this->variables[$name] ?? $this->around[$name] ?? null;
+    }
+
+    /** `let f = fn(n: int): int { f(n - 1) }`. */
+    private static function itself(string $name, Position $position): Problem
+    {
+        return new Problem($position, "There is no `{$name}` yet while its first value is made. A function that calls itself needs a name, at the top level.", "fn {$name}(...) {");
+    }
+
     private function outside(string $name, Position $position): Problem
     {
-        if (isset($this->around[$name])) {
-            return new Problem($position, "A function without a name does not see `{$name}` yet, which is outside it. That comes later. Until then, pass it as a parameter, or write a `for`.");
-        }
-
         return new Problem($position, $this->isTest
             ? "A test does not see `{$name}`: it runs without the script. Make what it needs in the test."
             : "A function does not see `{$name}`, which is outside it. Pass it as a parameter.");
@@ -2012,17 +2062,18 @@ final class Checker
     {
         $count = count($node->arguments);
         $name = $node->name ?? $node->function;
-        $type = $this->variables[$name]['type'] ?? null;
+        $seen = $this->seen($name);
+        $type = $seen['type'] ?? null;
         $isKnown = $node->function === 'print' || isset($this->functions[$node->function]);
-        if (($type?->inner ?? $type)?->function !== null || (isset($this->variables[$name]) && !$isKnown)) {
+        if (($type?->inner ?? $type)?->function !== null || ($seen !== null && !$isKnown)) {
             // What is in a variable. One of another type does not hide a function with that name.
             return $this->callValue($node, new Name($node->position, $name), $node->arguments, $isHandled);
         }
         if ($this->isDefault) {
             throw new Problem($node->position, 'What a field is when it is left out cannot come from a call. Give it where the value is made.');
         }
-        if (isset($this->around[$name]) && !$isKnown) {
-            throw $this->outside($name, $node->position);
+        if (!$isKnown && isset($this->unfinished[$name])) {
+            throw self::itself($name, $node->position);
         }
         if ($node->function === 'print') {
             if ($count !== 1) {

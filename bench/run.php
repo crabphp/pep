@@ -24,7 +24,7 @@ function measure(array $command): array
     return [$milliseconds, $output];
 }
 
-foreach (['fib', 'loop', 'sieve', 'requests', 'page', 'split', 'share', 'words', 'float', 'calls'] as $name) {
+foreach (['fib', 'loop', 'sieve', 'requests', 'page', 'split', 'share', 'words', 'float', 'calls', 'remember'] as $name) {
     measure([PHP_BINARY, '-n', __DIR__ . '/../bin/pep', 'build', __DIR__ . "/{$name}.pep", '-o', $build]);
     $times = $outputs = [];
     for ($run = 0; $run < $runs; $run++) {

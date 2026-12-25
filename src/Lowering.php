@@ -242,6 +242,13 @@ final class Lowering
         foreach ($parameters as $index => $parameter) {
             $this->variables[$parameter] = $this->allocate($signature?->parameters[$index] ?? throw new \LogicException());
         }
+        if (isset($this->program->remembering[$name])) {
+            $this->routine->itself = $this->allocate(Type::int());
+            foreach (array_keys($this->program->remembering[$name]) as $index => $variable) {
+                $this->variables[$variable] = $this->allocate($this->program->remembering[$name][$variable]);
+                $this->add(new Load($this->variables[$variable], $this->routine->itself, Runtime::REMEMBERED + 8 * $index));
+            }
+        }
         if ($name !== self::SCRIPT && $name[0] !== '@') {
             $this->routine->mark = $this->mark();
         }
@@ -406,7 +413,7 @@ final class Lowering
         $wrong = $this->newBlock();
         $value = $node->value;
         $texts = [$this->staticText('This is not so')];
-        if ($value instanceof Compare && !$value->right instanceof Nothing && self::isWhole($type = $this->type($value->left))) {
+        if ($value instanceof Compare && !$value->right instanceof Nothing && self::isWhole($type = $this->type($value->left)) && $type->function === null) {
             $sides = $this->operands([$value->left, $value->right]);
             $this->end(new Branch($this->areSame($type, $sides, $value->comparison), $right, $wrong));
             $this->start($wrong);
@@ -1052,9 +1059,7 @@ final class Lowering
         } elseif ($node instanceof Boolean) {
             $this->add(new Constant($result, (int) $node->value));
         } elseif ($this->isFunction($node)) {
-            $function = $this->program->names[$node] ?? $node->name;
-            $this->called[$function] = true;
-            $this->add(new Ir\FunctionAddress($result, $function));
+            $this->function($result, $this->program->names[$node] ?? $node->name, $this->program->types[$node] !== Type::functionName());
         } elseif (isset($this->program->callees[$node])) {
             $this->callValue($node, $result);
         } elseif ($node instanceof Name) {
@@ -1150,6 +1155,35 @@ final class Lowering
         } else {
             throw new \LogicException('No IR for ' . $node::class);
         }
+    }
+
+    /**
+     * A function as a value. One that remembers something is made like a struct: with the address of its code, that of
+     * the function that copies and frees it, and the variables as they are now.
+     *
+     * @param bool $isValue Whether the program can call it, and not only the library.
+     */
+    private function function(int $result, string $function, bool $isValue): void
+    {
+        $this->called[$function] = true;
+        $remembered = $this->program->remembering[$function] ?? [];
+        if ($remembered === []) {
+            $this->add(new Ir\FunctionAddress($result, $function, $isValue && Type::$canRemember));
+            return;
+        }
+        $values = [];
+        foreach ([$function, Runtime::careOf($function)] as $code) {
+            $this->add(new Ir\FunctionAddress($values[] = $this->allocate(Type::int()), $code));
+        }
+        foreach (array_keys($remembered) as $name) {
+            $value = $variable = $this->variables[$name];
+            if (isset($this->routine->owners[$variable])) {
+                // On its own, so that a variable which is not used again gives its memory away.
+                $this->add(new Copy($value = $this->allocate($remembered[$name]), $variable));
+            }
+            $values[] = $value;
+        }
+        $this->add(new Build($result, false, $values, [Type::int(), Type::int(), ...array_values($remembered)]));
     }
 
     /**
@@ -1760,12 +1794,22 @@ final class Lowering
         if ($node->function === '@invoke') {
             // The runtime calls a function of the program.
             [$function, $given] = $this->operands($node->arguments);
-            $this->add(new Ir\CallValue($result, $function, [$given]));
+            $this->add(new Ir\CallValue($result, $function, [$given], Type::$canRemember));
             return;
         }
         if ($node->function === '@invoke_both') {
             [$function, $first, $second] = $this->operands($node->arguments);
-            $this->add(new Ir\CallValue($result, $function, [$first, $second]));
+            $this->add(new Ir\CallValue($result, $function, [$first, $second], Type::$canRemember));
+            return;
+        }
+        if ($node->function === '@invoke_code') {
+            // At an address, and not a value of the program.
+            [$code, $first, $second, $third] = $this->operands($node->arguments);
+            $this->add(new Ir\CallValue($result, $code, [$first, $second, $third]));
+            return;
+        }
+        if ($node->function === '@guarded_value') {
+            $this->add(new Ir\Call($result, Type::$canRemember ? '@guarded_value' : '@guarded', $this->operands($node->arguments)));
             return;
         }
         if ($node->function === 'json.write') {
@@ -1814,7 +1858,7 @@ final class Lowering
         $callee = $this->program->callees[$node];
         $given = $this->operands([$callee, ...$node->arguments]);
         $this->sayCallerOf($this->program->types[$callee], $node->position);
-        $this->add(new Ir\CallValue($result, $given[0], array_slice($given, 1)));
+        $this->add(new Ir\CallValue($result, $given[0], array_slice($given, 1), Type::$canRemember));
     }
 
     /** @return array<string, Type> What a call can fail with. */

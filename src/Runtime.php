@@ -35,6 +35,8 @@ final class Runtime
         '@shift_right' => [2, true],
         '@flush' => [0, false],
         '@guarded' => [2, true],
+        // The same with a function that is a value.
+        '@guarded_value' => [2, true],
         '@switch' => [1, false],
         '@xor' => [2, true],
         '@log2' => [1, true],
@@ -62,11 +64,14 @@ final class Runtime
     /** The word that says which error a function failed with, or 0. */
     public const int ERROR = 6;
 
+    /** Where the variables start in a function that remembers some: after the addresses of its code and of the function for its memory. */
+    public const int REMEMBERED = 16;
+
     /** Those that call a function of the program, which may call them again. */
     public const array CALL_BACK = ['@mapped' => true, '@filtered' => true, '@first_that' => true, '@sorted_by' => true];
 
     /** Those that are no functions, but something for the lowering to do. */
-    private const array NO_CALLS = ['@word', '@value', '@code', '@invoke', '@invoke_both'];
+    private const array NO_CALLS = ['@word', '@value', '@code', '@invoke', '@invoke_both', '@invoke_code'];
 
     /** Those that may get one more argument, a fixed number to add to the address, and with how many they come. */
     public const array WITH_OFFSET = ['@load' => 1, '@store' => 2, '@load_byte' => 1, '@store_byte' => 2];
@@ -129,6 +134,8 @@ final class Runtime
         // Calls the function at an address with one value or two.
         $signatures['@invoke'] = new Signature([Type::int(), Type::int()], Type::int());
         $signatures['@invoke_both'] = new Signature([Type::int(), Type::int(), Type::int()], Type::int());
+        // Calls the code at an address with three.
+        $signatures['@invoke_code'] = new Signature(array_fill(0, 4, Type::int()), Type::int());
 
         return $signatures;
     }
@@ -240,12 +247,12 @@ final class Runtime
     /** Whether a function of the runtime calls itself for values inside of others. */
     public static function goesDeep(string $function): bool
     {
-        return $function === '@json_skip' || preg_match('/^@(?:keep|copy|save|free|write_json|read_json|same|show):/', $function) === 1;
+        return $function === '@json_skip' || preg_match('/^@(?:keep|copy|save|free|write_json|read_json|same|show|care):/', $function) === 1;
     }
 
     public static function isKeep(string $function): bool
     {
-        return $function === '@keep_text' || str_starts_with($function, '@keep:');
+        return $function === '@keep_text' || $function === '@keep_function' || str_starts_with($function, '@keep:');
     }
 
     /** Copies into scratch memory. */
@@ -258,6 +265,12 @@ final class Runtime
     public static function save(Type $type): string
     {
         return self::name('save', $type);
+    }
+
+    /** The function that copies, frees and compares what a function without a name remembers. */
+    public static function careOf(string $function): string
+    {
+        return '@care:' . substr($function, strlen('fn '));
     }
 
     /**
@@ -291,10 +304,15 @@ final class Runtime
             $calls += self::calls($routine);
         }
         $runtime->calls = $calls;
-        $runtime->compares = array_any(array_keys($calls), static fn(string $name): bool => preg_match('/^@(?:same|find_item|show):/', $name) === 1);
+        $runtime->compares = array_any(array_keys($calls), static fn(string $name): bool => preg_match('/^@(?:same_function$|(?:same|find_item|show):)/', $name) === 1);
         foreach ($routines as $routine) {
             foreach ($routine->types as $type) {
                 $runtime->write($type);
+            }
+        }
+        foreach ($checked->remembering as $function => $remembered) {
+            if (isset($calls[self::careOf($function)])) {
+                $runtime->care(self::careOf($function), $remembered);
             }
         }
         // Making something in scratch memory needs no function, but the memory itself.
@@ -621,7 +639,7 @@ final class Runtime
         $same = 'fn ' . self::same($type) . "(a: int, b: int): int {\n";
         $show = 'fn ' . self::show($type) . "(at: int, value: int): int {\nvar to = at\n";
         if ($type->item !== null) {
-            $isPlain = $type->item === Type::int() || $type->item === Type::bool() || $type->item->function !== null;
+            $isPlain = $type->item === Type::int() || $type->item === Type::bool() || ($type->item->function !== null && !$type->item->isInMemory());
             $same .= "let length = @load(a + 8)\nif length != @load(b + 8) { return 0 }\n" . ($isPlain
                 ? "@equal(a + 16, b + 16, length * 8)\n"
                 : 'for i in 0..length { if !(' . self::areSame($type->item, '@item(a, i)', '@item(b, i)') . ") { return 0 } }\n1\n");
@@ -660,7 +678,7 @@ final class Runtime
 
     private static function areSame(Type $type, string $a, string $b): string
     {
-        return $type === Type::int() || $type === Type::bool() || $type->function !== null ? "{$a} == {$b}" : self::same($type) . "({$a}, {$b}) == 1";
+        return $type === Type::int() || $type === Type::bool() || ($type->function !== null && !$type->isInMemory()) ? "{$a} == {$b}" : self::same($type) . "({$a}, {$b}) == 1";
     }
 
     /** @param array<string, array{type: Type, default: ?Ast\Expression}> $fields */
@@ -822,12 +840,8 @@ final class Runtime
                     continue;
                 }
                 $size = 8 + 8 * count($fields);
-                $this->source .= "if number == {$number} {\nlet new = {$memory}({$size})\n@set(3, @get(3) + {$size})\n@store(new, {$number})\n";
-                foreach (array_values($fields) as $index => $field) {
-                    $value = '@load(old + ' . 8 + 8 * $index . ')';
-                    $this->source .= '@store(new + ' . 8 + 8 * $index . ', ' . ($field['type']->isInMemory() ? "{$each($field['type'])}({$value})" : $value) . ")\n";
-                }
-                $this->source .= "return {$result}\n}\n";
+                $this->source .= "if number == {$number} {\nlet new = {$memory}({$size})\n@set(3, @get(3) + {$size})\n@store(new, {$number})\n"
+                    . self::copyFields(array_values($fields), 8, 'old', $each) . "return {$result}\n}\n";
             }
             $this->source .= "old\n}\n";
         }
@@ -847,6 +861,45 @@ final class Runtime
         $this->source .= "}\n";
     }
 
+    /**
+     * What stands in runtime.pep for a function that is a value goes on here, with the number of the work: 0 keeps,
+     * 1 copies, 2 saves, 3 frees and 4 compares with another one of the same code.
+     *
+     * @param array<string, Type> $remembered
+     */
+    private function care(string $name, array $remembered): void
+    {
+        $fields = array_map(static fn(Type $type): array => ['type' => $type, 'default' => null], array_values($remembered));
+        $size = self::REMEMBERED + 8 * count($fields);
+        $source = "fn {$name}(work: int, a: int, b: int): int {\n";
+        foreach ([['@own', self::keep(...), 'new'], ['@scratch', self::copy(...), 'new'], ['@scratch', self::save(...), 'new - @get(5)']] as $work => [$memory, $each, $result]) {
+            $source .= "if work == {$work} {\nlet new = {$memory}({$size})\n@set(3, @get(3) + {$size})\n@store(new, @load(a))\n@store(new + 8, @load(a + 8))\n"
+                . self::copyFields($fields, self::REMEMBERED, 'a', $each) . "return {$result}\n}\n";
+        }
+        $source .= "if work == 3 {\n";
+        foreach ($fields as $index => ['type' => $type]) {
+            $source .= $type->isInMemory() ? self::free($type) . '(@load(a + ' . self::REMEMBERED + 8 * $index . "))\n" : '';
+        }
+        $source .= "@disown(a, {$size})\nreturn 0\n}\n";
+        $this->source .= $source . ($this->compares ? self::sameFields($fields, self::REMEMBERED) : '') . "1\n}\n";
+    }
+
+    /**
+     * @param list<array{type: Type, default: ?Ast\Expression}> $fields
+     * @param \Closure(Type): string $each What copies a value of this type.
+     */
+    private static function copyFields(array $fields, int $first, string $old, \Closure $each): string
+    {
+        $source = '';
+        foreach ($fields as $index => $field) {
+            $offset = $first + 8 * $index;
+            $value = "@load({$old} + {$offset})";
+            $source .= "@store(new + {$offset}, " . ($field['type']->isInMemory() ? "{$each($field['type'])}({$value})" : $value) . ")\n";
+        }
+
+        return $source;
+    }
+
     private function struct(Type $type): void
     {
         // A struct without fields still needs an address of its own.
@@ -858,13 +911,8 @@ final class Runtime
         ] as [$work, $memory, $each, $result]) {
             $this->source .= 'fn ' . self::name($work, $type) . "(old: int): int {\n"
                 . ($work === 'save' ? "if @stays(old) { return old }\n" : '')
-                . "let new = {$memory}\n@set(3, @get(3) + {$size})\n";
-            foreach (array_values($type->fields) as $index => $field) {
-                $offset = $index * 8;
-                $value = "@load(old + {$offset})";
-                $this->source .= "@store(new + {$offset}, " . ($field['type']->isInMemory() ? "{$each($field['type'])}({$value})" : $value) . ")\n";
-            }
-            $this->source .= "{$result}\n}\n";
+                . "let new = {$memory}\n@set(3, @get(3) + {$size})\n"
+                . self::copyFields(array_values($type->fields), 0, 'old', $each) . "{$result}\n}\n";
         }
         $this->source .= 'fn ' . self::free($type) . "(old: int) {\nif old == 0 { return }\n";
         foreach (array_values($type->fields) as $index => $field) {

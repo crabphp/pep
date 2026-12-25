@@ -161,6 +161,24 @@ fn @save_text(text: int): int {
     if @stays(text) { text } else { @copy_text(text) - @get(5) }
 }
 
+// Functions as values, in a program where one of them remembers something. Each is the address of a word
+// with that of its code. For one that remembers nothing the word is part of the program, as a fixed text is.
+// Else it is the start of a block: [code][a function for the block, see Runtime::care()][what it remembers].
+
+fn @keep_function(value: int): int { if value < 17592186044416 { value } else { @invoke_code(@load(value + 8), 0, value, 0) } }
+
+fn @copy_function(value: int): int { if value < 17592186044416 { value } else { @invoke_code(@load(value + 8), 1, value, 0) } }
+
+fn @save_function(value: int): int { if @stays(value) { value } else { @invoke_code(@load(value + 8), 2, value, 0) } }
+
+fn @free_function(value: int) { if value >= 17592186044416 { @invoke_code(@load(value + 8), 3, value, 0) } }
+
+// The same code, and the same values remembered.
+fn @same_function(a: int, b: int): int {
+    if @load(a) != @load(b) { return 0 }
+    if a < 17592186044416 { 1 } else { @invoke_code(@load(a + 8), 4, a, b) }
+}
+
 fn @join(a: int, b: int): int {
     let first = @load(a + 8)
     let second = @load(b + 8)

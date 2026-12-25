@@ -172,8 +172,8 @@ foreach ([
     "fn f(http: int) { print(http.text(\"a\").status) }" => '1:25 `http` is your variable here, so `http.text` is not that of Pep. Give the variable another name. Write: let other = ...',
     "struct T { a: int }\nlet json = T { a: 1 }\nprint(json.write(json))" => '3:7 `json` is your variable here, so `json.write` is not that of Pep. Give the variable another name. Write: let other = ...',
     "struct T { a: int }\nlet json = T { a: 1 }\nprint(json.b)" => '3:12 `T` has no field `b`. It has `a`.',
-    // One without a name does not see the variables around it yet, but their names count: it will.
-    "let file = \"a\"\nlet f = fn(p: string): string { file.read(p) catch { _ -> \"\" } }" => '2:33 A function without a name does not see `file` yet, which is outside it. That comes later. Until then, pass it as a parameter, or write a `for`.',
+    // One without a name sees the variables around it.
+    "let file = \"a\"\nlet f = fn(p: string): string { file.read(p) catch { _ -> \"\" } }" => '2:33 `file` is your variable here, so `file.read` is not that of Pep. Give the variable another name. Write: let other = ...',
     "let file = 1\nfn f(): int { file.read }" => '2:15 `f` gives back an `int`, not a `fn(string): string fails file.Problem`.',
 ] as $source => $expected) {
     $problem = (new Compiler($source, 'test.pep'))->check()[0] ?? null;

@@ -56,6 +56,7 @@ final class Compiler
         if ($checked === null) {
             return $problems;
         }
+        Type::$canRemember = $checked->remembering !== [];
         $routines = (new Lowering($checked))->lower($this->tests);
         foreach ($routines as $routine) {
             Memory::manage($routine, $this->copyAll);

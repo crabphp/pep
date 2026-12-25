@@ -18,7 +18,7 @@ for line in lines {
 - What a loop round makes is freed when the round ends.
 - What a function makes is freed when it returns, except its result.
 
-A value cannot point at another value, so there are no cycles. Trees and graphs use lists and ids. A [function as a value](guide.md#functions-as-values) is the address of its code, which is there as long as the program: one word, like an `int`, that nothing copies or frees.
+A value cannot point at another value, so there are no cycles. Trees and graphs use lists and ids. A function that [remembers variables](#functions-that-remember) has copies of them.
 
 ## Two kinds of memory
 
@@ -62,6 +62,29 @@ The first needs no copy in three cases. A `var` that is not used again gives its
 A `for` loop uses its list until the last round, so changing that list in the loop makes the loop run over a copy. In an assignment, the new value is complete before the old one is freed; so `xs.push(xs[0])` and `xs = [xs[1]]` are safe.
 
 **If the compiler cannot tell, it copies.** A missed optimization is slow; a missed copy is a memory bug.
+
+## Functions that remember
+
+In a program where no function remembers a variable, a [function as a value](guide.md#functions-as-values) is the address of its code: one word, like an `int`, that nothing copies or frees.
+
+If one does, a function as a value is the address of a word with the address of its code. For a function that remembers nothing, that word is a part of the program, like a fixed text: below 2^44, never copied and never freed. One that remembers something is a block:
+
+| Bytes | |
+| --- | --- |
+| 0 | the address of its code |
+| 8 | the address of a function that the compiler writes for this block |
+| 16, 24, ... | what it remembers, one word for each variable |
+
+The function at 8 keeps, copies, saves, frees and compares such a block with all that is in it. The type of a function does not say what it remembers, so whoever copies one asks the block itself.
+
+To the memory pass, making one is making a struct of those values, with no rules of its own:
+
+- it borrows from each `var` that it remembers, so `list.filter(fn(x) { x > limit })` copies nothing;
+- when such a `var` changes while the function is still needed, the function gets its copies when it is made;
+- stored in a `var`, or in something inside one, it owns what it remembers. A `var` that is not used again gives its memory away;
+- what a call gives back may be a part of what the function remembers, so it comes from the function as well as from what the call was given.
+
+A call puts the address of the block into `rcx`, which no parameter uses, and the code reads what it remembers at its start. For the code those are like parameters: they belong to somebody else, who keeps them as long as the call lasts, and it cannot change them. So the handler of a server can be one block for all requests of a worker. No task changes or frees it, and what a task takes out of it for longer is copied into its own memory.
 
 ## What a server keeps
 

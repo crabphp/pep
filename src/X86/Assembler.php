@@ -22,6 +22,9 @@ final class Assembler
     /** @var list<array{int, int}> */
     private array $reads = [];
 
+    /** @var array<string, int> Where the address of a label is in the data. */
+    private array $addresses = [];
+
     /** Instruction bytes, in hexadecimal. */
     public function emit(string $hex): void
     {
@@ -135,6 +138,19 @@ final class Assembler
         $this->int32(0);
     }
 
+    /** An instruction that ends in the 32-bit distance to a word in the data, which has the address of a label in it. */
+    public function addressOf(string $hex, string $label): void
+    {
+        if (!isset($this->addresses[$label])) {
+            $this->data .= str_repeat("\0", -strlen($this->data) & 7);
+            $this->addresses[$label] = strlen($this->data);
+            $this->data .= pack('P', 0);
+        }
+        $this->emit($hex);
+        $this->reads[] = [strlen($this->code), $this->addresses[$label]];
+        $this->int32(0);
+    }
+
     /** @return array{code: string, data: string} */
     public function link(int $codeAddress, int $dataAddress): array
     {
@@ -146,8 +162,12 @@ final class Assembler
         foreach ($this->reads as [$at, $offset]) {
             self::patch($code, $at, $dataAddress + $offset - ($codeAddress + $at + 4));
         }
+        $data = $this->data;
+        foreach ($this->addresses as $label => $at) {
+            $data = substr_replace($data, pack('P', $codeAddress + ($this->labels[$label] ?? throw new \LogicException("No label {$label}."))), $at, 8);
+        }
 
-        return ['code' => $code, 'data' => $this->data];
+        return ['code' => $code, 'data' => $data];
     }
 
     public function codeSize(): int

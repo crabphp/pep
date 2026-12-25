@@ -12,6 +12,12 @@ final class Type
     /** @var array<string, self> */
     private static array $simple = [];
 
+    /**
+     * Whether a function of the program that is compiled now remembers variables. Only then a function as a value is
+     * something in memory, to copy and to free: see docs/memory.md. All types of functions are the same in this.
+     */
+    public static bool $canRemember = false;
+
     private ?self $list = null;
     private ?self $maybe = null;
 
@@ -98,7 +104,7 @@ final class Type
         return self::$simple['anything'] ??= new self('anything');
     }
 
-    /** `fn(int): string`. In memory it is the address of its code: one word, which nothing copies or frees. */
+    /** `fn(int): string`, whether such a function remembers something or not. */
     public static function function(Signature $signature): self
     {
         $fails = $signature->fails;
@@ -179,7 +185,7 @@ final class Type
     /** Whether it lives in memory, instead of being a number itself. */
     public function isInMemory(): bool
     {
-        return $this === self::string() || $this === self::resultOrError() || $this->inner !== null || $this->isEnum || $this->item !== null || $this->isStruct || $this->key !== null;
+        return $this === self::string() || $this === self::resultOrError() || $this->inner !== null || $this->isEnum || $this->item !== null || $this->isStruct || $this->key !== null || ($this->function !== null && self::$canRemember);
     }
 
     /** "an `int`", "a `bool`", and only "`User`" for a type of the program: it is "a user", but "an usher". */

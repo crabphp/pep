@@ -456,7 +456,7 @@ let square = fn(x: int): int { x * x }
 print(square(5))                     // -> 25
 ```
 
-`fn(x) { ... }` is a function without a name. Its types can be left out where the place it is for says them, and have to be written elsewhere. It sees only its parameters and the functions and types of the program, and not the variables around it. That comes later: until then pass them as parameters, or write a `for`.
+`fn(x) { ... }` is a function without a name. Its types can be left out where the place it is for says them, and have to be written elsewhere. It can use the [variables around it](#functions-that-remember), which a function with a name cannot.
 
 Lists take a function in `map`, `filter`, `find`, `any`, `all` and `sorted`:
 
@@ -515,8 +515,56 @@ print((byPath[request.path] ?? missing)(request))                   // -> Welcom
 - A function that can [fail](#failures) says so in its type, `fn(int): string fails NotFound`, and is called with `?` or `catch`. One that fails with less can be where one that fails with more is wanted.
 - One that may be missing is `(fn(int): string)?`, in parentheses, as `fn(int): string?` gives a `string?`. They are also needed around the type of a function that another one gives back, when one of them has a `fails`.
 - What comes out of a call or a map is called at once: `make()(1)`, `(routes[path] ?? missing)(request)`. In a field it looks like a method: `route.handle(request)`.
-- `==` says whether two are the same function. A function cannot be printed, be JSON, be stored in a database or be the key of a map.
+- `==` says whether two are the same function, and remember the same. A function cannot be printed, be JSON, be stored in a database or be the key of a map.
 - Those of another file are values too, `users.find`, and so are those of Pep, such as `time.iso`. `print`, `json.write` and the like take more than one type, and the methods of a value belong to it: write a function that calls them.
+
+### Functions that remember
+
+A function without a name can use the variables around it. It gets a copy of each when it is made, as with `use ($x)` in PHP, and keeps that as long as it exists itself:
+
+```pep
+var limit = 18
+let isAdult = fn(age: int): bool { age >= limit }
+limit = 21
+print(isAdult(20))                   // -> true
+print([15, 20, 25].filter(fn(age) { age >= limit }).len) // -> 1
+
+fn adder(by: int): fn(int): int { fn(x) { x + by } }
+
+let addFive = adder(5)
+print(addFive(1))                    // -> 6
+
+var all: list<fn(): string> = []
+for name in ["a", "b"] { all.push(fn() { "I am {name}" }) }
+print(all[0]())                      // -> I am a
+```
+
+- It remembers values of any type, also other functions, and what it uses of a function around it. In a loop each round makes a function with the values of that round.
+- What it remembers never changes. `limit += 1` or `names.push(x)` in the function is refused, as nobody outside would see that. Give the new value back, or put a copy in a `var` of the function: `var mine = names`.
+- Its parameters and variables need other names than those around it.
+- It cannot call itself, as the variable for it is not there yet when it is made. That takes a function with a name.
+- Its type says nothing about what it remembers, so both kinds fit in one list. Two are equal when they are the same `fn` in the program and all that they remember is equal.
+- A function with a name, and a test, still see nothing of the script. Pass them what they need.
+
+So a function can put something around another one. This is all that middleware is:
+
+```pep
+struct Request { path: string, token: string }
+struct Response { status: int = 200, body: string }
+
+fn auth(next: fn(Request): Response, token: string): fn(Request): Response {
+    fn(request) {
+        if request.token != token { return Response { status: 401, body: "Who are you?" } }
+        next(request)
+    }
+}
+
+fn home(request: Request): Response { Response { body: "Welcome to {request.path}" } }
+
+let handle = auth(home, "secret")
+print(handle(Request { path: "/", token: "secret" }).body) // -> Welcome to /
+print(handle(Request { path: "/", token: "guess" }).status) // -> 401
+```
 
 ## Failures
 
@@ -723,6 +771,29 @@ http.serve("127.0.0.1:8080", handle)?
 - `http.Response` has `status` (200), `type` (plain text), `body` and `headers`, a `list<http.Header>` with `name` and `value`. With a new line in a header or in the type the client gets the status 500 instead, so what a stranger wrote cannot add a header.
 - `path` and `query` are as they were sent, with `%20` for a space. `http.values(request.query)` makes a `map<string, string>` of `page=2&search=red+crab`. HTML forms send their body in the same form.
 - A request can have 64 KB of headers and 1 MB of body, and has to be complete within 30 seconds. The body can be any bytes. A head that is not UTF-8 is refused.
+
+The function can [remember](#functions-that-remember) what it needs, such as a list of routes that the script made:
+
+```pep server
+struct Route { path: string, handle: fn(http.Request): http.Response }
+
+fn answer(routes: list<Route>, request: http.Request): http.Response {
+    for route in routes {
+        if route.path == request.path { return route.handle(request) }
+    }
+    http.Response { status: 404, body: "There is no {request.path}" }
+}
+
+let name = "Pep"
+let routes = [
+    Route { path: "/", handle: fn(request) { http.text("Welcome to {name}") } },
+    Route { path: "/time", handle: fn(request) { http.text(time.iso(time.now())) } },
+]
+
+http.serve("127.0.0.1:8080", fn(request) { answer(routes, request) })?
+```
+
+Every request sees the same routes and the same name. As a function cannot change what it remembers, no request can change them for another.
 
 ### Settings
 

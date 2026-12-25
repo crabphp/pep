@@ -1547,7 +1547,7 @@ fn @http_answer(s: int) {
     // It has the body now. While it works, nobody needs a large one twice.
     if @load(s + 232) > 4194304 { @forget(data + @load(s + 224), @load(s + 232)) }
     let isHead = request.method == "HEAD"
-    let address = @guarded(@load(s + 16), @word(request))
+    let address = @guarded_value(@load(s + 16), @word(request))
     // What goes wrong from here on is no mistake of the last line that called the library.
     @set(60, 0)
     // The last thing that may wait. From here on the answer is in a place that all requests share.
