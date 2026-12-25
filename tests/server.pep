@@ -63,6 +63,14 @@ fn handle(request: http.Request): http.Response {
         return http.Response { headers: [http.setCookie(name, request.body, 60)], body: http.cookie(request, name) ?? "none" }
     }
     if request.path == "/type" { return http.Response { type: request.body, body: "body" } }
+    if request.path == "/sleep" {
+        let seconds = request.query.toFloat() ?? 0.0
+        let start = time.microseconds()
+        time.sleep(seconds)
+        // How much too long it was, or that it was not long enough.
+        let over = time.microseconds() - start - (seconds * 1000000).toInt()
+        return http.text(if over < 0 { "too short" } else { "{over / 1000}" })
+    }
     if request.path == "/turns" { return http.text(turned()) }
     if request.path == "/wait" { return http.text(crypto.hashPassword(time.text(0)).slice(0, crypto.random(number(request.query), 1))) }
     if request.path == "/name" { return http.Response { headers: [http.Header { name: request.body, value: "1" }] } }

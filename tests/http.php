@@ -395,6 +395,43 @@ foreach ($hashing as $i => $socket) {
     $right += password_verify((string) $i, response($socket)[2] ?? '') ? 1 : 0;
 }
 same('and each gets its own hash', 3, $right);
+
+// Those that sleep are in nobody's way, also not in that of each other.
+$worker = (int) trim((string) file_get_contents('/proc/' . ($pid = proc_get_status($single)['pid']) . "/task/{$pid}/children"));
+$files = static fn(): int => count(scandir("/proc/{$worker}/fd"));
+/** Sends all of these at once: what they answer, and how long all of it took. @param list<string> $queries @return array{list<string>, float} */
+$sleep = static function (array $queries) use ($place, $get): array {
+    $start = microtime(true);
+    $sockets = array_map(static function (string $query) use ($place, $get) {
+        fwrite($socket = stream_socket_client("tcp://{$place}"), $get("/sleep?{$query}", "Connection: close\r\n"));
+
+        return $socket;
+    }, $queries);
+
+    return [array_map(static fn($socket): string => response($socket)[2] ?? 'nothing', $sockets), microtime(true) - $start];
+};
+$sleep(['0.01']);
+usleep(50_000);
+$before = $files();
+[$answers, $took] = $sleep(array_fill(0, 100, '0.2'));
+same('a hundred sleep at the same time', [100, true], [count(array_filter($answers, is_numeric(...))), $took >= 0.2 && $took < 1.5 ?: $took]);
+$queries = array_map(static fn(): string => (string) (mt_rand(0, 300) / 1000), range(1, 200));
+[$answers, $took] = $sleep([...$queries, '0', '0.0000000001', '0.000001']);
+same('each as long as it wants', [203, true], [count(array_filter($answers, is_numeric(...))), $took < 1.5 ?: $took]);
+// A client that leaves meanwhile.
+for ($i = 0; $i < 20; $i++) {
+    fwrite($left = stream_socket_client("tcp://{$place}"), $get('/sleep?0.1'));
+    fclose($left);
+}
+$sleep(['0.2']);
+usleep(50_000);
+same('no timer stays open', $before, $files());
+same('a sleep that cannot be', 500, (static function () use ($place, $get): ?int { fwrite($socket = stream_socket_client("tcp://{$place}"), $get('/sleep?-1')); return response($socket)[0] ?? null; })());
+// Without files for timers it sleeps too, only not as exactly.
+// There is one for the connection: the two dots of the folder are counted as well.
+exec("prlimit --pid {$worker} --nofile=" . $before - 1 . ':' . $before - 1);
+[$answers, $took] = $sleep(['0.2']);
+same('no files left', [true, true], [is_numeric($answers[0]), $took > 0.9 && $took < 3 ?: $took]);
 proc_terminate($single);
 proc_close($single);
 

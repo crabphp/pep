@@ -994,6 +994,7 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 ```
 
 - `time.now()` is this moment. `time.milliseconds()` and `time.microseconds()` are only for how long something took.
+- `time.sleep(0.2)` goes on after so many seconds, 0 to 86400, and never too early. A request of a server sleeps alone: others go on meanwhile. If it has asked MySQL before, it keeps its connection until it is over, and a worker has 10. For an `int` write `time.sleep(pause.toFloat())`.
 - `time.read` takes what `time.text` and `time.iso` give, also without a time of day or with a zone, and gives an `int?`.
 - `weekday` is 1 for Monday to 7 for Sunday.
 - To show the time of a zone, add its seconds: `time.text(time.now() + 7 * 3600)`.

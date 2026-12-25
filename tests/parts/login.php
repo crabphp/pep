@@ -54,6 +54,23 @@ same('microseconds', ["true\n", '', 0], program("let a = time.microseconds()\nle
 [$now, $isShort] = explode("\n", $output);
 same('now', [true, 'true'], [$before <= (int) $now && (int) $now <= time(), $isShort]);
 
+// Never too short, and in a script not in the way of a signal. A server is in tests/http.php.
+same('sleeping', ["true\ntrue\ntrue\n", '', 0], program(<<<'PEP'
+    fn over(seconds: float): int {
+        let start = time.microseconds()
+        time.sleep(seconds)
+        time.microseconds() - start - (seconds * 1000000).toInt()
+    }
+    let short = over(0.05)
+    let long = over(1)
+    print(short >= 0 && short < 500_000)
+    print(long >= 0 && long < 500_000)
+    print(over(0) < 100_000)
+    PEP));
+foreach (['-1' => '-1.0', '86401' => '86401.0', '-0.001' => '-0.001', '(0 - 1.0).sqrt()' => 'nan', '1.0e300 * 1.0e300' => 'inf'] as $seconds => $shown) {
+    same("sleeping {$seconds}", ['', "test.pep:1:1  time.sleep takes 0 to 86400 seconds, which is a day. This was {$shown}.\n", 1], program("time.sleep({$seconds})"));
+}
+
 // Hashes of every length up to three blocks, and with keys on both sides of one block.
 $source = $expected = '';
 for ($length = 0; $length < 200; $length++) {
