@@ -269,7 +269,7 @@ foreach ([
     "fn h(r: http.Request): string { \"\" }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[2, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is a `fn(http.Request): string`.', 'fn h(request: http.Request): http.Response {']],
     "error A\nfn h(r: http.Request): http.Response fails A { fail A }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[3, 27, 'This function can fail with `A`, and here it may not fail. Handle it in the function with `catch`.', 'A -> ...']],
     'http.serve("127.0.0.1:1", 5)?' => [[1, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is an `int`.', 'fn(request) { ... }']],
-    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `Client`, `CannotListen`, `text`, `json`, `redirect`, `redirectWith`, `makeHead`, `client`, `header`, `cookie`, `setCookie`, `values`, `allValues`, `fields`, `uploads`, `static`, `serve`, `serveWith`, `Call`, `Reason`, `Failed`, `get`, `post`, `postForm`, `isOk`, `headerOf` and `send`.', null]],
+    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `Client`, `CannotListen`, `text`, `json`, `redirect`, `redirectWith`, `makeHead`, `client`, `header`, `cookie`, `setCookie`, `values`, `allValues`, `fields`, `uploads`, `static`, `serve`, `serveWith`, `Call`, `Reason`, `Failed`, `get`, `post`, `postForm`, `isOk`, `headerOf`, `send`, `Server`, `start`, `startWith` and `stop`.', null]],
     'let x = @word("a")' => [[1, 9, 'Pep does not know `@`.', null]],
 ] as $source => $expected) {
     same("refuse {$source}", $expected, array_map(

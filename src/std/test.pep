@@ -3,18 +3,30 @@
 // Each test is a process of its own, one after the other. A mistake in one, even
 // one that breaks its memory, is not there for the next.
 //
-// Words of the runtime: 10 how many tests there were, 11 how many passed.
+// Words of the runtime: 10 how many tests there were, 11 how many passed, 29 a page that all processes of a test share.
+// That has 0 whether http.setClient set who asks, 8 the port, 16 the length and 24 the bytes of the address, 64 one more than
+// the number of the file with what the servers printed, or 0, 72 how many processes those have and from 80 on which.
 
 fn @test_run(code: int, name: string) {
     @flush()
     let place = @scratch(8)
     @store(place, 0)
+    // prctl: what a test leaves behind becomes a child of this process, to wait for below.
+    @syscall(157, 36, 1, 0, 0, 0, 0)
+    let page = @syscall(9, 0, 4096, 3, 33, -1, 0)
+    if page < 0 { @no_memory() }
+    @set(29, page)
+    let runner = @syscall(39, 0, 0, 0, 0, 0, 0)
     // fork
     let child = @syscall(57, 0, 0, 0, 0, 0, 0)
     if child == 0 {
+        // Linux kills the test with this process, however that ends, and its servers with the test.
+        @syscall(157, 1, 9, 0, 0, 0, 0)
+        if @syscall(110, 0, 0, 0, 0, 0, 0) != runner { @syscall(231, 1, 0, 0, 0, 0, 0) }
         @guarded(code, 0)
         // Only a mistake comes back here, and has said what it was.
         @flush()
+        @test_servers()
         @syscall(231, 1, 0, 0, 0, 0, 0)
     }
     @set(10, @get(10) + 1)
@@ -25,11 +37,34 @@ fn @test_run(code: int, name: string) {
     // wait4, again when a signal came in between.
     while @syscall(61, child, place, 0, 0, 0, 0) == -4 { }
     let status = @load(place) % 65536
+    // Linux has killed its servers. Only when they are gone, and their ports free, comes the next test.
+    for i in 0..@load(page + 72) {
+        while @syscall(61, @load(page + 80 + i * 8), 0, 0, 0, 0, 0) == -4 { }
+    }
+    // munmap
+    @syscall(11, page, 4096, 0, 0, 0, 0)
     if status == 0 {
         @set(11, @get(11) + 1)
         print("ok      {name}")
     } else {
         print("FAILED  {name}" + if status % 128 != 0 { ": ended by signal {status % 128}" } else { "" })
+    }
+}
+
+// Shows what the servers of a test that failed have printed, after they wrote all of it.
+fn @test_servers() {
+    let page = @get(29)
+    for i in 0..@load(page + 72) { @end_process(@load(page + 80 + i * 8)) }
+    if @load(page + 64) < 1 { return }
+    let room = @scratch(65536)
+    var from = 0
+    while true {
+        // pread64
+        let count = @syscall(17, @load(page + 64) - 1, room, 65536, from, 0, 0)
+        if count < 1 { return }
+        if from == 0 { @syscall(1, 2, @word("The server printed:\n") + 16, 20, 0, 0, 0) }
+        @syscall(1, 2, room, count, 0, 0, 0)
+        from += count
     }
 }
 

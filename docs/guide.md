@@ -1064,6 +1064,25 @@ test "a form" {
 }
 ```
 
+What only a server does, such as the status 413, needs one. `http.start` serves on a free port of this machine, beside the test, and gives an `http.Server` with its `address`:
+
+```pep
+fn handle(request: http.Request): http.Response { http.text("{100 / request.body.len}") }
+
+test "what the server answers itself" {
+    let server = http.start(handle, http.Settings { bodyLimit: 100 })
+    assert http.post(server.address + "/notes", "x".repeat(50))?.body == "2"
+    assert http.post(server.address + "/notes", "x".repeat(500))?.status == 413
+    assert http.get(server.address)?.status == 500
+}
+```
+
+- It is ready when `http.start` returns, and gone when the test ends, however it ends. `http.stop(server)` stops it earlier: what has started still gets its answer, for up to two seconds.
+- What it prints, with its log and the mistakes in the handler, is shown only when the test fails.
+- It has one worker. `http.startWith(handle, settings, 4)` starts four.
+- It is a process of its own, with a copy of what the test had when it started: so call `mysql.use` before it, and the test does not see what the handler changes in memory.
+- In a script it works too, until the end of the program. There it prints like the rest of the program.
+
 ### Settings
 
 ```pep server
