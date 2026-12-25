@@ -27,6 +27,18 @@ file_put_contents("{$directory}/locked", 'no');
 chmod("{$directory}/locked", 0o000);
 $long = str_repeat("line \u{e9}\n", 50_000);
 file_put_contents("{$directory}/long", $long);
+same('delete a folder', ["the folder is not empty\nfalse\nthere is no such file\nsomething in the path is not a directory\n", '', 0], program(strtr(<<<'PEP'
+    fn say(path: string) { file.deleteFolder(path) catch { file.Problem { problem } -> print(problem) } }
+    file.makeFolder("DIR/gone/below")?
+    say("DIR/gone")
+    file.deleteFolder("DIR/gone/below")?
+    file.deleteFolder("DIR/gone")?
+    print(file.exists("DIR/gone"))
+    say("DIR/gone")
+    file.write("DIR/plain", "")?
+    say("DIR/plain")
+    file.delete("DIR/plain")?
+    PEP, ['DIR' => $directory])));
 $source = <<<'PEP'
     fn say(path: string): string { file.read(path) catch { file.Problem { problem } -> problem } }
     var text = ""
