@@ -68,7 +68,7 @@ A language needs another language to start with. Once Pep can express its own co
 
 The runtime is the code every program carries: memory, strings, lists, maps, printing and files. It calls the Linux kernel directly.
 
-The part that manages memory, text and lists is written in Pep, in `src/runtime.pep`. It uses a few raw operations, such as system calls and reading memory, whose names start with `@`. Only that file can write such a name; anywhere else the compiler refuses it. The code that copies and frees each struct and list is written by the compiler, also in Pep. Printing and stopping are still machine code by hand.
+The part that manages memory, text and lists is written in Pep, in `src/runtime.pep`. It uses a few raw operations, such as system calls and reading memory, whose names start with `@`. Only that file can write such a name; anywhere else the compiler refuses it. The code that copies and frees each struct and list is written by the compiler, also in Pep. Such a function is named after its type, as in `@copy:list<User>`, and no name in a program can have a `:`. Printing and stopping are still machine code by hand.
 
 This is the only unsafe code in the system, so it stays small. A bug in the compiler can still break a safe program; see how [memory](memory.md) is tested.
 

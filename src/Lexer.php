@@ -32,6 +32,12 @@ final class Lexer
     public const array MODULES = ['crypto', 'file', 'http', 'json', 'mysql', 'program', 'time'];
 
     /**
+     * A name of the runtime. One that the compiler makes for a type has that type after a `:`, as in
+     * `@copy:list<User>?`. No name in a program can have a `:`, so none can be the same: see Runtime::name().
+     */
+    public const string RUNTIME_NAME = '@[A-Za-z_][A-Za-z0-9_]*(?::[A-Za-z0-9_:,<>?\x01]+)?';
+
+    /**
      * @param bool $runtime Whether names may start with `@`, as those of the runtime do.
      * @param ?string $file The file, when it is not the one that is started.
      */
@@ -112,7 +118,7 @@ final class Lexer
         ) {
             return $this->token(TokenKind::Name, $match[0], $position);
         }
-        if (preg_match($this->runtime ? '/\G@?[A-Za-z_][A-Za-z0-9_]*/' : '/\G[A-Za-z_][A-Za-z0-9_]*/', $this->source, $match, 0, $this->offset) === 1) {
+        if (preg_match($this->runtime ? '/\G(?:' . self::RUNTIME_NAME . '|[A-Za-z_][A-Za-z0-9_]*)/' : '/\G[A-Za-z_][A-Za-z0-9_]*/', $this->source, $match, 0, $this->offset) === 1) {
             $keyword = in_array($match[0], self::KEYWORDS, true);
             return $this->token($keyword ? TokenKind::Keyword : TokenKind::Name, $match[0], $position);
         }

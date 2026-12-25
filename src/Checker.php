@@ -383,12 +383,15 @@ final class Checker
         $type = Type::nothing();
         $last = count($block->statements) - 1;
         foreach ($block->statements as $index => $statement) {
-            if ($type === Type::never()) {
+            // A declaration does not run, so it may come after a loop that never ends. Those of the library always do.
+            $runs = !$statement instanceof FunctionDeclaration && !$statement instanceof StructDeclaration && !$statement instanceof EnumDeclaration && !$statement instanceof Test;
+            if ($runs && $type === Type::never()) {
                 $this->problems[] = new Problem($statement->position, 'This is never reached.');
                 break;
             }
             try {
-                $type = $this->statement($statement, $wants && $index === $last, $expected);
+                $given = $this->statement($statement, $wants && $index === $last, $expected);
+                $type = $runs || $type !== Type::never() ? $given : $type;
             } catch (Problem $problem) {
                 $this->problems[] = $problem;
                 $type = null;
