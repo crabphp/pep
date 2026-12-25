@@ -71,7 +71,7 @@ foreach ([
     'parameters' => ['fn f(' . $each(static fn(int $i): string => "a{$i}: int") . ') { }', '1:4 A function takes at most 100 parameters.'],
     'blocks inside each other' => [str_repeat("if true {\n", 300) . str_repeat("}\n", 300), '101:1 This is nested too deeply. Split it up.'],
     'types inside each other' => ['let a: ' . str_repeat('list<', 300) . 'int' . str_repeat('>', 300) . ' = []', '1:1013 This is nested too deeply. Split it up.'],
-    'texts inside each other' => ['print(' . str_repeat('"{', 300) . '1' . str_repeat('}"', 300) . ')', '1:405 This is nested too deeply. Split it up.'],
+    'texts inside each other' => ['print(' . str_repeat('"{(', 300) . '1' . str_repeat(')}"', 300) . ')', '1:306 This is nested too deeply. Split it up.'],
     // In quotes a `?` is no place for a value, however long the text in them is.
     'a long text in a statement' => ["let a: int = mysql.one(\"select '" . str_repeat("''?x", 50_000) . "', ?, ?\", 1) catch { _ -> 1 }", '1:14 This statement has 2 `?`, and gets 1 value.'],
 ] as $name => [$source, $expected]) {

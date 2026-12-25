@@ -664,7 +664,7 @@ final class RandomMore
         $pep = [
             "print({$mistake})",
             "let v{$mark} = [{$i}, {$mistake}, {$i}]",
-            "print(\"{{$i}} {{$mistake}}\")",
+            "print(\"{({$i})} {({$mistake})}\")",
             $list === null ? "print([\"a\"][{$mistake}])" : ["{$list}.push({$mistake})", "{$list} += [{$mistake}]", "{$list}[{$list}.len] = {$i}"][mt_rand(0, 2)],
         ][mt_rand(0, 3)];
         // Which place it is, only the running program knows.
@@ -1061,7 +1061,7 @@ final class RandomMore
         return match ($kind) {
             0 => $this->word(),
             1, 2 => ["({$a} + {$c})", "({$b} . {$d})"],
-            3 => ["\"<{{$a}}{{$i}}{{$q}}>\"", "('<' . {$b} . {$j} . {$r} . '>')"],
+            3 => ["\"<{({$a})}{({$i})}{({$q})}>\"", "('<' . {$b} . {$j} . {$r} . '>')"],
             4 => ["({$a} + \" \").trim()", "trim({$b}, \" \\t\\n\\r\\x0b\\x0c\")"],
             5 => ["(\"\" + {$a}).upper()", "strtoupper({$b})"],
             6 => ["(\"\" + {$a}).replace(\"t\", {$c})", "replaced({$b}, {$d})"],
@@ -1210,7 +1210,7 @@ final class RandomMore
             return ["(\"'\" + {$pep} + \"'\")", "(\"'\" . {$php} . \"'\")"];
         }
         if ($type === 'int' || $type === 'bool' || $type === 'Q0' || $type === 'float') {
-            return ["\"{{$pep}}\"", match ($type) { 'bool' => "({$php} ? 'true' : 'false')", 'float' => "shown({$php})", default => "(string) {$php}" }];
+            return ["\"{({$pep})}\"", match ($type) { 'bool' => "({$php} ? 'true' : 'false')", 'float' => "shown({$php})", default => "(string) {$php}" }];
         }
         $name = 'show' . self::named($type);
         if (!isset($this->shown[$type])) {

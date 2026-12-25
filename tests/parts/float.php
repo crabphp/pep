@@ -28,7 +28,7 @@ function quoted(string $text): string
 $point = "struct Point { x: float, y: float = 0, n: int = 3, maybe: float? = none }\n";
 foreach ([
     'how they are written' => ["print(1.5)\nprint(0.25)\nprint(1e9)\nprint(1.5e-3)\nprint(1E+2)\nprint(-2.5)\nprint(-0.0)\nprint(100.0)\nprint(1e17)\nprint(1e16)\nprint(0.0001)\nprint(0.00001)\nprint(1e-999)", "1.5\n0.25\n1000000000.0\n0.0015\n100.0\n-2.5\n-0.0\n100.0\n1.0e+17\n10000000000000000.0\n0.0001\n1.0e-5\n0.0\n"],
-    'in a text' => ["let x = 0.1\nprint(\"a{x}b{x + 0.2}c{-x}\")\nprint(\"{1.0}\" + \"{2e30}\")", "a0.1b0.30000000000000004c-0.1\n1.02.0e+30\n"],
+    'in a text' => ["let x = 0.1\nprint(\"a{x}b{x + 0.2}c{-x}\")\nprint(\"{(1.0)}\" + \"{(2e30)}\")", "a0.1b0.30000000000000004c-0.1\n1.02.0e+30\n"],
     'calculating' => ["let a = 7.0\nlet b = 2.0\nprint(a + b)\nprint(a - b)\nprint(a * b)\nprint(a / b)\nprint(-a)\nprint(-(a - a))\nprint(1 - a / b * 2)", "9.0\n5.0\n14.0\n3.5\n-7.0\n-0.0\n-6.0\n"],
     'with an int' => ["let i = 7\nlet f = 2.0\nprint(i / f)\nprint(f / i * 7)\nprint(i + f)\nprint(1 / 2 * f)\nprint(i / 2)\nprint(i > f)\nprint(f == 2)\nprint(2 == f)\nprint(i != 7.0)\nprint(9007199254740993 == 9007199254740992.0)", "3.5\n2.0\n9.0\n0.0\n3\ntrue\ntrue\ntrue\nfalse\ntrue\n"],
     'changing' => ["var f = 1.5\nf += 1\nf -= 0.5\nf *= 4\nf /= 3\nprint(f)\nlet i = 3\nf += i\nprint(f)\nf = 2\nprint(f)\nvar l = [1.5]\nl[0] += i\nl[0] *= 2\nprint(l[0])\nvar m: map<string, float> = []\n(m[\"a\"] ?? 0) += 0.5\n(m[\"a\"] ?? 0) += i\nprint(m[\"a\"] ?? 0)", "2.6666666666666665\n5.666666666666666\n2.0\n9.0\n3.5\n"],

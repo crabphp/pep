@@ -733,7 +733,7 @@ final class RandomMemory
                 [$r, $s] = $this->value('R', $scope, $depth - 1, $functions);
                 $digits = mt_rand(0, 3);
                 return [
-                    [str_contains($r, "\n") ? "({$r}).toString()" : "\"{{$r}}\"", "f({$s})"],
+                    [str_contains($r, "\n") ? "({$r}).toString()" : "\"{({$r})}\"", "f({$s})"],
                     ["({$r}).toString()", "f({$s})"],
                     ["({$r}).format({$digits})", "number_format({$s}, {$digits}, '.', '')"],
                     ["({$a}).len.toString(2)", "decbin(strlen({$b}))"],
@@ -743,7 +743,7 @@ final class RandomMemory
             }
             // Cut, as in change().
             // No line ends inside a text.
-            return !str_contains($a, "\n") && mt_rand(0, 1) ? ["\"{{$n}}{{$a}}.\"", "('{$n}' . {$b} . '.')"] : ["(\"\" + ({$a}) + ({$c}))", "({$b} . {$d})"];
+            return !str_contains($a, "\n") && mt_rand(0, 1) ? ["\"{({$n})}{({$a})}.\"", "('{$n}' . {$b} . '.')"] : ["(\"\" + ({$a}) + ({$c}))", "({$b} . {$d})"];
         }
         if ($type === 'S') {
             $numbers = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'N'));

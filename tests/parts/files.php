@@ -206,7 +206,7 @@ foreach ([
     'let file = 1' => '',
     "let a = 1\ntest \"x\" { assert a == 1 }" => '2:19 A test does not see `a`: it runs without the script. Make what it needs in the test.',
     'if true { test "x" { } }' => '1:16 A test cannot be inside another block. Move it to the top level.',
-    'test "a{1}" { }' => '1:6 The name of a test is a plain text. Write: test "adds two numbers" {',
+    'test "a{(1)}" { }' => '1:6 The name of a test is a plain text. Write: test "adds two numbers" {',
     'assert 1' => '1:8 An `assert` needs a `bool`, and this is an `int`.',
     'let test = 1' => '',
     "var l = [2, 1]\nl.sort()" => '2:3 A list is not sorted where it is. `sorted` gives a new one. Write: l.sorted()',

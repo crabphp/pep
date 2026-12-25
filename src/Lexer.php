@@ -31,6 +31,16 @@ final class Lexer
     /** The parts of the standard library. `http.serve` is one name. */
     public const array MODULES = ['crypto', 'file', 'http', 'json', 'math', 'mysql', 'program', 'time'];
 
+    private const array ONE_LINE = ['A text ends on the line where it starts. Write `\n` for a new line, and a `+` at the end of a line to go on with another text.', '"one\n" +'];
+
+    /** Letters that other languages have before a text. */
+    private const array BEFORE_TEXT = [
+        'f' => ['Nothing stands before the `"` of a text. Any text can have values in `{ }`.', '"Hello {name}"'],
+        'r' => ['Nothing stands before the `"` of a text. Write `\\\\` for a `\`, and `\{` for a brace.', '"\\\\d\{3}"'],
+        'b' => ['Nothing stands before the `"` of a text. Any text can have any bytes in it.', '"..."'],
+        'u' => ['Nothing stands before the `"` of a text.', '"..."'],
+    ];
+
     /** Values that are written as a name. The bits of the largest and the smallest int are exact, and those of the others the nearest. */
     private const array VALUES = ['int.max' => '9223372036854775807', 'int.min' => '-9223372036854775808', 'math.pi' => '3.141592653589793', 'math.e' => '2.718281828459045'];
 
@@ -75,7 +85,7 @@ final class Lexer
             }
         }
         if ($this->texts !== []) {
-            $this->problems[] = new Problem($this->position(), 'This text is never closed.', '"');
+            $this->problems[] = $this->neverClosed($this->position());
         }
         $tokens[] = new Token(TokenKind::End, '', $this->position());
 
@@ -102,7 +112,7 @@ final class Lexer
         $character = $this->source[$this->offset];
         if ($character === "\n") {
             if ($this->texts !== []) {
-                throw new Problem($position, 'This text is never closed.', '"');
+                throw $this->neverClosed($position);
             }
             $this->offset++;
             $this->line++;
@@ -133,10 +143,18 @@ final class Lexer
             return $this->token(TokenKind::Name, $match[0], $position);
         }
         if (preg_match($this->runtime ? '/\G(?:' . self::RUNTIME_NAME . '|[A-Za-z_][A-Za-z0-9_]*)/' : '/\G[A-Za-z_][A-Za-z0-9_]*/', $this->source, $match, 0, $this->offset) === 1) {
+            if (isset(self::BEFORE_TEXT[$match[0]]) && ($this->source[$this->offset + strlen($match[0])] ?? '') === '"') {
+                throw new Problem($position, ...self::BEFORE_TEXT[$match[0]]);
+            }
             $keyword = in_array($match[0], self::KEYWORDS, true);
             return $this->token($keyword ? TokenKind::Keyword : TokenKind::Name, $match[0], $position);
         }
         if ($character === '"') {
+            if (substr_compare($this->source, '"""', $this->offset, 3) === 0) {
+                // After an empty text no other can follow, so this is always the habit.
+                $this->leapTo('"""', $this->offset + 3);
+                throw new Problem($position, 'Pep has no `"""`. ' . self::ONE_LINE[0], self::ONE_LINE[1]);
+            }
             $this->texts[] = null;
             return $this->token(TokenKind::Quote, '"', $position);
         }
@@ -165,11 +183,12 @@ final class Lexer
             return $this->token(TokenKind::Quote, '"', $position);
         }
         if ($character === '{') {
+            $this->refuseBrace($position);
             $this->texts[] = 0;
             return $this->token(TokenKind::OpenValue, '{', $position);
         }
         if ($character === "\n") {
-            throw new Problem($position, 'This text is never closed.', '"');
+            throw $this->neverClosed($position);
         }
 
         $text = '';
@@ -186,12 +205,110 @@ final class Lexer
                 't' => "\t",
                 'r' => "\r",
                 '\\', '"', '{', '}' => $escaped,
-                default => throw new Problem($this->position(), 'After a `\` in a text comes n, t, r, `\`, `"`, `{` or `}`.', '\\\\'),
+                default => throw $this->unknownEscape($this->position()),
             };
             $this->offset += 2;
         }
 
         return new Token(TokenKind::Chunk, $text, $position);
+    }
+
+    /** A text without its last `"` on the line where it starts, or a value in one without its `}`. */
+    private function neverClosed(Position $position): Problem
+    {
+        $isInValue = is_int(end($this->texts));
+        $goesOn = $this->goesOn();
+        if ($goesOn) {
+            $this->leapTo('"', $this->offset);
+        }
+
+        return match (true) {
+            $isInValue => new Problem($position, 'The `{` in this text has no `}` on its line. For a plain brace write `\{`, and put a long value in a variable first.', '\{'),
+            $goesOn => new Problem($position, ...self::ONE_LINE),
+            default => new Problem($position, 'This text is never closed.', '"'),
+        };
+    }
+
+    /** Whether the text was meant to end further down: the next line that has a `"` has an odd number of them. */
+    private function goesOn(): bool
+    {
+        return preg_match('/\G[^"]*\n([^"\n]*"[^\n]*)/', $this->source, $match, 0, $this->offset) === 1
+            && substr_count(str_replace(['\\\\', '\"'], '', $match[1]), '"') % 2 === 1;
+    }
+
+    /** Goes to where a text over several lines ends, so that it is only one mistake. */
+    private function leapTo(string $end, int $from): void
+    {
+        if (preg_match('/\G(?:[^\\\\]|\\\\.)*?' . preg_quote($end, '/') . '/s', $this->source, $match, 0, $from) !== 1) {
+            return;
+        }
+        $at = $from + strlen($match[0]) - strlen($end);
+        $lines = substr_count($this->source, "\n", $this->offset, $at - $this->offset);
+        if ($lines > 0) {
+            $this->line += $lines;
+            $this->column = 1;
+            $this->counted = 1 + (int) strrpos(substr($this->source, 0, $at), "\n");
+        }
+        $this->offset = $at;
+    }
+
+    /** What stands after a `{` in a text and is no value: the brace was meant as it is. */
+    private function refuseBrace(Position $position): void
+    {
+        $plain = ' For a plain brace write `\{`.';
+        preg_match('/\G\{[ \t]*([A-Za-z_][A-Za-z0-9_]*|.?)/su', $this->source, $match, 0, $this->offset);
+        $first = $match[1] ?? '';
+        if ($first === '}') {
+            throw new Problem($position, 'There is nothing between these braces.' . $plain, '\{}');
+        }
+        if ($first === '' || $first === "\n" || $first === "\r") {
+            if ($this->goesOn()) {
+                $this->leapTo('"', $this->offset);
+            }
+            throw new Problem($position, 'A `{` in a text puts a value there, and the line ends before one.' . $plain, '\{');
+        }
+        if (preg_match('/\G\{[ \t]*(-?[0-9][0-9_]*(?:\.[0-9]+)?|true|false|none)[ \t]*\}/', $this->source, $match, 0, $this->offset) === 1) {
+            // As in "[0-9]{3}": the text would be another one, without a word.
+            throw new Problem($position, "These braces only put a `{$match[1]}` there, and are not in the text themselves." . $plain, "\\{{$match[1]}}");
+        }
+        $startsNone = in_array($first, self::KEYWORDS, true)
+            ? !in_array($first, ['true', 'false', 'none', 'if', 'match', 'fn', 'fail'], true)
+            : preg_match('/^[A-Za-z0-9_(\[!~$@-]/', $first) !== 1;
+        // A method of a text, as in `{"-".repeat(5)}`, cannot come from a brace that was meant as it is: what follows
+        // the next `"` in `text.startsWith("{") && text.endsWith("}")` is no point and a name.
+        if ($startsNone && !($first === '"' && preg_match('/\G\{[ \t]*"(?:[^"\\\\{\n]|\\\\.)*"\.[a-z]\w*\(/', $this->source, $match, 0, $this->offset) === 1)) {
+            throw new Problem($position, "A value in a text does not start with `{$first}`." . $plain, '\{');
+        }
+        if (preg_match('/\G\{[ \t]*[A-Za-z_][A-Za-z0-9_.]*[ \t]*:/', $this->source, $match, 0, $this->offset) === 1) {
+            throw new Problem($position, 'A value in a text has no `:` after it.' . $plain . ' How many digits a float shows is said by `format`, as in `{price.format(2)}`.', '\{');
+        }
+    }
+
+    /** `\x89` and the like: a text is UTF-8 as it stands, and any other byte comes from its number. */
+    private function unknownEscape(Position $position): Problem
+    {
+        $known = 'After a `\` in a text comes n, t, r, `\`, `"`, `{` or `}`.';
+        $rest = substr($this->source, $this->offset, 200);
+        if (preg_match('/^(?:\\\\x[0-9a-fA-F]{2})+/', $rest, $match) === 1) {
+            $bytes = implode(', ', array_map(static fn(string $byte): string => "0x{$byte}", explode('\x', substr($match[0], 2))));
+
+            return new Problem($position, "{$known} A byte is made of its number, and joined with `+`.", "[{$bytes}].fromBytes()");
+        }
+        if (preg_match('/^\\\\u(?:\{([0-9a-fA-F]{1,6})\}|([0-9a-fA-F]{4}))/', $rest, $match) === 1) {
+            $code = hexdec($match[1] !== '' ? $match[1] : $match[2]);
+            $character = $code < 32 || $code === 127 || $code > 0x10FFFF || ($code >= 0xD800 && $code < 0xE000) ? null : html_entity_decode("&#{$code};", ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+            return new Problem($position, "{$known} Any other character is written as it is.", $character);
+        }
+        $escaped = preg_match('/^\\\\(.)/u', $rest, $match) === 1 ? $match[1] : '';
+        $number = ['0' => 0, 'a' => 7, 'b' => 8, 'v' => 11, 'f' => 12, 'e' => 27][$escaped] ?? null;
+
+        return match (true) {
+            $number !== null => new Problem($position, "{$known} A byte is made of its number, and joined with `+`.", "[{$number}].fromBytes()"),
+            in_array($escaped, ["'", '$', '/', '`'], true) => new Problem($position, "{$known} A `{$escaped}` needs none.", $escaped),
+            $escaped === '' => new Problem($position, $known, '\\\\'),
+            default => new Problem($position, "{$known} For the `\\` itself write two.", "\\\\{$escaped}"),
+        };
     }
 
     private function number(string $text, Position $position): Token
@@ -268,6 +385,9 @@ final class Lexer
     {
         $rest = substr($this->source, $this->offset, 80);
         $problem = match (true) {
+            str_starts_with($rest, '..=') => ['A range ends before its second number.', '0..4'],
+            str_starts_with($rest, '...') && preg_match('/[0-9)]$/', substr($this->source, 0, $this->offset)) === 1 => ['A range has two points, and ends before its second number.', '0..10'],
+            str_starts_with($rest, '...') => ['Pep has no `...`. Two lists are joined with `+`, and a struct with other values is a copy of it in a `var`, changed.', 'a + b'],
             str_starts_with($rest, '<?') => ['A Pep file has no opening tag. Remove it.', null],
             preg_match('/^\$([A-Za-z_][A-Za-z0-9_]*)/', $rest, $match) === 1 => ['Pep has no `$` on variables.', $match[1]],
             $rest[0] === ';' => ['Pep has no semicolons. A statement ends with its line.', null],
@@ -284,6 +404,18 @@ final class Lexer
         };
         if ($problem !== null) {
             throw new Problem($position, $problem[0], $problem[1]);
+        }
+        if ($rest[0] === '`') {
+            $end = strpos($this->source, '`', $this->offset + 1);
+            if ($end !== false && str_contains(substr($this->source, $this->offset, $end - $this->offset), "\n")) {
+                $this->leapTo('`', $this->offset + 1);
+                throw new Problem($position, 'A text stands in `"`. ' . self::ONE_LINE[0], self::ONE_LINE[1]);
+            }
+            throw new Problem($position, 'A text stands in `"`, and values in it in `{ }`.', '"Hello {name}"');
+        }
+        if (preg_match('/^<<<[-~]?["\']?([A-Za-z_]+)/', $rest, $match) === 1 && preg_match('/\n[ \t]*' . $match[1] . '\b/', $this->source, $found, PREG_OFFSET_CAPTURE, $this->offset) === 1) {
+            $this->leapTo($found[0][0], $this->offset);
+            throw new Problem($position, 'Pep has no `<<<`. ' . self::ONE_LINE[0], self::ONE_LINE[1]);
         }
     }
 

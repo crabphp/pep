@@ -148,7 +148,7 @@ foreach ([
     'enum E { A = "B", B }' => '1:19 Two variants would be the same text: `B`.',
     'enum E { A = "x", B { n: int } }' => '1:10 Only an enum without data is a text.',
     'enum E { A = 1 }' => '1:14 What a variant is as text is a plain text. Write: A = "a"',
-    'enum E { A = "{1}" }' => '1:14 What a variant is as text is a plain text. Write: A = "a"',
+    'enum E { A = "{(1)}" }' => '1:14 What a variant is as text is a plain text. Write: A = "a"',
 ] as $source => $expected) {
     same("refuse {$source}", $expected, implode(' + ', array_map(
         static fn(Pep\Problem $p): string => "{$p->position->line}:{$p->position->column} {$p->getMessage()}" . ($p->write === null ? '' : " Write: {$p->write}"),

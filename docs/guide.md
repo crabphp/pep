@@ -95,7 +95,11 @@ An `int` next to a `float` becomes one, and so does a whole number that is writt
 
 ## Text
 
-Text stands in `"`. A value in `{ }` is put in: `int`, `float`, `bool` and `string` can be. `+` joins two texts, and never a text and a number. Write `\{` for a brace, and `\n`, `\t`, `\"` and `\\`.
+Text stands in `"`. A value in `{ }` is put in: `int`, `float`, `bool` and `string` can be. `+` joins two texts, and never a text and a number.
+
+**Every `{` in a text starts a value, so a plain one is always `\{`**, also in a route such as `"/users/\{id}"`, in JSON, and alone: `text.startsWith("\{")`. A plain `}` needs nothing. The value in the braces cannot start with a text of its own, but for a method of one, as in `{"-".repeat(5)}`.
+
+After a `\` comes `n` (new line), `r`, `t`, `"`, `\`, `{` or `}`, and nothing else. A text ends on its line: write `"one\n" +` at the end of a line, and go on with another text on the next. All other characters are written as they are, and any byte is made of its number, as in `[0x89].fromBytes() + "PNG"`.
 
 ```pep
 let name = "Dau"

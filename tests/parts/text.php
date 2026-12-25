@@ -148,7 +148,7 @@ modes('parts stay', <<<'PEP'
 modes('large texts', <<<'PEP'
     let s = "0123456789abcde\n".repeat(200000)
     print("{s.len} {s.charLen} {s.lines().len} {s.lastIndexOf("0") ?? -1} {s.indexOf("x") ?? -1} {(s.base64().fromBase64() ?? "") == s} {(s.hex().fromHex() ?? "") == s} {s.reversed().reversed() == s}")
-    print("{"".repeat(9000000000000000000).len} {"é".repeat(100000).charLen} {"é".repeat(100000).slice(1).charLen}")
+    print("{("").repeat(9000000000000000000).len} {("é").repeat(100000).charLen} {("é").repeat(100000).slice(1).charLen}")
     PEP, "3200000 3200000 200000 3199984 -1 true true true\n0 100000 100000\n");
 
 // Bytes as they are, in and out of files, and where they are no text for JSON.

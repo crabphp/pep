@@ -190,7 +190,7 @@ foreach ([
     'with .pep' => [['main.pep' => 'use "users.pep"'], ['main.pep:1:5 The `.pep` of a file is not written. Write: use "users"']],
     'from the root' => [['main.pep' => 'use "/users"'], ['main.pep:1:5 A path starts from the folder of this file, not with a `/`. Write: use "users"']],
     'no quotes' => [['main.pep' => "use users"], ['main.pep:1:5 The file to use stands in `"`. Write: use "users"']],
-    'no path' => [['main.pep' => "use \"\"\nuse \"a{1}\""], ['main.pep:1:5 After `use` comes the path of a file, as a plain text. Write: use "users"', 'main.pep:2:5 After `use` comes the path of a file, as a plain text. Write: use "users"']],
+    'no path' => [['main.pep' => "use \"\"\nuse \"a{(1)}\""], ['main.pep:1:5 After `use` comes the path of a file, as a plain text. Write: use "users"', 'main.pep:2:5 After `use` comes the path of a file, as a plain text. Write: use "users"']],
     'something after it' => [['main.pep' => "use \"users\" for people\nuse \"users\" as\nuse \"users\" as a b"], [
         'main.pep:1:13 Expected `as` or the end of the line, found `for`. Write: use "users" as other',
         'main.pep:2:13 After `as` comes a name for the file. Write: use "users" as other',
