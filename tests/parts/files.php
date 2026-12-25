@@ -182,7 +182,26 @@ for ($i = 0; $i < 300; $i++) {
 }
 same('order of texts', [$expected, '', 0], program($source));
 
+// The script may end in a loop without an end, or in a failure. What the library and the program declare comes after it.
+$loop = "var n = 0\nwhile true { n += 1\n if n == 3 { print(time.now() > 0)\n program.exit(n) } }";
 foreach ([
+    'a loop' => [$loop, "true\n", '', 3],
+    'a loop before all declarations' => ["{$loop}\nfn f(): S { S { a: E.A } }\nstruct S { a: E }\nenum E { A }\nerror Bad\ntest \"f\" { f() }", "true\n", '', 3],
+    'a loop that uses what comes after it' => ["while true { print(f())\n program.exit(4) }\nfn f(): int { time.now() * 0 }", "0\n", '', 4],
+    'a loop in a function that never returns' => ["fn serve(): int { {$loop} }\nprint(serve())", "true\n", '', 3],
+    'exit' => ["print(\"a\")\nprogram.exit(5)", "a\n", '', 5],
+    'exit before a declaration' => ["program.exit(f())\nfn f(): int { 6 }", '', '', 6],
+    'a failure' => ["error Bad { at: bool }\nfail Bad { at: time.now() > 0 }\nfn f() { }", '', "test.pep:2:1  Bad { at: true }\n", 1],
+] as $name => [$source, $output, $errors, $status]) {
+    same("a script that ends in {$name}", [$output, $errors, $status], program($source));
+}
+same('a test after a loop', ["ok      f\n1 of 1 tests passed\n", '', 0], execute([PHP_BINARY, '-n', __DIR__ . '/../../bin/pep', 'test', files(['a.pep' => "{$loop}\ntest \"f\" { assert f() == 1 }\nfn f(): int { 1 }"]) . '/a.pep']));
+
+foreach ([
+    "while true { time.now() }\nfn f() { }\nprint(1)\nprint(2)" => '3:1 This is never reached.',
+    "error Bad\nfail Bad\nstruct S { }\nprint(time.now())" => '4:1 This is never reached.',
+    "fn f(): int { return time.now()\n print(1) }" => '2:2 This is never reached.',
+    "fn f() { return\n fn g() { } }" => '2:5 A function cannot be inside another block. Move it to the top level.',
     'file.read("x")' => '1:1 `file.read` can fail with `file.Problem`. Pass that on with `?`, or handle it with `catch`. Write: file.read(...)?',
     'let file = 1' => '',
     "let a = 1\ntest \"x\" { assert a == 1 }" => '2:19 A test does not see `a`: it runs without the script. Make what it needs in the test.',

@@ -86,7 +86,7 @@ final class Program
             $statements[] = $script->statements;
         }
         $this->problems = $this->inOrder($this->problems);
-        // The script comes last: nothing is reached after one that never ends.
+        // The script comes last, after all that it uses.
         $statements[] = array_shift($statements);
 
         return $this->problems === [] ? new Block(new Position(1, 1), array_merge(...$statements)) : null;
