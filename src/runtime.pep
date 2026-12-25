@@ -1491,6 +1491,27 @@ fn @json_inside(name: int) {
     }
 }
 
+// The same for a key of a map. That can be anything, so one that would not read like a field is a text in brackets.
+fn @json_inside_key(key: int) {
+    if !@json_is_wrong() { return }
+    let length = @load(key + 8)
+    var isPlain = length > 0
+    for i in 0..length {
+        let byte = @load_byte(key + 16 + i)
+        // A space and what is before it, a `"`, a `.`, a `[` and a `]`.
+        if byte < 33 || byte == 34 || byte == 46 || byte == 91 || byte == 93 { isPlain = false }
+    }
+    if isPlain {
+        @json_inside(key)
+        return
+    }
+    let start = @begin_json()
+    @store_byte(start, 91)
+    let end = @write_json_text(start + 1, key)
+    @store_byte(end, 93)
+    @json_inside(@end_json(end + 1))
+}
+
 fn @json_item(index: int) {
     if !@json_is_wrong() { return }
     let place = @join(@word("["), @int_text(index))

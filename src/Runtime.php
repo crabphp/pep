@@ -572,8 +572,8 @@ final class Runtime
                 . "\n@store_byte(to, 58)\nto = " . self::writeJson($type->value) . "(to + 1, @load(entry + 16))\n}\n}\n@store_byte(to, 125)\nto + 1\n}\n"
                 . "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\nvar map = @map_new(4)\nvar more = @json_first(125)\nwhile more == 1 {\n"
                 . "let name = @json_name()\nif name == 0 {\nmore = @json_more(125)\ncontinue\n}\n"
-                . ($isText ? "let key = name\n" : "let number = @to_int(name)\nif number == 0 {\n@json_wrong(@word(\"needs a whole number as its name\"))\n@json_inside(name)\nmore = @json_more(125)\ncontinue\n}\nlet key = @load(number)\n")
-                . 'let value = ' . self::name('read_json', $type->value) . "()\n@json_inside(name)\nmap = @map_with(map, key, {$kind}, value)\nmore = @json_more(125)\n}\nmap\n}\n";
+                . ($isText ? "let key = name\n" : "let number = @to_int(name)\nif number == 0 {\n@json_wrong(@word(\"needs a whole number as its name\"))\n@json_inside_key(name)\nmore = @json_more(125)\ncontinue\n}\nlet key = @load(number)\n")
+                . 'let value = ' . self::name('read_json', $type->value) . "()\n@json_inside_key(name)\nmap = @map_with(map, key, {$kind}, value)\nmore = @json_more(125)\n}\nmap\n}\n";
         }
         if ($type->isPlainEnum()) {
             $this->source .= 'fn ' . self::writeJson($type) . "(at: int, value: int): int { @write_json_text(at, " . self::nameOf($type) . "(value)) }\n"

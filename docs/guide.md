@@ -974,7 +974,7 @@ let wrong: Todo = json.read("\{\"title\":5\}") catch {
 print(wrong.title)           // -> none
 ```
 
-`field` says where, such as `items[2].price`. These two are about the first problem. `problems` is a list of all of them, that one included, each a `json.Problem` with its `field` and its `problem`:
+`field` says where, such as `items[2].price`. These two are about the first problem. `problems` is a list of all of them, that one included, each a `json.Problem` with its `field` and its `problem`. A key of a map reads like a field, `notes.tea`, and one that is empty or has a space, `.`, `[`, `]` or `"` in it like a text in brackets, `notes["a.b"]`:
 
 ```pep
 struct Line { product: string, quantity: int }
