@@ -1600,6 +1600,11 @@ final class Parser
     {
         $fail = $this->take();
         $name = $this->name('the name of an error');
+        if ($this->at(TokenKind::Open)) {
+            throw self::isCapital($name->text)
+                ? new Problem($this->current()->position, 'The fields of an error stand in `{ }`.', "fail {$name->text} { ... }")
+                : new Problem($name->position, '`fail` takes an error, as in `fail Gone { ... }`, and this is a call. A function that always fails is called without `fail`, with a `?` after it.', "{$name->text}(...)?");
+        }
         $error = $this->at(TokenKind::OpenBlock) ? $this->structOf($name) : new StructOf($name->position, $this->own($name->text), []);
         if ($error->from !== null) {
             throw new Problem($error->from->position, 'An error is no value, so none can be made from another. Name its fields.', "fail {$name->text} { ... }");
