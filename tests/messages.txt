@@ -1,54 +1,54 @@
 # Braces in a text.
 print("{")
 ----
-1:8 A value in a text does not start with `"`. For a plain brace write `\{`.
-Write: \{
+1:8 A value in a text does not start with `"`. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '{'
 ====
 let part = "\{40 + 2}"
 print(part.startsWith("{") && part.endsWith("}"))
 ----
-2:24 A value in a text does not start with `"`. For a plain brace write `\{`.
-Write: \{
+2:24 A value in a text does not start with `"`. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '{'
 ====
 print("{") && part.endsWith("}")
 ----
-1:8 A value in a text does not start with `"`. For a plain brace write `\{`.
-Write: \{
+1:8 A value in a text does not start with `"`. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '{'
 ====
 print("{}")
 ----
-1:8 There is nothing between these braces. For a plain brace write `\{`.
-Write: \{}
+1:8 There is nothing between these braces. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '{}'
 ====
 print("a{ }")
 ----
-1:9 There is nothing between these braces. For a plain brace write `\{`.
-Write: \{}
+1:9 There is nothing between these braces. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: 'a{ }'
 ====
 print("[0-9]{3}-[0-9]{ 4 }")
 ----
-1:13 These braces only put a `3` there, and are not in the text themselves. For a plain brace write `\{`.
-Write: \{3}
+1:13 These braces only put a `3` there, and are not in the text themselves. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '[0-9]{3}-[0-9]{ 4 }'
 ====
 print("{true}")
 ----
-1:8 These braces only put a `true` there, and are not in the text themselves. For a plain brace write `\{`.
-Write: \{true}
+1:8 These braces only put a `true` there, and are not in the text themselves. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '{true}'
 ====
 print("{"id": 5}")
 ----
-1:8 A value in a text does not start with `"`. For a plain brace write `\{`.
+1:8 A value in a text does not start with `"`. For a plain brace write `\{`, or put the text in `'`, which takes no values.
 Write: \{
 ====
 print("{'id': 5}")
 ----
-1:8 A value in a text does not start with `'`. For a plain brace write `\{`.
-Write: \{
+1:8 A value in a text does not start with `'`. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '{\'id\': 5}'
 ====
 print("{\"id\": 5}")
 ----
-1:8 A value in a text does not start with `\`. For a plain brace write `\{`.
-Write: \{
+1:8 A value in a text does not start with `\`. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '{"id": 5}'
 ====
 print("{{name}}")
 ----
@@ -57,23 +57,23 @@ Write: \{
 ====
 print("a {color: red}")
 ----
-1:10 A value in a text has no `:` after it. For a plain brace write `\{`. How many digits a float shows is said by `format`, as in `{price.format(2)}`.
-Write: \{
+1:10 A value in a text has no `:` after it. For a plain brace write `\{`, or put the text in `'`, which takes no values. How many digits a float shows is said by `format`, as in `{price.format(2)}`.
+Write: 'a {color: red}'
 ====
 print("{price:.2f}")
 ----
-1:8 A value in a text has no `:` after it. For a plain brace write `\{`. How many digits a float shows is said by `format`, as in `{price.format(2)}`.
+1:8 A value in a text has no `:` after it. For a plain brace write `\{`, or put the text in `'`, which takes no values. How many digits a float shows is said by `format`, as in `{price.format(2)}`.
 Write: \{
 ====
 print("{%s}")
 ----
-1:8 A value in a text does not start with `%`. For a plain brace write `\{`.
-Write: \{
+1:8 A value in a text does not start with `%`. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '{%s}'
 ====
 print("if (x) { return 1 }")
 ----
-1:15 A value in a text does not start with `return`. For a plain brace write `\{`.
-Write: \{
+1:15 A value in a text does not start with `return`. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: 'if (x) { return 1 }'
 ====
 print("function() {
     1
@@ -96,12 +96,14 @@ Write: x
 ====
 let routes = ["/users/{id}", "/posts/{post.id}"]
 ----
-1:24 There is nothing called `id`. If this `{` is meant as it is, write `\{`.
+1:24 There is nothing called `id`. If this `{` is meant as it is, write `\{`, or put the text in `'`.
+Write: '/users/{id}'
 ====
 let time = 5
 print("/{file}")
 ----
-2:10 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size` and `list`. If this `{` is meant as it is, write `\{`.
+2:10 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size` and `list`. If this `{` is meant as it is, write `\{`, or put the text in `'`.
+Write: '/{file}'
 ====
 print("{name(1)}")
 ----
@@ -122,8 +124,8 @@ mysql.run("create table todos (
 )")
 print($x)
 ----
-1:32 A text ends on the line where it starts. Write `\n` for a new line, and a `+` at the end of a line to go on with another text.
-Write: "one\n" +
+1:32 A text in `"` ends on the line where it starts. One over several lines stands between `"""` at the end of a line, and `"""` on a line of its own.
+Write: """
 4:7 Pep has no `$` on variables.
 Write: x
 ====
@@ -133,8 +135,6 @@ let a = """
   """
 print($x)
 ----
-1:9 Pep has no `"""`. A text ends on the line where it starts. Write `\n` for a new line, and a `+` at the end of a line to go on with another text.
-Write: "one\n" +
 5:7 Pep has no `$` on variables.
 Write: x
 ====
@@ -142,8 +142,8 @@ let a = `one
 two`
 print($x)
 ----
-1:9 A text stands in `"`. A text ends on the line where it starts. Write `\n` for a new line, and a `+` at the end of a line to go on with another text.
-Write: "one\n" +
+1:9 A text over several lines stands between `"""` at the end of a line, and `"""` on a line of its own. Values in it stand in `{ }`.
+Write: """
 3:7 Pep has no `$` on variables.
 Write: x
 ====
@@ -157,8 +157,8 @@ one
 TEXT
 print($x)
 ----
-1:9 Pep has no `<<<`. A text ends on the line where it starts. Write `\n` for a new line, and a `+` at the end of a line to go on with another text.
-Write: "one\n" +
+1:9 Pep has no `<<<`. A text over several lines stands between `"""` at the end of a line, and `"""` on a line of its own. Values in it stand in `{ }`.
+Write: """
 4:7 Pep has no `$` on variables.
 Write: x
 ====
@@ -175,13 +175,13 @@ Write: "
 ====
 let a = f"Hello {name}"
 ----
-1:9 Nothing stands before the `"` of a text. Any text can have values in `{ }`.
+1:9 Nothing stands before a text. Any text in `"` can have values in `{ }`.
 Write: "Hello {name}"
 ====
 let a = r"\d{3}"
 ----
-1:9 Nothing stands before the `"` of a text. Write `\\` for a `\`, and `\{` for a brace.
-Write: "\\d\{3}"
+1:9 Nothing stands before a text. One in `'` is raw: a `\` and a brace in it are only that.
+Write: '\d{3}'
 ====
 fn isPng(body: string): bool { body.startsWith("\x89PNG\r\n\x1a\n") }
 ----
@@ -222,6 +222,625 @@ print("\'")
 ----
 1:8 After a `\` in a text comes n, t, r, `\`, `"`, `{` or `}`. A `'` needs none.
 Write: '
+====
+# Raw texts.
+print('hi)
+print($x)
+----
+1:7 This text is never closed.
+Write: '
+2:7 Pep has no `$` on variables.
+Write: x
+====
+let a = 'one
+two'
+print($x)
+----
+1:9 A text in `'` ends on the line where it starts. One over several lines stands between `'''` at the end of a line, and `'''` on a line of its own.
+Write: '''
+3:7 Pep has no `$` on variables.
+Write: x
+====
+print('it's here')
+----
+1:10 This `'` ends the text. One that is a part of it is written `\'`.
+Write: \'
+====
+let folder = 'C:\'
+print(folder)
+----
+1:14 This text is never closed: with a `\` before it, a `'` is a part of the text. A `\` at the end of a text is written twice.
+Write: \\'
+====
+print(f'Hello {name}')
+----
+1:7 Nothing stands before a text. Any text in `"` can have values in `{ }`.
+Write: "Hello {name}"
+====
+let path = "/users/{id}/posts/{post}"
+let one = "/{name}/{path}"
+----
+1:21 There is nothing called `id`. If this `{` is meant as it is, write `\{`, or put the text in `'`.
+Write: '/users/{id}/posts/{post}'
+2:14 There is nothing called `name`. If this `{` is meant as it is, write `\{`.
+====
+let id = 5
+print("/users/{id}/posts/{post}")
+----
+2:27 There is nothing called `post`. If this `{` is meant as it is, write `\{`.
+====
+print("body { color: red; } it's {name}")
+----
+1:13 A value in a text has no `:` after it. For a plain brace write `\{`. How many digits a float shows is said by `format`, as in `{price.format(2)}`.
+Write: \{
+====
+print("{id: 5}, {name}")
+----
+1:8 A value in a text has no `:` after it. For a plain brace write `\{`. How many digits a float shows is said by `format`, as in `{price.format(2)}`.
+Write: \{
+====
+print("\\d{3}\"")
+----
+1:11 These braces only put a `3` there, and are not in the text themselves. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+Write: '\\d{3}"'
+====
+print("a\n{}")
+----
+1:11 There is nothing between these braces. For a plain brace write `\{`.
+Write: \{}
+====
+match 5 { 'five' -> 1, _ -> 2 }
+let n: int = 'five'
+print("a" + 'b' + 5)
+----
+1:11 This looks for a `string`, and the value is an `int`.
+2:14 `n` is an `int`, but this is a `string`.
+3:19 `+` joins two texts, and this is an `int`.
+Write: "5"
+====
+test 'a' { return 5 }
+----
+1:12 A test gives nothing back. `return` alone ends it.
+Write: return
+====
+# Texts over several lines.
+let a = """hi there"""
+let b = '''{a}'''
+let c = """say "hi" {"""
+----
+1:9 After `"""` the line ends, and the text starts on the next one. One on a single line stands in `"`.
+Write: "hi there"
+2:9 After `'''` the line ends, and the text starts on the next one. One on a single line stands in `'`.
+Write: '{a}'
+3:9 After `"""` the line ends, and the text starts on the next one. One on a single line stands in `"`.
+Write: """
+====
+let a = """select id
+    from users
+    """
+print($x)
+----
+1:9 After `"""` the line ends, and the text starts on the next one.
+Write: """
+4:7 Pep has no `$` on variables.
+Write: x
+====
+let sql = """
+    select id
+    from users""")
+    where id = {id}
+    """
+print($x)
+----
+3:15 The closing `"""` stands on a line of its own. In a text it is `\"""`.
+Write: """
+6:7 Pep has no `$` on variables.
+Write: x
+====
+let sql = '''
+    it'''s
+    '''
+print($x)
+----
+2:7 The closing `'''` stands on a line of its own. A text with `'''` in it stands between `"""`.
+Write: '''
+4:7 Pep has no `$` on variables.
+Write: x
+====
+let a = """
+    one
+  two
+three
+    """
+let b = """
+	one
+    two
+	"""
+let c = '''
+  one
+	two
+  '''
+print($x)
+----
+3:3 This line starts further to the left than the closing `"""`, whose indentation is taken away from every line. Move them to the left, or this line to the right.
+8:5 The spaces and tabs before this line are others than those before the closing `"""`, which are taken away from every line. Use the same.
+12:2 The spaces and tabs before this line are others than those before the closing `'''`, which are taken away from every line. Use the same.
+14:7 Pep has no `$` on variables.
+Write: x
+====
+print(1)
+let a = """
+    one
+    two
+print($x)
+----
+2:9 This text is never closed. It ends with `"""` on a line of its own.
+Write: """
+====
+let a = '''
+    one'''
+print($x)
+----
+2:8 The closing `'''` stands on a line of its own. A text with `'''` in it stands between `"""`.
+Write: '''
+====
+let a = """
+----
+1:9 This text is never closed. It ends with `"""` on a line of its own.
+Write: """
+====
+let a = """
+    {name
+    """
+print($x)
+----
+2:5 The `{` in this text has no `}`. For a plain brace write `\{`.
+Write: \{
+4:7 Pep has no `$` on variables.
+Write: x
+====
+let a = """
+    { [1, 2].map(fn(x) {
+        x
+    """
+print($x)
+----
+2:5 The `{` in this text has no `}`. For a plain brace write `\{`.
+Write: \{
+5:7 Pep has no `$` on variables.
+Write: x
+====
+let a = """
+    fn() {
+        return 1
+    }
+    """
+print($x)
+----
+2:10 A `{` in a text puts a value there, and the line ends before one. For a plain brace write `\{`, or put the text between `'''`, which takes no values.
+Write: \{
+6:7 Pep has no `$` on variables.
+Write: x
+====
+let page = """
+    <style>
+        body { color: red }
+    </style>
+    <p>{name}</p>
+    """
+----
+3:14 A value in a text has no `:` after it. For a plain brace write `\{`, or put the text between `'''`, which takes no values. How many digits a float shows is said by `format`, as in `{price.format(2)}`.
+Write: \{
+====
+let page = """
+    \{ {
+        one +
+          two
+    }
+    """
+----
+2:8 A `{` in a text puts a value there, and the line ends before one. For a plain brace write `\{`, or put the text between `'''`, which takes no values.
+Write: \{
+====
+let page = """
+
+    {"a".upper()} {nobody}
+    """
+----
+3:20 There is nothing called `nobody`. If this `{` is meant as it is, write `\{`.
+====
+let page = """
+    a \d
+    \x
+    """
+print($x)
+----
+2:7 After a `\` in a text comes n, t, r, `\`, `"`, `{` or `}`. For the `\` itself write two.
+Write: \\d
+5:7 Pep has no `$` on variables.
+Write: x
+====
+let page = """
+    { [1, 2].map(fn(x) {
+        let y = $x
+        "{y}"
+    }).join("") }
+    """
+print($x)
+----
+3:17 Pep has no `$` on variables.
+Write: x
+7:7 Pep has no `$` on variables.
+Write: x
+====
+let sql = <<<'SQL'
+select 1
+SQL
+----
+1:11 Pep has no `<<<`. A text over several lines stands between `'''` at the end of a line, and `'''` on a line of its own.
+Write: '''
+====
+let id = 5
+mysql.query("""
+    select id from users
+    where id = {id}
+    """)
+mysql.run("""
+    delete from users -- all of them?
+    where id = ? # or not?
+      and name = '?'
+    """)?
+----
+2:13 Values do not go into the text of a statement. Write `?` for each, and give them after it.
+Write: mysql.query("... where id = ?", id)
+6:1 This statement has 1 `?`, and gets 0 values.
+====
+let page = """
+    {items.map(fn(item) {
+        """
+        <li>{item}</li>
+        """
+    }).join("")}
+    """
+----
+2:6 There is nothing called `items`. If this `{` is meant as it is, write `\{`.
+====
+let page = """
+    <b>{(
+        """
+print($x)
+----
+2:8 The `{` in this text has no `}`. For a plain brace write `\{`.
+Write: \{
+====
+# Constants.
+const MAX_USERS = 100
+const Limit = 5
+const IN = 2
+fn f(): bool { if 5 > MAX_USERS { return true }
+ false }
+----
+1:7 Only the names of your types start with a capital.
+Write: maxUsers
+2:7 Only the names of your types start with a capital.
+Write: limit
+3:7 Only the names of your types start with a capital.
+Write: inValue
+====
+const limit
+const rate: float
+const size += 5
+const = 5
+----
+1:12 A constant needs its value.
+Write: const limit = ...
+2:18 A constant needs its value.
+Write: const rate: float = ...
+3:12 A constant needs its value.
+Write: const size = ...
+====
+fn f() {
+    const DAY_IN_SECONDS = 86400
+    const size = 5
+}
+if true { const x = f() }
+----
+2:5 A `const` stands at the top level of a file, where every function sees it. In a block, what never changes is a `let`.
+Write: let dayInSeconds = ...
+3:5 A `const` stands at the top level of a file, where every function sees it. In a block, what never changes is a `let`.
+Write: let size = ...
+5:11 A `const` stands at the top level of a file, where every function sees it. In a block, what never changes is a `let`.
+Write: let x = ...
+====
+const now = time.now()
+const size: int = "abc".len
+const long: string = "-".repeat(5)
+const user = find(1)?
+fn day(): int { 5 }
+----
+1:13 A constant is worked out before the program runs, so nothing can be called in it. Let a function give the value, or use a `let` where only the script needs it.
+Write: fn now(): ... { ... }
+2:25 A constant is worked out before the program runs. It can have numbers, texts, `true`, `false`, other constants and operators in it. Let a function give any other value.
+Write: fn size(): int { ... }
+3:26 A constant is worked out before the program runs, so nothing can be called in it. Let a function give the value, or use a `let` where only the script needs it.
+Write: fn long(): string { ... }
+4:21 A constant is worked out before the program runs, so nothing can be called in it. Let a function give the value, or use a `let` where only the script needs it.
+Write: fn user(): ... { ... }
+====
+const now = time.now()
+const long: string = "-".repeat(5)
+const some = if true { 1 } else { 2 }
+const none1: string? = none
+const double = fn(x: int): int { x * 2 }
+----
+1:13 A constant is worked out before the program runs, so nothing can be called in it. Let a function give the value, or use a `let` where only the script needs it.
+Write: fn now(): ... { ... }
+2:26 A constant is worked out before the program runs, so nothing can be called in it. Let a function give the value, or use a `let` where only the script needs it.
+Write: fn long(): string { ... }
+3:14 A constant is worked out before the program runs. It can have numbers, texts, `true`, `false`, other constants and operators in it. Let a function give any other value.
+Write: fn some(): ... { ... }
+4:14 A constant is always there. Remove the `?`.
+Write: string
+5:16 A constant is an `int`, a `float`, a `bool` or a `string`. A function that all others see gets its name from its declaration.
+Write: fn double(...) {
+====
+struct User { name: string }
+enum Level { Low, High }
+const kinds = ["png", "jpg"]
+const empty: list<int> = []
+const ages = ["a": 1]
+const user = User { name: "Dau" }
+const level = Level.Low
+const grid = [[1, 2], [3]]
+const many = ["a long text that goes on", "a long text that goes on", "a long text"]
+----
+3:15 A constant is an `int`, a `float`, a `bool` or a `string`. Any other value would be made anew wherever it is used, so let a function give it.
+Write: fn kinds(): list<string> { ["png", "jpg"] }
+4:26 A constant is an `int`, a `float`, a `bool` or a `string`. Any other value would be made anew wherever it is used, so let a function give it.
+Write: fn empty(): list<int> { [] }
+5:14 A constant is an `int`, a `float`, a `bool` or a `string`. Any other value would be made anew wherever it is used, so let a function give it.
+Write: fn ages(): map<string, int> { ... }
+6:14 A constant is an `int`, a `float`, a `bool` or a `string`. Any other value would be made anew wherever it is used, so let a function give it.
+Write: fn user(): User { User { ... } }
+7:15 A constant is an `int`, a `float`, a `bool` or a `string`. Any other value would be made anew wherever it is used, so let a function give it.
+Write: fn level(): Level { Level.Low }
+8:14 A constant is an `int`, a `float`, a `bool` or a `string`. Any other value would be made anew wherever it is used, so let a function give it.
+Write: fn grid(): list<list<int>> { [[1, 2], [3]] }
+9:14 A constant is an `int`, a `float`, a `bool` or a `string`. Any other value would be made anew wherever it is used, so let a function give it.
+Write: fn many(): list<string> { ... }
+====
+struct User { name: string }
+type Users = list<User>
+const a: string? = "x"
+const b: User = 5
+const c: Users = 5
+const d: list<int> = 5
+const e: integer = 5
+const f: Nothing = 5
+----
+3:10 A constant is always there. Remove the `?`.
+Write: string
+4:10 A constant is an `int`, a `float`, a `bool` or a `string`. Let a function give any other value.
+5:10 A constant is an `int`, a `float`, a `bool` or a `string`. Let a function give any other value.
+6:10 A constant is an `int`, a `float`, a `bool` or a `string`. Let a function give any other value.
+7:10 There is no type `integer`.
+Write: int
+8:10 There is no type `Nothing`.
+====
+const a: string = 5
+const b: int = "x"
+const c: int = 1.5
+const d: float = 1 / 2
+const e = "a" + 5
+const f = !5
+const g = "{1 + true}"
+print(a + b)
+----
+1:19 `a` is a `string`, but this is an `int`.
+2:16 `b` is an `int`, but this is a `string`.
+3:16 `c` is an `int`, but this is a `float`.
+4:20 `d` is a `float`, but this is an `int`.
+Write: 1.0 / ...
+5:17 `+` joins two texts, and this is an `int`.
+Write: "5"
+6:12 `!` needs a `bool`, and this is an `int`.
+7:17 `+` needs an `int`, and this is a `bool`.
+====
+const a = b + 1
+const b = c * 2
+const c = a
+const d = d
+const e = a + d
+print(a + e)
+fn f(): int { d }
+----
+1:7 `a` has itself in its value, by way of `b` and `c`. One of them has to be a value of its own.
+4:7 `d` has itself in its value. One of them has to be a value of its own.
+====
+const a = 5 / 0
+const b = 5 % (a - a)
+const c = int.max + 1
+const d = 1 << 64
+const e = 1.5 / 0
+const f = 1e308 * 10
+const g = -(int.min + 0)
+const h = int.min / -1
+const i = zero
+const j = 5 / zero
+const zero = 0
+----
+1:13 Division by zero.
+3:19 This result does not fit in an int.
+4:13 A shift goes from 0 to 63 places.
+5:15 Division by zero.
+6:17 This result does not fit in a float. The largest one is 1.7976931348623157e308.
+7:11 This result does not fit in an int.
+8:19 This result does not fit in an int.
+10:13 Division by zero.
+====
+const a = nothing
+const b = PHP_INT_MAX
+let count = 5
+const c = count + 1
+const d = f
+fn f(): int { a }
+----
+1:11 There is nothing called `nothing`.
+2:11 There is nothing called `PHP_INT_MAX`.
+Write: int.max
+4:11 `count` is a variable of the script, and a constant is worked out before that runs. Make `count` a `const` as well.
+Write: const count = ...
+5:11 A constant is an `int`, a `float`, a `bool` or a `string`. A function has a name already, and every other one sees it.
+====
+const limit = 5
+const limit = 6
+fn size(): int { 1 }
+const size = 2
+const print = 3
+const time = 4
+print(limit + size)
+----
+2:7 There is already a constant `limit`.
+4:7 There is already a function `size`.
+5:7 There is already a function `print`.
+6:7 `time` is a part of Pep. Choose another name.
+====
+const limit = 5
+let limit = 6
+print(limit + "a".len)
+----
+2:5 There is already a constant `limit` in this file, which every function sees. Choose another name.
+====
+error TooFew { left: int }
+enum Shape { Square { side: int }, Dot }
+const side = 5
+const left = 1
+const name = "x"
+const index = 0
+fn f(name: string): string { name }
+fn g(shape: Shape): int { match shape { Square { side } -> side, Dot -> 0 } }
+fn h(): int fails TooFew { fail TooFew { left } }
+fn i(): int { h() catch { TooFew { left } -> left } }
+fn j(all: list<string>): string { match all { [name] -> name, _ -> "" } }
+fn k(all: list<string>) { for index, item in all { print(item) }
+ for index in 0..5 { print(index) } }
+let all = [1].map(fn(name) { name + side })
+if let left = all.first() { print(left) }
+fn l(): int { side + left }
+----
+7:6 There is already a constant `name` in this file, which every function sees. Choose another name.
+8:50 There is already a constant `side` here. Give the field another name.
+Write: side: other
+10:36 There is already a constant `left` in this file, which every function sees. Choose another name.
+11:48 There is already a constant `name` here. Give this another name.
+Write: namePart
+12:38 There is already a constant `index` in this file, which every function sees. Choose another name.
+13:6 There is already a constant `index` in this file, which every function sees. Choose another name.
+14:22 There is already a constant `name` in this file, which every function sees. Choose another name.
+====
+const limit = 5
+const greeting = "hi"
+const on = true
+limit = 6
+limit += 1
+greeting += "!"
+fn f() { on = false }
+limit()
+limit
+greeting.push("a")
+----
+4:1 `limit` is a constant, and never changes. Only a `var` can.
+Write: var other = limit
+5:1 `limit` is a constant, and never changes. Only a `var` can.
+Write: var other = limit
+6:1 `greeting` is a constant, and never changes. Only a `var` can.
+Write: var other = greeting
+7:10 `on` is a constant, and never changes. Only a `var` can.
+Write: var other = on
+8:1 `limit` is a constant, and only a function is called. Remove the `( )`.
+Write: limit
+9:1 This value is not used. Put it in a variable, show it with `print`, or remove it.
+10:10 A `string` has no `push(...)`.
+Write: greeting += "a"
+====
+const limit = 5
+let a = "a" + limit
+let b: string = limit
+let c: float = limit * 2
+let d: bool = limit
+let e = limit.lenght
+print("{limit.format(2)}")
+----
+2:15 `+` joins two texts, and this is an `int`.
+Write: "{limit}"
+3:17 `b` is a `string`, but this is an `int`.
+4:22 `c` is a `float`, but this is an `int`.
+Write: limit.toFloat() * ...
+5:15 `d` is a `bool`, but this is an `int`.
+6:15 An `int` has no `lenght`.
+7:15 An `int` has no `format(...)`.
+Write: limit.toFloat().format(2)
+====
+const half = 0.5
+const small = 1
+const one = 1
+const text = "a"
+fn f(n: int): string { match n { small -> "s", one -> "o", _ -> "" } }
+fn g(n: int): string { match n { half -> "s", _ -> "" } }
+fn h(n: int): string { match n { text -> "s", _ -> "" } }
+----
+5:48 This is handled already, above.
+6:34 This looks for a `float`, and the value is an `int`.
+7:34 This looks for a `string`, and the value is an `int`.
+====
+static limit = 5
+----
+1:1 What never changes, and every function sees, is a `const` at the top level of a file.
+Write: const limit = 100
+====
+final int limit = 5
+----
+1:1 What never changes, and every function sees, is a `const` at the top level of a file.
+Write: const limit = 100
+====
+define('LIMIT', 5)
+----
+1:1 What never changes, and every function sees, is a `const` at the top level of a file.
+Write: const limit = 100
+====
+export const limit = 5
+----
+1:1 What other files may use has `pub` before it.
+Write: pub const limit = 100
+====
+pub let limit = 5
+----
+1:1 A variable cannot be `pub`. What never changes is a `const`, and a function can give any other value.
+Write: pub const limit = 100
+====
+pub limit = 5
+----
+1:1 `pub` goes before `fn`, `struct`, `enum`, `error`, `type` or `const`.
+Write: pub fn add(a: int, b: int): int {
+====
+let day = 24 * 60 * 60
+let hour: float = 3600
+let page = """
+    a
+    """
+let sum = [1].sum()
+fn f(): int { day + hour }
+fn g(): string { page }
+fn h(): int { sum }
+fn i(): float { hour }
+----
+7:15 A function does not see `day`, which is outside it. Pass it as a parameter, or make it a `const`, which every function sees.
+Write: const day = (24 * 60) * 60
+8:18 A function does not see `page`, which is outside it. Pass it as a parameter, or make it a `const`, which every function sees.
+Write: const page = "a"
+9:15 A function does not see `sum`, which is outside it. Pass it as a parameter.
+10:17 A function does not see `hour`, which is outside it. Pass it as a parameter, or make it a `const`, which every function sees.
+Write: const hour: float = 3600
 ====
 # What can fail, and what may be missing.
 fn handle(request: http.Request): http.Response {
@@ -339,7 +958,7 @@ Write: Fixed { amount, from } -> if ... { ... } else { ... }
 ====
 print(match 5 { n if n > 3 -> 1, _ -> 0 })
 ----
-1:17 `n` is nothing to compare with. Use a value, a variant, or `_` for all others.
+1:17 `n` is nothing to compare with. Use a value, a constant, a variant, or `_` for all others.
 Write: _
 ====
 print(match 5 { 1, 2 -> "few", _ -> "many" })
@@ -565,8 +1184,8 @@ Write: let item = items.pop() ?? break
 ====
 const DAY = 86400
 ----
-1:1 A value that never changes is a `let`. Functions do not see that: for those let a function give it, as in `fn limit(): int { 100 }`.
-Write: let x = 1
+1:7 Only the names of your types start with a capital.
+Write: day
 ====
 let day = 86400
 let name = "Dau"
@@ -578,14 +1197,14 @@ fn h(): int { count }
 fn i(): int { all.len }
 test "t" { assert day == 5 }
 ----
-5:15 A function does not see `day`, which is outside it. Pass it as a parameter, or let a function give it.
-Write: fn day(): int { 86400 }
-6:18 A function does not see `name`, which is outside it. Pass it as a parameter, or let a function give it.
-Write: fn name(): string { "Dau" }
+5:15 A function does not see `day`, which is outside it. Pass it as a parameter, or make it a `const`, which every function sees.
+Write: const day = 86400
+6:18 A function does not see `name`, which is outside it. Pass it as a parameter, or make it a `const`, which every function sees.
+Write: const name = "Dau"
 7:15 A function does not see `count`, which is outside it. Pass it as a parameter.
 8:15 A function does not see `all`, which is outside it. Pass it as a parameter.
-9:19 A test does not see `day`: it runs without the script. Make what it needs in the test, or let a function give it.
-Write: fn day(): int { 86400 }
+9:19 A test does not see `day`: it runs without the script. Make what it needs in the test, or make it a `const`, which every function sees.
+Write: const day = 86400
 ====
 eprintln("no")
 ----

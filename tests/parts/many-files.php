@@ -155,7 +155,7 @@ foreach ([
     'no use, for a type' => [['main.pep' => "fn f(u: users.User) { }"], ['main.pep:1:9 There is no file `users` here. Name it at the top. Write: use "users"']],
     'no use, for a value' => [['main.pep' => "let a = users.User { name: \"a\" }"], ['main.pep:1:9 There is no file `users` here. Name it at the top. Write: use "users"']],
     'no use, for a failure' => [['main.pep' => "fn f() { }\nf() catch { users.Gone -> 1 }"], ['main.pep:2:13 There is no file `users` here. Name it at the top. Write: use "users"']],
-    'not in the library' => [['main.pep' => 'fn f(u: json.Wrong) { }'], ['main.pep:1:9 There is no such thing in `json`. It has `read`, `write`, `Invalid`.']],
+    'not in the library' => [['main.pep' => 'fn f(u: json.Wrong) { }'], ['main.pep:1:9 There is no such thing in `json`. It has `read`, `write`, `Problem`, `Invalid`.']],
     'without the name of the file' => [['main.pep' => "use \"users\"\nlet a = find()"], ['main.pep:2:9 There is no function `find`. Write: users.find']],
     'a type without the name of the file' => [['main.pep' => "use \"users\" as people\nfn f(u: User) { }\nlet a = User { name: \"a\" }\nlet b = Level.High\nfn g() fails Gone { }"], [
         'main.pep:2:9 There is no type `User`. Write: people.User',
@@ -169,7 +169,7 @@ foreach ([
         'middle.pep:3:17 `x` gives back `Order`, not `users.User`.',
     ]],
     'a type that comes along' => [['main.pep' => "use \"middle\"\nlet a: int = middle.one()", 'middle.pep' => "use \"users\"\npub fn one(): users.User { users.find() }"], ['main.pep:2:14 `a` is an `int`, but this is `users.User`.']],
-    'code in a used file' => [['main.pep' => 'use "code"', 'code.pep' => "fn a() { }\nlet x = 1\nprint(x)"], ['code.pep:2:5 main.pep uses this file, so it cannot run code of its own. Put this in a function. Write: pub fn start() {']],
+    'code in a used file' => [['main.pep' => 'use "code"', 'code.pep' => "fn a() { }\nlet x = 1\nprint(x)"], ['code.pep:2:5 main.pep uses this file, so it cannot run code of its own. A value that never changes is a `const`. Write: const x = 1']],
     'code in the file that is started, when another uses it' => [['main.pep' => "use \"b\"\npub fn a() { }\nprint(1)", 'b.pep' => "use \"main\"\nfn b() { main.a() }"], ['main.pep:3:1 b.pep uses this file, so it cannot run code of its own. Put this in a function. Write: pub fn start() {']],
     'a private type in a pub function' => [['main.pep' => "struct A { }\nenum B { X }\nerror C\npub fn f(a: A, b: list<B?>): map<int, A> fails C { [] }\nfn g(a: A) { }"], [
         'main.pep:4:13 `A` is private to this file, and `f` is `pub`. What a `pub` names has to be `pub` as well. Write: pub struct A',
@@ -216,9 +216,9 @@ foreach ([
     ]],
     'a file is no value' => [['main.pep' => "use \"users\"\nprint(users)"], ['main.pep:2:7 `users` is the file `users.pep`. Say what in it, such as `users.find(...)`.']],
     'pub before something else' => [['main.pep' => "pub let a = 1\npub test \"a\" { }\npub a = 1"], [
-        'main.pep:1:1 A variable cannot be `pub`. Let a function give it. Write: pub fn limit(): int { 100 }',
-        'main.pep:2:1 `pub` goes before `fn`, `struct`, `enum`, `error` or `type`. Write: pub fn add(a: int, b: int): int {',
-        'main.pep:3:1 `pub` goes before `fn`, `struct`, `enum`, `error` or `type`. Write: pub fn add(a: int, b: int): int {',
+        'main.pep:1:1 A variable cannot be `pub`. What never changes is a `const`, and a function can give any other value. Write: pub const limit = 100',
+        'main.pep:2:1 `pub` goes before `fn`, `struct`, `enum`, `error`, `type` or `const`. Write: pub fn add(a: int, b: int): int {',
+        'main.pep:3:1 `pub` goes before `fn`, `struct`, `enum`, `error`, `type` or `const`. Write: pub fn add(a: int, b: int): int {',
     ]],
     'habits' => [['main.pep' => "import \"users\"\nrequire \"users\"\nexport fn a() { }\nprivate fn b() { }\nnamespace shop"], [
         'main.pep:1:1 Another file is named at the top with `use`. Write: use "users"',
@@ -234,7 +234,7 @@ foreach ([
         'b.pep:1:12 Names that start with `http.` are those of the library. Choose another name. Write: Request',
         'b.pep:2:8 Names that start with `time.` are those of the library. Choose another name. Write: now',
     ]],
-    'mistakes in the tokens and in the tree of a used file' => [['main.pep' => "use \"b\"\nprint(", 'b.pep' => "let a = 'x'"], ["b.pep:1:9 A text stands in `\"`. Write: \"hello\""]],
+    'mistakes in the tokens and in the tree of a used file' => [['main.pep' => "use \"b\"\nprint(", 'b.pep' => "let a = `x`"], ["b.pep:1:9 A text stands in `\"`, and values in it in `{ }`. Write: \"Hello {name}\""]],
     'a used file that is no text' => [['main.pep' => 'use "b"', 'b.pep' => "\xFF"], ['b.pep:1:1 This file is not valid UTF-8 text.']],
     'a test of a used file is checked' => [['main.pep' => 'use "b"', 'b.pep' => 'test "a" { assert 1 }'], ['b.pep:1:19 An `assert` needs a `bool`, and this is an `int`.']],
     'nothing is wrong with these words' => [['main.pep' => "let use = 1\nvar pub = use\npub = 2\nprint(use + pub)\nlet page = Page { users: [1] }\nprint(page.users.len)\nstruct Page { users: list<int> }"], []],

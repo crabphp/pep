@@ -26,6 +26,9 @@ final class RandomMemory
     /** Whether a `?` can stand here. */
     private bool $mayFail = false;
 
+    /** @var array<string, list<array{string, string}>> The constants by type, and their values in PHP. */
+    private array $constants = ['T' => [], 'N' => [], 'R' => [], 'B' => []];
+
     /** The functions without a name, which have one in PHP. */
     private string $unnamed = '';
 
@@ -34,6 +37,7 @@ final class RandomMemory
     {
         // One gives a function or a struct with one, which may remember what was there.
         $this->given = str_shuffle(substr(str_shuffle('TLSM'), 0, 3) . 'UW'[mt_rand(0, 1)]);
+        $constants = $this->constants();
         $pep = "enum P { P0, P1 = \"one\", P2 }\nfn readP(n: int): P { json.read([\"\\\"P0\\\"\", \"\\\"one\\\"\", \"\\\"P2\\\"\"][n % 3]) catch { _ -> P.P0 } }\nstruct S { t: string, l: list<string> = [], n: int = 7, o: string? = none, f: float = 1 }\nenum E { Empty, Two { t: string, l: list<string> }, One { s: S }, More { of: list<E>, o: string? } }\nerror Plain\nerror Bad { t: string, l: list<string>, s: S }\n"
             // Through JSON and back, which changes nothing.
             . "fn again(s: S): S { json.read(json.write(s)) catch { _ -> S { t: \"wrong\" } } }\nfn againF(l: list<float>): list<float> { json.read(json.write(l)) catch { _ -> [] } }\nfn againH(m: map<string, float>): map<string, float> { json.read(json.write(m)) catch { _ -> [] } }\n";
@@ -95,7 +99,53 @@ final class RandomMemory
             $y .= "\${$id} = {$p};\n{$same}";
         }
 
-        return [$pep, $x, $this->unnamed . $php . $y];
+        // They count wherever they stand.
+        return [mt_rand(0, 1) ? $constants . $pep : $pep . $constants, $x, $this->unnamed . $php . $y];
+    }
+
+    /** Constants of every type, which can need each other. */
+    private function constants(): string
+    {
+        $all = [];
+        for ($i = 0; $i < 10; $i++) {
+            $type = 'TTNRB'[$i % 5];
+            $one = fn(string $type): array => $this->constants[$type][array_rand($this->constants[$type])];
+            [$a, $b] = match (true) {
+                $i < 5 && $type === 'N', $type === 'R' && $i < 5 => [$n = (string) mt_rand(1, 99) . ($type === 'R' ? '.5' : ''), $n],
+                $type === 'N' => ["{$one('N')[0]} * 2 % 50 + ({$one('N')[0]} & 7)", null],
+                $type === 'R' => ["{$one('R')[0]} / 4 + {$one('N')[0]}", null],
+                $type === 'B' => $i < 5 ? ['true', 'true'] : ["{$one('N')[0]} > 20 && {$one('T')[0]} != \"t1\"", null],
+                $i < 5 || mt_rand(0, 1) === 0 => $this->text(mt_rand(0, 9)),
+                default => mt_rand(0, 1)
+                    ? ["\"<{{$one('T')[0]}}{{$one('N')[0]}}{{$one('R')[0]}}\"", null]
+                    : ["\"\"\"\n    {{$one('B')[0]}}\n      {{$one('T')[0]}}\n    \"\"\" + '{}'", null],
+            };
+            if ($b === null) {
+                // The same in PHP, with the values of those that are there.
+                $values = array_column(array_merge(...array_values($this->constants)), 1, 0);
+                $shown = static function (string $value): string {
+                    $value = eval("return {$value};");
+                    return is_bool($value) ? ($value ? 'true' : 'false') : (is_float($value) ? json_encode($value, JSON_PRESERVE_ZERO_FRACTION) : (string) $value);
+                };
+                $b = match (true) {
+                    str_starts_with($a, '"""') => var_export(preg_replace_callback('/\{(\w+)\}/', static fn(array $found): string => $shown($values[$found[1]]), substr(str_replace("\n    ", "\n", $a), 4, -strlen("\n\"\"\" + '{}'"))) . '{}', true),
+                    $a[0] === '"' => var_export(preg_replace_callback('/\{(\w+)\}/', static fn(array $found): string => $shown($values[$found[1]]), substr($a, 1, -1)), true),
+                    default => var_export(eval('return ' . preg_replace_callback('/\bfixed\d+\b/', static fn(array $found): string => $values[$found[0]], $a) . ';'), true),
+                };
+            }
+            $this->constants[$type][] = ["fixed{$i}", $b];
+            $written = mt_rand(0, 1) ? ': ' . ['T' => mt_rand(0, 1) ? 'string' : 'TT', 'N' => 'int', 'R' => 'float', 'B' => 'bool'][$type] : '';
+            $all[] = "const fixed{$i}{$written} = {$a}\n";
+        }
+        shuffle($all);
+
+        return implode($all);
+    }
+
+    /** One of them. */
+    private function constant(string $type): array
+    {
+        return $this->constants[$type][array_rand($this->constants[$type])];
     }
 
     /**
@@ -110,7 +160,7 @@ final class RandomMemory
         $places = $bodies = [];
         preg_match_all('/^fn (f[A-Z])\(/m', $declared, $found);
         $last = end($found[1]);
-        foreach (preg_split('/^(?=(?:fn|struct|enum|error|type) )/m', $declared, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $part) {
+        foreach (preg_split('/^(?=(?:fn|struct|enum|error|type|const) )/m', $declared, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $part) {
             preg_match('/^\w+ (\w+)/', $part, $name);
             // Nobody can use the file with the script, and only the script calls the last one.
             $places[$name[1]] = mt_rand($name[1] === $last ? 0 : 1, $count);
@@ -232,11 +282,11 @@ final class RandomMemory
             if (mt_rand(0, 3) === 0) {
                 // Numbers that change, for the `n` of a struct.
                 $numbers = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'N' && $v[0][0] === 'n' && !isset($v[3])));
-                $more = mt_rand(1, 9);
+                [$more, $same] = mt_rand(0, 2) === 0 ? $this->constant('N') : [$number = mt_rand(1, 9), $number];
                 if ($numbers === [] || mt_rand(0, 2) === 0) {
                     $id = 'n' . $this->names++;
                     $pep .= "var {$id} = {$more}\n";
-                    $php .= "\${$id} = {$more};\n";
+                    $php .= "\${$id} = {$same};\n";
                     $scope[] = [$id, 'N', false];
                 } else {
                     $id = $numbers[array_rand($numbers)][0];
@@ -248,7 +298,7 @@ final class RandomMemory
                         $php .= "\${$made} = ['t' => {$p}, 'l' => [], 'n' => \${$id}, 'o' => null, 'f' => 1.0];\n";
                     }
                     $pep .= "{$id} += {$more}\n";
-                    $php .= "\${$id} += {$more};\n";
+                    $php .= "\${$id} += {$same};\n";
                     if ($made !== null) {
                         $stored = 'v' . $this->names++;
                         $pep .= "var {$stored} = {$made}\n";
@@ -602,6 +652,15 @@ final class RandomMemory
             $v = $same[array_rand($same)][0];
             return [$v, "\${$v}"];
         }
+        if (isset($this->constants[$type]) && $type !== 'B' && mt_rand(0, 6) === 0) {
+            return $this->constant($type);
+        }
+        if ($depth > 0 && mt_rand(0, 24) === 0) {
+            [$c, $d] = $this->constant('B');
+            [$a, $b] = $this->value($type, $scope, $depth - 1, $functions);
+            [$e, $f] = $this->value($type, $scope, 0, $functions);
+            return ["if {$c} { {$a} } else { {$e} }", "({$d} ? {$b} : {$f})"];
+        }
         if ($depth > 0) {
             $kind = mt_rand(0, 9);
             if (($kind === 0 || $kind > 7) && $functions > 0) {
@@ -750,7 +809,7 @@ final class RandomMemory
         }
         if ($type === 'T') {
             if ($depth === 0) {
-                return ["\"t{$n}\"", "'t{$n}'"];
+                return $this->text($n);
             }
             [$a, $b] = $this->value('T', $scope, $depth - 1, $functions);
             [$c, $d] = $this->value('T', $scope, $depth - 1, $functions);
@@ -770,6 +829,10 @@ final class RandomMemory
                     ["(({$r}).toInt().toString(16).toInt(16) ?? 5).toString()", "(string) (int) ({$s})"],
                 ][mt_rand(0, 5)];
             }
+            if (mt_rand(0, 5) === 0) {
+                // Values in a text over several lines can go over several lines as well.
+                return ["\"\"\"\n  <{ ({$a}) }>\"{$n}\"\n    { ({$c})\n+ 'x' }{ ({$n}) }\n  \"\"\"", "('<' . {$b} . \">\\\"{$n}\\\"\\n  \" . {$d} . 'x{$n}')"];
+            }
             // Cut, as in change().
             // No line ends inside a text.
             return !str_contains($a, "\n") && mt_rand(0, 1) ? ["\"{({$n})}{({$a})}.\"", "('{$n}' . {$b} . '.')"] : ["(\"\" + ({$a}) + ({$c}))", "({$b} . {$d})"];
@@ -778,6 +841,9 @@ final class RandomMemory
             $numbers = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'N'));
             $number = $numbers === [] ? "{$n}" : $numbers[array_rand($numbers)][0];
             $same = $numbers === [] ? "{$n}" : "\${$number}";
+            if (mt_rand(0, 3) === 0) {
+                [$number, $same] = $this->constant('N');
+            }
             [$a, $b] = $this->value('T', $scope, max(0, $depth - 1), $functions);
             [$c, $d] = $this->value('L', $scope, max(0, $depth - 1), $functions);
             [$e, $f] = $this->value('O', $scope, max(0, $depth - 1), $functions);
@@ -801,6 +867,29 @@ final class RandomMemory
         }
 
         return ['[' . implode(', ', $pep) . ']', '[' . implode(', ', $php) . ']'];
+    }
+
+    /** A text without values, in each way to write one. */
+    private function text(int $n): array
+    {
+        $text = ["t{$n}", "t{$n}", '{t' . $n . '}', "\"{$n}\"", "it's", '\\d{2}\\', ''][mt_rand(0, 6)];
+        if (mt_rand(0, 9) === 0) {
+            // Over two lines, or with an empty one at the end.
+            $isRaw = mt_rand(0, 1) === 1;
+            $indent = ['', '  ', "\t"][mt_rand(0, 2)];
+            $quote = $isRaw ? "'''" : '"""';
+            $second = mt_rand(0, 1) ? '' : "  <{$n}>";
+
+            return [
+                "{$quote}\n{$indent}" . ($isRaw ? $text : strtr($text, ['\\' => '\\\\', '{' => '\\{'])) . "\n" . ($second === '' ? '' : $indent . $second) . "\n{$indent}{$quote}",
+                var_export("{$text}\n{$second}", true),
+            ];
+        }
+
+        return [
+            mt_rand(0, 1) ? "'" . strtr($text, ['\\' => '\\\\', "'" => "\\'"]) . "'" : '"' . strtr($text, ['\\' => '\\\\', '"' => '\"', '{' => '\{']) . '"',
+            var_export($text, true),
+        ];
     }
 
     /**

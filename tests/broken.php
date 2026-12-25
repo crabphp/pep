@@ -37,7 +37,7 @@ final class Damage
         'use', 'use "shop/users"', 'pub', 'as', 'users.', '&', '|', '^', '~', '<<', '>>', '<<=', '&=', '0xff', '0b1', '0x', '1_000', '1.5', '1e308', '1e999', '0.0', '1.', 'int.max', 'int.min', 'math.pi', 'inf', 'nan',
         '.toFloat()', '.toString(16)', '.format(2)', '.pow(63)', '.abs()', '.sqrt()', '.round()', '.slice(-1)', '.slice(1, 0)', '.indexOf("")', '.chars()', '.bytes()', '.fromBytes()', '.fromHex()', '.repeat(3)', '.padLeft(5, "")',
         '.byteAt(0)', '.insert(0, 1)', '.remove(0)', '.clear()', '.reversed()', '.unique()', '.merged([])', '.sum()', '.min()', '.first()', '.last()', '.contains(1)', 'http.serveWith', 'http.Settings { }', 'http.uploads', 'http.static',
-        'type', 'type T =', 'type T = fn(T): int', 'fails NotFound', 'assert f() fails', 'program.exit(1)', '?? program.exit(0)', '{ name }', 'program.warn("")', 'file.isFolder("")', 'http.redirect("")', '"{"a"}"', '{3}', '"""', '\\x41',
+        'type', 'type T =', 'type T = fn(T): int', 'fails NotFound', 'assert f() fails', 'program.exit(1)', '?? program.exit(0)', '{ name }', 'program.warn("")', 'file.isFolder("")', 'http.redirect("")', '"{"a"}"', '{3}', '"""', 'const', 'const n =', 'const n = n + 1', "const s = '{a}'\n", 'pub const', 'static', "'''", "\"\"\"\n", "\n\"\"\"", "'''\n", "\n'''", "\"\"\"\n  a{b}\n  \"\"\"", "''", "'a{b}'", "'\\", "\\'", '\\x41',
     ];
 
     /** @var array<string, string> */
@@ -177,7 +177,7 @@ final class Damage
                 in_array($token, ['+=', '-=', '*=', '/=', '%=', '='], true) => 'change',
                 in_array($token, ['break', 'continue', 'return'], true) => 'leave',
                 in_array($token, ['true', 'false'], true) => 'bool',
-                $token[0] === '"' => 'text',
+                $token[0] === '"' || $token[0] === "'" => 'text',
                 in_array($token, self::WORDS, true) => null,
                 preg_match('/^[a-z]/', $token) === 1 => 'name',
                 preg_match('/^[A-Z]/', $token) === 1 => 'type',
@@ -200,7 +200,7 @@ final class Damage
             $kind === 'change' => ['+=', '-=', '*=', '/=', '%=', '='][mt_rand(0, 5)],
             $kind === 'leave' => ['break', 'continue', 'return'][mt_rand(0, 2)],
             $kind === 'bool' => $tokens[$at] === 'true' ? 'false' : 'true',
-            $kind === 'text' && mt_rand(0, 1) === 1 => ['""', '"a"', "\"\u{e9}\"", '"{(1)}"'][mt_rand(0, 3)],
+            $kind === 'text' && mt_rand(0, 1) === 1 => ['""', '"a"', "\"\u{e9}\"", '"{(1)}"', "''", "'{a}\\'\\'", "\"\"\"\n  { (1) }\n\n  \"\"\"", "'''\n{a}\n'''"][mt_rand(0, 7)],
             default => $other,
         };
         $what = "`{$new}` for the {$kind} `{$tokens[$at]}`";
@@ -212,7 +212,7 @@ final class Damage
     /** @return list<string> */
     private function split(string $source): array
     {
-        preg_match_all('/[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[ \t]+|"(?:[^"\\\\\n{]|\\\\.)*"|\.\.|->|\?\?|&&|\|\||[=!<>+\-*\/%]=|./s', $source, $found);
+        preg_match_all('/"""\n(?:[^\\\\{]|\\\\.)*?\n[ \t]*"""|\'\'\'\n.*?\n[ \t]*\'\'\'|[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[ \t]+|"(?:[^"\\\\\n{]|\\\\.)*"|\'(?:[^\'\\\\\n]|\\\\.)*\'|\.\.|->|\?\?|&&|\|\||[=!<>+\-*\/%]=|./s', $source, $found);
 
         return $found[0];
     }
@@ -263,6 +263,17 @@ final class Damage
             'nothing' => '',
             'only new lines' => str_repeat("\n", $n),
             'only quotes' => str_repeat('"', $n),
+            'many constants' => implode("\n", array_map(static fn(int $i): string => "const c{$i} = " . ($i === $many ? '1' : 'c' . ($i + 1) . ' + 1'), range(1, $many))) . "\nprint(c1)",
+            'constants in a circle' => implode("\n", array_map(static fn(int $i): string => "const c{$i} = c" . ($i % $many + 1), range(1, $many))) . "\nprint(c1)",
+            'a constant that doubles' => "const c0 = '{a}'\n" . implode("\n", array_map(static fn(int $i): string => "const c{$i} = \"{c" . ($i - 1) . '}{c' . ($i - 1) . '}"', range(1, $many))) . "\nprint(c{$many}.len)",
+            'a constant in many places' => "const c = '" . str_repeat('long ', $many) . "'\nprint(\"" . str_repeat('{c}', $many) . '".len)',
+            'only small quotes' => str_repeat("'", $n),
+            'a long raw text' => "let x = '" . str_repeat("{\\'\\\\\\d", $n) . "'\nprint(x.len)",
+            'a text of many lines' => "let x = \"\"\"\n" . str_repeat("    { (1) } line\n", $n) . "    \"\"\"\nprint(x.len)",
+            'a raw text of many lines' => "let x = '''\n" . str_repeat("\t{ }\n", $n) . "\t'''\nprint(x.len)",
+            'texts of many lines in texts' => 'print(' . str_repeat("\"\"\"\n{ (", $many) . '1' . str_repeat(")}\n\"\"\"", $many) . ')',
+            'only open texts of many lines' => str_repeat("\"\"\"\na{ (", $many),
+            'raw texts in texts' => 'print("' . str_repeat("{('{')}", $many) . '")',
             'only a comment' => '//' . str_repeat('/', $n),
         ];
         $name = array_rand($cases);

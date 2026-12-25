@@ -273,7 +273,7 @@ foreach ([
     "fn f() { return\n fn g() { } }" => '2:5 A function cannot be inside another block. Move it to the top level.',
     'file.read("x")' => '1:1 `file.read` can fail with `file.Problem`. Pass that on with `?`, or handle it with `catch`. Write: file.read(...)?',
     'let file = 1' => '',
-    "let a = 1\ntest \"x\" { assert a == 1 }" => '2:19 A test does not see `a`: it runs without the script. Make what it needs in the test, or let a function give it. Write: fn a(): int { 1 }',
+    "let a = 1\ntest \"x\" { assert a == 1 }" => '2:19 A test does not see `a`: it runs without the script. Make what it needs in the test, or make it a `const`, which every function sees. Write: const a = 1',
     'if true { test "x" { } }' => '1:16 A test cannot be inside another block. Move it to the top level.',
     'test "a{(1)}" { }' => '1:6 The name of a test is a plain text. Write: test "adds two numbers" {',
     'assert 1' => '1:8 An `assert` needs a `bool`, and this is an `int`.',

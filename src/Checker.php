@@ -145,11 +145,13 @@ final class Checker
 
     private bool $isTest = false;
 
-    /** Whether this is a value in a text, where a `{` may have been meant as it is. */
-    private bool $isInText = false;
+    /** The text that this is a value in, where a `{` may have been meant as it is. */
+    private ?Text $inText = null;
 
     /** Whether this is what an assignment changes. */
     private bool $isTarget = false;
+
+    private Constants $constants;
 
     /** @var list<bool> The loops around this place, innermost last: has it a `break`? */
     private array $loops = [];
@@ -168,6 +170,9 @@ final class Checker
 
     public function check(Block $script): Checked
     {
+        $this->constants = new Constants($script, $this->program, $this->value(...), $this->type(...));
+        $script = $this->constants->putIn();
+        array_push($this->problems, ...$this->constants->problems);
         $this->declarations = array_filter($script->statements, static fn(Node $node): bool => $node instanceof FunctionDeclaration);
         $this->structs($script);
         if (isset($this->structs['json.Invalid'])) {
@@ -802,6 +807,9 @@ final class Checker
         if (isset($this->variables[$name])) {
             throw new Problem($position, "There is already a variable `{$name}` here. Choose another name.");
         }
+        if ($this->constants->has($name, $position)) {
+            throw new Problem($position, "There is already a constant `{$name}` in this file, which every function sees. Choose another name.");
+        }
         if (isset($this->around[$name])) {
             throw new Problem($position, "There is already a variable `{$name}` around this function, which sees it. Choose another name.");
         }
@@ -883,6 +891,13 @@ final class Checker
                 default => $root->value,
             };
         }
+        $constant = Constants::nameOf($root);
+        if ($constant !== null) {
+            throw new Problem($root->position, "`{$constant}` is a constant, and never changes. Only a `var` can.", "var other = {$constant}");
+        }
+        if ($root instanceof Name && $this->constants->isBroken($root) && $this->seen($root->name) === null) {
+            throw self::follows($root);
+        }
         if (!$root instanceof Name) {
             throw new Problem($target->position, 'Only a variable, or something in one, can change.');
         }
@@ -932,7 +947,7 @@ final class Checker
     }
 
     /** How to make a float of an int, or the other way around. */
-    private static function convert(Type $wanted, Type $actual, Expression $node): ?string
+    public static function convert(Type $wanted, Type $actual, Expression $node): ?string
     {
         if ($actual->function !== null && $actual->function->result === $wanted) {
             return Habits::text($node) . ($actual->function->parameters === [] ? '()' : '(...)');
@@ -940,10 +955,10 @@ final class Checker
         if (!$wanted->isNumber() || !$actual->isNumber() || $wanted === $actual) {
             return null;
         }
-        if ($node instanceof Integer) {
+        if ($node instanceof Integer && $node->name === null) {
             return "{$node->value}.0";
         }
-        if ($node instanceof Decimal) {
+        if ($node instanceof Decimal && $node->name === null) {
             return $node->value === round($node->value) && abs($node->value) < 1e15 ? (string) (int) $node->value : var_export($node->value, true) . '.toInt()';
         }
         if ($node instanceof Binary && $wanted === Type::float()) {
@@ -1361,6 +1376,9 @@ final class Checker
             if ($pattern->value instanceof Text && array_any($pattern->value->parts, static fn(string|Expression $part): bool => !is_string($part))) {
                 throw new Problem($pattern->position, 'A pattern is a fixed text, without values in it.');
             }
+            if ($pattern->value instanceof Name && !$this->constants->isBroken($pattern->value)) {
+                throw Parser::noPattern($pattern->position, $pattern->value->name);
+            }
             $type = $this->value($pattern->value);
             if ($subject === Type::float()) {
                 throw new Problem($pattern->position, 'A `float` is not compared by a pattern. Give it a name here, and compare that with an `if`.', 'x');
@@ -1410,8 +1428,9 @@ final class Checker
     /** Gives a name to a part of what matched. */
     private function bind(string $name, Position $position, Type $type, ?string $field): void
     {
-        if (isset($this->variables[$name])) {
-            throw new Problem($position, "There is already a variable `{$name}` here. Give " . ($field === null ? 'this' : 'the field') . ' another name.', $field === null ? "{$name}Part" : "{$field}: other");
+        $isConstant = $this->constants->has($name, $position);
+        if (isset($this->variables[$name]) || $isConstant) {
+            throw new Problem($position, 'There is already a ' . ($isConstant ? 'constant' : 'variable') . " `{$name}` here. Give " . ($field === null ? 'this' : 'the field') . ' another name.', $field === null ? "{$name}Part" : "{$field}: other");
         }
         $this->declare($name, $position, $type, false);
     }
@@ -1647,12 +1666,12 @@ final class Checker
             if (is_string($part)) {
                 continue;
             }
-            $outside = $this->isInText;
-            $this->isInText = true;
+            $outside = $this->inText;
+            $this->inText = $node;
             try {
                 $this->shown($part, 'A text');
             } finally {
-                $this->isInText = $outside;
+                $this->inText = $outside;
             }
         }
 
@@ -1783,7 +1802,7 @@ final class Checker
             }
             $given[$name] = true;
             $field = $fields[$name] ?? throw $this->noField($owner, $fields, $name, $position);
-            if ($value instanceof Name && $value->position === $position && $value->name === $name && $this->seen($name) === null && !isset($this->functions[$value->function ?? $name])) {
+            if ($value instanceof Name && $value->position === $position && $value->name === $name && $this->seen($name) === null && !$this->constants->isBroken($value) && !isset($this->functions[$value->function ?? $name])) {
                 // `Count { word }`
                 throw new Problem($position, "There is no variable `{$name}` here to give the field its value.", "{$name}: ...");
             }
@@ -2117,12 +2136,15 @@ final class Checker
         $seen = $this->seen($node->name);
         if ($seen !== null) {
             // Its own line has a mistake. Any type will do, as nothing gets compiled.
-            $type = $seen['type'] ?? throw new Problem($node->position, "`{$node->name}` has a mistake in its own line.", isFollowUp: true);
+            $type = $seen['type'] ?? throw self::follows($node);
             if (!isset($this->variables[$node->name])) {
                 $this->remembered[$node->name] = $type;
             }
 
             return $type;
+        }
+        if ($this->constants->isBroken($node)) {
+            throw self::follows($node);
         }
         if (($this->function !== null || $this->isTest) && isset($this->scriptNames[$node->name])) {
             throw $this->outside($node->name, $node->position);
@@ -2155,14 +2177,29 @@ final class Checker
             'true' => 'true',
             'false' => 'false',
             'null', 'nil', 'undefined' => 'none',
-            default => $this->program?->fileToUse($node->name, $node->position),
+            default => $this->program?->elsewhere($node->name, $node->position) ?? $this->program?->fileToUse($node->name, $node->position),
         };
+        $raw = $this->inText === null ? null : $this->raw($this->inText);
         throw new Problem($node->position, match (true) {
             $this->program?->fileCalled($node->name, $node->position) !== null => "`{$node->name}` is the file `{$this->program->fileCalled($node->name, $node->position)}`. Say what in it, such as `{$node->name}.find(...)`.",
             in_array($node->name, Lexer::MODULES, true) => "There is no such thing in `{$node->name}`. It has " . self::names(array_fill_keys(Library::names($node->name), true)) . '.',
             in_array(strtolower($node->name), ['null', 'nil', 'undefined'], true) => 'Pep has no null. What may be missing has a type like `string?`, and is `none` then.',
             default => "There is nothing called `{$node->name}`.",
-        } . ($this->isInText ? ' If this `{` is meant as it is, write `\{`.' : ''), $write, isset($this->broken[$function]));
+        } . ($this->inText === null ? '' : ' If this `{` is meant as it is, write `\{`' . ($raw === null ? '.' : ', or put the text in `\'`.')), $write ?? $raw, isset($this->broken[$function]));
+    }
+
+    /** `'/users/{id}'` for `"/users/{id}"`, when nothing in its braces is there. */
+    private function raw(Text $text): ?string
+    {
+        $written = '';
+        foreach ($text->parts as $part) {
+            if (!is_string($part) && (!$part instanceof Name || $this->seen($part->name) !== null)) {
+                return null;
+            }
+            $written .= is_string($part) ? strtr($part, ['\\' => '\\\\', "'" => "\\'"]) : "{{$part->name}}";
+        }
+
+        return strlen($written) > 60 || preg_match('/[\x00-\x1F\x7F]/', $written) === 1 ? null : "'{$written}'";
     }
 
     /**
@@ -2175,6 +2212,12 @@ final class Checker
         return $this->variables[$name] ?? $this->around[$name] ?? null;
     }
 
+    /** Not wrong by itself. */
+    private static function follows(Name $node): Problem
+    {
+        return new Problem($node->position, "`{$node->name}` has a mistake in its own line.", isFollowUp: true);
+    }
+
     /** `let f = fn(n: int): int { f(n - 1) }`. */
     private static function itself(string $name, Position $position): Problem
     {
@@ -2183,14 +2226,11 @@ final class Checker
 
     private function outside(string $name, Position $position): Problem
     {
-        $value = $this->scriptNames[$name]->value;
-        $type = $this->types[$value] ?? null;
-        $isFixed = $value instanceof Integer || $value instanceof Decimal || $value instanceof Boolean || ($value instanceof Text && !str_contains(Habits::text($value), '...'));
-        $function = $isFixed && $type !== null && !$this->scriptNames[$name]->changes ? "fn {$name}(): {$type->name} { " . Habits::calculated($value) . ' }' : null;
+        $constant = Constants::written($this->scriptNames[$name]);
 
         return new Problem($position, ($this->isTest
             ? "A test does not see `{$name}`: it runs without the script. Make what it needs in the test"
-            : "A function does not see `{$name}`, which is outside it. Pass it as a parameter") . ($function === null ? '.' : ', or let a function give it.'), $function);
+            : "A function does not see `{$name}`, which is outside it. Pass it as a parameter") . ($constant === null ? '.' : ', or make it a `const`, which every function sees.'), $constant);
     }
 
     /** `mysql.query("... where id = ?", id)`: the statement, and then a value for each `?` in it. */
@@ -2290,6 +2330,9 @@ final class Checker
             return Type::nothing();
         }
         $signature = $this->functions[$node->function] ?? null;
+        if ($signature === null && !$node->position->isLibrary && $this->constants->isOne($node->function)) {
+            throw new Problem($node->position, "`{$name}` is a constant, and only a function is called. Remove the `( )`.", $name);
+        }
         if ($signature === null) {
             $elsewhere = $this->program?->elsewhere($node->function, $node->position);
             throw ($elsewhere === null ? Habits::call($node->function, $node->arguments, $node->position) : null) ?? new Problem($node->position, "There is no function `{$node->function}`.", $elsewhere, isset($this->broken[$node->function]));

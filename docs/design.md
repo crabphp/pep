@@ -17,6 +17,8 @@ var count = 0         // can change
 count += 1
 ```
 
+`const day = 24 * 60 * 60` at the top level of a file is for what never changes and all functions need. It is a number, a text or a `bool`, and the compiler puts it in where its name stands. So there is no order in which files start, nothing runs because of it, and it is free. A list or a struct is refused, as it would be made anew at each use, and a function that gives it says so. Nothing else around a function with a name can be seen in it.
+
 There is no `$` and there are no semicolons: a statement ends with its line. A line continues while a `(` or `[` is open, after an operator or comma, or when the next line starts with `.`, `??`, `&&` or `||`. `else` and `catch` go on the line of the closing `}` or value before them.
 
 Types are inferred for variables, and may be written where there is nothing to infer from: `let names: list<string> = []`. They are always written for function parameters, results and struct fields.
@@ -49,9 +51,9 @@ What a value can do is a method of it. One that gives a new value is named after
 
 ## Text
 
-`"Hello {user.name}"` puts a value in a string. `\{` writes a plain brace.
+`"Hello {user.name}"` puts a value in a string. `\{` writes a plain brace. `'/users/{id}'` is raw, with PHP's rule: only `\'` and `\\` are not what is there. Both make the same `string`. Over several lines there are `"""` and `'''`, as in Java and Swift: the indentation of the last quotes is taken away from every line, so that a text can stand where the code around it stands. A line that starts further to the left is refused, and so is anything behind the first quotes: there is one way to write each text. How the file ends its lines makes no difference to a text.
 
-Who forgets the `\` must not get another program without a word, so a value cannot start with a text, but for a method of one, and cannot be only a number: `"{"` followed by anything, `"[0-9]{3}"` and JSON in a text are refused, with the way to write a plain brace.
+Who forgets the `\` must not get another program without a word, so a value cannot start with a text, but for a method of one, and cannot be only a number: `"{"` followed by anything, `"[0-9]{3}"` and JSON in a text are refused, with the way to write a plain brace, or the raw text when nothing in it is a value.
 
 A string holds any bytes, as in PHP, so there is no second type for them. Bytes pass through everywhere; only what demands text looks at them, such as JSON and the head of a request. Places in a string count bytes, and what is about characters says so by its name or in the guide.
 
@@ -86,7 +88,7 @@ fn add(a: int, b: int): int {
 
 The last expression of a block is its value. `return` leaves early. `if` and `match` are expressions too; an `if` used as a value needs its `else`. A function that gives nothing back has no result type.
 
-Parameters cannot be changed. A function with a name sees its parameters and other functions, not the variables of the script around it.
+Parameters cannot be changed. A function with a name sees its parameters, constants and other functions, not the variables of the script around it.
 
 A function is a value. Its type is written like a declaration without names, and `fails` is a part of it:
 
@@ -197,7 +199,7 @@ let user = users.find(5)?
 
 - The path starts from the folder of the file, without `.pep`, so a folder can move as a whole.
 - What comes from another file always has the name of that file before it, as with `http.text`. So a reader sees where it comes from, and two files may both have a `find`.
-- Only the file that is started runs code. In a file that another uses, code outside functions is refused: nothing happens because of a `use`, and the order of files means nothing.
+- Only the file that is started runs code. In a file that another uses, code outside functions is refused, and constants are no code: nothing happens because of a `use`, and the order of files means nothing.
 - Files may use each other, and each is read once.
 - What a `pub` names has to be `pub` as well: who calls a function can write down what it takes, gives and fails with.
 - A variable cannot have the name of a file that is used, for the same reason that it cannot have that of another variable. `users.get(1)` never means two things.

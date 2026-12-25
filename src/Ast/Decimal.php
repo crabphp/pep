@@ -12,6 +12,8 @@ final readonly class Decimal extends Expression
     public function __construct(
         Position $position,
         public float $value,
+        /** Of a constant, whose value this is. */
+        public ?string $name = null,
     ) {
         parent::__construct($position);
     }
