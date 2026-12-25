@@ -439,15 +439,14 @@ final class Lowering
      */
     private function replace(int $variable, array $path, int $value, Type $type): void
     {
-        $kept = $this->allocate(Type::int());
-        $this->add(new Ir\Call($kept, Runtime::keep($type), [$value]));
+        $kept = $this->keep($value, $type);
         $old = $this->allocate(Type::int());
         if ($path === []) {
             // Taking the address of all of a variable, to free it, is no use of it: see Memory.
             $this->add(new Copy($old, $variable));
             $this->add(new Copy($variable, $kept, true));
         } else {
-            $address = $this->address($variable, $path);
+            $address = $this->addressFor($kept, $variable, $path);
             $this->add(new Load($old, $address, 0));
             $this->add(new Store($address, $kept, $variable));
         }
@@ -466,10 +465,9 @@ final class Lowering
             $this->add(new Ir\Call($this->allocate(Type::int()), '@map_set', [$this->address($variable, $path), $at->key ?? 0, $this->kindOf($at->type), $value], $variable));
             return;
         }
-        $kept = $this->allocate(Type::int());
-        $this->add(new Ir\Call($kept, Runtime::keep($type), [$value]));
+        $kept = $this->keep($value, $type);
         $old = $this->allocate(Type::int());
-        $this->add(new Ir\Call($old, '@map_set', [$this->address($variable, $path), $at->key ?? 0, $this->kindOf($at->type), $kept], $variable));
+        $this->add(new Ir\Call($old, '@map_set', [$this->addressFor($kept, $variable, $path), $at->key ?? 0, $this->kindOf($at->type), $kept], $variable));
         $this->add(new Ir\Call(null, Runtime::free($type), [$old], $variable));
     }
 
@@ -485,11 +483,37 @@ final class Lowering
         [$variable, $path] = $this->path($node->object, $node->arguments);
         $value = $this->value($node->arguments[0]);
         if ($type->isInMemory()) {
-            $kept = $this->allocate(Type::int());
-            $this->add(new Ir\Call($kept, Runtime::keep($type), [$value]));
-            $value = $kept;
+            $value = $this->keep($value, $type);
+            $address = $this->addressFor($value, $variable, $path);
+        } else {
+            $address = $this->address($variable, $path);
         }
-        $this->add(new Ir\Call(null, '@push', [$this->address($variable, $path), $value], $variable));
+        $this->add(new Ir\Call(null, '@push', [$address, $value], $variable));
+    }
+
+    /** The value in owned memory, on its way into a variable. */
+    private function keep(int $value, Type $type): int
+    {
+        $kept = $this->allocate($type);
+        $this->add(new Ir\Call($kept, Runtime::keep($type), [$value]));
+        $this->routine->owners[$kept] = true;
+
+        return $kept;
+    }
+
+    /**
+     * Where a kept value goes. A block after a `??` on the way there may leave the function or a round
+     * of a loop. Until the value is stored it belongs to the scope, so that this frees it too.
+     *
+     * @param list<int|array{int, Position}|Inside> $path
+     */
+    private function addressFor(int $kept, int $variable, array $path): int
+    {
+        $this->owned[] = $kept;
+        $address = $this->address($variable, $path);
+        array_pop($this->owned);
+
+        return $address;
     }
 
     /**

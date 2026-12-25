@@ -40,6 +40,8 @@ A scope can end by reaching its end, or by `return`, `?`, `fail`, `break` or `co
 2. free each `var` of every scope being left, exactly once, innermost first;
 3. release the scratch of those scopes.
 
+A value can also be on its way: in `(m[k] ?? f()?).push(x)` a copy of `x` is ready before `f` runs, and `f` may fail. Until it is stored, such a value belongs to the scope like a `var`, and step 2 frees it.
+
 ## When a value is copied
 
 Values behave like copies, but copying each time would be slow, so reading borrows where that cannot be noticed. A value *comes from* a `var` if it was read from it, from anything inside it, or returned by a function that was given it.
@@ -98,6 +100,8 @@ Three more came to light with step 4, all in work that was already done. Two wer
 - after a `return` at the very end of a function, its variables were freed a second time;
 - a list that is made in owned memory is made later than it is written, and by then a place on the stack that it needed could hold something else;
 - for the same reason it could get the new value of a number that had changed in between.
+
+Another came later, also from a random program: a value on its way into a `var`, as above, was never freed when the block after the `??` left. That only wasted memory.
 
 The lesson is about the tests: a random program only finds what it can say. When the language grows, the generator has to grow with it, before the feature counts as done.
 
