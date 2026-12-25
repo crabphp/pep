@@ -120,14 +120,12 @@ final class Program
             return $text;
         }
 
-        return (string) preg_replace_callback('/(\b[Aa]n? `)?' . self::MARK . '(\d+)\.(\w+)/', function (array $found) use ($file): string {
-            $number = (int) $found[2];
+        return (string) preg_replace_callback('/' . self::MARK . '(\d+)\.(\w+)/', function (array $found) use ($file): string {
+            $number = (int) $found[1];
             // One that comes along in the type of something else has no name here.
             $of = array_search($number, $file->uses, true) ?: basename($this->files[$number]->path, '.pep');
-            $name = $number === $file->number ? $found[3] : "{$of}.{$found[3]}";
-            $article = $found[1] === '' ? '' : $found[1][0] . (preg_match('/^[aeiou]/i', $name) === 1 ? 'n' : '') . ' `';
 
-            return $article . $name;
+            return $number === $file->number ? $found[2] : "{$of}.{$found[2]}";
         }, $text);
     }
 
