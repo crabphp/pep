@@ -244,7 +244,8 @@ final class Hostile
                     [$name, $value] = [...explode('=', $part, 2), ''];
                     [$name, $value] = [urldecode($name), urldecode($value)];
                     if ($part !== '') {
-                        $right[$name] = $value;
+                        // As base64 at once: PHP would make a number of a name like `0`.
+                        $right[base64_encode($name)] = base64_encode($value);
                     }
                 }
                 return [[$what, $a, '', ''], $right];
@@ -435,7 +436,7 @@ function library(int $seed, int $count, string $directory): int
                 // Where PHP says only that it did not work, Pep has to say why.
                 $isRight = is_array($got) && isset($got['problem']) ? $answer === null || $answer === $got['problem'] : $got === based($answer);
             } else {
-                $isText = in_array($questions[$i][0], ['split', 'replace', 'trim', 'lower', 'upper', 'values', 'cookie', 'header'], true);
+                $isText = in_array($questions[$i][0], ['split', 'replace', 'trim', 'lower', 'upper', 'cookie', 'header'], true);
                 $isRight = $isRight && $got === ($isText ? based($answer) : $answer);
             }
             if (!$isRight) {
