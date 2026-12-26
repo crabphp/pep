@@ -380,13 +380,13 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     // Whatever comes in which pieces, Linux never waits for a timer. That is 0.2 seconds each time, and 3 of them were usual for
     // 8 MB: see @in_segments in runtime.pep. Without it these take 10 ms, or 200 on a machine with much else to do. The better of two counts.
     file_put_contents("{$directory}/streams/large", str_repeat('x', 8_400_000));
-    $took = static function (string $target, int $part, int $room, int $pause = 0) use ($port, $get): float {
+    $took = static function (string $target, int $part, int $room, int $pause, bool $isFirst) use ($port, $get): float {
         $socket = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
         $room === 0 || socket_set_option($socket, SOL_SOCKET, SO_RCVBUF, $room);
         socket_set_option($socket, SOL_SOCKET, SO_RCVTIMEO, ['sec' => 3, 'usec' => 0]);
         socket_connect($socket, '127.0.0.1', $port);
         // Small answers before it on the same connection are as a small first piece.
-        socket_write($socket, str_repeat($get('/text?2300'), 2) . $get($target, "Connection: close\r\n"));
+        socket_write($socket, ($isFirst ? '' : str_repeat($get('/text?2300'), 2)) . $get($target, "Connection: close\r\n"));
         [$start, $length, $waited] = [microtime(true), 0, 0.0];
         while (($count = (int) @socket_recv($socket, $bytes, $part, 0)) > 0 && microtime(true) - $start < 3) {
             $length += $count;
@@ -411,12 +411,32 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     foreach ([[4096, 0, 0, 8_400_000], [65_536, 0, 0, 8_400_000], [1 << 20, 0, 0, 8_400_000], [65_536, 16_384, 0, 1_050_000], [65_536, 100_000, 0, 8_400_000], [65_536, 0, 1000, 4_200_000]] as [$part, $room, $pause, $all]) {
         foreach (count($slow) < 5 ? $targets : [] as $target) {
             $target .= str_ends_with($target, ',') ? $all : '';
-            if (($best = min($took($target, $part, $room, $pause), 0.25)) >= 0.25 && ($best = $took($target, $part, $room, $pause)) >= 0.25) {
-                $slow[] = "{$target} in parts of {$part} with room for {$room} and pauses of {$pause}: " . round($best, 2);
+            foreach ([true, false] as $isFirst) {
+                for ($try = 0, $best = 99.0; $try < 3 && $best >= 0.25; $try++) {
+                    $best = min($best, $took($target, $part, $room, $pause, $isFirst));
+                }
+                if ($best >= 0.25) {
+                    $slow[] = "{$target} in parts of {$part} with room for {$room}, pauses of {$pause}, " . ($isFirst ? 'first' : 'later') . ': ' . round($best, 2);
+                }
             }
         }
     }
     same("{$how}: no answer waits for a timer", [], $slow);
+    // With so little room Linux may wait, and all of it has to come.
+    $came = [];
+    foreach (['700,700,350000', '2100,65536,524288'] as $sizes) {
+        $small = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
+        socket_set_option($small, SOL_SOCKET, SO_RCVBUF, 4096);
+        socket_connect($small, '127.0.0.1', $port);
+        fwrite($socket = socket_export_stream($small), $get("/much?{$sizes}"));
+        stream_set_timeout($socket, 20);
+        unset($small);
+        $r = $streamed($socket);
+        [$first, , $all] = array_map(intval(...), explode(',', $sizes));
+        $came[] = $r[4] && $r[2] === str_repeat('y', $first) . str_repeat('x', $all);
+        fclose($socket);
+    }
+    same("{$how}: all of it comes to who has room for 4096", [true, true], $came);
     // The same for a text on a connection that stays, where the timer is that of the client, with 0.04 seconds.
     $times = [];
     $socket = connect($port);

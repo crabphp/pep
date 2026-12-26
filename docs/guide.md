@@ -2084,6 +2084,7 @@ http.serve("127.0.0.1:8080", fn(_) { history() })?
 - **When the client goes away**, one of the next `send`s does not come back, and nothing is written to the log. It can take one or two until Linux knows. All is given back then as after any [request](#a-web-server), and what is open in the database is rolled back. A `defer` does not run. What has to happen in any case stands behind an [`async.attempt`](#work-that-may-make-a-mistake) in the function, which has the `send`s in it.
 - Between two `send`s or in `time.sleep` it does not keep its connection to the database, as only 10 streams could run otherwise. In a transaction it does.
 - [Pieces of work](#work-that-runs-at-once) that it starts can `send` too. What one gives to `send` is never mixed with that of another.
+- A client on the same machine that gives itself very little room to receive, such as an `SO_RCVBUF` of 4096, gets all of a large answer, but Linux may pause for 0.2 seconds in between, for any kind of answer. With 16384 or more, or when it sets nothing, as is usual, there are no such pauses.
 - A client that takes nothing for 30 seconds is left, and so is a stream that sends nothing for an hour.
 
 **How a stream ended** is what `ended` in the [settings](#settings) gets, with the status that it had, once for each. `http.End.Whole` is one whose last byte Linux has taken to send it, with `Left` the client went away before that, and with `Broken` a mistake or a failure broke it off:
