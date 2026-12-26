@@ -81,6 +81,16 @@ fn http.asked(): http.Request {
     @value(@load(task + 232))
 }
 
+// When the server had all of the request that is being answered, as time.microseconds counts. Outside of a server that is now.
+// Only a program with this function writes it down: see `SINCE` below, and Library.php.
+fn http.askedAt(): int {
+    let task = @get(46)
+    if task != @get(45) { return @load(task + 240) }
+    let memory = @scratch(16)
+    @call(228, 1, memory, 0)
+    @load(memory) * 1000000 + @load(memory + 8) / 1000
+}
+
 // What the client said in a header, or `none` when it is not there.
 fn http.header(request: http.Request, name: string): string? { @value(@http_header(@word(request.head), @word(name))) }
 
@@ -746,7 +756,7 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
 // What the task of a request knows: 136 the file of its connection, 144 whether
 // that stays, 152 the minor version, 200 how long its body is, 208 whether it has
 // waited, 216 the address of the client once that has left, or 0, 224 the status with which
-// a request is refused that cannot be read, 232 the request for http.asked. What is in between is for mysql.pep.
+// a request is refused that cannot be read, 232 the request for http.asked, 240 the time for http.askedAt. What is in between is for mysql.pep.
 //
 // A connection has 128 bytes, at the number of its file: 0 whether it is open, 8
 // what was read of an incomplete request and 16 how much, 24 what is left to
@@ -1650,6 +1660,7 @@ fn @http_answer(s: int) {
     let task = @get(46)
     // The end of the last request is the start of this one when nothing was in between. Asking Linux takes time.
     let started = if @load(s + 120) == 0 { 0 } else if @load(s + 376) != 0 { @load(s + 376) } else { @http_microseconds(s) }
+    // SINCE: @store(task + 240, @http_microseconds(s))
     let data = @load(s + 288)
     let method = @load(s + 200)
     let target = @load(s + 208)
@@ -1736,6 +1747,7 @@ fn @http_answer_refused(s: int, status: int, isTask: bool) {
     if isTask {
         let request = @http_known(s)
         @store(task + 232, @word(request))
+        // SINCE: @store(task + 240, @http_microseconds(s))
         address = @http_ask_program(s, status)
     }
     if isTask { @task_settle() }
