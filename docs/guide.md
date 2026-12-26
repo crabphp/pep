@@ -649,6 +649,7 @@ print(users.any(fn(user) { user.age > 40 }))  // -> false
 print(users.all(fn(user) { user.age > 10 }))  // -> true
 ```
 
+- `return` leaves the function without a name, and not the one around it. What it gives need not be written, also not with a `return`: it is what the last line gives, or else the first `return`, and all of them have to give the same type. With a `return none` it is one with a `?`.
 - `map` gives a list of what the function gives. `find` gives the first item for which it is `true`, or `none`.
 - The function for `sorted` says whether its first value comes before the second. Items of which neither does keep their order.
 - These functions cannot fail: handle a failure in them with `catch`, or write a `for`. To add up a list or to only do something with each item there is `for` as well, and so there is for maps.
@@ -2214,7 +2215,7 @@ print(attempted(3, 1))                           // -> there is no job 3
 
 - It gives an `async.Outcome`: `Done` with the `value`, or `Mistake` with the `message`, the `file` and the `line`, the same as in the log. Without a place, as when memory is used up, `line` is 0. After a wrong statement `message` has the words of MySQL.
 - What the function fails with is no mistake. It comes out as always, with a `?` or a `catch`.
-- It works in a script, a test and a request, which then goes on. A function that gives nothing gives `true` here.
+- It works in a script, a test and a request, which then goes on. A function that gives nothing gives `true` here, and leaves early with a bare `return`.
 - Nothing is written to standard error, as the `Mistake` says it all, so one that is not looked at is lost. A program that wants the line in its log writes it, as others have it there: `Mistake { message, file, line } -> program.warn("{file}:{line}  {message}")`. When several pieces of the same attempt make a mistake, the first one is told.
 - Any mistake is meant: a place that is not in a list, a wrong statement, a database that is gone, calls that go too deep, `program.exit` where it is not allowed. Also using up the memory: the function can have 256 MB of values and as much for its `var`s.
 - The function is a [piece of work](#work-that-runs-at-once) and all that is said there holds: it has copies of its variables, and pieces that it has started are waited for, also after a mistake. When one of those makes a mistake it is one of the whole attempt.
@@ -2299,7 +2300,7 @@ print(answer(5, 2).status)
 - `for update` makes other requests wait for this row until the end, so that no two of them sell the last one.
 - **After a deadlock it begins again.** When two transactions wait for each other, MySQL ends one of them. Then all of that one is taken back and the function runs once more, from its first line, after a few milliseconds. So it does when a row was not free in time (`innodb_lock_wait_timeout`, 50 seconds if you have not set it). It is begun three times at most, or as often as the second value says: `mysql.transaction(fn() { ... }, 10)`. After the last one it is a mistake: the status 500, with the line of the statement.
 - **So everything in the function can happen more than once**, and only what it does in this database is taken back. Do nothing else in there: no mail, no call to a service, no file, no `shared.add`. Give back what is needed for that, and do it after the transaction.
-- It gives what the function gives, or `true` when that is nothing. A mistake in the function takes all back, and is one of the request as always.
+- It gives what the function gives, or `true` when that is nothing. A `return` in it leaves only the function, and what was done so far is kept. A mistake in the function takes all back, and is one of the request as always.
 - The function is a [piece of work](#work-that-runs-at-once), on the connection of the caller: what was set there before counts in it too. It has copies of its variables, so what it finds out is what it gives back. Pieces that it starts itself, and an `async.attempt` in it, have connections of their own and are not in the transaction.
 - One inside another is a mistake, as MySQL has only one at a time: let the inner function do its work without, and begin it further out. So are `commit`, `rollback` and `start transaction` in it, and statements with which MySQL ends a transaction, such as `create table`. `savepoint` works.
 

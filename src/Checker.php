@@ -129,6 +129,9 @@ class Checker
     /** Whether the function that is looked at is one of those. */
     private bool $isOnlyDone = false;
 
+    /** @var ?list<array{ReturnResult, ?Type}> Each `return` that was seen, and what it gives if that is clear, in a function whose result is not known yet. */
+    private ?array $returned = null;
+
     /** Whether this is in one of those, and not in a function further inside. */
     private bool $isPiece = false;
 
@@ -864,7 +867,7 @@ class Checker
         $isFound = $node->fails === [] && $expected?->takesAnyFailure() === true;
         $signature = new Signature($parameters, $result, $node->fails !== [] ? $this->errors($node->fails) : ($isFound ? [] : $wanted?->fails ?? []));
 
-        $outside = [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isDeferred, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter, $this->isPiece, $this->isOnlyDone, $this->found];
+        $outside = [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isDeferred, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter, $this->isPiece, $this->isOnlyDone, $this->returned, $this->found];
         $this->around = $this->variables + $this->around;
         $this->unfinished += $this->declaring === null ? [] : [$this->declaring => true];
         $this->declaring = null;
@@ -883,8 +886,24 @@ class Checker
             foreach ($node->parameters as $index => $parameter) {
                 $this->declare($parameter->name, $parameter->position, $parameters[$index], false, $parameter);
             }
-            if ($result === Type::anything()) {
-                $given = $this->block($body, true);
+            $this->returned = [];
+            $given = $result === Type::anything() ? $this->block($body, true) : null;
+            if ($this->returned !== []) {
+                // Once more, as if it had been written.
+                $result = $this->resultFound($body, $given, $before);
+                array_splice($this->problems, $before);
+                $this->function = new Signature($parameters, $result, $signature->fails);
+                $this->found = $isFound ? [] : null;
+                if ($result === Type::nothing()) {
+                    // It only does something, and says so with a bare `return`. That gives `true` too: see Lowering.
+                    $this->block($body, false);
+                    $done = new Boolean($position = $node->body->position, true);
+                    $body = new Block($position, [...$body->statements, $done]);
+                    $result = $this->types[$done] = Type::bool();
+                } else {
+                    $this->body($body, $result, 'This function', $node->position);
+                }
+            } elseif ($result === Type::anything()) {
                 if ($before === count($this->problems) && $given === Type::nothing() && $this->isOnlyDone) {
                     $done = new Boolean($position = $node->body->position, true);
                     $body = new Block($position, [...$body->statements, $done]);
@@ -901,7 +920,7 @@ class Checker
         } finally {
             $signature = new Signature($parameters, $result, $this->found ?? $signature->fails);
             $remembered = $this->remembered;
-            [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isDeferred, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter, $this->isPiece, $this->isOnlyDone, $this->found] = $outside;
+            [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isDeferred, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter, $this->isPiece, $this->isOnlyDone, $this->returned, $this->found] = $outside;
         }
         if ($before !== count($this->problems)) {
             throw array_pop($this->problems);
@@ -918,6 +937,34 @@ class Checker
         $this->unnamed[$name] = new FunctionDeclaration($node->position, $name, $node->parameters, $node->result, $node->fails, $body);
 
         return Type::function($signature);
+    }
+
+    /**
+     * What a function with a `return` gives, where nobody says it: what stands at its end, or else in the first `return` that
+     * tells. Nothing when it only does something, and may.
+     *
+     * @param ?Type $given At its end, if that is clear.
+     * @param int $before How many problems there were before it.
+     */
+    private function resultFound(Block $body, ?Type $given, int $before): Type
+    {
+        $result = array_find([$given, ...array_column($this->returned ?? [], 1)], static fn(?Type $type): bool => $type?->hasValue() === true);
+        $values = array_map(static fn(array $one): ?Expression => $one[0]->value, $this->returned ?? []);
+        $bare = array_search(null, $values, true);
+        if ($bare !== false && array_filter($values) === []) {
+            if ($this->isOnlyDone) {
+                return Type::nothing();
+            }
+            if ($this->isPiece) {
+                throw new Problem($this->returned[$bare][0]->position, 'A piece of work has to give something, as that is what is waited for. Give `true` when it only does something, here and at its end.', 'return true');
+            }
+        }
+        if ($result === null) {
+            throw count($this->problems) > $before ? array_pop($this->problems) : new Problem($this->returned[0][0]->position, 'This function has to give a value, and here it ends without one.', 'return ...');
+        }
+        $last = $body->statements[count($body->statements) - 1] ?? null;
+
+        return $result->inner === null && array_any([...$values, $last], static fn(?Node $value): bool => $value instanceof Nothing) ? Type::maybe($result) : $result;
     }
 
     protected static function values(int $count): string
@@ -1377,7 +1424,12 @@ class Checker
             throw new Problem($node->position, 'This function is `never`, so it does not come back, and has no `return`. It ends the program.', 'program.exit(' . ($node->value instanceof Integer ? $node->value->value : 0) . ')');
         }
         if ($result === Type::anything()) {
-            throw new Problem($node->position, 'With a `return` in it, this function has to say what it gives.', 'fn(x): int {');
+            $index = count($this->returned ?? []);
+            $this->returned[] = [$node, null];
+            if ($node->value !== null) {
+                $this->returned[$index][1] = $this->value($node->value);
+            }
+            return;
         }
         if ($node->value === null) {
             if ($result !== Type::nothing()) {

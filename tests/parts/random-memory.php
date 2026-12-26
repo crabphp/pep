@@ -1572,6 +1572,7 @@ final class RandomMemory
             $id = 'v' . $this->names++;
             // One that gives a function gets its type from the variable.
             $gives = str_contains('BUY', $type) || mt_rand(0, 1) ? '' : ": {$this->type($type)}";
+            $a = mt_rand(0, 2) === 0 ? "if 1 == 1 { return {$a} }\n{$a}" : $a;
             return ["if 1 == 1 {\nlet {$id}: {$this->type($type)} = async.wait(async.start(fn(){$gives} { {$a} }))\n{$id}\n} else { {$c} }", "(1 === 1 ? {$b} : {$d})"];
         }
         [$a, $b] = $this->value($type, $scope, $depth, $functions);
@@ -1660,7 +1661,9 @@ final class RandomMemory
         // A text that goes through functions again and again must not double its way out of memory.
         [$c, $d] = $takes[0] === 'T' ? ["{$names[0]}.len > 60", "strlen(\${$names[0]}) > 60"] : ["isLong({$names[0]})", "isLong(\${$names[0]})"];
         [$e, $f] = $gives === 'T' ? ['"long"', "'long'"] : ['S { t: "long" }', "['t' => 'long', 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0]"];
-        [$p, $q] = ["if {$c} { {$e} } else { {$p} }", "({$d} ? {$f} : {$q})"];
+        $q = "({$d} ? {$f} : {$q})";
+        // It may leave early, also where nothing says what it gives.
+        $p = mt_rand(0, 2) === 0 ? "if {$c} { return {$e} }\n{$p}" : "if {$c} { {$e} } else { {$p} }";
         [$this->mayFail, $this->result, $this->inLoop] = $outside;
         $isWritten = !$isKnown || mt_rand(0, 1);
         $given = implode(', ', array_map(fn(array $one): string => $one[0] . ($isWritten ? ": {$this->type($one[1])}" : ''), $own));

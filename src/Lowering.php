@@ -497,6 +497,12 @@ final class Lowering
             $this->leave($this->result);
             return;
         }
+        if ($value === null && $this->result !== null) {
+            // Of work that only does something, which gives `true`: see functionOf() in Checker.php.
+            $this->add(new Constant($done = $this->allocate(Type::bool()), 1));
+            $this->leave($done);
+            return;
+        }
         $this->leave($value === null ? null : $this->value($value));
     }
 

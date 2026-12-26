@@ -108,6 +108,37 @@ foreach ([
         print(told(async.attempt(fn() { async.wait(before) + "!" })))
         PEP, null],
     'large ones' => ["let all = async.attempt(fn() { \"x\".repeat(3000000) })\nmatch all { Done { value } -> print(value.len), Mistake -> {} }\nlet broken = async.attempt(fn() { var l = [\"a\".repeat(3000000)]\nl.push(l[0])\nl[2 + zero] })\nprint(match broken { Done -> \"done\", Mistake { line } -> \"{line}\" })", "3000000\n16\n"],
+    // It leaves the function without a name, as it would one with a name.
+    'a return in the work' => [<<<'PEP'
+        fn of<T>(outcome: async.Outcome<T>, other: T): T { match outcome { Done { value } -> value, Mistake -> other } }
+        let mark = "m" + "!"
+        fn only(n: int): bool {
+            match async.attempt(fn() {
+                defer { print("left {n}") }
+                if n == 0 { return }
+                for i in 0..n { if i == 2 { return } }
+                let part = ["m" + "!"].get(n) ?? return
+                print(part)
+            }) { Done { value } -> value, Mistake -> false }
+        }
+        print([0, 1, 5].all(only))
+        print(of(async.attempt(fn() { if zero == 0 { return mark + "early" }
+            "late" }), "?"))
+        print(match async.attempt(fn() { if zero == 0 { return none }
+            mark }) { Done { value } -> value ?? "none", Mistake -> "?" })
+        print(of(async.attempt(fn() { if zero == 1 { return [mark] }
+            [] }), ["?"]).len)
+        print(of(async.attempt(fn() { while true { if zero == 0 { return 2.5 } } }), 0.0))
+        print(of(async.attempt(fn() { let name = find("a") catch { Gone { name } -> return name, Closed -> return "closed" }
+            name.tags.join("") }), "?"))
+        print([1, 2, 3].map(fn(n) { if n == 2 { return mark }
+            let inner = [n].map(fn(m) { if m == 1 { return "one" }
+                "{m}" })
+            inner.join("") }).join(" "))
+        print(async.wait(async.start(fn() { if zero == 0 { return 7 }
+            8 })) + async.map([1, 2], fn(n) { if n == 1 { return 10 }
+            n }).sum())
+        PEP, "left 0\nleft 1\nleft 5\ntrue\nm!early\nnone\n0\n2.5\na?\none m! 3\n19\n"],
 ] as $name => [$source, $expected]) {
     $expected ??= [
         'work that gives nothing gives true' => "one\ntrue\ntwo\ndone\ngone\n",
