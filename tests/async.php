@@ -279,15 +279,15 @@ $own = $worker($id);
 ask($port, '/many?1000');
 ask($port, '/calls');
 $before = [$memory($own), $files($own)];
-for ($i = 0; $i < 80; $i++) {
-    if ($i === 20) {
+for ($i = 0; $i < 160; $i++) {
+    if ($i === 80) {
         // As many places for tasks as it ever needs at once, each with what the last one had.
         $before[0] = $memory($own);
     }
     $sockets = array_map(static fn(int $n): mixed => begin($port, ['/many?1000', '/mistake?1', '/fails?3', '/asked?1', '/mistake?3', '/fails?4'][$n % 6]), range(0, 7));
     array_map(finish(...), $sockets);
 }
-same('60,000 pieces leave no files', $before[1], $files($own));
+same('100,000 pieces leave no files', $before[1], $files($own));
 same('and no memory', true, $memory($own) - $before[0] < 2_000);
 
 // What it costs.
