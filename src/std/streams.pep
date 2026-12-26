@@ -173,6 +173,12 @@ fn @stream_kept(id: int): int {
 // Whether the body of this response has to be made while it is sent.
 fn @stream_is_wanted(response: http.Response): bool { response.stream != 0 && response.body == "" && response.status != 204 && response.status != 304 }
 
+// The same for a program, also in a test that has called the handler. For HEAD nothing is made.
+fn @stream_is_asked(response: http.Response): bool {
+    if @get(35) == 0 { return response.stream != 0 && response.status != 204 && response.status != 304 }
+    @stream_is_wanted(response) && http.asked().method != "HEAD"
+}
+
 // Makes and sends all of the answer. How many bytes that were, or -1 when nothing at all was sent and something has gone wrong.
 fn @stream_answer(s: int, response: http.Response): int {
     if !@http_can_send(s, response) { return -1 }

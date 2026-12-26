@@ -32,7 +32,7 @@ print(2 > 1)         // -> true
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.headers`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
-- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`, `http.part`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.End`
+- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`, `http.part`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.isStream`, `http.End`
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`
@@ -2086,7 +2086,7 @@ http.serve("127.0.0.1:8080", fn(_) { history() })?
 - [Pieces of work](#work-that-runs-at-once) that it starts can `send` too. What one gives to `send` is never mixed with that of another.
 - A client that takes nothing for 30 seconds is left, and so is a stream that sends nothing for an hour.
 
-**How a stream ended** is what `ended` in the [settings](#settings) gets, with the status that it had, once for each. `http.End.Whole` is one that was sent to its end, with `Left` the client went away before that, and with `Broken` a mistake or a failure broke it off:
+**How a stream ended** is what `ended` in the [settings](#settings) gets, with the status that it had, once for each. `http.End.Whole` is one whose last byte Linux has taken to send it, with `Left` the client went away before that, and with `Broken` a mistake or a failure broke it off:
 
 ```pep
 fn line(status: int, end: http.End): string {
@@ -2105,7 +2105,24 @@ test "the log has the end of a stream" {
 }
 ```
 
-`http.asked()`, `http.askedAt()`, `http.client()` and, after a mistake, `http.mistake()` work in it, and it may ask a database. The client has the answer by then, and only its next request waits. A mistake before the first `send` is a 500, of which `problem` hears. What the server breaks off when it stops, as the `stopLimit` is over, is not told.
+`http.asked()`, `http.askedAt()`, `http.client()` and, after a mistake, `http.mistake()` work in it, and it may ask a database. Only the next request of the same client waits for it. **`Whole` does not say that the client has all of it**: Linux keeps what the client has not taken yet, usually up to 4 MB, and sends it on its own. A client that goes away in that time is not told, and behind a proxy the client is the proxy. So the time is that of the server, and what must have arrived needs an answer from who got it, such as a request that says so. A mistake before the first `send` is a 500, of which `problem` hears. What the server breaks off when it stops, as the `stopLimit` is over, is not told.
+
+`http.isStream(response)` says whether an answer is made while it is sent, by `http.stream` or as one of [`http.open`](#calling-other-services) that is passed on. So a function around the handlers can leave its line for the log to `ended`:
+
+```pep
+fn logged(request: http.Request, next: fn(http.Request): http.Response): http.Response {
+    let response = next(request)
+    if !http.isStream(response) { print("{request.method} {request.path} {response.status}") }
+    response
+}
+
+test "a stream has its line later" {
+    assert http.isStream(logged(http.Request {}, fn(_) { http.stream([], fn(send) { send("a") }) }))
+    assert !http.isStream(logged(http.Request {}, fn(_) { http.text("a") }))
+}
+```
+
+In a server it is `false` for HEAD, for the status 204 or 304 and when the `body` was replaced, as the function does not run then and `ended` hears nothing. When the function makes a mistake before its first `send`, `problem` hears of it and `ended` does not.
 
 **Events for a browser** are such an answer that never ends. In the page, `new EventSource("/events")` gets them, and asks again when the connection ends:
 

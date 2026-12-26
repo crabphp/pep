@@ -15,6 +15,7 @@ $source = <<<'PEP'
             response.headers.push(http.Header { name: "X-Marked", value: "{response.body.len}" })
             if request.query.endsWith("copy") { response = http.Response { ...response, status: 203 } }
             if request.query.endsWith("other") { response = http.Response { ...response, body: "other" } }
+            if request.query.endsWith("which") { response.headers.push(http.Header { name: "X-Stream", value: "{http.isStream(response)}" }) }
             if request.query.endsWith("late") { time.sleep(0.05) }
             response
         }
@@ -143,6 +144,11 @@ $source = <<<'PEP'
             })
             "/text" -> http.text("x".repeat(numbers[0]))
             "/file" -> http.file("DIRECTORY/streams/large") catch { _ -> http.Response { status: 404 } }
+            // What a middleware is told about an answer: one that is made while it is sent, and others.
+            "/which" -> {
+                let answers = [made([5]), http.text("a"), http.Response { ...made([5]), body: "other" }, http.Response { ...made([5]), status: 204 }]
+                http.text(answers.map(fn(answer) { "{http.isStream(answer)}" }).join(" "))
+            }
             "/calls" -> http.stream([], fn(send) { deep(send, 200) })
             _ -> http.Response { status: 404 }
         }
@@ -246,6 +252,8 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     same("{$how}: one of three, a copy, one after waiting, and a body in its place", [$bytes(6), 203, $bytes(5), $bytes(5), 'other', '5'], [$one('/both')[2], ($r = $one('/made?5,copy'))[0], $r[2], $one('/made?5,late')[2], ($r = $one('/made?5,other'))[2], $r[1]['content-length']]);
     $r = $one('/nothing');
     same("{$how}: 204 has no body", [204, false, false], [$r[0], isset($r[1]['transfer-encoding']), isset($r[1]['content-length'])]);
+
+    same("{$how}: which is a stream", ['true false false false', 'true', 'false', 'false'], [$one('/which')[2], $one('/made?5,which')[1]['x-stream'], $one('/hello?which')[1]['x-stream'], (static function () use ($port): string { fwrite($s = connect($port), "HEAD /made?5,which HTTP/1.1\r\nHost: x\r\n\r\n"); return response($s, true)[1]['x-stream']; })()]);
 
     // Mistakes and failures, before the first piece and after it.
     foreach (['-1' => 'Division by zero.', '-2' => 'The function of this `http.stream` has failed: Broken { at: -2 }', '-3,-1' => 'Division by zero.'] as $sizes => $message) {

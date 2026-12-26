@@ -32,7 +32,7 @@ struct http.Response {
 // answer from http.stream, with its status: http.asked and http.askedAt say which one it was and since when.
 struct http.Settings { bodyLimit: int = 1048576, log: bool = false, problem: (fn(int, string): http.Response)? = none, stopLimit: int = 30, ready: (fn(string))? = none, ended: (fn(int, http.End))? = none // BODIES: folder: http.Folder? = none
 }
-// How an answer from http.stream has ended: all of it is sent, the client has left before that, or a mistake or a failure broke it off.
+// How an answer from http.stream has ended: Linux has taken all of it, which the client may not have yet, the client has left before that, or a mistake or a failure broke it off.
 enum http.End { Whole, Left, Broken }
 
 // A file that a form sent: `name` is that of the field and `file` that of the file, without folders. `type` is
@@ -50,6 +50,12 @@ error http.CannotListen { address: string, problem: string }
 fn http.text(body: string): http.Response { http.Response { body: body } }
 
 fn http.json(body: string): http.Response { http.Response { type: "application/json", body: body } }
+
+// Whether the server makes this answer while it sends it, as from http.stream or http.open. Then `ended` of the settings hears of its end.
+fn http.isStream(response: http.Response): bool {
+    var isStream = false // STREAM: isStream = @stream_is_asked(response)
+    isStream
+}
 
 // Sends the client to another address, where it asks with GET.
 fn http.redirect(to: string, status: int = 303): http.Response {

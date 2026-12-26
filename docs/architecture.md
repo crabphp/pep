@@ -138,7 +138,7 @@ On an i5-9400F, 512 MB in chunks through a gateway came out at 1.5 GB/s with the
 
 The loop never ends a stream. When a connection closes, the stream is marked, and the task leaves its function at its next `send` like after a mistake, without a word. When sending fails, only `shutdown` is called, so the socket stays until the loop closes it, and its number is nobody else's meanwhile. What the request has open is closed when the function is over, however that ended.
 
-For a program with `ended` in its settings the task waits, once the function is over, until all that did not fit into the socket is gone, as the client can still leave until then. Then it calls that function, which may do what a handler may.
+For a program with `ended` in its settings the task waits, once the function is over, until all that did not fit into the socket is gone, as the client can still leave until then. Then it calls that function, which may do what a handler may. So `Whole` means that Linux has the last byte, and not that the client has. Linux can say how much the client has not confirmed (`SIOCOUTQ`), but tells nobody when that becomes 0: the task would have to ask again and again and hold the connection meanwhile, and would learn only what the other machine has taken, not the program there.
 
 An answer that broke off ends without its last chunk. HTTP/1.0 has no chunks, and there the end of the connection is the end of the answer. So such a socket is told at the start that closing it is an error (`SO_LINGER` with 0), and only when all is sent that is taken back. So it is right too when the process is killed in the middle.
 

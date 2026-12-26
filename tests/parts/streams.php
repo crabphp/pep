@@ -37,6 +37,7 @@ modes('a stream without a server', <<<'PEP'
     print("{answer.status} {answer.type} {http.headerOf(answer, "X-Kind") ?? "none"} {answer.body.len}")
     print(answer.body)
     let pieces = http.pieces(answer)
+    print("{http.isStream(answer)} {http.isStream(http.text("a"))} {http.isStream(http.Response { ...answer, status: 204 })}")
     print("{pieces.len} {pieces.map(fn(piece) { piece.text }).join("") == answer.body} {pieces[7].text.trim()} {pieces.all(fn(piece) { piece.after < 1000 })}")
 
     // Copies, others in between, and a body that was changed.
@@ -83,6 +84,7 @@ modes('a stream without a server', <<<'PEP'
     6,row 6
     7,row 7
 
+    true false false
     8 true 7,row 7 true
     8 0 1 id,name 0
     012
