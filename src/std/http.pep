@@ -27,7 +27,7 @@ struct http.Response {
 
 // `bodyLimit` is the most bytes that a body may have, up to 100 MB. With `log` there is a line for every answer.
 // `problem` gives the answer where the server has to make one itself: it gets the status, which stays as it is, and its
-// name, such as 413 and `Content Too Large`. `stopLimit` is how many seconds the requests that have started get when it stops.
+// name, such as 413 and `Content Too Large`; http.asked and http.mistake say more. `stopLimit` is how many seconds the requests that have started get when it stops.
 struct http.Settings { bodyLimit: int = 1048576, log: bool = false, problem: (fn(int, string): http.Response)? = none, stopLimit: int = 30 }
 
 // A file that a form sent: `name` is that of the field and `file` that of the file, without folders. `type` is
@@ -36,6 +36,9 @@ struct http.Upload { name: string, file: string, type: string = "application/oct
 
 // Who is at the other end of a connection. Behind a proxy that is the proxy.
 struct http.Client { address: string = "127.0.0.1", port: int = 0 }
+
+// A mistake in a handler, with the place that the log has. A response that cannot be sent has none: then `file` is "" and `line` 0.
+struct http.Mistake { file: string, line: int, message: string }
 
 error http.CannotListen { address: string, problem: string }
 
@@ -96,6 +99,36 @@ fn http.askedAt(): int {
     let memory = @scratch(16)
     @call(228, 1, memory, 0)
     @load(memory) * 1000000 + @load(memory + 8) / 1000
+}
+
+// What went wrong in the handler, for the function in http.Settings { problem }. `none` when nothing did, as for a request that is
+// refused, and outside of a server. Only a program with this function writes it down: see `MISTAKE` below and Library.php.
+//
+// The machine code that ends a mistake puts what it says at word 33 of the runtime too, and its length in word 34. That is for the
+// whole worker, so the task takes a copy at once.
+fn http.mistake(): http.Mistake? {
+    let task = @get(46)
+    if @get(33) == 0 || task == @get(45) || @load(task + 416) == 0 || @load(@load(task + 416) + 8) == 0 { return none }
+    let said: string = @value(@load(task + 416))
+    let all = if said.endsWith("\n") { said.slice(0, -1) } else { said }
+    // `shop.pep:3:9  Division by zero.`, or without the last number.
+    var place = all.slice(0, all.indexOf("  ") ?? 0).split(":")
+    var line = (place.pop() ?? "").toInt() ?? return http.Mistake { file: "", line: 0, message: all }
+    if let number = (place.last() ?? "").toInt() {
+        if place.len > 1 {
+            place.pop()
+            line = number
+        }
+    }
+    http.Mistake { file: place.join(":"), line: line, message: all.slice((all.indexOf("  ") ?? 0) + 2) }
+}
+
+fn @http_note(kept: int) {
+    let length = @get(34)
+    @copy(kept + 16, @get(33), length)
+    @store(kept + 8, length)
+    // Cut off, or with bytes of others in it. It is likely to become JSON.
+    if !@is_utf8(kept + 16, length) { for i in 0..length { if @load_byte(kept + 16 + i) > 126 { @store_byte(kept + 16 + i, 63) } } }
 }
 
 // What the client said in a header, or `none` when it is not there.
@@ -568,7 +601,7 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
 // What the task of a request knows: 136 the file of its connection, 144 whether
 // that stays, 152 the minor version, 200 how long its body is, 208 whether it has
 // waited, 216 the address of the client once that has left, or 0, 224 the status with which
-// a request is refused that cannot be read, 232 the request for http.asked, 240 the time for http.askedAt. What is in between is for mysql.pep.
+// a request is refused that cannot be read, 232 the request for http.asked, 240 the time for http.askedAt, 416 a text for http.mistake or 0. What is in between is for mysql.pep.
 //
 // A connection has 128 bytes, at the number of its file: 0 whether it is open, 8
 // what was read of an incomplete request and 16 how much, 24 what is left to
@@ -604,6 +637,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
     @store(s + 152, number)
     @store(s + 160, workers)
     @store(s + 480, parent)
+    // MISTAKE: @set(33, @map_memory(4096))
     // FILES: @set(35, 1)
     @store(s + 504, settings.stopLimit)
     // The one before it may have ended with some.
@@ -1592,11 +1626,16 @@ fn @http_answer(s: int) {
     if @load(s + 232) > 4194304 { @forget(data + @load(s + 224), @load(s + 232)) }
     @store(task + 232, @word(request))
     let isHead = request.method == "HEAD"
+    // MISTAKE: let kept = @scratch(4112)
+    // MISTAKE: @fill(kept, 0, 16)
+    // MISTAKE: @store(task + 416, kept)
     var address = @guarded_value(@load(s + 16), @word(request))
+    // MISTAKE: if address == 0 { @http_note(kept) }
     // What goes wrong from here on is no mistake of the last line that called the library.
     @set(60, 0)
     @task_settle()
     if address == 0 || !@http_can_send(s, @value(address)) {
+        // MISTAKE: if @load(kept + 8) == 0 { @http_note(kept) }
         address = @http_ask_program(s, 500)
         @task_settle()
     }
@@ -1664,6 +1703,7 @@ fn @http_answer_refused(s: int, status: int, isTask: bool) {
         let request = @http_known(s)
         @store(task + 232, @word(request))
         // SINCE: @store(task + 240, @http_microseconds(s))
+        // MISTAKE: @store(task + 416, 0)
         address = @http_ask_program(s, status)
     }
     if isTask { @task_settle() }
@@ -1893,6 +1933,8 @@ fn @http_respond(s: int, response: http.Response, isHead: bool): bool {
 
 fn @http_wrong(problem: string): bool {
     print(problem)
+    // MISTAKE: @set(34, if problem.len < 4096 { problem.len } else { 4096 })
+    // MISTAKE: @copy(@get(33), @word(problem) + 16, @get(34))
     false
 }
 

@@ -294,3 +294,58 @@ $answered = array_map(static fn(mixed $socket): array => [response($socket), res
 same('when a request came in', [[200, true], [200, true], [500, true], [200, true], [200, true]], array_map(static fn(int $i): array => [$answered[$i][0][0], $between($answered[$i][0][2], $i === 1 || $i === 4 ? 0 : 300)], range(0, 4)));
 same('when one came in that is refused', array_fill(0, 5, [400, true]), array_map(static fn(array $both): array => [$both[1][0], $between($both[1][2], 0)], $answered));
 same('outside of a request it is now', true, str_starts_with($stop($answers), "outside true\n"));
+
+// What a mistake was. The function that is told waits first, while others make mistakes of their own.
+$source = <<<'PEP'
+    struct Wrong { status: int, reason: string, file: string, line: int, message: string }
+    fn wrong(status: int, reason: string): http.Response {
+        time.sleep(0.03)
+        let mistake = http.mistake() ?? http.Mistake { file: "none", line: -1, message: "" }
+        http.json(json.write(Wrong { status, reason, file: mistake.file, line: mistake.line, message: mistake.message }))
+    }
+    fn deep(n: int): int { deep(n + 1) + 1 }
+    fn handle(request: http.Request): http.Response {
+        if http.mistake() != none { return http.text("too early") }
+        let n = request.query.toInt() ?? 0
+        if request.path == "/late" { time.sleep(0.01) }
+        match request.path {
+            "/zero" -> http.text("{1 / n}")
+            "/place" | "/late" -> http.text("{[1, 2][n]}")
+            "/library" -> http.text("{crypto.random(6, 1)}")
+            "/deep" -> http.text("{deep(1)}")
+            "/status" -> http.Response { status: n }
+            "/long" -> http.Response { headers: [http.setCookie("a" + "é".repeat(n), "", 1)] }
+            _ -> http.text("fine")
+        }
+    }
+    print(http.mistake() == none)
+    http.serve("ADDRESS", handle, http.Settings { problem: wrong })?
+    PEP;
+$line = static fn(string $path): int => substr_count((string) strstr($source, "\"{$path}\" ->", true), "\n") + 1;
+foreach (['as it is' => 0, 'with junk in freed memory' => 2] as $kind => $checking) {
+    [$answers, $port] = $start($source, $checking);
+    $cases = [
+        '/zero' => ['answers.pep', $line('/zero'), 'Division by zero.'],
+        '/place?-3' => ['answers.pep', $line('/zero') + 1, 'There is no place -3 in this list, whose `len` is 2.'],
+        '/library' => ['answers.pep', $line('/library'), 'crypto.random needs the smaller number first.'],
+        '/deep' => ['answers.pep', 7, 'Too many calls inside each other.'],
+        '/status?99' => ['', 0, 'The status 99 is not one of 200 to 599.'],
+        '/long?3' => ['answers.pep', $line('/long'), '`aééé` cannot be the name of a cookie. Use letters, digits, - and _.'],
+    ];
+    foreach ($cases as $target => $expected) {
+        same("the mistake of {$target}, {$kind}", [500, ['status' => 500, 'reason' => 'Internal Server Error', 'file' => $expected[0], 'line' => $expected[1], 'message' => $expected[2]]], [($r = ask($get($target), $port))[0], json_decode($r[2], true)]);
+    }
+    $long = json_decode(ask($get('/long?5000'), $port)[2], true)['message'];
+    same("a long one is cut, {$kind}", [true, true], [strlen($long) > 4000 && strlen($long) < 4096, str_starts_with($long, '`a??')]);
+    same("none in a request that is refused, {$kind}", [400, 'none', -1], [($r = ask("nonsense\r\n\r\n", $port))[0], json_decode($r[2])->file, json_decode($r[2])->line]);
+    $sockets = [];
+    for ($i = 5; $i < 105; $i++) {
+        fwrite($sockets[$i] = connect($port), $get(($i % 2 === 0 ? '/late?' : '/place?') . $i));
+    }
+    $right = 0;
+    foreach ($sockets as $i => $socket) {
+        $right += json_decode(response($socket)[2])->message === "There is no place {$i} in this list, whose `len` is 2." ? 1 : 0;
+    }
+    same("each is told its own, {$kind}", 100, $right);
+    same("and outside of a server there is none, {$kind}", true, str_starts_with($stop($answers), "true\n"));
+}
