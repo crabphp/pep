@@ -70,6 +70,18 @@ final class Uses
         return [$name, $target, $source, $number];
     }
 
+    /**
+     * The script that a test in this file names: `worker.pep` is in the folder of the file or the next one above it, and `../worker.pep`
+     * counts from that folder. Null when there is none.
+     */
+    public static function script(string $file, string $name): ?string
+    {
+        $name = str_ends_with($name, '.pep') ? substr($name, 0, -4) : $name;
+        $path = preg_match('~(?:^|/)\.\.?/~', $name) === 1 ? self::path($file, ltrim($name, '/')) : self::above($file, $name);
+
+        return $path !== null && is_file($path) ? $path : null;
+    }
+
     /** What a file is called in the one that uses it. */
     private static function nameFor(SourceFile $file, ?Token $given, string $path, Position $position): string
     {

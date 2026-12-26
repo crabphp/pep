@@ -30,7 +30,7 @@ final class Library
     public const array ONLY_GIVE = [
         'crypto.random', 'crypto.same', 'crypto.sha256', 'crypto.sign', 'crypto.token', 'file.exists', 'file.isFolder', 'file.isLink',
         'http.allValues', 'http.asked', 'http.askedAt', 'http.client', 'http.cookie', 'http.fields', 'http.file', 'http.header', 'http.headerOf', 'http.isOk', 'http.json', 'http.makeHead', 'http.makeRequest', 'http.mistake', 'http.readValues', 'http.redirect', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
-        'json.changed', 'json.isThere', 'json.valid', 'json.valueOf', 'json.write', 'mysql.raw', 'program.args', 'program.env', 'shared.count', 'shared.left', 'shared.text', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text',
+        'json.changed', 'json.isThere', 'json.valid', 'json.valueOf', 'json.write', 'mysql.raw', 'program.args', 'program.env', 'shared.count', 'shared.left', 'shared.text', 'test.output', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text',
     ];
 
     /** What had a name of its own before parameters had defaults, and takes the same values under the other one. */
@@ -112,9 +112,10 @@ final class Library
      * @param list<Token> $tokens Of the program.
      * @param bool $tests Whether its tests are to run.
      * @param bool $isBeside Whether that ends with the process that starts it.
+     * @param bool $isTested Whether the program is a script that a test runs, for which hashes are as cheap as in the test.
      * @return list<Node> The structs, errors and functions of the parts it uses.
      */
-    public static function load(array $tokens, bool $tests, bool $isBeside = false): array
+    public static function load(array $tokens, bool $tests, bool $isBeside = false, bool $isTested = false): array
     {
         $modules = $tests ? ['test' => true] : [];
         $names = [];
@@ -139,7 +140,7 @@ final class Library
             $modules += array_fill_keys(self::NEEDS[$module] ?? [], true);
         }
 
-        $marks = [...$tests ? ['// TEST: '] : [], ...$tests && $isBeside ? ['// BESIDE: '] : [], ...isset($modules['lines']) ? ['// LINES: '] : [], ...in_array('askedAt', $names['http'] ?? [], true) ? ['// SINCE: '] : [], ...in_array('mistake', $names['http'] ?? [], true) ? ['// MISTAKE: '] : [], ...isset($modules['files']) ? ['// FILES: '] : []];
+        $marks = [...$tests || $isTested ? ['// TEST: '] : [], ...$tests && $isBeside ? ['// BESIDE: '] : [], ...isset($modules['lines']) ? ['// LINES: '] : [], ...in_array('askedAt', $names['http'] ?? [], true) ? ['// SINCE: '] : [], ...in_array('mistake', $names['http'] ?? [], true) ? ['// MISTAKE: '] : [], ...isset($modules['files']) ? ['// FILES: '] : []];
 
         return array_merge(...array_map(static fn(string $module): array => self::statements($module, $marks), array_keys($modules)));
     }

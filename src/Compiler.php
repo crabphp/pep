@@ -22,6 +22,7 @@ final class Compiler
      * @param bool $copyAll Copy also where it is not needed, to compare with.
      * @param bool $tests Make a program that runs the tests, instead of the script.
      * @param bool $isBeside Whether that is to end with the process that starts it.
+     * @param bool $isTested Whether it is a script that a test runs.
      */
     public function __construct(
         private readonly string $source,
@@ -30,6 +31,7 @@ final class Compiler
         private readonly bool $copyAll = false,
         private readonly bool $tests = false,
         private readonly bool $isBeside = false,
+        private readonly bool $isTested = false,
     ) {}
 
     /**
@@ -136,7 +138,7 @@ final class Compiler
      */
     private function checked(Ast\Block $script, array $tokens): array
     {
-        $library = Library::load($tokens, $this->tests, $this->isBeside);
+        $library = Library::load($tokens, $this->tests, $this->isBeside, $this->isTested);
         $isGeneric = array_any([...$script->statements, ...$library], static fn(Ast\Node $node): bool => ($node->types ?? []) !== []);
         $checker = new ($isGeneric ? GenericChecker::class : Checker::class)($library === [] ? [] : Runtime::signatures(), $this->program);
         $checked = $checker->check($library === [] ? $script : new Ast\Block($script->position, [...$script->statements, ...$library]));
@@ -146,6 +148,44 @@ final class Compiler
             }
         }
 
+        if ($checker->problems === [] && $checked->scripts !== null) {
+            $problems = $this->scripts($checked->scripts);
+
+            return [$problems === [] ? $checked : null, $problems];
+        }
+
         return [$checker->problems === [] ? $checked : null, $this->program?->inOrder($checker->problems) ?? $checker->problems];
+    }
+
+    /**
+     * Other scripts that the tests run become a part of this program: behind the name of each, and a byte 0, stands the program that
+     * it is. See @test_program in std/run.pep.
+     *
+     * @param \SplObjectStorage<Ast\Expression, ?string> $scripts
+     * @return list<Problem>
+     */
+    private function scripts(\SplObjectStorage $scripts): array
+    {
+        $problems = $programs = [];
+        $types = [Type::$given, Type::$failing];
+        foreach (iterator_to_array($scripts, false) as $node) {
+            /** @var Ast\Text $node */
+            $name = implode($node->parts);
+            $path = Uses::script($node->position->file ?? $this->file, $name);
+            if ($path === null) {
+                $problems[] = new Problem($node->position, "There is no script `{$name}`. It is looked for in the folder of this file and in those above it.");
+            } elseif ($this->tests) {
+                $programs[$path] ??= new self((string) @file_get_contents($path), $path, isTested: true)->compile();
+                if (is_string($programs[$path])) {
+                    $scripts[$node] = "{$path}\0{$programs[$path]}";
+                } else {
+                    array_push($problems, ...array_map(static fn(Problem $problem): Problem => new Problem(new Position($problem->position->line, $problem->position->column, $problem->position->file ?? $path), $problem->getMessage(), $problem->write), $programs[$path]));
+                    $programs[$path] = [];
+                }
+            }
+        }
+        [Type::$given, Type::$failing] = $types;
+
+        return $problems;
     }
 }

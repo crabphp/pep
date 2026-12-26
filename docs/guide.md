@@ -21,7 +21,7 @@ print(2 > 1)         // -> true
 - [Match](#match), [if](#if), [loops](#loops): `match`, `for`, `while`, `break`, `continue`
 - [Functions](#functions): defaults, [as values](#functions-as-values), [`type`](#names-for-types), [`<T>`](#types-for-any-type), [that remember](#functions-that-remember)
 - [Failures](#failures): `error`, `fail`, `fails`, `catch`, `?`; [cleaning up](#cleaning-up): `defer`
-- [Tests](#tests): `test`, `assert`, `pep test`, `test.run`
+- [Tests](#tests): `test`, `assert`, `pep test`; [of commands](#testing-a-command): `test.run`, `test.start`, `test.output`, `test.wait`, `test.stop`, `test.kill`, `test.Process`
 - [More than one file](#more-than-one-file): `use`, `pub`
 - [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; `file.lock`, `file.unlock`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
@@ -999,7 +999,7 @@ An `assert` that is not so ends its test and shows both sides, as in `This is no
 
 ### Testing a command
 
-`test.run(arguments, input, env)` runs the script of the file, in a process of its own as `pep run` would, and gives a `program.Result` with its `status`, `output` and `errors`, as [`program.run`](#other-programs) does. All three can be left out.
+`test.run(arguments, input, env, script)` runs the script of the file, in a process of its own as `pep run` would, and gives a `program.Result` with its `status`, `output` and `errors`, as [`program.run`](#other-programs) does. All of these can be left out.
 
 ```pep
 let name = program.args().first() ?? {
@@ -1022,6 +1022,37 @@ test "wrong use says how" {
 ```
 
 It runs in the same folder as the test, with the same environment and what `env` adds. It works only in a test, and waits until the script is over, so for a server take [`http.start`](#testing-a-handler). When a test ends, everything that it has started is ended too.
+
+`script` is another script of the project, so tests can have a file of their own. This is `greet.pep`:
+
+```pep greet.pep
+let name = program.args().first() ?? program.exit(2)
+print("Hello {name}")
+while program.args().contains("--forever") { time.sleep(0.01) }
+```
+
+And this could be `tests/greet.pep`. `test.start(script, arguments, env, input)` starts a script beside the test and goes on, for a worker that is stopped or killed in the middle:
+
+```pep
+test "greets" {
+    assert test.run(["Dau"], "", [], "greet.pep").output == "Hello Dau\n"
+}
+
+test "a worker that is stopped" {
+    let worker = test.start("greet.pep", ["Dau", "--forever"], ["GREETING": "Ciao"])
+    while !test.output(worker).contains("Hello") { time.sleep(0.01) }
+    let result = test.stop(worker)
+    assert result.status == 143
+    assert result.output == "Hello Dau\n"
+}
+```
+
+- The script is looked for in the folder of the file with the test, and then in those above it. Another file comes before the file itself, so in `tests/greet.pep` the name `greet.pep` is the one above. `../greet.pep` counts from the folder of the test. `""` is the script of the file itself.
+- It is compiled along with the test, as `pep run` would, only with [cheap hashes](#passwords-and-tokens). So its name stands in the call, as a text or a [`const`](#constants), and its mistakes are told by `pep test`.
+- `test.start` gives a `test.Process`, whose `id` is its number in Linux. `test.output(process)` is what it has printed so far.
+- `test.stop(process)` sends a TERM signal and `test.kill(process)` a KILL signal, which ends it in the middle of whatever it does. `test.wait(process)` waits until it ends by itself. All three wait for its end and give its `program.Result`, also a second time. After a signal the status is 128 and its number: 143 for TERM, 137 for KILL.
+- What does not end within 10 seconds lets the test fail. `test.wait(process, 60)` and `test.stop(process, 60)` wait longer.
+- What still runs when the test ends, however it ends, is killed.
 
 ### Many files
 

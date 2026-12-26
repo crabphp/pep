@@ -2913,7 +2913,7 @@ Write: file.lock(...)?
 ====
 test "a" { assert test.runn().status == 0 }
 ----
-1:19 There is no such thing in `test`. It has `run`.
+1:19 There is no such thing in `test`. It has `run`, `Process`, `start`, `output`, `wait`, `stop` and `kill`.
 Write: test.run
 ====
 # A `$` before a name, as in PHP, where there is such a variable.
@@ -3037,3 +3037,23 @@ Write: struct Filter { search: string?, page: int = 1 }
 Write: let value: json.Read<int> = http.readValues(...)
 3:14 Nothing here says what `T` of `http.readValues` is. Write the type on the `let`.
 Write: let value: json.Read<int> = http.readValues(...)
+====
+# The scripts that tests run.
+fn go(script: string) { test.start(script) }
+----
+1:36 The script is compiled along with this test, so its name has to stand here as a text, or as a `const`.
+Write: "worker.pep"
+====
+test "a" { test.run([], "", [], "no-such-script.pep") }
+----
+1:33 There is no script `no-such-script.pep`. It is looked for in the folder of this file and in those above it.
+====
+test "a" { test.start(["--queues=mail"]) }
+----
+1:23 `test.start` needs a `string`, and this is a `list<string>`.
+====
+# Who is not told, and wants to be.
+fn wrong(status: int, reason: string, mistake: http.Mistake): http.Response { http.text(reason) }
+let settings = http.Settings { problem: wrong }
+----
+2:41 `problem` needs a `(fn(int, string): http.Response)?`, and this is a `fn(int, string, http.Mistake): http.Response`.
