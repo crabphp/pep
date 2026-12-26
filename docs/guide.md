@@ -1832,7 +1832,8 @@ print(answer.body)                                         // -> [2]
 | `user`, `password` | | for `Authorization: Basic` |
 | `connectSeconds` | 10 | until the server is there, with its certificate |
 | `seconds` | 30 | for all of it |
-| `retries`, `pause` | 0, 1 | asks again so many times, with so many seconds in between, when the host cannot be found or reached, the time is over, or the status is 429 or from 500 on. Also a `POST`, so the service has to be fine with getting it twice. `tries` of the answer or the failure says how often it asked. To do something between two tries, write the loop yourself, with [`time.sleep`](#time) |
+| `retries`, `pause` | 0, 1 | asks again so many times, with so many seconds in between, when the host cannot be found or reached, the time is over, or the status is 429 or from 500 on. Without `retries` nothing is asked twice, and with it also a `POST`, so the service has to be fine with getting it twice. `tries` of the answer or the failure says how often it asked. To do something between two tries, write the loop yourself, with [`time.sleep`](#time) |
+| `pauseLimit` | 60 | a 429 or 503 with a `Retry-After`, in seconds or as a date, sets the pause itself. When that would be longer than so many seconds, the call does not wait and gives you that answer |
 | `follow` | `false` | goes where a redirect leads, up to 5 times. Never from `https` to `http`, and headers, token and password are not for another host |
 | `limit` | 10 MB | how large the body of the answer may be, up to 100 MB |
 | `trust` | | a file with certificates to trust besides those of the machine, such as one of your own |
