@@ -976,6 +976,37 @@ foreach ([0, 2] as $checking) {
             add(2, 1)
         })
         print("{async.wait(other)} {shared.count("began")} {all()}")
+        // With a level it is that also for the second try, and the next one has that of the connection again.
+        let levels: list<mysql.Level?> = [mysql.Level.ReadCommitted, mysql.Level.RepeatableRead, none]
+        for level in levels {
+            let holds = async.start(fn() {
+                mysql.run("start transaction")
+                lock(2)
+                time.sleep(1.5)
+                mysql.run("rollback")
+                true
+            })
+            let seen = mysql.transaction(fn() {
+                let before = many("select amount from pep_stock where id = 1")[0]
+                lock(2)
+                async.wait(async.start(fn() { add(1, 1)
+                    true }))
+                many("select amount from pep_stock where id = 1")[0] - before
+            }, 3, level)
+            async.wait(holds)
+            print("saw {seen}")
+        }
+        add(1, -3)
+        // A bare `return` is its end too, and what it did stays.
+        let left = mysql.transaction(fn() {
+            add(1, 5)
+            let more = many("select amount from pep_stock where id = 77").first() ?? return
+            add(1, more)
+        })
+        print("{left} {all()}")
+        print(mysql.transaction(fn() { if lock(1) > 0 { return "enough" }
+            "short" }))
+        add(1, -5)
         // Four that take rows in any order.
         let sums = async.map([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], fn(i) {
             mysql.transaction(fn() {
@@ -1012,6 +1043,11 @@ foreach ([0, 2] as $checking) {
         5 MySQL: Deadlock found when trying to get lock; try restarting transaction
         70 130 0
         true 2 71 131 0
+        saw 1
+        saw 0
+        saw 0
+        true 76 131 0
+        enough
         12 71 131 0
 
         TEXT, 0], [$output, $status]);

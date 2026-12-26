@@ -38,7 +38,7 @@ print(2 > 1)         // -> true
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`
 - [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
 - [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`; [when a mistake must not end the rest](#work-that-may-make-a-mistake): `async.attempt`, `async.Outcome`
-- [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [transactions](#transactions): `mysql.transaction`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
+- [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [transactions](#transactions): `mysql.transaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
 - [Processes](#processes), [mistakes while running](#mistakes-while-running), and what [Pep does not have](#pep-does-not-have)
 
 ## Types
@@ -2299,6 +2299,7 @@ print(answer(5, 2).status)
 
 - `for update` makes other requests wait for this row until the end, so that no two of them sell the last one.
 - **After a deadlock it begins again.** When two transactions wait for each other, MySQL ends one of them. Then all of that one is taken back and the function runs once more, from its first line, after a few milliseconds. So it does when a row was not free in time (`innodb_lock_wait_timeout`, 50 seconds if you have not set it). It is begun three times at most, or as often as the second value says: `mysql.transaction(fn() { ... }, 10)`. After the last one it is a mistake: the status 500, with the line of the statement.
+- The third value is how much it sees of what others do meanwhile, for each time that it is begun: `mysql.transaction(fn() { ... }, 3, mysql.Level.ReadCommitted)`. There are `ReadUncommitted`, `ReadCommitted`, `RepeatableRead` and `Serializable`. Without it counts what the connection has, which is `RepeatableRead` unless somebody has changed that. A `set transaction isolation level ...` before it is only for the first time.
 - **So everything in the function can happen more than once**, and only what it does in this database is taken back. Do nothing else in there: no mail, no call to a service, no file, no `shared.add`. Give back what is needed for that, and do it after the transaction.
 - It gives what the function gives, or `true` when that is nothing. A `return` in it leaves only the function, and what was done so far is kept. A mistake in the function takes all back, and is one of the request as always.
 - The function is a [piece of work](#work-that-runs-at-once), on the connection of the caller: what was set there before counts in it too. It has copies of its variables, so what it finds out is what it gives back. Pieces that it starts itself, and an `async.attempt` in it, have connections of their own and are not in the transaction.

@@ -5,10 +5,14 @@
 // that it had in memory. Then the next one starts. On the last try it is a mistake like any other.
 //
 // A task that is such a piece has a 1 at 384. In what async.pep says about the place of the caller, 24 is whether to begin again
-// here, and 32 how many tries are left. What follows AGAIN in a comment of a library file is for a program with this file.
+// here, 32 how many tries are left, and 40 the text of the level, or 0. What follows AGAIN in a comment of a library file is for a program with this file.
 
-// Commits what `work` did when it comes to its end, and rolls back when it fails. `tries` is how often it is begun at most.
-fn mysql.transaction<T, E>(work: fn(): T fails E, tries: int = 3): T fails E {
+// How much a transaction sees of what others do at the same time. See the manual of MySQL.
+enum mysql.Level { ReadUncommitted = "read uncommitted", ReadCommitted = "read committed", RepeatableRead = "repeatable read", Serializable = "serializable" }
+
+// Commits what `work` did when it comes to its end, and rolls back when it fails. `tries` is how often it is begun at most, each
+// time with this `level`, or that of the connection.
+fn mysql.transaction<T, E>(work: fn(): T fails E, tries: int = 3, level: mysql.Level? = none): T fails E {
     let done = @transaction(@word(fn(_: int) {
         @transaction_begin()
         let call: fn(): int = @value(@word(work))
@@ -17,7 +21,7 @@ fn mysql.transaction<T, E>(work: fn(): T fails E, tries: int = 3): T fails E {
         @transaction_end(problem == 0)
         let before = @async_to_starter()
         @async_done(@kept(work, problem, value), problem, before)
-    }), tries)
+    }), tries, if let set = level { @word("set transaction isolation level {set}") } else { 0 })
     // It runs when the copy is made that this gives.
     defer { @freed(work, @async_problem(done + 48), @load(done + 48)) }
     let copied = fn(): T fails E {
@@ -27,7 +31,7 @@ fn mysql.transaction<T, E>(work: fn(): T fails E, tries: int = 3): T fails E {
     copied()?
 }
 
-fn @transaction(work: int, tries: int): int {
+fn @transaction(work: int, tries: int, level: int): int {
     @mysql_called()
     if tries < 1 || tries > 100 { @mysql_stop(@word("The `tries` of `mysql.transaction` can be 1 to 100. This is {tries}.")) }
     if @load(@get(46) + 384) == 1 { @mysql_stop(@word("This is inside of another `mysql.transaction` already, and MySQL has only one at a time. Let this function do its work without one, and begin it where it is called.")) }
@@ -39,6 +43,7 @@ fn @transaction(work: int, tries: int): int {
         left -= 1
         @store(group + 16, 2)
         @store(group + 32, left)
+        @store(group + 40, level)
         @set(60, place)
         // Here, as the piece would wait for one in a place for work, of which there are fewer than of requests.
         let c = @mysql_connection()
@@ -63,6 +68,12 @@ fn @transaction_begin() {
     @transaction_give(c, starter, task, @code(@transaction_over))
     @store(task + 384, 1)
     @mysql_called()
+    // It is for the next one only, so each try says it.
+    let level = @load(@load(task + 336) + 40)
+    if level != 0 {
+        @mysql_command(c, 3, level)
+        @mysql_done(c)
+    }
     @mysql_command(c, 3, @word("start transaction"))
     @mysql_done(c)
 }
