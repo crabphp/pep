@@ -1716,7 +1716,7 @@ fn @http_held_by(owner: int, next: int) {
     @store(owner + 496, 0)
 }
 
-// From one to another, or to nobody, who has to close it then.
+// `place` is where the table of the files or of the locks has whose it is.
 fn @http_hands_on(place: int, next: int) {
     @store(@load(place) + 496, @load(@load(place) + 496) - 1)
     @store(place, next)
