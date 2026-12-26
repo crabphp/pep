@@ -119,9 +119,13 @@ foreach ([
                 let long = name.repeat(100)
                 turn()
                 [before[0], long.slice(0, 3), "{long.len / by}"] })
+            let first = async.attempt(fn() { let own = name + "-" + name
+                turn()
+                own })
             let after = [">" + name]
             before.join("") + (match same { Done { value } -> value.join(""), Mistake -> "never" }) +
-                (match part { Done { value } -> value.join(" "), Mistake { message, line } -> message + "{line}" }) + after[0]
+                (match part { Done { value } -> value.join(" "), Mistake { message, line } -> message + "{line}" }) + after[0] +
+                (match first { Done { value } -> value, Mistake -> "never" })
         }
         for line in async.map(["ab", "cd", "ef", "gh"], fn(name) { tried(name, if name == "cd" { zero } else { 2 }) + tried(name + "!", 1) }, 3) { print(line) }
         fn deep(n: int, zero: int): string {
@@ -138,7 +142,7 @@ foreach ([
             own + (match got { Done { value } -> "{value}", Mistake -> "" })
         }
         for n in 0..4 { print(failing(n) catch { Gone { name, seen } -> name + seen.join(",") }) }
-        PEP, "ab<2ab<2ab< aba 100>abab!<1ab!<1ab!< ab! 300>ab!\ncd<0cd<0Division by zero.18>cdcd!<1cd!<1cd!< cd! 300>cd!\nef<2ef<2ef< efe 100>efef!<1ef!<1ef!< ef! 300>ef!\ngh<2gh<2gh< ghg 100>ghgh!<1gh!<1gh!< gh! 300>gh!\n543210x012345\nown02\nown12\nown2?own2,own2?\nown3?own3,own3?\n"],
+        PEP, "ab<2ab<2ab< aba 100>abab-abab!<1ab!<1ab!< ab! 300>ab!ab!-ab!\ncd<0cd<0Division by zero.18>cdcd-cdcd!<1cd!<1cd!< cd! 300>cd!cd!-cd!\nef<2ef<2ef< efe 100>efef-efef!<1ef!<1ef!< ef! 300>ef!ef!-ef!\ngh<2gh<2gh< ghg 100>ghgh-ghgh!<1gh!<1gh!< gh! 300>gh!gh!-gh!\n543210x012345\nown02\nown12\nown2?own2,own2?\nown3?own3,own3?\n"],
     'large ones' => ["let all = async.attempt(fn() { \"x\".repeat(3000000) })\nmatch all { Done { value } -> print(value.len), Mistake -> {} }\nlet broken = async.attempt(fn() { var l = [\"a\".repeat(3000000)]\nl.push(l[0])\nl[2 + zero] })\nprint(match broken { Done -> \"done\", Mistake { line } -> \"{line}\" })", "3000000\n16\n"],
     // It leaves the function without a name, as it would one with a name.
     'a return in the work' => [<<<'PEP'

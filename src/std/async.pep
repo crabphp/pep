@@ -35,6 +35,7 @@
 
 // The piece of an async.attempt has no scratch memory of its own but goes on in that of its starter, which does nothing but wait. So what
 // it gives is where any other function would leave it, and nobody has to copy it. After a mistake the end goes back to where it was.
+// Until the piece is over nothing that runs in the starter may take scratch memory, which is @async_begin, @async_late and @async_rest.
 //
 // Whoever calls async.attempt or mysql.transaction waits for one piece, with this in the scratch memory of the call: 0 whether it
 // runs, 8 whether it has failed, as for async.map, 16 which of the two it is (1 or 2), 24 whether a transaction has to begin
@@ -600,11 +601,10 @@ fn @async_microseconds(): int {
 }
 
 fn @async_clock() {
-    let mark = @get(0)
-    let time = @scratch(16)
+    // Not in scratch memory: whoever has just started an async.attempt that waits looks here too, and all behind its end belongs to that.
+    let time = @get(46) + 1024
     @call(228, 1, time, 0)
     @set(56, @load(time))
-    @set(0, mark)
 }
 
 fn @async_loop(loop: int) {
