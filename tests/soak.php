@@ -1059,13 +1059,10 @@ final class Programs
         return array_values(array_filter(array_map(static fn(string $file): string => (string) @readlink($file), glob("/proc/{$id}/fd/*") ?: []), static fn(string $name): bool => $name !== ''));
     }
 
-    /** Seconds of a processor that it has used. */
+    /** Microseconds of a processor that it has used. */
     public static function worked(int $id): float
     {
-        $line = (string) @file_get_contents("/proc/{$id}/stat");
-        $parts = explode(' ', substr($line, (int) strrpos($line, ')') + 2));
-
-        return ((int) ($parts[11] ?? 0) + (int) ($parts[12] ?? 0)) / 100;
+        return (int) @file_get_contents("/proc/{$id}/schedstat") / 1_000;
     }
 }
 
@@ -1288,21 +1285,20 @@ $passed = static fn(): float => microtime(true) - $start;
 $say = static function (string $problem) use (&$wrong, $passed): void {
     $wrong[] = sprintf('after %d s: %s', $passed(), $problem);
 };
-$versions = $restarted = $killed = $downs = 0;
+$versions = $restarted = $killed = $orphans = $downs = 0;
 $version = 'one';
 $changed = 'changed-0';
 /** @var array<string, float> Workers that were told to stop, and when. */
 $stopping = [];
 $most = 0;
 $pauses = 0;
-$requests = $answersBefore = 0;
-$workedBefore = 0.0;
+$requests = 0;
 $costs = [];
 /** @var array<string, array<string, int>> What the steady ones used in the first pause. */
 $first = [];
 
 /** Whether all that was told to stop has done so in the right way. */
-$checkStopped = static function () use (&$stopping, $programs, $say, $pdo, $logs): void {
+$checkStopped = static function () use (&$stopping, $programs, $say, $pdo, $logs, $directory): void {
     foreach ($stopping as $name => $since) {
         $status = $programs->status("worker {$name}");
         if ($status === null) {
@@ -1314,6 +1310,7 @@ $checkStopped = static function () use (&$stopping, $programs, $say, $pdo, $logs
         }
         unset($stopping[$name]);
         $programs->forget("worker {$name}");
+        array_map(unlink(...), glob("{$directory}/jobs/{$name}-*") ?: []);
         $logs['workers']->read();
         if ($status !== 0 || !isset($logs['workers']->lines["{$name} says bye"])) {
             $say("worker {$name} was told to stop, and ended with status {$status} in the middle");
@@ -1357,15 +1354,30 @@ $isWanted = static fn(string $line): bool => preg_match('~^(Listening on http://
     || preg_match('/^soak\.pep:\d+:\d+  (There is no place -?\d+ in this list, whose `len` is \d+\.|This work has failed, and nobody has waited for it: .*)$/', $line) === 1
     || ($isStrict && preg_match('/^0 \d+$/', $line) === 1);
 
+/** Microseconds of a processor that the steady server needs for an answer, always to the same requests, as what the clients ask is by chance. */
+$costOf = static function () use ($steady, $workers): float {
+    $requests = implode('', array_map(static fn(string $target): string => "GET {$target} HTTP/1.1\r\nHost: x\r\n\r\n", ['/', '/churn?500', '/big?1000', '/together?n=7', '/sleep?0']));
+    $before = array_sum(array_map(Programs::worked(...), $workers));
+    $answers = 0;
+    // On some connections, so that both workers have some.
+    for ($i = 0; $i < 10; $i++) {
+        $socket = stream_socket_client("tcp://{$steady}");
+        stream_set_timeout($socket, 20);
+        fwrite($socket, str_repeat($requests, 10));
+        stream_socket_shutdown($socket, STREAM_SHUT_WR);
+        $answers += substr_count((string) stream_get_contents($socket), "HTTP/1.1 200 OK\r\n");
+    }
+
+    return (array_sum(array_map(Programs::worked(...), $workers)) - $before) / max(1, $answers);
+};
 /** All is quiet: is everything as it should be? */
 $pause = static function (bool $isLast) use (
-    &$wrong, &$first, &$pauses, &$requests, &$answersBefore, &$workedBefore, &$costs, &$stopping, &$most, &$changed, &$versions, &$restarted, &$killed, &$downs, &$state,
-    $programs, $directory, $clients, $wait, $say, $pdo, $probe, $steady, $replaced, $workers, $logs, $isWanted, $isStrict, $passed, $databasePort, $accounts, $checkStopped,
+    &$wrong, &$first, &$pauses, &$requests, &$costs, &$stopping, &$most, &$changed, &$versions, &$restarted, &$killed, &$orphans, &$downs, &$state,
+    $programs, $directory, $clients, $wait, $say, $pdo, $probe, $steady, $replaced, $workers, $costOf, $logs, $isWanted, $isStrict, $passed, $databasePort, $accounts, $checkStopped,
 ): void {
     $number = $isLast ? 'over' : (string) ++$pauses;
     file_put_contents("{$directory}/pause.new", $number);
     rename("{$directory}/pause.new", "{$directory}/pause");
-    $worked = array_sum(array_map(Programs::worked(...), $workers));
     $all = [];
     $isThere = $wait(static function () use (&$all, $clients, $directory, $number): bool {
         for ($i = 1; $i <= $clients; $i++) {
@@ -1415,6 +1427,7 @@ $pause = static function (bool $isLast) use (
         }
         unlink($answer);
     }
+    $costs[] = $cost = $costOf();
     // What nobody has used for three seconds goes back to Linux.
     sleep(6);
 
@@ -1544,14 +1557,9 @@ $pause = static function (bool $isLast) use (
     if ($answers < $sum - ($counts['hung up'] ?? 0) - ($counts['download hung up'] ?? 0)) {
         $say("{$sum} requests were asked, and the logs have only {$answers}");
     }
-    // How much of a processor an answer of the steady server takes, on whatever else this machine does.
-    $cost = 1_000_000 * ($worked - $workedBefore) / max(1, $logs['steady']->answers - $answersBefore);
-    $costs[] = $cost;
-    printf("%5d s: %d requests (+%d), %d jobs done (%d of them twice), %d wrong; %s; an answer takes %d us of a processor, the slowest small one %.1f ms; %d deadlocks, %d versions replaced, %d workers restarted and %d killed, the other service %d times away; %d MB at most\n",
-        $passed(), $sum, $sum - $requests, $jobs, $twice, count($wrong), implode('; ', $shown), $cost, $slowest, $deadlocks, $versions, $restarted, $killed, $downs, $most >> 10);
+    printf("%5d s: %d requests (+%d), %d jobs done (%d of them twice), %d wrong; %s; one of the same answers takes %d us of a processor, the slowest small one %.1f ms; %d deadlocks, %d versions replaced, %d workers restarted and %d killed with %d jobs begun, the other service %d times away; %d MB at most\n",
+        $passed(), $sum, $sum - $requests, $jobs, $twice, count($wrong), implode('; ', $shown), $cost, $slowest, $deadlocks, $versions, $restarted, $killed, $orphans, $downs, $most >> 10);
     $requests = $sum;
-    $answersBefore = $logs['steady']->answers;
-    $workedBefore = array_sum(array_map(Programs::worked(...), $workers));
     $state = $counts;
 };
 
@@ -1595,10 +1603,17 @@ while ($wrong === [] && $passed() < $seconds) {
     if ($now >= $next['restart']) {
         // Mostly told to stop, and sometimes killed. The next one is there before the last has gone.
         if (mt_rand(0, 3) === 0) {
+            // Best in the middle of a job, which another worker then has to take.
+            $its = $pdo->prepare('select count(*) from pep_soak_jobs where worker = ?');
+            $isBusy = static fn(): bool => $its->execute([$changed]) && (int) $its->fetchColumn() > 0;
+            $wait($isBusy, 2);
             $programs->tell("worker {$changed}", SIGKILL);
             $programs->wait("worker {$changed}", 5);
             $programs->forget("worker {$changed}");
+            $its->execute([$changed]);
+            $orphans += (int) $its->fetchColumn();
             $killed++;
+            array_map(unlink(...), glob("{$directory}/jobs/{$changed}-*") ?: []);
         } else {
             $programs->tell("worker {$changed}", SIGTERM);
             $stopping[$changed] = microtime(true);
@@ -1646,7 +1661,7 @@ if ($wrong !== []) {
     }
 }
 
-// Does an answer take longer at the end than after the warm-up? Not less than 10 pauses can say that.
+// Does an answer take longer at the end than after the warm-up? Not less than 12 pauses can say that.
 $part = intdiv(count($costs), 4);
 if ($part >= 3) {
     $middle = static function (array $all): float {
@@ -1654,7 +1669,7 @@ if ($part >= 3) {
         return $all[intdiv(count($all), 2)];
     };
     [$early, $late] = [$middle(array_slice($costs, 1, $part)), $middle(array_slice($costs, -$part))];
-    printf("an answer took %d us of a processor after the warm-up, and %d at the end\n", $early, $late);
+    printf("one of the same answers took %d us of a processor after the warm-up, and %d at the end\n", $early, $late);
     if ($late > 1.5 * $early) {
         $say('the steady server has become slower');
     }
