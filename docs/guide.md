@@ -38,7 +38,7 @@ print(2 > 1)         // -> true
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`
 - [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
 - [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`; [when a mistake must not end the rest](#work-that-may-make-a-mistake): `async.attempt`, `async.Outcome`
-- [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [many rows](#many-rows): `values ?`, [large results](#large-results): `mysql.each`, [transactions](#transactions): `mysql.transaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
+- [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [many rows](#many-rows): `values ?`, [large results](#large-results): `mysql.each`, [transactions](#transactions): `mysql.transaction`, `mysql.inTransaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
 - [Processes](#processes), [mistakes while running](#mistakes-while-running), and what [Pep does not have](#pep-does-not-have)
 
 ## Types
@@ -2372,7 +2372,44 @@ print(answer(5, 2).status)
 - **So everything in the function can happen more than once**, and only what it does in this database is taken back. Do nothing else in there: no mail, no call to a service, no file, no `shared.add`. Give back what is needed for that, and do it after the transaction.
 - It gives what the function gives, or `true` when that is nothing. A `return` in it leaves only the function, and what was done so far is kept. A mistake in the function takes all back, and is one of the request as always.
 - The function is a [piece of work](#work-that-runs-at-once), on the connection of the caller: what was set there before counts in it too. It has copies of its variables, so what it finds out is what it gives back. Pieces that it starts itself, and an `async.attempt` in it, have connections of their own and are not in the transaction.
-- One inside another is a mistake, as MySQL has only one at a time: let the inner function do its work without, and begin it further out. So are `commit`, `rollback` and `start transaction` in it, and statements with which MySQL ends a transaction, such as `create table`. `savepoint` works.
+- `commit`, `rollback` and `start transaction` in it are mistakes, and so are statements with which MySQL ends a transaction, such as `create table`. `savepoint` works.
+
+**One inside another is a part of it.** So a function that has to store two things together says so with `mysql.transaction`, and does not have to know whether whoever calls it has begun one:
+
+```pep server
+error Full
+
+fn note(text: string) fails mysql.Duplicate {
+    mysql.run("insert into notes (text) values (?)", text)?
+}
+
+fn book(seat: int, name: string) fails Full, mysql.Duplicate {
+    mysql.transaction(fn() {
+        note("{name} wants {seat}")?
+        let left: int = mysql.one("select count(*) from seats where id = ? and name is null for update", seat) catch { _ -> 0 }
+        if left == 0 { fail Full }
+        mysql.run("update seats set name = ? where id = ?", name, seat)?
+    })?
+}
+
+fn bookBoth(name: string): string fails mysql.Duplicate {
+    mysql.transaction(fn() {
+        note("{name} is here")?
+        book(1, name) catch { Full -> return "nothing", mysql.Duplicate -> return "nothing" }
+        book(2, name) catch { Full -> return "only one", mysql.Duplicate -> return "only one" }
+        "both"
+    })?
+}
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+print(bookBoth("Ada")?)
+```
+
+- When the inner one fails, what it did itself is taken back, with a `savepoint`, and the failure goes on. Who catches that goes on with the outer one, and all else that was done stays: in the example the note that Ada is here, and the first seat. Who passes it on lets the outer one fail, which takes back everything.
+- Nothing is kept for good before the end of the outer one.
+- After a deadlock the outer one begins again, from its first line. The `tries` of an inner one mean nothing, and another level than that of the outer one is a mistake.
+- After a `start transaction` it is a part of that in the same way. There a deadlock is a mistake, as nobody can begin it again.
+- `mysql.inTransaction()` says whether one is open. In a piece of `async.start` it is `false`, as that has a connection of its own.
 
 Without the function, `mysql.run("start transaction")` begins one and `mysql.run("commit")` keeps what it did, with a [`defer`](#cleaning-up) for all other ways out. A deadlock is a mistake there. What a request does not end is rolled back when it is over, also after a mistake. A script and a test have one connection for all they do, so there a forgotten `rollback` takes what comes next into the same transaction.
 

@@ -118,7 +118,7 @@ $source = $start . <<<'PEP'
         mysql.run("update pep_each set t = 'changed' where id = 1")?
         mysql.each("select * from pep_each order by id", fn(row: Row) { if row.id == 1 { fail Enough { t: row.t, row } } }) catch { Enough { t } -> print(t) }
         mysql.run("update pep_each set t = 'again' where id = 2")?
-        true
+        mysql.inTransaction()
     })?
     print(left)
     let both: list<string> = mysql.query("select t from pep_each where id < 3 order by id")
@@ -176,7 +176,7 @@ $server = proc_open(['taskset', '-c', cores(1), build($start . strtr(<<<'PEP'
             return http.text("one")
         }
         if request.path == "/wrong" { mysql.each("select id from pep_each order by id", fn(id: int) { if id == 3 { print(1 / (id - 3)) } }) }
-        http.text("false")
+        http.text("{mysql.inTransaction()}")
     }
     mysql.use("ADDRESS")
     http.serve("SERVER", handle)?

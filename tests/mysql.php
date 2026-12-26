@@ -962,11 +962,11 @@ foreach ([0, 2] as $checking) {
             true }) })) + " " + all())
         // What is not for it.
         print(told(async.attempt(fn() { mysql.transaction(fn() { add(1, 5)
-            mysql.transaction(fn() { add(1, 5) }) }) })))
+            mysql.transaction(fn() { add(1, 5) }, 3, mysql.Level.Serializable) }, 3, mysql.Level.ReadCommitted) })))
         for sql in ["start transaction", "  BEGIN", "commit", "Rollback"] { print(told(async.attempt(fn() { mysql.transaction(fn() { add(1, 5)
             mysql.run(mysql.raw(sql)) catch { mysql.Duplicate -> {} } }) }))) }
         print(told(async.attempt(fn() { mysql.run("start transaction")
-            mysql.transaction(fn() { add(1, 5) }) })))
+            mysql.transaction(fn() { add(1, 5) }, 3, mysql.Level.Serializable) })))
         print(told(async.attempt(fn() { mysql.transaction(fn() { true }, 0) })))
         mysql.transaction(fn() { mysql.run("savepoint a")
             add(1, 5)
@@ -1045,12 +1045,12 @@ foreach ([0, 2] as $checking) {
         3 MySQL: Unknown column 'nope' in 'field list' 70 130 0
         48 Division by zero. 70 130 0
         52 This work has failed, and nobody has waited for it: mysql.NoRow. Take its result with `async.wait`, and a `?` or a `catch`. 70 130 0
-        56 This is inside of another `mysql.transaction` already, and MySQL has only one at a time. Let this function do its work without one, and begin it where it is called.
+        56 This is a part of a transaction that is open already, and the level of that cannot change any more. Give the level where it begins.
         58 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: start transaction
         58 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out:   BEGIN
         58 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: commit
         58 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: Rollback
-        60 A transaction has begun already, with `start transaction`. Use `mysql.transaction` there too, or do this without it.
+        60 This is a part of a transaction that is open already, and the level of that cannot change any more. Give the level where it begins.
         61 The `tries` of `mysql.transaction` can be 1 to 100. This is 0.
         70 130 0
         66 This statement has ended the transaction and kept what it did so far, as MySQL does for some. Do it outside of `mysql.transaction`: create table if not exists pep_none (id int)
@@ -1071,6 +1071,8 @@ foreach ([0, 2] as $checking) {
 
         TEXT, 0], [$output, $status]);
 }
+
+require __DIR__ . '/joined-transactions.php';
 
 // In requests: two take two rows in opposite order, with a function and as it was before there was one.
 $pdo->exec('delete from pep_stock');

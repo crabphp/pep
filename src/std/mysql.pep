@@ -192,7 +192,7 @@ fn @mysql_wait_for_one(d: int, task: int): int {
 
 // At the end of a task, also when a mistake ended it.
 fn @mysql_end(c: int) {
-    let task = @get(46)
+    let task = @get(46) // AGAIN: @store(task + 384, 0)
     if @load(task + 168) != c { return }
     @store(task + 168, 0)
     if @load(c + 8) == 1 {
@@ -215,7 +215,7 @@ fn @mysql_end(c: int) {
     // ATTEMPT: @mysql_close(c)
     // ATTEMPT: return
     // ATTEMPT: }
-    let d = @load(c + 88)
+    let d = @load(c + 88) // AGAIN: @store(c + 120, 0)
     let next = @load(d + 48)
     if next == 0 {
         @store(c + 104, @get(56))
@@ -1367,4 +1367,10 @@ fn @mysql_sure(sql: int, kinds: int, values: int, duplicate: int): int {
     let done = @mysql_run(sql, kinds, values, duplicate)
     if @get(6) != 0 { @mysql_stop(@join(@word("MySQL: "), @load(done))) }
     done
+}
+
+// Whether a transaction is open here: in the function of `mysql.transaction`, and after a `start transaction`.
+fn mysql.inTransaction(): bool {
+    let c = @load(@get(46) + 168)
+    c != 0 && @load(c + 24) % 2 == 1
 }
