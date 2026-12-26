@@ -79,6 +79,12 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
     // kill
     if !isAll { @call(62, id, 9, 0) }
     let status = @run_status(id)
+    // A mistake ends this here, and in a server only this request: then these two would stay for ever.
+    if @load(lengths) + @load(lengths + 8) + 1024 > @get(48) - @get(0) {
+        @call(11, output, room, 0)
+        @call(11, errors, room, 0)
+        @no_memory()
+    }
     let result = program.Result { status, output: @value(@copied_text(output, @load(lengths))), errors: @value(@copied_text(errors, @load(lengths + 8))) }
     @call(11, output, room, 0)
     @call(11, errors, room, 0)

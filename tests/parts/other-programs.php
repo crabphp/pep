@@ -153,6 +153,13 @@ $folder = files(['a.pep' => <<<'PEP'
         assert all.errors == ""
         assert all.output == "quick at once, 5"
     }
+    // More than a request has room for. What was read is not kept.
+    test "too much for a request" {
+        let server = http.start(fn(request) { http.text("{(program.run("head", ["-c", "300000000", "/dev/zero"], "", [], 400000000) catch { _ -> program.Result { status: 1, output: "", errors: "" } }).status}") })
+        for i in 0..2 { assert http.get(server.address)?.status == 500 }
+        let used = file.read("/proc/{server.processes[0]}/status")?.lines().find(fn(line) { line.startsWith("VmRSS:") }) ?? ""
+        assert (used.replace("VmRSS:", "").replace("kB", "").trim().toInt() ?? 1000000) < 100000
+    }
     PEP, 'silent.php' => <<<'PHP'
     <?php
     $stream = stream_socket_client('tcp://' . substr($argv[1], 7));
@@ -175,4 +182,4 @@ $folder = files(['a.pep' => <<<'PEP'
     }
     PHP]);
 putenv('PHP=' . PHP_BINARY);
-same('in a server', ["ok      others go on\nok      others go on after the last output\n2 of 2 tests passed\n", '', 0], execute(['timeout', '30', $pep, 'test', "{$folder}/a.pep", "{$folder}/ask.php", "{$folder}/silent.php"]));
+same('in a server', ["ok      others go on\nok      others go on after the last output\nok      too much for a request\n3 of 3 tests passed\n", '', 0], execute(['timeout', '30', $pep, 'test', "{$folder}/a.pep", "{$folder}/ask.php", "{$folder}/silent.php"]));
