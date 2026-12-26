@@ -1555,7 +1555,7 @@ $pause = static function (bool $isLast) use (
         // It looks once a second what it can give back. A page or two stay for each request or piece that there ever was at once.
         $wait(static function () use (&$now, &$allowed, $id, $databasePort, $before): bool {
             $now = Programs::look($id, $databasePort);
-            $allowed = ($before === null ? 1_000 : $before['KB'] + 400) + 8 * max(0, ($now['tasks'] ?? 0) - ($before['tasks'] ?? 0));
+            $allowed = $before === null ? 700 + 4 * ($now['tasks'] ?? 0) : $before['KB'] + 400 + 8 * max(0, ($now['tasks'] ?? 0) - $before['tasks']);
             return $now === null || $now['KB'] <= $allowed;
         }, $isStrict ? 0 : 10);
         if ($now === null) {
