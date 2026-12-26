@@ -3674,3 +3674,12 @@ let c = if b.len == 0 { [] } else if b.len == 1 { ["k": 1] } else { [] }
 "text"["key"]
 ----
 6:7 Only a map has keys, and this is a `string`. A text has `slice(from, to)` for a part of it, by numbers, and `indexOf(part)` for where something starts.
+====
+# What to write for a parameter that only a type further away would say comes from what is asked of it.
+struct Link { id: int, title: string }
+struct Order<T> { of: fn(T): int }
+fn up<T>(of: fn(T): int): Order<T> { Order { of } }
+let all = [up(fn(link) { link.id })]
+----
+4:18 Nothing here says what `link` is, so it needs a type.
+Write: link: Link

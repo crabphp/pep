@@ -99,6 +99,7 @@ final class Generics
      * @param \Closure(Expression, Type, Type, string): void $need Refuses a value that does not fit.
      * @param \Closure(StructDeclaration|EnumDeclaration, Type, array<string, Type>): void $fill Gives a type its fields or variants.
      * @param \Closure(FunctionDeclaration, array<string, Type>): Signature $signature
+     * @param \Closure(string, Ast\Block): string $guessed What to write as the type of a parameter, from what is asked of it.
      */
     public function __construct(
         array $declarations,
@@ -108,6 +109,7 @@ final class Generics
         private readonly \Closure $need,
         private readonly \Closure $fill,
         private readonly \Closure $signature,
+        private readonly \Closure $guessed,
     ) {
         $this->told = new \SplObjectStorage();
         foreach ($declarations as $node) {
@@ -681,7 +683,7 @@ final class Generics
      *
      * Values that have a type of their own count first, those for a `list<T>` before those for a `T`, as a `T` also takes
      * what fits in it: between them comes what is expected. Then those that can be several things, such as `1` and
-     * `[]`, and at last functions, which mostly need to know what they get.
+     * `[]`, and at last functions, which mostly need to know what they get. What such a function says itself is known before these.
      *
      * @param string $name Of what is used.
      * @param list<array{Expression, Type, string}> $given Each value, the type with a `T` that it is for, and who takes it.
@@ -717,6 +719,10 @@ final class Generics
                         $types = $more;
                     }
                 }
+            }
+            if ($round === 2 && array_diff_key(array_flip(array_map(spl_object_id(...), $this->parameters[$name])), $types) !== []) {
+                // `each([up(fn(link) { link.id })], fn(link: Link) { ... })`: the last one says it for the first.
+                $types += $this->typesOf($name, $this->written($given));
             }
             foreach ($indexes as $index) {
                 [$node, $type, $who] = $given[$index];
@@ -901,7 +907,7 @@ final class Generics
                 self::isKnown($parameter, $types) => $this->with($parameter, $types, $position),
                 $written === null => Type::anything(),
                 $written->type !== null => ($this->type)($written->type, null),
-                default => throw Habits::untyped($written, isPart: $isPart),
+                default => throw Habits::untyped($written, ($this->guessed)($written->name, $node->body), $isPart),
             };
         }
 

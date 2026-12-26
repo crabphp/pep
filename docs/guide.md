@@ -772,7 +772,7 @@ let empty: Loaded<int> = Loaded.Missing
 print(empty == Loaded.Found { value: 1 })                       // -> false
 ```
 
-- In a type the types are written, `Page<Link>`, and with a value or a call never: `Page { ... }` and `first(names)`. What each `T` is follows from the values and from the type that is expected. When both do not tell, as with `read` above, write the type on the `let`.
+- In a type the types are written, `Page<Link>`, and with a value or a call never: `Page { ... }` and `first(names)`. What each `T` is follows from the values and from the type that is expected. A type that one function in the call says for its parameter counts for the functions before it too. When both do not tell, as with `read` above, write the type on the `let`.
 - Nothing is known of a `T`. It can be stored, passed on, given back and compared with `==`, and it can go into a text, `json.write`, `json.read` and MySQL. For all else take a function, as `find` does, or `less: fn(T, T): bool`.
 - Some types cannot do what a function does with its `T`, such as a function in `json.write` or a `bool` as the key of a `map<K, int>`. The message names the line that chose the type, and the line that it does not work in.
 - A function like this is a value where the type says which one: `let f: fn(list<int>): int? = first`.
@@ -2807,25 +2807,26 @@ print(bookBoth("Ada")?)
 - Nothing is kept for good before the end of the outer one.
 - After a deadlock the outer one begins again, from its first line. The `tries` of an inner one mean nothing, and another level than that of the outer one is a mistake.
 - After a `start transaction` it is a part of that in the same way. There a deadlock is a mistake, as nobody can begin it again.
-- An [`async.attempt`](#work-that-may-make-a-mistake) in it is a part of it too, and a mistake takes back what the attempt did, as a failure does with an inner `mysql.transaction`:
-
-  ```pep server
-  fn count(day: string) { mysql.run("insert into days (day, visits) values (?, 1) on duplicate key update visits = visits + 1", day) catch { _ -> {} } }
-
-  mysql.use("mysql://user:password@127.0.0.1:3306/shop")
-  mysql.transaction(fn() {
-      count("2026-12-27")
-      let outcome = async.attempt(fn() {
-          count("all")
-          print(1 / [0][0])
-      })
-      match outcome { Done -> {}, Mistake { message } -> count("wrong") }
-  })
-  // "2026-12-27" and "wrong" are counted, and "all" is not.
-  ```
-
-  A failure that comes out of the attempt takes back nothing by itself, as that of any other function. Who wants that puts a `mysql.transaction` in it. After a deadlock in the attempt all begins again, from the first line of the outer one. When the attempt has ended the transaction, as with `create table` or a lost connection, that is a mistake of the outer one as well, which cannot go on.
 - `mysql.inTransaction()` says whether one is open. In a piece of `async.start` it is `false`, as that has a connection of its own.
+
+**An [`async.attempt`](#work-that-may-make-a-mistake) in it is a part of it too**, and a mistake takes back what the attempt did, as a failure does with an inner `mysql.transaction`:
+
+```pep server
+fn count(day: string) { mysql.run("insert into days (day, visits) values (?, 1) on duplicate key update visits = visits + 1", day) catch { _ -> {} } }
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+mysql.transaction(fn() {
+    count("2026-12-27")
+    let outcome = async.attempt(fn() {
+        count("all")
+        print(1 / [0][0])
+    })
+    match outcome { Done -> {}, Mistake { message } -> count("wrong") }
+})
+// "2026-12-27" and "wrong" are counted, and "all" is not.
+```
+
+A failure that comes out of the attempt takes back nothing by itself, as that of any other function. Who wants that puts a `mysql.transaction` in it. After a deadlock in the attempt all begins again, from the first line of the outer one. When the attempt has ended the transaction, as with `create table` or a lost connection, that is a mistake of the outer one as well, which cannot go on.
 
 Without the function, `mysql.run("start transaction")` begins one and `mysql.run("commit")` keeps what it did, with a [`defer`](#cleaning-up) for all other ways out. A deadlock is a mistake there. What a request does not end is rolled back when it is over, also after a mistake. A script and a test have one connection for all they do, so there a forgotten `rollback` takes what comes next into the same transaction.
 
