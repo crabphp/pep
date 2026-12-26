@@ -18,13 +18,13 @@
 // may go, 48 and 49 the end and the start of its scratch memory, 50 to 55 for
 // JSON, 56 the time in seconds,
 // 12 what mysql.pep does once a second or 0, 13 the page of shared.pep or 0, 14 the roots that the client trusts or 0,
-// 33 and 34 what the last mistake said, for http.mistake, 35 and 36 for files.pep, 15 the files that are read line by line or 0, 16 the locks on files or 0,
+// 33 and 34 what the last mistake said, for http.mistake, 35 and 36 for files.pep, 15 the files that are read line by line or 0, 39 those that are written piece by piece or 0, 28 how JSON is read (see fields.pep), 16 the locks on files or 0,
 // 7 and 8 what the hashes of this process are mixed with, 57 the first task that can go on, 60 where the program called
 // the library (a text), 62 the guard.
 //
 // TASKS is how many there can be: 4096, or more in a program with streams, which may wait for hours.
 //
-// CHECKING is 0; or 1 to fill freed memory with junk and not use it again; or
+// What follows WRITES in a comment is for a program with writing.pep. CHECKING is 0; or 1 to fill freed memory with junk and not use it again; or
 // 2 to fill it and use it again at once.
 
 fn @start() {
@@ -2436,7 +2436,7 @@ fn @task_main(task: int) {
 // What has to happen at the end of a task, such as giving back a connection. It
 // may wait, so whoever has started something that others could see does this first.
 fn @task_settle() {
-    let task = @get(46)
+    let task = @get(46) // WRITES: if @get(39) != 0 { @guarded(@load(@get(39) + 8), task) }
     let last = @load(task + 112)
     if last == 0 { return }
     @store(task + 112, 0)

@@ -35,7 +35,7 @@ Write: User { ...user, name: "Dau" }
 # What is called almost like that, or like it with more behind it.
 let a = file.readAll("x")
 ----
-1:9 There is no such thing in `file`. It has `Problem`, `read`, `write`, `replace`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `changed`, `mode`, `setMode`, `list`, `lock`, `unlock`, `Reader`, `open`, `line` and `close`.
+1:9 There is no such thing in `file`. It has `Problem`, `read`, `write`, `replace`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `changed`, `mode`, `setMode`, `list`, `lock`, `unlock`, `Reader`, `open`, `line`, `close`, `Writer`, `create`, `put` and `finish`.
 Write: file.read
 ====
 fn handle(r: http.Request): http.Response { http.text("") }
@@ -179,7 +179,7 @@ Write: '/users/{id}'
 let time = 5
 print("/{file}")
 ----
-2:10 There is no such thing in `file`. It has `Problem`, `read`, `write`, `replace`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `changed`, `mode`, `setMode`, `list`, `lock`, `unlock`, `Reader`, `open`, `line` and `close`. If this `{` is meant as it is, write `\{`, or put the text in `'`.
+2:10 There is no such thing in `file`. It has `Problem`, `read`, `write`, `replace`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `changed`, `mode`, `setMode`, `list`, `lock`, `unlock`, `Reader`, `open`, `line`, `close`, `Writer`, `create`, `put` and `finish`. If this `{` is meant as it is, write `\{`, or put the text in `'`.
 Write: '/{file}'
 ====
 print("{name(1)}")
@@ -1815,12 +1815,12 @@ Write: Stop
 Write: Stop
 10:29 `Problems` is listed twice.
 11:30 This function has to say that it can fail with `Gone`.
-Write: fails Stop, Gone
+Write: fails Problems
 12:8 `Problems` is a set of errors, and stands only after `fails`.
 Write: fails Problems
 13:9 `Problems` is a set of errors, and stands only after `fails`.
 Write: fails Problems
-14:9 `c` can fail with `Stop` and `Gone`. Pass that on with `?`, or handle it with `catch`.
+14:9 `c` can fail with `Problems`, which is `Stop` and `Gone`. Pass that on with `?`, or handle it with `catch`.
 Write: c(...)?
 15:22 `Problems` is a set of errors, and an arm is for one. All that are left have the arm `_`.
 Write: _ -> ...
@@ -2370,7 +2370,7 @@ type Bad = A | B
 fn f<T>(x: T): T fails Bad { fail A }
 f(1)
 ----
-5:1 `f` can fail with `A` and `B`. Pass that on with `?`, or handle it with `catch`.
+5:1 `f` can fail with `Bad`, which is `A` and `B`. Pass that on with `?`, or handle it with `catch`.
 Write: f(...)?
 ====
 # Values for MySQL that are chosen while running.
@@ -2901,7 +2901,7 @@ Write: file.lock(...)?
 ====
 test "a" { assert test.runn().status == 0 }
 ----
-1:19 There is no such thing in `test`. It has `run`, `Process`, `start`, `output`, `wait`, `stop`, `kill`, `setTime` and `forward`.
+1:19 There is no such thing in `test`. It has `run`, `Process`, `start`, `output`, `wait`, `stop`, `kill`, `setTime`, `forward` and `until`.
 Write: test.run
 ====
 # A `$` before a name, as in PHP, where there is such a variable.
@@ -3097,7 +3097,7 @@ test "a" { test.setTime("2026-12-25") }
 test "b" { test.advance(5) }
 ----
 1:25 `test.setTime` needs an `int`, and this is a `string`.
-2:12 There is no such thing in `test`. It has `run`, `Process`, `start`, `output`, `wait`, `stop`, `kill`, `setTime` and `forward`.
+2:12 There is no such thing in `test`. It has `run`, `Process`, `start`, `output`, `wait`, `stop`, `kill`, `setTime`, `forward` and `until`.
 ====
 # The scripts that tests run.
 fn go(script: string) { test.start(script) }
@@ -3533,3 +3533,71 @@ let g: Event = json.read("[]", true)?
 ----
 2:16 The second value of `json.read` is a `json.Mode`.
 Write: json.read("[]", json.Mode.Strict)
+====
+# What a function in a list, a field or a call gets, where only the type of the variable could say it.
+struct Column<T> { value: fn(T): string }
+struct Link { title: string }
+let by = match 1 { 1 -> [Column { value: fn(t) { t.title } }], _ -> [] }
+let one = Column { value: fn(t) { t.title } }
+let f = fn(t) { t }
+let g: list<Column<Link>> = match 1 { 1 -> [Column { value: fn(t) { t.title } }], _ -> [] }
+print(fn(t) { t })
+----
+3:45 Nothing here says what `t` is. Write the type of `by`, and it follows from that.
+Write: let by: ... =
+4:30 Nothing here says what `t` is. Write the type of `one`, and it follows from that.
+Write: let one: ... =
+5:12 Nothing here says what `t` is, so it needs a type.
+Write: t: int
+7:10 Nothing here says what `t` is, so it needs a type.
+Write: t: int
+====
+# A set of errors is named before what is in it.
+error A
+error B { n: int }
+error C
+type Problems = A | B | C
+type Two = A | B
+fn all(n: int): int fails Problems { if n == 1 { fail A }
+if n == 2 { fail B { n } }
+if n == 3 { fail C }
+n }
+fn two(n: int): int fails Two { if n == 1 { fail A }
+if n == 2 { fail B { n } }
+n }
+fn only(n: int): int fails A { if n == 1 { fail A }
+n }
+all(1)
+fn x(): int { all(1)? }
+fn y(): int { all(1) }
+fn z(): int fails C { two(1)? }
+fn w(): int { all(1) catch { A -> 1 } }
+fn v(): int { only(1)? }
+fn u(): int fails A { two(1)? }
+----
+15:1 `all` can fail with `Problems`, which is `A`, `B` and `C`. Pass that on with `?`, or handle it with `catch`.
+Write: all(...)?
+16:21 This function has to say that it can fail with `Problems`, which is `A`, `B` and `C`.
+Write: fails Problems
+17:15 `all` can fail with `Problems`, which is `A`, `B` and `C`. Handle it with `catch`. To pass it on with `?`, this function has to say `fails Problems`.
+Write: all(...) catch { A -> ..., B -> ..., C -> ... }
+18:29 This function has to say that it can fail with `Two`, which is `A` and `B`.
+Write: fails Problems
+19:22 `all` can also fail with `B` and `C`. Handle it, or pass it on with `?` after the `}`.
+Write: B -> ...
+20:22 This function has to say that it can fail with `A`.
+Write: fails A
+21:29 This function has to say that it can fail with `B`.
+Write: fails Two
+====
+# A transaction that can only fail, and a writer that is no reader.
+error Halfway
+mysql.transaction(fn() { fail Halfway }) catch { Halfway -> {} }
+let o = async.attempt(fn() { fail Halfway }) catch { Halfway -> async.Outcome.Done { value: true } }
+let out = file.create("x")?
+file.close(out)
+file.line(out)
+----
+5:12 `file.close` needs `file.Reader`, and this is `file.Writer`.
+Write: file.finish(out)?
+6:11 `file.line` needs `file.Reader`, and this is `file.Writer`.

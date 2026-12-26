@@ -19,6 +19,9 @@ final class TestRun
     private int $files = 0;
     private int $wrong = 0;
 
+    /** How many of those that are wrong could not be compiled. */
+    private int $refused = 0;
+
     /** @var array<string, true> The places of mistakes that were told: those in a file that many use are told once. */
     private array $said = [];
 
@@ -71,7 +74,14 @@ final class TestRun
             echo "There are no tests below {$folder}. Write one: test \"adds\" { assert 1 + 1 == 2 }\n";
             return 1;
         }
-        echo "{$this->passed} of {$this->all} tests passed in {$this->files} ", $this->files === 1 ? 'file' : 'files', $this->wrong === 0 ? '' : ", and {$this->wrong} could not be tested", "\n";
+        $files = static fn(int $count): string => $count . ($count === 1 ? ' file' : ' files');
+        // Those that ran, and apart from them what never got to its tests.
+        $ran = $this->files - $this->refused;
+        echo implode(', and ', array_filter([
+            $ran === 0 ? '' : "{$this->passed} of {$this->all} tests passed in {$files($ran)}",
+            $this->wrong === $this->refused ? '' : $files($this->wrong - $this->refused) . ' did not get to the end',
+            $this->refused === 0 ? '' : $files($this->refused) . ' did not compile',
+        ])), "\n";
 
         return $this->wrong === 0 && $this->passed === $this->all ? 0 : 1;
     }
@@ -88,6 +98,7 @@ final class TestRun
         if ($file->problems !== []) {
             $this->files++;
             $this->wrong++;
+            $this->refused++;
             echo "{$file->path}\nFAILED  has mistakes, or uses a file that has\n";
             ($this->report)($file->path, array_values(array_filter($file->problems, function (Problem $problem) use ($file): bool {
                 $key = ($problem->position->file ?? $file->path) . ":{$problem->position->line}:{$problem->position->column}";

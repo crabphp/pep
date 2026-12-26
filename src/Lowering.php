@@ -297,6 +297,10 @@ final class Lowering
             $this->called['@async_end'] = true;
             $this->add(new Ir\Call(null, '@async_end', []));
         }
+        if (($name === self::SCRIPT || $name === self::TESTED) && isset($this->program->functions['@writes_end'])) {
+            $this->called['@writes_end'] = true;
+            $this->add(new Ir\Call(null, '@writes_end', []));
+        }
         $this->leave($result);
         $this->failingTest();
 

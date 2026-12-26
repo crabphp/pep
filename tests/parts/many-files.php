@@ -176,7 +176,7 @@ foreach ([
     'no use, for a type' => [['main.pep' => "fn f(u: users.User) { }"], ['main.pep:1:9 There is no file `users` here. Name it at the top. Write: use "users"']],
     'no use, for a value' => [['main.pep' => "let a = users.User { name: \"a\" }"], ['main.pep:1:9 There is no file `users` here. Name it at the top. Write: use "users"']],
     'no use, for a failure' => [['main.pep' => "fn f() { }\nf() catch { users.Gone -> 1 }"], ['main.pep:2:13 There is no file `users` here. Name it at the top. Write: use "users"']],
-    'not in the library' => [['main.pep' => 'fn f(u: json.Wrong) { }'], ['main.pep:1:9 There is no such thing in `json`. It has `read`, `write`, `Problem`, `Invalid`, `valid`, `Read`, `readAll`, `Field`, `changed`, `isThere`, `valueOf`.']],
+    'not in the library' => [['main.pep' => 'fn f(u: json.Wrong) { }'], ['main.pep:1:9 There is no such thing in `json`. It has `read`, `write`, `Problem`, `Invalid`, `valid`, `Read`, `readAll`, `Mode`, `Raw`, `rawOf`, `Field`, `changed`, `isThere`, `valueOf`.']],
     'without the name of the file' => [['main.pep' => "use \"users\"\nlet a = find()"], ['main.pep:2:9 There is no function `find`. Write: users.find']],
     'a type without the name of the file' => [['main.pep' => "use \"users\" as people\nfn f(u: User) { }\nlet a = User { name: \"a\" }\nlet b = Level.High\nfn g() fails Gone { }"], [
         'main.pep:2:9 There is no type `User`. Write: people.User',
@@ -405,6 +405,6 @@ file_put_contents("{$folder}/deep.pep", "pub fn one(): int { true }\ntest \"one\
 file_put_contents("{$folder}/good.pep", "test \"good\" { assert 1 == 1 }");
 file_put_contents("{$folder}/killed.pep", "test \"good\" { assert 1 == 1 }\ntest \"deep\" { print(deep(1)) }\nfn deep(n: int): int { deep(n + 1) + 1 }");
 same('mistakes in a folder are said once', [
-    "deep.pep\nFAILED  has mistakes, or uses a file that has\ngood.pep\nok      good\nkilled.pep\nok      good\nFAILED  deep\nmain.pep\nFAILED  has mistakes, or uses a file that has\nshop/users.pep\nFAILED  has mistakes, or uses a file that has\n2 of 3 tests passed in 5 files, and 3 could not be tested\n",
+    "deep.pep\nFAILED  has mistakes, or uses a file that has\ngood.pep\nok      good\nkilled.pep\nok      good\nFAILED  deep\nmain.pep\nFAILED  has mistakes, or uses a file that has\nshop/users.pep\nFAILED  has mistakes, or uses a file that has\n2 of 3 tests passed in 2 files, and 3 files did not compile\n",
     "deep.pep:1:21  `one` gives back an `int`, not a `bool`.\nkilled.pep:3:4  Too many calls inside each other.\n", 1,
 ], execute("cd {$folder} && {$pep} test"));

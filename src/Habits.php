@@ -8,6 +8,7 @@ use Pep\Ast\Binary;
 use Pep\Ast\Boolean;
 use Pep\Ast\Call;
 use Pep\Ast\Decimal;
+use Pep\Ast\Declaration;
 use Pep\Ast\Expression;
 use Pep\Ast\Field;
 use Pep\Ast\FunctionOf;
@@ -527,5 +528,23 @@ final class Habits
             'tohex' => $isFloat ? null : 'toString(16)',
             default => null,
         };
+    }
+
+    private const string UNTYPED = ' is, so it needs a type, or what this is a part of does.';
+
+    /** A parameter of a function without a name, where nothing around that says what it gets. */
+    public static function untyped(Parameter $parameter, bool $isPart = false): Problem
+    {
+        return new Problem($parameter->position, "Nothing here says what `{$parameter->name}`" . ($isPart ? self::UNTYPED : ' is, so it needs a type.'), "{$parameter->name}: int");
+    }
+
+    /** The same in a part of what a variable gets: when the type of that is written, all in it follows. */
+    public static function typeOfVariable(Declaration $node, Problem $problem): Problem
+    {
+        if ($node->type !== null || !str_ends_with($problem->getMessage(), self::UNTYPED)) {
+            return $problem;
+        }
+
+        return new Problem($problem->position, substr($problem->getMessage(), 0, -strlen(self::UNTYPED)) . " is. Write the type of `{$node->name}`, and it follows from that.", ($node->changes ? 'var ' : 'let ') . "{$node->name}: ... =");
     }
 }

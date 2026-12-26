@@ -330,7 +330,7 @@ fn @async_let_go(place: int) {
 
 // At the end of an async.attempt. After a mistake they are closed. Else they are open for whoever goes on, and belong to the one around it.
 fn @async_give_back(task: int, isRight: bool) {
-    let attempt = @load(task + 352)
+    let attempt = @load(task + 352) // ATTEMPT WRITES: @writes_give_back(task, attempt, isRight)
     if attempt == 0 || attempt != @load(task + 336) || @load(attempt + 32) == 0 { return }
     // ATTEMPT FILE: @file_give_back(attempt, isRight)
     // ATTEMPT LINES: @lines_give_back(attempt, isRight) // ATTEMPT OPEN: @opens_give_back(attempt, isRight)
@@ -460,7 +460,7 @@ fn @async_goes_on(task: int): bool {
 fn @async_exit(status: int) {
     let task = @get(46)
     if task == 17592186044416 && @get(21) == 1 {
-        @flush()
+        @flush() // WRITES: @writes_end()
         @call(231, status, 0, 0)
     }
     if @get(21) == 1 { @async_stop(@word("`program.exit` inside a piece of work would end the others in the middle. Give back what is wrong, and call it in the script.")) }

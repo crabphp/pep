@@ -181,7 +181,7 @@ fn @test_failed() {
 
 // The last step of each test.
 fn @test_passed() { // ASYNC: @async_end()
-    @flush()
+    @flush() // WRITES: @writes_end()
     @syscall(231, 0, 0, 0, 0, 0, 0)
 }
 

@@ -108,6 +108,8 @@ On an i5-9400F with one processor for the server, 10 uploads of 200 MB at the sa
 
 **Lines.** A `file.Reader` is only a number. What was read, and how far, is in a table of the process, at the number that Linux gives to the file. The number of a reader is never used twice, so one that is closed, or that a program made up, is not in the table and gives nothing. Nothing happens when a value goes away, so the file is closed after its last line, by `file.close`, or by Linux at the end.
 
+**Pieces.** A `file.Writer` is such a number too, with a table of its own in `writing.pep`, where each has 64 KB of room and the request or the script that it belongs to. `@task_settle`, the end of a script and `program.exit` write what is left of them, in lines of the runtime that only a program with that file has.
+
 **Locks.** `file.lock` is a `flock` on a file of its own, as the real one is often replaced by another with the same name, which would leave the lock behind. Linux gives it back when the process is gone. A table of the locks that this process has finds the second one on the same file, which would wait for ever.
 
 **Other programs.** `program.run` is in `run.pep`: `fork` and `execve`, with a pipe for each stream and one more that closes when the program has started, or says why not. All three streams are served at the same time with `poll`, so neither side waits for the other. In a server the task watches them with epoll, and others go on. When the program has closed them and still runs, the task waits for a `pidfd` in the same way. Linux ends the program with the one that started it, with TERM, and in a test with KILL.

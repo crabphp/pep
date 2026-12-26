@@ -202,7 +202,7 @@ foreach (range(0, 7) as $number) {
     $together .= "{$folder}/{$number}.pep\nsaid {$number}\nwarned {$number}\nok      a {$number}\n" . ($number === 5 ? "{$folder}/5.pep:LINE  This is not so: 5 != 5\n" : '') . "{$second} b {$number}\n";
 }
 $wrong = "FAILED  has mistakes, or uses a file that has\n";
-$rest = "{$folder}/8.pep\n{$wrong}{$folder}/9.pep\n{$wrong}{$folder}/lib/wrong.pep\n{$wrong}15 of 16 tests passed in 11 files, and 3 could not be tested\n";
+$rest = "{$folder}/8.pep\n{$wrong}{$folder}/9.pep\n{$wrong}{$folder}/lib/wrong.pep\n{$wrong}15 of 16 tests passed in 8 files, and 3 files did not compile\n";
 [$output, $errors, $status] = execute([$pep, 'test', $folder]);
 same('a folder', [$expected . $rest, 1], [$output, $status]);
 same('a mistake in a file that others use is told once', 1, substr_count($errors, 'lib/wrong.pep:1:'));

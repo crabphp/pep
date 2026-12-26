@@ -866,8 +866,7 @@ class Checker
         }
         $parameters = [];
         foreach ($node->parameters as $index => $parameter) {
-            $parameters[] = $parameter->type !== null ? $this->type($parameter->type) : $wanted->parameters[$index]
-                ?? throw new Problem($parameter->position, "Nothing here says what `{$parameter->name}` is, so it needs a type.", "{$parameter->name}: int");
+            $parameters[] = $parameter->type !== null ? $this->type($parameter->type) : $wanted->parameters[$index] ?? throw Habits::untyped($parameter);
         }
         $result = $node->result !== null ? $this->resultOf($node->result, $node->fails) : $wanted?->result ?? Type::nothing();
         $isFound = $node->fails === [] && $expected?->takesAnyFailure() === true;
@@ -910,7 +909,8 @@ class Checker
                     $this->body($body, $result, 'This function', $node->position);
                 }
             } elseif ($result === Type::anything()) {
-                if ($before === count($this->problems) && $given === Type::nothing() && $this->isOnlyDone) {
+                // What can only fail gives nothing either.
+                if ($before === count($this->problems) && $this->isOnlyDone && ($given === Type::nothing() || $given === Type::never())) {
                     $done = new Boolean($position = $node->body->position, true);
                     $body = new Block($position, [...$body->statements, $done]);
                     $given = $this->types[$done] = Type::bool();
@@ -1185,6 +1185,7 @@ class Checker
         $type = null;
         $outside = $this->declaring;
         $this->declaring = $node->name;
+        $before = count($this->problems);
         try {
             $given = $node->type === null ? null : $this->type($node->type);
             $type = $given;
@@ -1192,6 +1193,9 @@ class Checker
             if ($given !== null && $given !== $type) {
                 throw new Problem($node->value->position, "`{$node->name}` is {$given->described()}, but this is {$type->described()}.", self::convert($given, $type, $node->value));
             }
+            $this->problems = [...array_slice($this->problems, 0, $before), ...array_map(static fn(Problem $problem): Problem => Habits::typeOfVariable($node, $problem), array_slice($this->problems, $before))];
+        } catch (Problem $problem) {
+            throw Habits::typeOfVariable($node, $problem);
         } finally {
             $this->declaring = $outside;
             $this->declare($node->name, $node->position, $type, $node->changes, $node);
@@ -1504,8 +1508,7 @@ class Checker
             throw new Problem($position, 'Where this function goes, nothing handles ' . self::names($missing) . '. Handle it here with `catch`.', self::armFor($missing) . ' -> ...');
         }
         if ($missing !== []) {
-            $all = [...array_keys($this->function->fails), ...array_keys($missing)];
-            throw new Problem($position, 'This function has to say that it can fail with ' . self::names($missing) . '.', 'fails ' . implode(', ', $all));
+            throw new Problem($position, 'This function has to say that it can fail with ' . $this->failuresAs($missing) . '.', 'fails ' . $this->failsWritten($this->function->fails + $missing));
         }
     }
 
@@ -1528,6 +1531,40 @@ class Checker
         $last = array_pop($quoted);
 
         return $quoted === [] ? $last : implode(', ', $quoted) . " and {$last}";
+    }
+
+    /**
+     * The name of a set with just these errors, of which there are several, or null.
+     *
+     * @param array<string, Type> $errors
+     */
+    private function setOf(array $errors): ?string
+    {
+        foreach (count($errors) < 2 ? [] : array_keys($this->given) as $name) {
+            if (!isset($this->broken[$name]) && $this->isSet($name) && $this->errorsOf($name) == $errors) {
+                return $name;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * What something fails with, for a message: a name for all of it comes first.
+     *
+     * @param array<string, Type> $errors
+     */
+    private function failuresAs(array $errors): string
+    {
+        $set = $this->setOf($errors);
+
+        return ($set === null ? '' : "`{$set}`, which is ") . self::names($errors);
+    }
+
+    /** @param array<string, Type> $errors */
+    private function failsWritten(array $errors): string
+    {
+        return $this->setOf($errors) ?? implode(', ', array_keys($errors));
     }
 
     private function propagate(Propagate $node, ?Type $expected): Type
@@ -1571,7 +1608,7 @@ class Checker
     protected function unhandled(Call|CallValue|MethodCall $node, array $fails): Problem
     {
         $call = Habits::text($node);
-        $who = self::nameOf($node) . ' can fail with ' . self::names($fails) . '.';
+        $who = self::nameOf($node) . ' can fail with ' . $this->failuresAs($fails) . '.';
         if (!$this->isDeferred && ($this->function === null || $this->found !== null || array_diff_key($fails, $this->function->fails) === [])) {
             return new Problem($node->position, "{$who} Pass that on with `?`, or handle it with `catch`.", "{$call}?");
         }
@@ -1582,7 +1619,7 @@ class Checker
             $this->isDefault, $this->ofParameter !== null => ' Handle it with `catch`, as a default cannot fail.',
             $this->function->result === Type::never() => ' Handle it with `catch`, as a function that is `never` does not come back, also not with a failure.',
             $this->isGivenAway => ' Handle it with `catch`, as nothing does where this function goes.',
-            default => ' Handle it with `catch`. To pass it on with `?`, this function has to say `fails ' . implode(', ', array_keys($this->function->fails + $fails)) . '`.',
+            default => ' Handle it with `catch`. To pass it on with `?`, this function has to say `fails ' . $this->failsWritten($this->function->fails + $fails) . '`.',
         }, $write);
     }
 
@@ -1728,7 +1765,7 @@ class Checker
             }
             $this->needListed($left, $node->passesOn);
         } elseif ($left !== []) {
-            throw new Problem($node->position, "{$name} can also fail with " . self::names($left) . '. Handle it, or pass it on with `?` after the `}`.', self::armFor($left) . ' -> ...');
+            throw new Problem($node->position, "{$name} can also fail with " . $this->failuresAs($left) . '. Handle it, or pass it on with `?` after the `}`.', self::armFor($left) . ' -> ...');
         }
         if ($before !== count($this->problems)) {
             // Already reported, inside.
@@ -2283,6 +2320,7 @@ class Checker
                 match (true) {
                     $actual->inner === $type => Habits::text($node) . ' ?? ...',
                     $type->item !== null && $this->isSqlValue($type->item) => $actual->item === null ? '[' . Habits::text($node) . ']' : Habits::text($node) . '.map(fn(x): mysql.Value { x })',
+                    $who === '`file.close`' && $actual->name === 'file.Writer' => 'file.finish(' . Habits::text($node) . ')?',
                     $type->function !== null => Habits::example($type, $node instanceof Name && $actual->function !== null ? $node->name : null),
                     $type === Type::bool() && $actual === Type::int() && $node instanceof Name => "{$node->name} != 0",
                     $type === Type::bool() && $node instanceof Binary && $node->operator->isOfBits() => Habits::calculated($node) . ' != 0',

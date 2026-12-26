@@ -21,9 +21,9 @@ print(2 > 1)         // -> true
 - [Match](#match), [if](#if), [loops](#loops): `match`, `for`, `while`, `break`, `continue`
 - [Functions](#functions): defaults, [as values](#functions-as-values), [`type`](#names-for-types), [`<T>`](#types-for-any-type), [that remember](#functions-that-remember), [`never`](#functions-that-do-not-come-back)
 - [Failures](#failures): `error`, `fail`, `fails`, `catch`, `?`; [passed on](#passing-on-the-failures-of-a-function) with `fails E`; [cleaning up](#cleaning-up): `defer`
-- [Tests](#tests): `test`, `assert`, `pep test`; [of commands](#testing-a-command): `test.run`, `test.start`, `test.output`, `test.wait`, `test.stop`, `test.kill`, `test.Process`; [the time](#the-time-in-a-test): `test.setTime`, `test.forward`
+- [Tests](#tests): `test`, `assert`, `pep test`; [of commands](#testing-a-command): `test.run`, `test.start`, `test.output`, `test.wait`, `test.stop`, `test.kill`, `test.Process`; [waiting](#waiting-in-a-test): `test.until`; [the time](#the-time-in-a-test): `test.setTime`, `test.forward`
 - [More than one file](#more-than-one-file): `use`, `pub`
-- [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; `file.lock`, `file.unlock`
+- [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; [piece by piece](#piece-by-piece): `file.create`, `file.put`, `file.finish`, `file.Writer`; `file.lock`, `file.unlock`
 - [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.Invalid`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
@@ -1131,7 +1131,7 @@ test "greets" {
 
 test "a worker that is stopped" {
     let worker = test.start("greet.pep", ["Dau", "--forever"], ["GREETING": "Ciao"])
-    while !test.output(worker).contains("Hello") { time.sleep(0.01) }
+    test.until(fn() { test.output(worker).contains("Hello") })
     let result = test.stop(worker)
     assert result.status == 143
     assert result.output == "Hello Dau\n"
@@ -1145,6 +1145,26 @@ test "a worker that is stopped" {
 - What does not end within 10 seconds lets the test fail. `test.wait(process, 60)` and `test.stop(process, 60)` wait longer.
 - What still runs when the test ends, however it ends, is killed.
 - When the test fails, what each of these scripts has printed stands below the line that says why, as does what a server from [`http.start`](#testing-a-handler) has printed.
+
+### Waiting in a test
+
+What happens beside the test takes a moment. `test.until(question)` asks again and again until the answer is `true`, and lets the test fail with its line when that was not so within 10 seconds, or as many as the second value says:
+
+```pep
+test "the worker writes its file" {
+    let path = "/tmp/pep-guide-done.txt"
+    let work = async.start(fn() {
+        time.sleep(0.05)
+        file.write(path, "done")?
+        true
+    })
+    test.until(fn() { file.exists(path) }, 5)
+    async.wait(work)?
+    file.delete(path)?
+}
+```
+
+The question can fail, such as with a `?` after `mysql.one` or `http.get`. That ends the waiting, and `test.until` fails with the same.
 
 ### The time in a test
 
@@ -1288,6 +1308,25 @@ file.delete(path)?
 - `file.open(path)` gives a `file.Reader` and can fail with `file.Problem`. `file.line(log)` gives the next line without its end, `\n` or `\r\n`, as `lines()` does, and `none` after the last. Lines can have any length and any bytes.
 - The file is closed after its last line. Who leaves the loop earlier writes `file.close(log)`, or it stays open until the end of the program. A closed one gives no more lines.
 - `program.line()` is the same for standard input: `let line = program.line() ?? break`.
+
+### Piece by piece
+
+A large file is written the same way. `file.put` collects small pieces, so a line at a time is fast:
+
+```pep
+let path = "/tmp/pep-guide-numbers.csv"
+let out = file.create(path, "600")?
+file.put(out, "number,square\n")?
+for i in 1..1001 { file.put(out, "{i},{i * i}\n")? }
+file.finish(out)?
+print(file.read(path)?.lines().len)               // -> 1001
+file.delete(path)?
+```
+
+- `file.create(path)` makes the file, or empties the one that is there, and gives a `file.Writer`. The second value is a [mode](#private-files-and-whole-ones), as for `file.write`.
+- What was put is in the file when `file.finish(out)` comes back, and before that whenever 64 KB are together. All three can fail with `file.Problem`, such as when the disk is full. After a `file.put` that failed the file is closed.
+- One that nobody has finished is written to its end and closed when its request, the test or the script is over, and after a mistake in [`async.attempt`](#work-that-may-make-a-mistake). A script that ends with a mistake loses what was not written yet. Only `file.finish` tells you whether all went well.
+- Others can read the file while it grows. One that must appear as a whole gets another name first, and then its own with `file.rename`.
 
 ### One at a time
 
@@ -1555,7 +1594,8 @@ let missing = program.run("no-such-program") catch {
 - The program gets the environment of yours, and the fourth value adds variables to it or replaces them.
 - Without an `input` it finds the end of its standard input at once.
 - Output and errors together can be up to 100 MB. The fifth value is another limit in bytes. What prints more is stopped, and that is a failure.
-- It also waits for what the program has left running with the same output. For a limit in time run it through `timeout`: `program.run("timeout", ["5", "git", "fetch"])`.
+- The sixth value is a limit in time: `program.run("git", ["fetch"], "", [], 104857600, 30)` gives it 30 seconds. After that it gets a TERM signal, and when it still runs two seconds later a KILL signal, and the call fails with `it still ran after 30 seconds, and was stopped`. What that program has started itself may go on.
+- It also waits for what the program has left running with the same output, but not longer than that limit.
 - When your program ends first, the other one gets a TERM signal. In a server the request waits, and others go on.
 
 ## JSON
@@ -2600,10 +2640,12 @@ struct Check { id: int, time: int, status: int }
 error Enough
 
 fn export(service: int, path: string): int fails file.Problem {
-    file.write(path, "time,status\n")?
-    mysql.each("select id, time, status from checks where service = ? order by id", service, fn(row: Check) {
-        file.append(path, csv.line([time.iso(row.time), "{row.status}"]) + "\n")?
+    let out = file.create(path)?
+    let count = mysql.each("select id, time, status from checks where service = ? order by id", service, fn(row: Check) {
+        file.put(out, csv.line([time.iso(row.time), "{row.status}"]) + "\n")?
     })?
+    file.finish(out)?
+    count
 }
 
 fn history(service: int): http.Response {
