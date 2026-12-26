@@ -37,10 +37,10 @@
 // it gives is where any other function would leave it, and nobody has to copy it. After a mistake the end goes back to where it was.
 // Until the piece is over nothing that runs in the starter may take scratch memory, which is @async_begin, @async_late and @async_rest.
 //
-// Whoever calls async.attempt or mysql.transaction waits for one piece, with this in the scratch memory of the call: 0 whether it
+// Whoever calls async.attempt or mysql.transaction waits for one piece, with this in its owned memory or in the scratch memory of the call: 0 whether it
 // runs, 8 whether it has failed, as for async.map, 16 which of the two it is (1 or 2), 24 whether a transaction has to begin
 // again, 32 how many files and locks it has that are open, or how many tries are left, 40 the async.attempt around it, or 0, 48 the place for the result, and
-// from 72 on, only for async.attempt, a text with what the mistake said.
+// from 72 on, only for async.attempt, a text with what the mistake said. Behind that, at 4184, is what transaction.pep has to know.
 
 // `id` means something only here, and the checker lets nobody else make one.
 struct async.Task<T, fails E> { id: int }
@@ -89,11 +89,12 @@ fn async.map<T, R, E>(items: list<T>, work: fn(T): R fails E, limit: int = 10): 
     copied()?
 }
 
-// What came of async.attempt. `file` and `line` are where the mistake was, or "" and 0 when that is not known.
-enum async.Outcome<T> { Done { value: T }, Mistake { message: string, file: string, line: int } }
+// What came of async.attempt. `file`, `line` and `column` are where the mistake was, or "" and 0 when that is not known.
+enum async.Outcome<T> { Done { value: T }, Mistake { message: string, file: string, line: int, column: int } }
 
 // Runs `work` as a piece and waits for it. A mistake ends only that, and is a value here, in place of a line on standard error. It
-// fails with what `work` fails with.
+// fails with what `work` fails with. What `work` gave stays where it is, as this function takes back no scratch memory: see
+// STAYS in Lowering.php. So nothing large may be left there beside it, and what is known about the attempt is in owned memory.
 fn async.attempt<T, E>(work: fn(): T fails E): async.Outcome<T> fails E {
     let attempt = @async_attempt(@word(fn(_: int) {
         // Nothing in here may be a value in scratch memory: then the end of this function would take back what the work has made.
@@ -103,10 +104,11 @@ fn async.attempt<T, E>(work: fn(): T fails E): async.Outcome<T> fails E {
     }))
     if @load(attempt + 56) == 3 {
         let said = @said_parts(@value(attempt + 72))
-        return async.Outcome.Mistake { file: said[0], line: said[1].toInt() ?? 0, message: said[2] }
+        @disown(attempt, 4208)
+        return async.Outcome.Mistake { message: said[3], file: said[0], line: said[1].toInt() ?? 0, column: said[2].toInt() ?? 0 }
     }
-    let outcome: fn(int): T fails E = @value(@word(@async_outcome))
-    async.Outcome.Done { value: outcome(attempt + 48)? }
+    let outcome: fn(int): T fails E = @value(@word(@async_attempted))
+    async.Outcome.Done { value: outcome(attempt)? }
 }
 
 fn @async_stop(problem: int) { @stop(@place(@word("")), problem) }
@@ -206,6 +208,7 @@ fn @async_piece(place: int) {
     if @load(task + 112) != 0 || @get(39) != 0 { @task_settle() }
     let isWhole = @async_settle(@load(place + 8) == 2)
     // AGAIN: if !isWhole && place == group + 48 { @store(group + 24, 0) }
+    // ATTEMPT AGAIN: if isAttempt && @load(group + 4184) > 1 { @transaction_return(group, isWhole && @load(place + 8) != 1) }
     let isRight = isWhole && @load(place + 8) != 1 // ATTEMPT WRITES: @writes_give_back(task, @load(task + 352), isRight)
     // ATTEMPT: if isAttempt && @load(group + 32) != 0 { @async_give_back(group, isRight) }
     // Nothing waits from here on.
@@ -299,6 +302,13 @@ fn @async_outcome(place: int): int {
     @load(place)
 }
 
+// The same for async.attempt, which needs its place no more.
+fn @async_attempted(attempt: int): int {
+    let result = @async_outcome(attempt + 48)
+    @disown(attempt, 4208)
+    result
+}
+
 fn @async_wait(id: int): int {
     let place = @get(17) + id % 1048576 * 64
     if id < 1 || @get(17) == 0 || @load(place + 24) != id {
@@ -341,7 +351,7 @@ fn @async_attempt(work: int): int {
     // Where the machine code puts what a mistake says, for the whole process.
     if @get(33) == 0 { @set(33, @map_memory(4096)) }
     let task = @get(46)
-    let attempt = @scratch(4184)
+    let attempt = @own(4208)
     @store(attempt, 0)
     @store(attempt + 8, 0)
     @store(attempt + 16, 1)
@@ -353,12 +363,14 @@ fn @async_attempt(work: int): int {
     @store(attempt + 64, 0)
     @store(attempt + 72, 0)
     @store(attempt + 80, 0)
+    // ATTEMPT AGAIN: @store(attempt + 4184, if @load(task + 384) != 0 || @transaction_lends(task) { 1 } else { 0 })
     // The connection of a script stays its own, with all that belongs to it. Those of others have to do for many.
     if task != 17592186044416 && @load(task + 168) != 0 { @async_lend() }
     // As @async_alone.
     if !@async_begin(attempt + 48, work, 0, attempt) { @async_too_many() }
     while @load(attempt) != 0 { @async_rest(task) }
     if @load(task + 280) == 1 { @leave() }
+    // ATTEMPT AGAIN: @transaction_goes_on(attempt)
     attempt
 }
 
@@ -376,6 +388,7 @@ fn @async_mistake(task: int) {
     // AGAIN: if @load(task + 336) != 0 && @load(task + 288) == @load(task + 336) + 48 && @load(@load(task + 336) + 24) == 1 { return }
     let attempt = @load(task + 352)
     if attempt == 0 { return }
+    // ATTEMPT AGAIN: if @load(attempt + 4184) == 4 { return }
     // What it has set there, and its locks, are no business of who gets the connection next.
     // ASYNC MYSQL: if @load(task + 168) != 0 { @store(@load(task + 168) + 112, 1) }
     // One of its own pieces has told it already.

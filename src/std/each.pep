@@ -51,8 +51,8 @@ fn @mysql_each_try(sql: int, kinds: int, values: int, fields: int, convert: int,
             @store(c + 56, @load(task + 840))
             @store(task + 840, c)
             @store(task + 168, 0)
-        }
-        let given = @invoke(work, value)
+        } // ATTEMPT AGAIN: if isOpen { @store(c + 136, 1) }
+        let given = @invoke(work, value) // ATTEMPT AGAIN: @store(c + 136, 0)
         let problem = if mayFail == 1 { @get(6) } else { 0 }
         if !isOpen {
             if @load(task + 168) != 0 { @mysql_end(@load(task + 168)) }

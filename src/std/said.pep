@@ -12,14 +12,18 @@ fn @said_keep(kept: int) {
     if !@is_utf8(kept + 16, length) { for i in 0..length { if @load_byte(kept + 16 + i) > 126 { @store_byte(kept + 16 + i, 63) } } }
 }
 
-// The file, the line and the message: `shop.pep:3:9  Division by zero.`, or without the last number, or without both.
+// The file, the line, the column and the message: `shop.pep:3:9  Division by zero.`, or without the last number, or without both.
 fn @said_parts(said: string): list<string> {
     let all = if said.endsWith("\n") { said.slice(0, -1) } else { said }
     let end = all.indexOf("  ") ?? 0
     var place = all.slice(0, end).split(":")
-    if place.len == 1 && place[0].endsWith(".pep") { return [place[0], "0", all.slice(end + 2)] }
+    if place.len == 1 && place[0].endsWith(".pep") { return [place[0], "0", "0", all.slice(end + 2)] }
     var line = place.pop() ?? ""
-    if line.toInt() == none { return ["", "0", all] }
-    if place.len > 1 && (place.last() ?? "").toInt() != none { line = place.pop() ?? "" }
-    [place.join(":"), line, all.slice(end + 2)]
+    if line.toInt() == none { return ["", "0", "0", all] }
+    var column = "0"
+    if place.len > 1 && (place.last() ?? "").toInt() != none {
+        column = line
+        line = place.pop() ?? ""
+    }
+    [place.join(":"), line, column, all.slice(end + 2)]
 }

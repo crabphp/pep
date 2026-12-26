@@ -523,8 +523,12 @@ final class RandomMemory
                 4 => $this->arms($type, $scope, $f),
                 default => [$p, "return {$q}"],
             };
-            $pep .= "fn f{$type}(a: string, b: list<string>, c: S, d: list<S>): {$written} fails {$this->fails()} {\n{$x}for z in b { var w = z + \"w\"\nif w.len > 9 { {$out} } }\n{$end}\n}\n";
-            $php .= "function f{$type}(\$a, \$b, \$c, \$d) {\n{$y}foreach (\$b as \$z) { \$w = \$z . 'w'; if (strlen(\$w) > 9) {$gone}; }\n{$last};\n{$close}}\n";
+            // Often with one or two functions around it, which hand on what they get and what comes back.
+            [$name, $around, $aroundPhp] = $this->around("f{$type}", $written);
+            $pep .= $around;
+            $php .= $aroundPhp;
+            $pep .= "fn {$name}(a: string, b: list<string>, c: S, d: list<S>): {$written} fails {$this->fails()} {\n{$x}for z in b { var w = z + \"w\"\nif w.len > 9 { {$out} } }\n{$end}\n}\n";
+            $php .= "function {$name}(\$a, \$b, \$c, \$d) {\n{$y}foreach (\$b as \$z) { \$w = \$z . 'w'; if (strlen(\$w) > 9) {$gone}; }\n{$last};\n{$close}}\n";
         }
         $this->mayFail = false;
         $this->result = null;
@@ -543,6 +547,31 @@ final class RandomMemory
 
         // They count wherever they stand.
         return [mt_rand(0, 1) ? $constants . $pep : $pep . $constants, $x, $this->unnamed . $php . $y . ($hasMore ? '' : $close)];
+    }
+
+    /**
+     * Functions that call each other, the outermost with this name.
+     *
+     * @return array{string, string, string} The name of the one that is left to write, and the others, also in PHP.
+     */
+    private function around(string $name, string $written): array
+    {
+        $pep = $php = '';
+        for ($count = mt_rand(0, 2); $count > 0; $count--) {
+            $inner = "{$name}in";
+            [$body, $same] = [
+                ["{$inner}(a, b, c, d)?", "return {$inner}(\$a, \$b, \$c, \$d);"],
+                ["{$inner}(a, b, c, d) catch {\nPlain -> fail Plain\nBad { t, l, s } -> fail Bad { t, l, s }\n}", "return {$inner}(\$a, \$b, \$c, \$d);"],
+                // What comes back may be a part of what was given, which changes.
+                ["var e = S { ...c, t: a }\nvar more = b\nlet made = {$inner}(a, more, e, [c, e])?\ne = S { t: a + \"gone\" }\nmore.push(e.t)\nif more.len > 99 { fail Plain }\nmade", "\$e = \$c;\n\$e['t'] = \$a;\nreturn {$inner}(\$a, \$b, \$e, [\$c, \$e]);"],
+                ["if a.len % 2 == 0 { return {$inner}(a, b, c, d)? }\n{$inner}(a, [a], S { ...c, l: b }, d)?", "if (strlen(\$a) % 2 === 0) return {$inner}(\$a, \$b, \$c, \$d);\n\$c['l'] = \$b;\nreturn {$inner}(\$a, [\$a], \$c, \$d);"],
+            ][mt_rand(0, 3)];
+            $pep .= "fn {$name}(a: string, b: list<string>, c: S, d: list<S>): {$written} fails {$this->fails()} {\n{$body}\n}\n";
+            $php .= "function {$name}(\$a, \$b, \$c, \$d) {\n{$same}\n}\n";
+            $name = $inner;
+        }
+
+        return [$name, $pep, $php];
     }
 
     /** Constants of every type, which can need each other. */

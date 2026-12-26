@@ -27,11 +27,11 @@ foreach ([
         fn told(name: string): string {
             match async.attempt(fn() { find(name)? }) catch { Gone { seen } -> return seen.join("+"), Closed -> return "closed" } {
                 Done { value } -> value.name + value.tags[0]
-                Mistake { message, file, line } -> "{message} {file}:{line}"
+                Mistake { message, file, line, column } -> "{message} {file}:{line}:{column}"
             }
         }
         for name in ["Dave", "a", "bb", "ccc", "Dave"] { print(told(name)) }
-        PEP, "Dave!Dave\na+xa\nclosed\nDivision by zero. test.pep:9\nDave!Dave\n"],
+        PEP, "Dave!Dave\na+xa\nclosed\nDivision by zero. test.pep:9:58\nDave!Dave\n"],
     'work that gives nothing gives true' => [<<<'PEP'
         fn say(name: string) fails Gone { if name == "" { fail Gone { name } }
         print(name) }
@@ -219,7 +219,7 @@ foreach ([
     'after an attempt' => ["let zero = [0][0]\nlet r5 = async.attempt(fn() { 1 / zero })\nprint(\"on\")\nprint(1 / zero)", ["on\n", "test.pep:4:9  Division by zero.\n", 1]],
     'of each kind, after an attempt' => ["let zero = [0][0]\nlet r6 = async.attempt(fn() { [1][3 + zero] })\nprint([1][4 + zero])", ['', "test.pep:3:10  There is no place 4 in this list, whose `len` is 1.\n", 1]],
     'in the library, after an attempt' => ["let r7 = async.attempt(fn() { time.sleep(-1) })\ntime.sleep(-2)", ['', "test.pep:2:1  time.sleep takes 0 to 86400 seconds, which is a day. This was -2.0.\n", 1]],
-    'what a program that wants a log writes' => ["let outcome = async.attempt(fn() { 1 / [0][0] })\nmatch outcome { Done -> {}, Mistake { message, file, line } -> program.warn(\"{file}:{line}  {message}\") }", ['', "test.pep:1  Division by zero.\n", 0]],
+    'what a program that wants a log writes' => ["let outcome = async.attempt(fn() { 1 / [0][0] })\nmatch outcome { Done -> {}, Mistake { message, file, line, column } -> program.warn(\"{file}:{line}:{column}  {message}\") }", ['', "test.pep:1:38  Division by zero.\n", 0]],
     'in a piece beside it' => ["let zero = [0][0]\nasync.start(fn() { time.sleep(0)\n1 / zero })\nlet r8 = async.attempt(fn() { time.sleep(0.02)\n5 })\nprint(\"never\")", ['', "test.pep:3:3  Division by zero.\n", 1]],
     'a failure at the top' => ["let r9 = async.attempt(fn() { file.read(\"/there/is/none\")? })?\nprint(\"never\")", ['', "test.pep:1:62  file.Problem { path: /there/is/none, problem: there is no such file }\n", 1]],
 ] as $name => [$source, $expected]) {

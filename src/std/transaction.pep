@@ -5,7 +5,7 @@
 // that it had in memory. Then the next one starts. On the last try it is a mistake like any other.
 //
 // A task that is such a piece has a 1 at 384, and a 2 while it is in one that is a part of a `start transaction`. In what async.pep says about the place of the caller, 24 is whether to begin again
-// here, 32 how many tries are left, and 40 the text of the level, or 0. What follows AGAIN in a comment of a library file is for a program with this file.
+// here, 32 how many tries are left, and 40 the text of the level, or 0. An async.attempt in one has a 3: see @transaction_lends. What follows AGAIN in a comment of a library file is for a program with this file.
 
 // How much a transaction sees of what others do at the same time. See the manual of MySQL.
 enum mysql.Level { ReadUncommitted = "read uncommitted", ReadCommitted = "read committed", RepeatableRead = "repeatable read", Serializable = "serializable" }
@@ -38,8 +38,10 @@ fn @transaction_joins(tries: int, level: int): bool {
     @mysql_called()
     if tries < 1 || tries > 100 { @mysql_stop(@word("The `tries` of `mysql.transaction` can be 1 to 100. This is {tries}.")) }
     if !mysql.inTransaction() { return false }
-    let task = @get(46)
-    let open = if @load(task + 384) == 1 { @load(@load(task + 336) + 40) } else { 0 }
+    // An async.attempt takes it now, if it has not.
+    @mysql_connection()
+    let root = @transaction_root(@get(46))
+    let open = if @load(root + 384) == 1 { @load(@load(root + 336) + 40) } else { 0 }
     if level != 0 && (open == 0 || @same_text(level, open) == 0) { @mysql_stop(@word("This is a part of a transaction that is open already, and the level of that cannot change any more. Give the level where it begins.")) }
     true
 }
@@ -77,6 +79,107 @@ fn @transaction_leave(point: int, isRight: bool) {
     }
     @store(c + 120, point / 2 - 1)
     if point % 2 == 1 { @store(task + 384, 0) }
+}
+
+// An async.attempt in a transaction works in that, on the connection of its caller, who does nothing but wait. Most ask the database nothing,
+// so the piece takes the connection with its first question, and makes a `savepoint` first. That goes back at its end: after a mistake
+// what it did is rolled back to there. When that cannot be, as MySQL has ended the transaction or the connection is gone, the caller
+// may not go on as if there were one, so it is a mistake of the caller too.
+//
+// In what async.pep says about the attempt, 4184 is 0 outside of a transaction, 1 inside of one, 2 once it has the connection,
+// 3 when the transaction is lost, 4 when it begins again, and 5 when all went well. 4192 is the number of the savepoint, and 4200 what the caller had at 112.
+
+// Whether this task is one that can have the connection of its caller, and has not taken it.
+fn @transaction_lends(task: int): bool {
+    let attempt = @load(task + 336)
+    attempt != 0 && @load(task + 288) == attempt + 48 && @load(attempt + 16) == 1 && @load(attempt + 4184) == 1
+}
+
+// The task whose transaction this one works in: the piece of a `mysql.transaction`, or who has begun it by hand.
+fn @transaction_root(task: int): int {
+    var root = task
+    while @load(root + 384) == 3 { root = @load(root + 296) }
+    root
+}
+
+fn @transaction_take(task: int): int {
+    var from = @load(task + 296)
+    while @transaction_lends(from) { from = @load(from + 296) }
+    if @load(from + 168) == 0 { @mysql_stop(@word("The transaction around this `async.attempt` is over, as its connection to the database is gone.")) } // EACH: @mysql_refuse_busy(@load(from + 168))
+    @transaction_taken(task)
+}
+
+// Each async.attempt around this one takes it first.
+fn @transaction_taken(task: int): int {
+    let attempt = @load(task + 336)
+    let caller = @load(task + 296)
+    let isFirst = @transaction_lends(caller)
+    @store(attempt + 4184, 2)
+    let c = if isFirst { @transaction_taken(caller) } else { @load(caller + 168) }
+    @store(attempt + 4200, if isFirst { 0 } else { @load(caller + 112) })
+    @store(caller + 168, 0)
+    @store(caller + 112, 0)
+    @store(task + 384, 3)
+    // It is with the one that runs from now on, also when something goes wrong with it.
+    @store(@get(46) + 168, c)
+    let number = @load(c + 120) + 1
+    @store(attempt + 4192, number)
+    @store(c + 120, number)
+    @mysql_command(c, 3, @join(@word("savepoint pep_"), @int_text(number)))
+    @mysql_done(c)
+    c
+}
+
+// The end of the piece of an async.attempt that has the connection. Its own pieces are over.
+fn @transaction_return(attempt: int, isRight: bool) {
+    let task = @get(46)
+    let caller = @load(task + 296)
+    // What the questions here make is behind the result, in the scratch memory of the caller.
+    let mark = @get(0)
+    if @load(attempt + 4184) != 4 {
+        @store(attempt + 4184, 3)
+        if @load(task + 168) != 0 { @guarded(@code(@transaction_put_back), if isRight { 1 } else { 0 }) }
+    }
+    @release(mark)
+    let c = @load(task + 168)
+    @store(caller + 168, c)
+    @store(caller + 112, @load(attempt + 4200))
+    if c != 0 { @store(c + 120, @load(attempt + 4192) - 1) }
+    @store(task + 168, 0)
+    @store(task + 112, 0)
+    @store(task + 384, 0)
+}
+
+fn @transaction_put_back(isRight: int) {
+    let task = @get(46)
+    let attempt = @load(task + 336)
+    let c = @load(task + 168)
+    @store(task + 192, @word("At the end of an async.attempt: "))
+    // EACH: if @load(c + 136) == 1 { @store(c + 136, 0)
+    // EACH: @mysql_leave_rows(c, true) }
+    if @load(c + 8) == 1 {
+        // Nobody knows what is still on its way.
+        @mysql_close(c)
+        return
+    }
+    if @load(c + 24) % 2 == 0 { return }
+    if isRight == 0 {
+        @mysql_command(c, 3, @join(@word("rollback to savepoint pep_"), @int_text(@load(attempt + 4192))))
+        let packet = @mysql_packet(c)
+        @store(c + 8, 0)
+        if @load_byte(packet) != 0 { return }
+    }
+    @store(attempt + 4184, 5)
+}
+
+// Back in the caller, who cannot go on when the transaction is over. The attempt is what has told nobody why.
+fn @transaction_goes_on(attempt: int) {
+    if @load(attempt + 4184) == 4 { @leave() }
+    if @load(attempt + 4184) != 3 { return }
+    let why = "MySQL has ended the transaction around this `async.attempt`, or its connection is gone, so nothing after it could be a part of it"
+    let said = if @load(attempt + 80) == 0 { "" } else { @said_parts(@value(attempt + 72))[3] }
+    // An attempt around that one says it only once.
+    @async_stop(@word(if said == "" { why + "." } else if said.startsWith(why) { said } else { "{why}: {said}" }))
 }
 
 fn @transaction(work: int, tries: int, level: int): int {
@@ -179,12 +282,18 @@ fn @transaction_over(c: int) {
 
 // MySQL has refused a statement. When that was because of others, and a try is left, this does not come back.
 fn @mysql_again(c: int, packet: int) {
-    let task = @get(46)
-    if @load(task + 384) != 1 { return }
+    var task = @get(46)
+    let root = @transaction_root(task)
+    if @load(root + 384) != 1 { return }
     let code = @mysql_code(packet)
-    let group = @load(task + 336)
+    let group = @load(root + 336)
     if (code != 1213 && code != 1205) || @load(group + 32) == 0 { return }
     @store(c + 8, 0)
+    // Each async.attempt on the way there is left too, one after the other.
+    while task != root {
+        @store(@load(task + 336) + 4184, 4)
+        task = @load(task + 296)
+    }
     @store(group + 24, 1)
     @leave()
 }

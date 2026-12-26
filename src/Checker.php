@@ -949,7 +949,7 @@ class Checker
      * What to write as the type of a parameter, from what is asked of it: the one struct with these fields, three dots where
      * it can be no number, and else an `int`.
      */
-    private function guessed(string $name, Block $body): string
+    protected function guessed(string $name, Block $body): string
     {
         $fields = $methods = [];
         $look = static function (mixed $node) use (&$look, &$fields, &$methods, $name): void {

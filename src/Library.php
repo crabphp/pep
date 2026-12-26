@@ -181,7 +181,7 @@ final class Library
             return $isAgain ? ['// ALONE: ', '// AGAIN: '] : [];
         }
 
-        return ['// ALONE: ', '// ATTEMPT: ', ...$isAgain ? ['// AGAIN: '] : [], ...isset($modules['file']) ? ['// ATTEMPT FILE: '] : [], ...isset($modules['lines']) ? ['// ATTEMPT LINES: '] : [], ...isset($modules['writing']) ? ['// ATTEMPT WRITES: '] : []];
+        return ['// ALONE: ', '// ATTEMPT: ', ...$isAgain ? ['// AGAIN: ', '// ATTEMPT AGAIN: '] : [], ...isset($modules['file']) ? ['// ATTEMPT FILE: '] : [], ...isset($modules['lines']) ? ['// ATTEMPT LINES: '] : [], ...isset($modules['writing']) ? ['// ATTEMPT WRITES: '] : []];
     }
 
     /**

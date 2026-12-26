@@ -93,6 +93,12 @@ final class Lowering
      */
     private const string OWNED = ':owned';
 
+    /**
+     * This function gives back no scratch memory, as those of the runtime: what it has made there is only its result, which
+     * the pass that finds such functions cannot see, as that comes from another task.
+     */
+    private const string STAYS = 'async.attempt<';
+
     /** What has a name like a function of the library, and is written by the compiler for each type. */
     private const array WRITTEN = ['json.read', 'json.write', 'mysql.query', 'mysql.one', 'mysql.run', 'mysql.each'];
 
@@ -274,7 +280,7 @@ final class Lowering
                 $this->add(new Load($this->variables[$variable], $this->routine->itself, Runtime::REMEMBERED + 8 * $index));
             }
         }
-        if ($name !== self::SCRIPT && $name[0] !== '@') {
+        if ($name !== self::SCRIPT && $name[0] !== '@' && ($isOwned || !str_starts_with($name, self::STAYS))) {
             $this->routine->mark = $this->mark();
         }
         // Before there are workers, so that all see the same memory; and each test has its own. Signals can come from the start.
@@ -1598,7 +1604,7 @@ final class Lowering
             $fields = $type->variants[$pattern->variant ?? ''];
             $this->variables[$name] = $this->allocate($fields[$field]['type']);
             // After the word with the number of the variant.
-            $this->add(new Load($this->variables[$name], $subject, 8 + 8 * (int) array_search($field, array_keys($fields), true)));
+            $this->add(new Load($this->variables[$name], $subject, 8 + 8 * (int) array_search($field, array_keys($fields), true), $pattern->variant));
         }
         foreach ($pattern->items ?? [] as $index => $item) {
             if ($item->name !== null) {
@@ -1976,6 +1982,7 @@ final class Lowering
 
     private function call(Ast\Call $node, ?int $result): void
     {
+        $this->routine->isRaw = $this->routine->isRaw || $node->function[0] === '@';
         if ($node->function === 'print') {
             $type = $this->type($node->arguments[0]);
             $value = $this->value($node->arguments[0]);
@@ -2136,6 +2143,7 @@ final class Lowering
     private function callTo(Ast\Call $node, string $function, ?int $result): void
     {
         $this->called[$function] = true;
+        $this->routine->isRaw = $this->routine->isRaw || $function[0] === '@';
         $arguments = $this->arguments($node);
         $this->sayCaller($node);
         $this->add(new Ir\Call($result, $function, $arguments));
@@ -2480,6 +2488,7 @@ final class Lowering
     {
         $given = $this->allocate(Type::resultOrError());
         $function = $node instanceof Ast\Call ? $this->program->called($node) : '';
+        $this->routine->isRaw = $this->routine->isRaw || ($node instanceof Ast\Call && $node->function[0] === '@');
         $isOwned = $result !== null && isset($this->routine->owners[$result]) && $this->program->types[$node]->isInMemory() && $this->isAsItIs($node) && $this->canGiveOwned($node);
         $arguments = null;
         if (isset($this->program->callees[$node])) {

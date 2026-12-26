@@ -139,6 +139,7 @@ fn @mysql_connection(): int {
     let task = @get(46)
     let own = @load(task + 168) // EACH: if own != 0 { @mysql_refuse_busy(own) }
     if own != 0 { return own }
+    // ATTEMPT AGAIN: if @transaction_lends(task) { return @transaction_take(task) }
     let d = @get(58)
     if d == 0 { @mysql_stop(@word("There is no database yet. Say which one with mysql.use(\"mysql://user:password@127.0.0.1:3306/shop\")")) }
     if @load(d + 56) != @get(59) {
@@ -1454,5 +1455,6 @@ fn @mysql_sure(sql: int, kinds: int, values: int, duplicate: int): int {
 // Whether a transaction is open here: in the function of `mysql.transaction`, and after a `start transaction`.
 fn mysql.inTransaction(): bool {
     let c = @load(@get(46) + 168)
+    // ATTEMPT AGAIN: if @transaction_lends(@get(46)) { return true }
     c != 0 && @load(c + 24) % 2 == 1
 }

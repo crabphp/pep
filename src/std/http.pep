@@ -122,7 +122,7 @@ fn http.mistake(): http.Mistake? {
     // ASYNC: if @async_is_in_request() { task = @async_request() }
     if @get(33) == 0 || task == @get(45) || @load(task + 416) == 0 || @load(@load(task + 416) + 8) == 0 { return none }
     let said = @said_parts(@value(@load(task + 416)))
-    http.Mistake { file: said[0], line: said[1].toInt() ?? 0, message: said[2] }
+    http.Mistake { file: said[0], line: said[1].toInt() ?? 0, message: said[3] }
 }
 
 // What the client said in a header, or `none` when it is not there.

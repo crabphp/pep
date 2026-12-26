@@ -57,6 +57,7 @@ final class GenericChecker extends Checker
             },
             fn(StructDeclaration|EnumDeclaration $node, Type $type, array $types) => $this->with($types, fn() => $node instanceof EnumDeclaration ? $this->variants($node, $type) : $this->fieldsOf($node, $type)),
             fn(FunctionDeclaration $node, array $types): Signature => $this->with($types, fn(): Signature => $this->signatureOf($node)),
+            $this->guessed(...),
         );
 
         return new Block($script->position, array_values(array_diff_key($script->statements, $generic)));

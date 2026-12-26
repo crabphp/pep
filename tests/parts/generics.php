@@ -403,6 +403,12 @@ same('next to a variable', ["5 3\n", '', 0], program("fn id<T>(x: T): T { x }\nl
 // Deep, but with an end.
 same('types in types', ["7\n", '', 0], program("struct Box<T> { x: T }\nfn box<T>(x: T): Box<T> { Box { x } }\nlet deep = box(box(box(box(box(box(7))))))\nlet again: Box<Box<Box<Box<Box<Box<int>>>>>> = deep\nprint(again.x.x.x.x.x.x)"));
 
+// A function that says what it takes says it for all before it too, also in a list of calls.
+$orders = "struct Link { id: int, title: string }\nstruct Order<T> { name: string, of: fn(T): string }\nfn up<T>(name: string, of: fn(T): string): Order<T> { Order { name, of } }\n"
+    . "fn each<T>(orders: list<Order<T>>, first: fn(): T, work: fn(T)) { let one = first()\nfor order in orders { print(order.name + (order.of)(one)) }\nwork(one) }\n";
+same('a later function says the type', ["id 5\ntitle a\na\n0.5\n", '', 0], program($orders . "each([up(\"id \", fn(link) { \"{link.id}\" }), up(\"title \", fn(link) { link.title })], fn() { Link { id: 5, title: \"a\" } }, fn(link: Link) { print(link.title) })\n"
+    . "fn of<T>(x: T, work: fn(T): T): T { work(x) }\nprint(of(1, fn(x: float) { x / 2 }))"));
+
 // A comparison is still one.
 same('no types', ["true false\n", '', 0], program("fn both(x: bool, y: bool): string { \"{x} {y}\" }\nlet a = 1\nlet b = 2\nlet c = 3\nprint(both(a < b, c > (4)))"));
 
