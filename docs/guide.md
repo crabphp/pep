@@ -31,7 +31,7 @@ print(2 > 1)         // -> true
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`
-- [Forms and uploads](#forms-and-uploads): `http.fields`, `http.uploads`, `http.Upload`; [files](#files) for browsers: `http.static`
+- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [files](#files) for browsers: `http.static`
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`
 - [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [transactions](#transactions), [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
@@ -1447,6 +1447,24 @@ http.serve("127.0.0.1:8080", handle, http.Settings { problem: wrong })?
 It gets the status and its name, such as 413 and `Content Too Large`. That is the case after a mistake in the handler (500), for a request that cannot be read or is too large (400, 413, 414, 417, 431, 501, 505), and when a worker has no room for one more (503). The status stays what it was, whatever the response says. `http.client()` works in it, and `http.asked()` gives the request, as far as it is known, for example to look up the `Origin` in its `head`. After a mistake in the handler (500) that is all of it. Else `body` is always `""`, and so are `method`, `path` and `query` when the first line was wrong. `head` has the lines that came whole and right, up to the first that did not or that is too much: so also after too many cookies (431) the `Origin` is there when it came before them. In a test all of it is `""`. It may ask a database. After a mistake in it the client gets the plain text that it would have got without it.
 
 ### Forms and uploads
+
+`http.readValues` reads a query, or the body of a form, into a struct. `http.readValues(request.body)` is for a form. It never fails: like [`json.readAll`](#json) it gives a `json.Read` with the `value` and all `problems`.
+
+```pep
+enum State { Open = "open", Done = "done" }
+struct Filter { state: State?, tag: list<string>, search: string = "", page: int = 1 }
+
+let request = http.Request { query: "tag=a&tag=b+c&state=open&page=two" }
+let read: json.Read<Filter> = http.readValues(request.query)
+print(json.write(read.value))    // -> {"state":"open","tag":["a","b c"],"search":"","page":1}
+for wrong in read.problems { print("{wrong.field} {wrong.problem}") }   // -> page needs a whole number
+```
+
+- A field is a `string`, an `int`, a `float`, a `bool`, an enum without data, or a `list` of one of these, also with a `?` or a default. For a `bool`, `true`, `on` and `1` are true, and `false`, `off` and `0` are false. A checkbox sends `on`, or nothing, so give its field the default `false`.
+- A list gets all values of its name, also when that is sent as `tag[]`. Any other field gets the last one.
+- What is empty, as in `page=`, counts as not there, but for a `string` and in a `list<string>`, where it is `""`. A field that is not there is its default, `none` or an empty list, and without any of these it `is missing`.
+- What does not fit is a problem, and its field is what it is when it is left out. So is what is not UTF-8. After 100 problems no more are told. Names that the struct does not have are ignored.
+- A form with `enctype="multipart/form-data"` has another kind of body. For that there is `http.fields`.
 
 ```pep server
 fn handle(request: http.Request): http.Response {

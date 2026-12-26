@@ -201,7 +201,30 @@ final class RandomMemory
 
         PHP;
 
+    /** A struct as the text of a form and back, which changes nothing. Only some have it, as it needs the part of the library for servers. */
+    private const string FORMS = <<<'PEP'
+        fn sent(s: S): S {
+        var text = "t=" + s.t.urlEncode() + "&n=x&n={s.n}&n[]=x&f=" + "{s.f}".urlEncode()
+        for x in s.l { text += "&l[]=" + x.urlEncode() }
+        if let o = s.o { text += "&o=" + o.urlEncode() }
+        var read: json.Read<S> = http.readValues(text + "&x=%zz")
+        let old = read
+        text = "n=x&l=" + s.t.urlEncode() + "&l=%ff&t=%ff"
+        read = http.readValues(text)
+        text = "gone"
+        if read.value != S { t: "", l: [s.t, ""] } || read.problems.map(fn(p) { p.field }) != ["t", "l[1]", "n"] { program.exit(9) }
+        read.value.l.push(s.t)
+        read = old
+        read.value.l.push("gone")
+        if old.problems.len != 0 || (s.o != "" && old.value.o != s.o) || read.value.l.len != s.l.len + 1 { program.exit(9) }
+        S { ...old.value, o: s.o }
+        }
+
+        PEP;
+
     private bool $hasValues = false;
+
+    private bool $hasForms = false;
 
     /**
      * @param bool $hasMore Whether something comes after the script, so that a `defer` in it would not be the last.
@@ -226,6 +249,8 @@ final class RandomMemory
         $this->hasValues = mt_rand(0, 2) === 0;
         $pep .= $this->hasValues ? self::VALUES : '';
         $php .= $this->hasValues ? self::VALUES_PHP : '';
+        $this->hasForms = mt_rand(0, 2) === 0;
+        $pep .= $this->hasForms ? self::FORMS : '';
         // Names for types, fields that are only named, and ways that end the program, which nothing takes.
         $pep .= "type TT = string\ntype TL = list<TT>\ntype TS = S\ntype TM = list<TS>\ntype TO = TT?\ntype TE = E\ntype TD = map<string, TT>\ntype TU = fn(TT): string\ntype TY = TU?\ntype TV = list<TU>\ntype TB = fn(TS): S fails XQ\ntype XP = Plain | Bad\ntype XQ = XP\n"
             . "fn makeS(t: TT, l: TL, n: int): S { TS { t, n, l } }\nfn makeE(t: string, l: list<string>): TE { if t.len % 2 == 0 { E.Two { t, l } } else { TE.Two { l\n t } } }\n"
@@ -1231,7 +1256,7 @@ final class RandomMemory
                 5 => ["makeS({$a}, {$c}, {$number})", "makeS({$b}, {$d}, {$same})"],
                 0 => ["S { t: {$a} }", "['t' => {$b}, 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0]"],
                 3 => ["S { t: {$a}, f: {$r} }", "['t' => {$b}, 'l' => [], 'n' => 7, 'o' => null, 'f' => {$s}]"],
-                4 => ["again(S { f: {$r}, t: {$a}, o: {$e}, l: {$c} })", "['f' => {$s}, 't' => {$b}, 'o' => {$f}, 'l' => {$d}, 'n' => 7]"],
+                4 => [($this->hasForms ? 'sent' : 'again') . "(S { f: {$r}, t: {$a}, o: {$e}, l: {$c} })", "['f' => {$s}, 't' => {$b}, 'o' => {$f}, 'l' => {$d}, 'n' => 7]"],
                 1 => ["S { l: {$c}, t: {$a}, n: {$number} }", "['l' => {$d}, 't' => {$b}, 'n' => {$same}, 'o' => null, 'f' => 1.0]"],
                 2 => ["S { o: {$e}, t: {$a}, n: {$number} }", "['o' => {$f}, 't' => {$b}, 'n' => {$same}, 'l' => [], 'f' => 1.0]"],
             };

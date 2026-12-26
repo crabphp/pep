@@ -214,6 +214,8 @@ class Checker
             $this->functions['json.read'] = new Signature([Type::string()], Type::anything(), ['json.Invalid' => $this->structs['json.Invalid']]);
             // What json.readAll is made of, in std/fields.pep.
             $this->functions['@json_read_all'] = $this->functions['json.read'];
+            // And http.readValues, in std/form.pep.
+            $this->functions['@http_read_values'] = new Signature([Type::string()], Type::anything());
         }
         if (isset($this->structs['mysql.Done'])) {
             // With as many values as the statement has question marks: see mysql().
@@ -2944,6 +2946,28 @@ class Checker
         }
     }
 
+    /** What a query or a form can become: they have names, and a text for each. */
+    private function needForm(Type $type, Position $position): void
+    {
+        if ($type->isParameter) {
+            // Looked at once it is known.
+            return;
+        }
+        if (!$type->isStruct || $type->fields === []) {
+            throw new Problem($position, "A query and a form have a name for each value, so they become a struct with a field for each, and not {$type->described()}.", 'struct Filter { search: string?, page: int = 1 }');
+        }
+        $isSimple = static fn(Type $one): bool => $one->isParameter || $one->isPlainEnum() || in_array($one, [Type::int(), Type::float(), Type::string(), Type::bool()], true);
+        foreach ($type->fields as $name => ['type' => $field]) {
+            $one = $field->inner ?? $field;
+            if ($isSimple($one) || ($one->item !== null && $isSimple($one->item))) {
+                continue;
+            }
+            $inside = $one->item?->inner ?? ($one->generic === 'json.Field' ? $one->arguments[0] : null);
+            $write = $inside === null || !$isSimple($inside) ? null : "{$name}: " . ($one->item === null ? Type::maybe($inside)->name : "list<{$inside->name}>");
+            throw new Problem($position, "`{$name}` in it is {$field->described()}, and a query or a form has only texts. A field can be a `string`, an `int`, a `float`, a `bool`, an enum without data or a list of one of these, also with a `?`.", $write);
+        }
+    }
+
     private function needJson(Type $type, Position $position): void
     {
         if (!$type->hasValue()) {
@@ -3050,6 +3074,9 @@ class Checker
             $result = $expected ?? throw new Problem($node->position, "`{$node->function}` has to know what to give. Write the type.", "let value: User = {$node->function}(...)" . ($signature->fails === [] ? '' : '?'));
             if ($node->function === 'json.read' || $node->function === '@json_read_all') {
                 $this->needJson($result, $node->position);
+            }
+            if ($node->function === '@http_read_values') {
+                $this->needForm($result->arguments[0], $node->position);
             }
             if ($isStatement) {
                 $this->needRow($node, $result);
