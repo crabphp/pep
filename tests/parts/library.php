@@ -318,7 +318,7 @@ foreach ([
     "fn h(r: http.Request): string { \"\" }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[2, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is a `fn(http.Request): string`.', 'fn h(request: http.Request): http.Response {']],
     "error A\nfn h(r: http.Request): http.Response fails A { fail A }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[3, 27, 'This function can fail with `A`, and here it may not fail. Handle it in the function with `catch`.', 'A -> ...']],
     'http.serve("127.0.0.1:1", 5)?' => [[1, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is an `int`.', 'fn(request) { ... }']],
-    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `Client`, `CannotListen`, `text`, `json`, `redirect`, `makeHead`, `client`, `asked`, `header`, `cookie`, `setCookie`, `values`, `allValues`, `fields`, `uploads`, `static`, `serve`, `Call`, `Reason`, `Failed`, `get`, `post`, `postForm`, `isOk`, `headerOf`, `send`, `makeRequest`, `Server`, `start`, `stop` and `setClient`.', null]],
+    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `Client`, `CannotListen`, `text`, `json`, `redirect`, `makeHead`, `client`, `asked`, `askedAt`, `header`, `cookie`, `setCookie`, `values`, `allValues`, `fields`, `uploads`, `static`, `serve`, `Call`, `Reason`, `Failed`, `get`, `post`, `postForm`, `isOk`, `headerOf`, `send`, `makeRequest`, `Server`, `start`, `stop`, `setClient` and `readValues`.', null]],
     'let x = @word("a")' => [[1, 9, 'Pep does not know `@`.', null]],
 ] as $source => $expected) {
     same("refuse {$source}", $expected, array_map(
@@ -543,6 +543,7 @@ foreach ([
     "let n = 1\nprint(crypto.random(-9223372036854775807, 9223372036854775807))" => 'test.pep:2:7  This result does not fit in an int.',
     "var a = [1]\nlet n = time.now()\na.insert(5, n)" => 'test.pep:3:3  There is no place 5 in this list, whose `len` is 1.',
     "fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serve(\"127.0.0.1:1\", h, http.Settings { bodyLimit: -1 })?" => 'test.pep:2:1  The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is -1.',
+    "fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serve(\"127.0.0.1:1\", h, http.Settings { stopLimit: 0 })?" => 'test.pep:2:1  The stopLimit of a server can be 1 to 3600 seconds. This one is 0.',
 ] as $source => $expected) {
     [, $errors, $status] = program($source);
     same("a mistake with the library: {$source}", ["{$expected}\n", 1], [$errors, $status]);

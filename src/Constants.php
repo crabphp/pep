@@ -424,7 +424,7 @@ final class Constants
             return $node;
         }
 
-        return $node instanceof Text ? new Text($node->position, self::joined($parts['parts'])) : new ($node::class)(...$parts);
+        return $node instanceof Text ? new Text($node->position, self::joined($parts['parts']), quote: $node->quote) : new ($node::class)(...$parts);
     }
 
     /**

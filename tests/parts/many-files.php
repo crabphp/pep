@@ -231,6 +231,7 @@ foreach ([
     'two with one name' => [['main.pep' => "use \"users\"\nuse \"shop/users\"", 'shop/users.pep' => ''], ['main.pep:2:5 There is already a file `users` here. Give this one another name with `as`. Write: use "shop/users" as shopUsers']],
     'one file twice' => [['main.pep' => "use \"users\"\nuse \"./users\" as people"], ['main.pep:2:5 This file is there already, as `users`. Remove this line.']],
     'itself' => [['main.pep' => 'use "main"'], ['main.pep:1:5 This is the file itself. What is in it needs no `use`. Remove this line.']],
+    'itself from the root, with no other above' => [['main.pep' => 'use "a/alone"', 'a/alone.pep' => 'use "/alone"'], ['a/alone.pep:1:5 This is the file itself. What is in it needs no `use`. Remove this line.']],
     'names that cannot be' => [['main.pep' => "use \"my-users\"\nuse \"match\"\nuse \"users\" as Users", 'my-users.pep' => '', 'match.pep' => ''], [
         'main.pep:1:5 `my-users` cannot be the name of a file here: that is a word of your own that starts with a small letter. Give it one with `as`. Write: use "my-users" as myUsers',
         'main.pep:2:5 `match` cannot be the name of a file here: that is a word of your own that starts with a small letter. Give it one with `as`. Write: use "match" as otherMatch',
@@ -294,6 +295,9 @@ symlink("{$folder}/elsewhere/part", "{$folder}/home/project/link");
 $root = "{$folder}/home/project";
 $at = static fn(string $where, string $command): array => execute("cd {$where} && HOME={$folder}/home {$pep} {$command}");
 same('from the root', ["crab one deep\n", '', 0], $at($root, 'run main.pep'));
+// `/near` in a file `near.pep` is the one above it, and not itself.
+$inside = files(['notes.pep' => 'pub fn all(): string { "notes" }', 'tests/notes.pep' => "use \"/notes\"\ntest \"above\" { assert notes.all() == \"notes\" }"]);
+same('from the root, past the file itself', ["ok      above\n1 of 1 tests passed\n", '', 0], $at("{$inside}/tests", 'test notes.pep'));
 same('from the root, started in another folder', ["crab one deep\n", '', 0], $at("{$root}/crab", 'run ../main.pep'));
 same('from the root, by its full path', ["crab one deep\n", '', 0], $at('/', "run {$root}/main.pep"));
 same('from the root, tests of a folder', ["shop/deep/orders.pep\nok      all\n1 of 1 tests passed in 1 file\n", '', 0], $at($root, 'test shop/deep'));

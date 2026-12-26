@@ -15,6 +15,8 @@ final readonly class Text extends Expression
         public array $parts,
         /** Of a constant, whose value this is. */
         public ?string $name = null,
+        /** What it starts with, `"` or three of them. Null where a `$` is only that: in a text in `'`, and in what the compiler makes. */
+        public ?string $quote = null,
     ) {
         parent::__construct($position);
     }

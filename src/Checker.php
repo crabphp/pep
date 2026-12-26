@@ -214,6 +214,8 @@ class Checker
             $this->functions['json.read'] = new Signature([Type::string()], Type::anything(), ['json.Invalid' => $this->structs['json.Invalid']]);
             // What json.readAll is made of, in std/fields.pep.
             $this->functions['@json_read_all'] = $this->functions['json.read'];
+            // And http.readValues, in std/form.pep.
+            $this->functions['@http_read_values'] = new Signature([Type::string()], Type::anything());
         }
         if (isset($this->structs['mysql.Done'])) {
             // With as many values as the statement has question marks: see mysql().
@@ -1744,12 +1746,67 @@ class Checker
             throw new Problem($node->value->position, "This is {$type->described()}, and always there. `if let` is for what may be missing.", "let {$node->name} = ...");
         }
         $before = count($this->problems);
-        $outside = $this->variables;
-        $this->declare($node->name, $node->position, $type->inner, false);
-        $then = $this->block($node->then, $wants, $expected);
-        $this->variables = $outside;
+        [$then, $else] = $this->bothSides($node, $wants, $expected, function (?Type $expected) use ($node, $wants, $type): ?Type {
+            $outside = $this->variables;
+            $this->declare($node->name, $node->position, $type->inner, false);
+            $then = $this->block($node->then, $wants, $expected);
+            $this->variables = $outside;
 
-        return $this->sides($node, $before, $then, $node->else === null ? Type::nothing() : $this->block($node->else, $wants, $expected));
+            return $then;
+        });
+
+        return $this->sides($node, $before, $then, $else);
+    }
+
+    /**
+     * The types of both sides of an `if`. An empty list or map on one of them gets that of the other, which is looked at before it.
+     *
+     * @param \Closure(?Type): ?Type $then Looks at the first side, for what is expected there.
+     * @return array{?Type, ?Type}
+     */
+    private function bothSides(IfElse|IfLet $node, bool $wants, ?Type $expected, \Closure $then): array
+    {
+        if ($node->else === null) {
+            return [$then($expected), Type::nothing()];
+        }
+        if (!$wants || $expected !== null) {
+            return [$then($expected), $this->block($node->else, $wants, $expected)];
+        }
+        if (self::isEmpty($node->then) && !self::isEmpty($node->else)) {
+            $before = count($this->problems);
+            $else = $this->block($node->else, true);
+
+            // With a mistake there, nobody knows what this side is to be.
+            return [$before === count($this->problems) ? $then(self::forEmpty($else)) : null, $else];
+        }
+        $before = count($this->problems);
+        $first = $then(null);
+        if (!self::isEmpty($node->else)) {
+            return [$first, $this->block($node->else, true)];
+        }
+
+        return [$first, $before === count($this->problems) ? $this->block($node->else, true, self::forEmpty($first)) : null];
+    }
+
+    /** Whether a block gives a `[]` that says nothing of its type, whichever way it goes. */
+    private static function isEmpty(Block $block): bool
+    {
+        $last = $block->statements[count($block->statements) - 1] ?? null;
+
+        return match (true) {
+            $last instanceof ListOf => $last->items === [],
+            $last instanceof IfElse, $last instanceof IfLet => $last->else !== null && self::isEmpty($last->then) && self::isEmpty($last->else),
+            $last instanceof MatchOn => array_all($last->arms, static fn(MatchArm $arm): bool => self::isEmpty($arm->body)),
+            default => false,
+        };
+    }
+
+    /** What an empty list or map can take from the other side: nothing from one that leaves, or that is something else. */
+    private static function forEmpty(?Type $other): ?Type
+    {
+        $type = $other?->inner ?? $other;
+
+        return $type?->item !== null || $type?->key !== null ? $other : null;
     }
 
     private function orElse(OrElse $node, ?Type $expected): Type
@@ -1796,6 +1853,8 @@ class Checker
         $seen = [];
         $isWhole = false;
         $type = null;
+        // An empty list or map gets the type of the other arms, so those come first.
+        $later = [];
         foreach ($node->arms as $arm) {
             if ($isWhole) {
                 throw new Problem($arm->position, 'This is never reached: everything is handled already.');
@@ -1816,11 +1875,22 @@ class Checker
             $all = $subject->isEnum ? array_keys($subject->variants) : ($subject === Type::bool() ? ['true', 'false'] : null);
             $isWhole = $isWhole || ($all !== null && array_diff($all, array_map(strval(...), array_keys($seen))) === []);
             $wants || $this->refuseIdle($arm->body, Parser::written($arm->patterns));
+            if ($wants && $expected === null && self::isEmpty($arm->body)) {
+                $later[] = [$arm, $this->variables];
+                $this->variables = $outside;
+                continue;
+            }
             $given = $this->block($arm->body, $wants, $expected);
             $this->variables = $outside;
             $type = $type === null ? $given : $this->sides($node, $before, $type, $given, $arm->position);
         }
-        if ($type === null) {
+        foreach ($before === count($this->problems) ? $later : [] as [$arm, $variables]) {
+            [$outside, $this->variables] = [$this->variables, $variables];
+            $given = $this->block($arm->body, true, self::forEmpty($type));
+            $this->variables = $outside;
+            $type = $type === null ? $given : $this->sides($node, $before, $type, $given, $arm->position);
+        }
+        if ($node->arms === []) {
             throw new Problem($node->position, 'A `match` needs arms.', '_ -> ...');
         }
         if (!$isWhole) {
@@ -1908,9 +1978,9 @@ class Checker
     {
         $this->expect($node->condition, Type::bool(), 'The condition of an `if`');
         $before = count($this->problems);
-        $then = $this->block($node->then, $wants, $expected);
+        [$then, $else] = $this->bothSides($node, $wants, $expected, fn(?Type $expected): ?Type => $this->block($node->then, $wants, $expected));
 
-        return $this->sides($node, $before, $then, $node->else === null ? Type::nothing() : $this->block($node->else, $wants, $expected));
+        return $this->sides($node, $before, $then, $else);
     }
 
     /**
@@ -2173,6 +2243,7 @@ class Checker
     {
         foreach ($node->parts as $part) {
             if (is_string($part)) {
+                $node->quote === null || $node->position->isLibrary || $this->refuseDollar($node, $part, $isSql);
                 continue;
             }
             $outside = $this->inText;
@@ -2185,6 +2256,20 @@ class Checker
         }
 
         return $isSql ? Type::sql() : Type::string();
+    }
+
+    /** `"Hello $name"` where there is a `name`, as PHP has it. Without such a variable, as in `"$5"`, a `$` is only that. */
+    private function refuseDollar(Text $node, string $part, bool $isSql): void
+    {
+        preg_match_all('/\$([A-Za-z_]\w*)/', $part, $found);
+        $name = array_find($found[1], fn(string $name): bool => $this->seen($name) !== null);
+        if ($name === null) {
+            return;
+        }
+        if ($isSql) {
+            throw new Problem($node->position, "`\${$name}` in a statement is no value, and would be sent as it is. A value is a `?` there, and comes after the statement.", "\"... = ?\", {$name}");
+        }
+        throw new Problem($node->position, "A value in a text stands in `{ }`, and `\${$name}` would be shown as it is. For a plain `\${$name}` use a text in `'`.", Habits::withBraces($node, fn(string $name): bool => $this->seen($name) !== null));
     }
 
     private function shown(Expression $node, string $who): void
@@ -2467,6 +2552,9 @@ class Checker
 
             // Any key may not be there.
             return $this->maybeItem($list->value);
+        }
+        if ($list === Type::string() && $this->value($node->index) === Type::string()) {
+            throw Habits::keyOfText($node, $node->list instanceof Field && $this->value($node->list->object) === ($this->structs['http.Request'] ?? null));
         }
         $item = $list->item ?? throw new Problem($node->position, "Only a list has items and a map has keys, and this is {$list->described()}.", $list === Type::string() ? Habits::character($node->list, $node->index) : null);
         $this->expect($node->index, Type::int(), 'The place in a list');
@@ -2944,6 +3032,28 @@ class Checker
         }
     }
 
+    /** What a query or a form can become: they have names, and a text for each. */
+    private function needForm(Type $type, Position $position): void
+    {
+        if ($type->isParameter) {
+            // Looked at once it is known.
+            return;
+        }
+        if (!$type->isStruct || $type->fields === []) {
+            throw new Problem($position, "A query and a form have a name for each value, so they become a struct with a field for each, and not {$type->described()}.", 'struct Filter { search: string?, page: int = 1 }');
+        }
+        $isSimple = static fn(Type $one): bool => $one->isParameter || $one->isPlainEnum() || in_array($one, [Type::int(), Type::float(), Type::string(), Type::bool()], true);
+        foreach ($type->fields as $name => ['type' => $field]) {
+            $one = $field->inner ?? $field;
+            if ($isSimple($one) || ($one->item !== null && $isSimple($one->item))) {
+                continue;
+            }
+            $inside = $one->item?->inner ?? ($one->generic === 'json.Field' ? $one->arguments[0] : null);
+            $write = $inside === null || !$isSimple($inside) ? null : "{$name}: " . ($one->item === null ? Type::maybe($inside)->name : "list<{$inside->name}>");
+            throw new Problem($position, "The field `{$name}` is {$field->described()}, and a query or a form has only texts. A field can be a `string`, an `int`, a `float`, a `bool`, an enum without data or a list of one of these, also with a `?`.", $write);
+        }
+    }
+
     private function needJson(Type $type, Position $position): void
     {
         if (!$type->hasValue()) {
@@ -3050,6 +3160,9 @@ class Checker
             $result = $expected ?? throw new Problem($node->position, "`{$node->function}` has to know what to give. Write the type.", "let value: User = {$node->function}(...)" . ($signature->fails === [] ? '' : '?'));
             if ($node->function === 'json.read' || $node->function === '@json_read_all') {
                 $this->needJson($result, $node->position);
+            }
+            if ($node->function === '@http_read_values') {
+                $this->needForm($result->arguments[0], $node->position);
             }
             if ($isStatement) {
                 $this->needRow($node, $result);

@@ -247,6 +247,65 @@ final class Habits
         };
     }
 
+    /**
+     * `"Hello $name"` as it is written here, or only the value where the text is long.
+     *
+     * @param \Closure(string): bool $isThere Whether there is a variable with this name.
+     */
+    public static function withBraces(Text $text, \Closure $isThere): string
+    {
+        $value = '';
+        $all = '';
+        foreach ($text->parts as $part) {
+            if (!is_string($part)) {
+                $all .= '{' . self::calculated($part) . '}';
+                continue;
+            }
+            $part = strtr($part, ['\\' => '\\\\', '"' => '\"', '{' => '\{', "\n" => '\n', "\t" => '\t', "\r" => '\r']);
+            $all .= preg_replace_callback('/\$([A-Za-z_]\w*)((?:->[A-Za-z_]\w*)*)/', static function (array $found) use ($isThere, &$value): string {
+                if (!$isThere($found[1])) {
+                    return $found[0];
+                }
+                $one = '{' . $found[1] . str_replace('->', '.', $found[2]) . '}';
+                $value = $value === '' ? $one : $value;
+
+                return $one;
+            }, $part);
+        }
+
+        return match (true) {
+            strlen((string) $text->quote) > 1 => $value,
+            strlen($all) > 60 || str_contains($all, '...') => "\"{$value}\"",
+            default => "\"{$all}\"",
+        };
+    }
+
+    /**
+     * `head["Accept"]`: a text has no keys. What a request has as one text is read by a function.
+     *
+     * @param bool $isOfRequest Whether it is a field of an `http.Request`.
+     */
+    public static function keyOfText(Item $node, bool $isOfRequest): Problem
+    {
+        $of = $node->list;
+        $name = ($isOfRequest && $of instanceof Field) || ($of instanceof Name && $of->name === 'head') ? $of->name : '';
+        $request = $of instanceof Field ? self::owner($of->object) : 'request';
+        $key = self::text($node->index);
+        $write = match ($name) {
+            'head' => "http.header({$request}, {$key})",
+            'query' => 'http.values(' . self::text($of) . ")[{$key}]",
+            'body' => "http.fields({$request})[{$key}]",
+            default => null,
+        };
+
+        return new Problem($node->position, 'Only a map has keys, and this is a `string`. ' . match ($name) {
+            'head' => '`http.header` reads one header of a request.',
+            'query' => '`http.values` makes a map of a query.',
+            'body' => '`http.fields` makes a map of the form that a request has sent.',
+            default => 'A text has `slice(from, to)` for a part of it, by numbers, and `indexOf(part)` for where something starts.',
+        }, $write);
+    }
+
     /** `s[0]`: a character has no type of its own, so it is a short string. */
     public static function character(Expression $string, ?Expression $at): string
     {

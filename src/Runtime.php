@@ -105,6 +105,9 @@ final class Runtime
     /** Whether the program reads as much of some JSON as fits. */
     private bool $readsAll = false;
 
+    /** Whether it reads a query or a form into a struct. */
+    private bool $readsForms = false;
+
     /**
      * What the standard library can call.
      *
@@ -165,6 +168,12 @@ final class Runtime
     public static function readAllJson(Type $read): string
     {
         return self::name('parse_all_json', $read);
+    }
+
+    /** The same for a query or a form. */
+    public static function readForm(Type $read): string
+    {
+        return self::name('parse_form', $read);
     }
 
     /** Gives what a field is when JSON leaves it out. The lowering makes it, from the source of the program. */
@@ -324,6 +333,7 @@ final class Runtime
         }
         $runtime->calls = $calls;
         $runtime->readsAll = array_any(array_keys($calls), static fn(string $name): bool => str_starts_with($name, '@parse_all_json:'));
+        $runtime->readsForms = array_any(array_keys($calls), static fn(string $name): bool => str_starts_with($name, '@parse_form:'));
         $runtime->compares = array_any(array_keys($calls), static fn(string $name): bool => preg_match('/^@(?:same_function$|(?:same|find_item|show):)/', $name) === 1);
         $runtime->program = $checked->program;
         foreach (preg_grep('/^@show:/', array_keys($calls)) ?: [] as $name) {
@@ -515,6 +525,9 @@ final class Runtime
         if ($this->readsAll) {
             $this->allJson($type);
         }
+        if ($this->readsForms) {
+            $this->form($type);
+        }
         if ($this->usesMysql) {
             $this->columns($type);
         }
@@ -680,6 +693,54 @@ final class Runtime
         $this->source .= "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\n{$variables}var more = @json_first(125)\nwhile more == 1 {\nlet length = @json_key()\n"
             . "{$keys}@json_skip()\nmore = @json_more(125)\n}\nif @get(51) == 0 { return 0 }\n{$missing}{$new}{$fill}new\n}\n"
             . 'fn ' . self::name('empty_json', $type) . "(): int {\n{$new}{$empty}new\n}\n";
+    }
+
+    /**
+     * What reads a query or a form into a struct. First it goes through the text and keeps what each field gets: the last text
+     * with its name, or for a list all of them. Then it makes the values, so that what is wrong comes in the order of the fields.
+     */
+    private function form(Type $type): void
+    {
+        if ($type->isPlainEnum()) {
+            $this->source .= 'fn ' . self::name('form', $type) . "(text: int, field: int, index: int): int {\n";
+            foreach ($type->shownAs() as $number => $text) {
+                $this->source .= 'if @same_text(text, @word(' . self::written($text) . ")) == 1 { return " . self::variant($number) . " }\n";
+            }
+            $this->source .= '@form_wrong(text, field, index, @word(' . self::written('is none of ' . implode(', ', $type->shownAs())) . "))\n}\n";
+        }
+        $struct = $type->generic === 'json.Read' ? $type->fields['value']['type'] : null;
+        if ($struct?->isStruct !== true) {
+            return;
+        }
+        $variables = $names = $values = $fill = '';
+        foreach (array_keys($struct->fields) as $number => $name) {
+            $field = $struct->fields[$name];
+            $one = $field['type']->inner ?? $field['type'];
+            $item = $one->item ?? $one;
+            $length = strlen($name);
+            $isName = "(length == {$length} && @equal(name, @word(\"{$name}\") + 16, {$length}) == 1)";
+            $variables .= "var f{$number} = 0\n";
+            $names .= $one->item === null
+                ? "if {$isName} {\nf{$number} = @form_value(mark, from, part, size)\ncontinue\n}\n"
+                : "if {$isName} || (length == {$length} + 2 && @equal(name, @word(\"{$name}[]\") + 16, {$length} + 2) == 1) {\nf{$number} = @form_add(f{$number}, @form_value(mark, from, part, size))\ncontinue\n}\n";
+            // An empty one is what a form sends for a field that nobody has filled in. Only a `string` can be that.
+            $isThere = static fn(string $text): string => $item === Type::string() && ($one->item !== null || $field['type']->inner === null) ? "{$text} != 0" : "{$text} != 0 && @load({$text} + 8) != 0";
+            $read = self::name('form', $item);
+            $without = $field['default'] === null ? self::nothing($field['type']) : self::default($struct, $name) . '()';
+            $isNeeded = $field['default'] === null && $field['type']->inner === null && $one->item === null;
+            $value = static fn(Type $of, string $place): string => $of->isInMemory() ? $place : "@load({$place})";
+            $values .= $one->item === null
+                ? "if {$isThere("f{$number}")} {\nlet place = {$read}(f{$number}, @word(\"{$name}\"), -1)\nf{$number} = if place == 0 { {$without} } else { {$value($field['type'], 'place')} }\n} else {\n"
+                    . ($isNeeded ? "@form_note(@word(\"{$name}\"), @word(\"is missing\"))\n" : '') . "f{$number} = {$without}\n}\n"
+                : "if f{$number} != 0 {\nvar count = 0\nfor i in 0..@load(f{$number} + 8) {\nlet one = @item(f{$number}, i)\nif {$isThere('one')} {\nlet place = {$read}(one, @word(\"{$name}\"), count)\n"
+                    . "@set_item(f{$number}, count, if place == 0 { " . self::nothing($item) . " } else { {$value($item, 'place')} })\ncount += 1\n}\n}\n@store(f{$number} + 8, count)\nif count == 0 { f{$number} = 0 }\n}\n"
+                    . "if f{$number} == 0 { f{$number} = {$without} }\n";
+            $fill .= '@store(new + ' . 8 * $number . ", f{$number})\n";
+        }
+        $this->source .= 'fn ' . self::readForm($type) . "(text: int): int {\n@json_start(text)\n{$variables}var at = text + 16\nlet end = at + @load(text + 8)\nwhile at < end {\n"
+            . "let from = at\nlet size = @find_byte(at, 38, end - at)\nat += size + 1\nlet part = @find_byte(from, 61, size)\nlet mark = @get(0)\nlet decoded = @url_decoded(from, part, 1)\n"
+            . "let name = decoded + 16\nlet length = @load(decoded + 8)\n{$names}@release(mark)\n}\n{$values}let new = @scratch(" . 8 * count($struct->fields) . ")\n{$fill}"
+            . "let read = @scratch(16)\n@store(read, new)\n@store(read + 8, if @get(52) == 0 { @json_no_items() } else { @load(@json_error() + 16) })\nread\n}\n";
     }
 
     /** The function that reads as much of a value as fits. What has no parts either fits or not. */

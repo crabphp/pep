@@ -30,9 +30,10 @@ print(2 > 1)         // -> true
 - [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
-- [Settings](#settings) of a server: `http.Settings`, `http.asked`
-- [Forms and uploads](#forms-and-uploads): `http.fields`, `http.uploads`, `http.Upload`; [files](#files) for browsers: `http.static`
+- [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`
+- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [files](#files) for browsers: `http.static`
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
+- [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`
 - [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [transactions](#transactions), [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
 - [Processes](#processes), [mistakes while running](#mistakes-while-running), and what [Pep does not have](#pep-does-not-have)
@@ -148,7 +149,7 @@ An `int` next to a `float` becomes one, and so does a whole number that is writt
 
 Text stands in `"`. A value in `{ }` is put in: `int`, `float`, `bool` and `string` can be. `+` joins two texts, and never a text and a number.
 
-**Every `{` in it starts a value.** It is `"{name}"`, and neither `"${name}"` nor `"{$name}"`. For a dollar before a variable write `"$" + "{price}"`. A plain `{` is `\{`, and a plain `}` needs nothing. The value in the braces cannot start with a text of its own, but for a method of one, as in `{"-".repeat(5)}`.
+**Every `{` in it starts a value.** It is `"{name}"`, and neither `"$name"` nor `"${name}"` nor `"{$name}"`. For a dollar before a variable write `"$" + "{price}"`. A plain `{` is `\{`, and a plain `}` needs nothing. The value in the braces cannot start with a text of its own, but for a method of one, as in `{"-".repeat(5)}`.
 
 **In `'` a text is raw**, as in PHP: nothing is put in, and only `\'` and `\\` mean something else than what is there. So it is right for a route, for JSON, for HTML, and for a brace alone.
 
@@ -282,7 +283,7 @@ let empty: list<int> = []
 print(empty.len)                     // -> 0
 ```
 
-The first item is `[0]`. A place that is not there stops the program. An empty list needs its type written.
+The first item is `[0]`. A place that is not there stops the program. An empty list needs its type written, but where the other side of an `if` or another arm of a `match` says it: `if isNew { [] } else { names }`.
 
 ```pep
 var prices = [5, 3, 9, 3]
@@ -1065,7 +1066,7 @@ print(users.limit)                                // -> 100
 ```
 
 - The path starts from the folder of the file with the `use`, and has no `.pep`: `use "../users"` is one folder up.
-- A path that starts with `/` is looked for from that folder upwards, and the first one with such a file counts: in all files of a project `use "/shop/users"` is the same `shop/users.pep`. It is not looked for above your home folder.
+- A path that starts with `/` is looked for from that folder upwards, and the first one with such a file counts: in all files of a project `use "/shop/users"` is the same `shop/users.pep`. A file does not find itself this way: `/notes` in `tests/notes.pep` is the `notes.pep` above. It is not looked for above your home folder.
 - `use "shop/users" as buyers` gives it another name, for when two files or a file and a part of Pep, such as `time`, have the same one.
 - A variable or a parameter may be called like a file that is used. From there to the end of its block `users.len` is about the variable, so after `let users = users.all()` there is no `users.find`. `users.User` is still the type of that file.
 - Only the file that is started runs code. One that another file uses has declarations and tests and nothing else, so put code in a function that others call.
@@ -1315,7 +1316,7 @@ fn handle(request: http.Request): http.Response {
 http.serve("127.0.0.1:8080", handle)?
 ```
 
-`http.serve` calls the function for each request, until Ctrl+C or a TERM signal. It fails with `http.CannotListen`, which has the `address` and the `problem`, when it cannot start, such as when something else uses the port. A function around it lists that: `fn start() fails http.CannotListen`. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
+`http.serve` calls the function for each request, until Ctrl+C or a TERM signal, and then [finishes](#running-it-for-real) what has started. It fails with `http.CannotListen`, which has the `address` and the `problem`, when it cannot start, such as when something else uses the port. A function around it lists that: `fn start() fails http.CannotListen`. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
 
 - `http.Request` has `method`, `path`, `query` (what comes after the `?`), `head` (all headers, as they were sent) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, and `http.cookie(request, "session")` a cookie.
 - `http.client()` says who sent the request that is being answered: an `http.Client` with `address`, such as `192.0.2.5`, and `port`. Behind a proxy that is the proxy. What a proxy says about the client is in a header such as `X-Forwarded-For`, which anybody can send, so read it only when the address is that of your own proxy. In the script it is `127.0.0.1` with the port 0, and in a test as well until [http.setClient](#testing-a-handler) says otherwise.
@@ -1428,6 +1429,7 @@ http.serve("127.0.0.1:8080", handle, http.Settings { bodyLimit: 20 * 1048576, lo
 
 - `bodyLimit` is how many bytes a body may have, up to 100 MB. A larger one is refused with the status 413. All of a body is in memory while its request is answered.
 - `log: true` prints a line for each answer: the time in UTC, the method, the path, the status, the bytes sent and the milliseconds it took, as in `2026-12-25T05:06:07Z GET /todos 200 312 0.42`. The query is left out, as it may have secrets. A request that could not be read has `-` for what is not known.
+- `stopLimit` is how many seconds requests that have started get when the server [stops](#running-it-for-real): 30, or 1 to 3600.
 - `problem` is a function that gives the answer where the server has to make one itself:
 
 ```pep server
@@ -1446,7 +1448,27 @@ http.serve("127.0.0.1:8080", handle, http.Settings { problem: wrong })?
 
 It gets the status and its name, such as 413 and `Content Too Large`. That is the case after a mistake in the handler (500), for a request that cannot be read or is too large (400, 413, 414, 417, 431, 501, 505), and when a worker has no room for one more (503). The status stays what it was, whatever the response says. `http.client()` works in it, and `http.asked()` gives the request, as far as it is known, for example to look up the `Origin` in its `head`. After a mistake in the handler (500) that is all of it. Else `body` is always `""`, and so are `method`, `path` and `query` when the first line was wrong. `head` has the lines that came whole and right, up to the first that did not or that is too much: so also after too many cookies (431) the `Origin` is there when it came before them. In a test all of it is `""`. It may ask a database. After a mistake in it the client gets the plain text that it would have got without it.
 
+`http.askedAt()` is when the server had all of the request, for a log of your own: `time.microseconds() - http.askedAt()` is how long it took so far. It works in every handler and in `problem`. Outside of a server, as in a test that calls the handler, it is the moment of the call.
+
 ### Forms and uploads
+
+`http.readValues` reads a query, or the body of a form, into a struct. `http.readValues(request.body)` is for a form. It never fails: like [`json.readAll`](#json) it gives a `json.Read` with the `value` and all `problems`.
+
+```pep
+enum State { Open = "open", Done = "done" }
+struct Filter { state: State?, tag: list<string>, search: string = "", page: int = 1 }
+
+let request = http.Request { query: "tag=a&tag=b+c&state=open&page=two" }
+let read: json.Read<Filter> = http.readValues(request.query)
+print(json.write(read.value))    // -> {"state":"open","tag":["a","b c"],"search":"","page":1}
+for wrong in read.problems { print("{wrong.field} {wrong.problem}") }   // -> page needs a whole number
+```
+
+- A field is a `string`, an `int`, a `float`, a `bool`, an enum without data, or a `list` of one of these, also with a `?` or a default. For a `bool`, `true`, `on` and `1` are true, and `false`, `off` and `0` are false. A checkbox sends `on`, or nothing, so give its field the default `false`.
+- A list gets all values of its name, also when that is sent as `tag[]`. Any other field gets the last one.
+- What is empty, as in `page=`, counts as not there, but for a `string` and in a `list<string>`, where it is `""`. A field that is not there is its default, `none` or an empty list, and without any of these it `is missing`.
+- What does not fit is a problem, and its field is what it is when it is left out. So is what is not UTF-8. After 100 problems no more are told. Names that the struct does not have are ignored.
+- A form with `enctype="multipart/form-data"` has another kind of body. For that there is `http.fields`.
 
 ```pep server
 fn handle(request: http.Request): http.Response {
@@ -1533,7 +1555,58 @@ When a text is no longer there, several requests may find that out at the same m
 
 All of it has a fixed size, 16 MB, of which Linux gives only what was used. `shared.reserve(64 * 1048576)` at the start of the script, before anything else of `shared`, makes it 64 MB. A quarter is for numbers, about 120,000 of them in 16 MB, and the rest for texts. When it is full, new texts push out the oldest ones, and a new number one of those that would be forgotten soonest. So a text can be gone before its time, and with very many keys a number too: what must not be lost belongs into the database. A text of more than about a twelfth of the size (1.4 MB of 16) is not kept, and `shared.put` gives `false`.
 
-It is gone when the server stops, and each `test` starts with nothing in it.
+It is gone when the server stops, a [new version](#running-it-for-real) starts with nothing in it, and so does each `test`.
+
+### Running it for real
+
+Build the program with `pep build shop.pep`, and run the file that comes out. It needs nothing else on the server.
+
+**Stopping.** After a TERM signal or Ctrl+C the server takes no new connections. Those that Linux already has for it are still served, and requests that have started are finished: also one that waits in `time.sleep`, for the database or for the rest of its body, and one whose client has left. An idle connection is closed, never in the middle of an answer. This takes from 0.2 to about 0.7 seconds, and as long as the requests need, but no longer than the `stopLimit` of the [settings](#settings), 30 seconds. What is not finished then is broken off. A second signal ends the server at once. Then the script goes on after `http.serve`.
+
+**A new version.** Put the new file in the place of the old one, and send the USR2 signal to the server:
+
+```sh
+pep build shop.pep -o shop.new
+mv shop.new shop
+kill -USR2 $(cat shop.pid)     # with systemd: systemctl reload shop
+```
+
+The server starts the program once more, and hands it the socket on which it listens. When the new version serves, the old one finishes its requests and goes. No connection is refused, and none is lost. The number of the process stays the same: the one that was started first watches over the others.
+
+- Use `mv`, or `install`: Linux does not let `cp` write into a program that runs. `pep run` has no file, so it cannot do this.
+- When the new version ends before it reaches `http.serve`, such as with a mistake in its script, the old one goes on and the log says so. So look there, or ask the server for its version.
+- The new version has the arguments, the environment and the folder of the first one. To change those, or the address, stop the server and start it again. A client that comes in between waits for a second and tries again, or is refused.
+- For a moment both versions answer, so the database has to fit both. Each has a `shared` of its own: the new one starts with nothing in it, so limits count from 0 again, and it cannot see what the old one still puts there.
+- What stands after `http.serve` runs when the server stops, in the version that is there then. When the first one was replaced before, it ends without that.
+
+**With systemd**, in `/etc/systemd/system/shop.service`:
+
+```ini
+[Unit]
+Description=Shop
+After=network.target
+
+[Service]
+ExecStart=/srv/shop/shop
+ExecReload=/bin/kill -USR2 $MAINPID
+WorkingDirectory=/srv/shop
+User=shop
+Environment=DATABASE_URL=mysql://shop:secret@127.0.0.1:3306/shop
+KillMode=mixed
+TimeoutStopSec=45
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`systemctl enable --now shop` starts it, `systemctl reload shop` puts a new version in its place, and `systemctl restart shop` waits until the old one has stopped. `KillMode=mixed` sends the signal only to the server, and not also to programs that a request has started. `TimeoutStopSec` has to be longer than the `stopLimit`.
+
+**The log.** `print`, and the line for each answer with `log: true`, go to standard output, and mistakes and `program.warn` to standard error. The server writes no files. With systemd both are in `journalctl -u shop`.
+
+**Workers.** There is one for each processor that the program may use, and no setting: `taskset -c 0,1 ./shop`, or `CPUAffinity=0 1` in the unit, gives two. One that dies is replaced.
+
+**In front.** The server has no HTTPS. Let it listen on `127.0.0.1` and put a proxy such as Caddy there, which has the certificate and closes slow clients. `http.client()` is then the proxy.
 
 ## Calling other services
 
@@ -1749,7 +1822,7 @@ While a request waits for the database, others go on. Each worker opens up to 10
 
 ## Processes
 
-One process runs for each processor that the program may use, and requests share nothing but the database and [`shared`](#what-all-workers-share). There is no setting for how many: `taskset -c 0,1 ./shop` starts it with two processors and so with two of them. The server has no HTTPS: put a proxy such as Caddy in front.
+One process runs for each processor that the program may use, and requests share nothing but the database and [`shared`](#what-all-workers-share). How to say another number, and what to put in front, is under [running it for real](#running-it-for-real).
 
 ## Mistakes while running
 

@@ -15,6 +15,7 @@ fn http.start(handle: fn(http.Request): http.Response, settings: http.Settings =
     if settings.bodyLimit < 0 || settings.bodyLimit > 104857600 {
         @stop(@place(@word("")), @word("The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is {settings.bodyLimit}."))
     }
+    @http_check_stop_limit(settings)
     // 127.0.0.1 and the port 0, for which Linux takes a free one.
     let listener = @http_listen(2130706433 * 65536)
     if listener < 0 { @stop(@place(@word("")), @word("Linux gives no port for a server, with error {-listener}.")) }
@@ -83,7 +84,7 @@ fn @http_beside(listener: int, handle: int, settings: http.Settings, counts: int
     @store(memory, 16384)
     @syscall(14, 0, memory, 0, 8, 0, 0)
     let signals = @syscall(289, -1, memory, 8, 526336, 0, 0)
-    @http_work(listener, handle, settings, signals, counts, number, workers)
+    @http_work(listener, handle, settings, signals, counts, number, workers, 0)
     @flush()
     @call(231, 0, 0, 0)
     0
