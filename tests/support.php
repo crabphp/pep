@@ -90,8 +90,31 @@ function same(string $name, mixed $expected, mixed $actual): void
             ];
         }
         $failed++;
+        [$expected, $actual] = fromDifference($expected, $actual);
         echo "FAILED {$name}\n  expected ", substr(var_export($expected, true), 0, 600), "\n  got      ", substr(var_export($actual, true), 0, 600), "\n";
     }
+}
+
+/**
+ * Two values to show beside each other. Long texts start shortly before they differ, and are short enough to leave room for what
+ * comes after them: the beginning is the same in both, and says nothing about what went wrong.
+ *
+ * @return array{mixed, mixed}
+ */
+function fromDifference(mixed $a, mixed $b): array
+{
+    if (is_array($a) && is_array($b)) {
+        foreach (array_intersect_key($a, $b) as $key => $_) {
+            [$a[$key], $b[$key]] = fromDifference($a[$key], $b[$key]);
+        }
+    }
+    if (!is_string($a) || !is_string($b) || max(strlen($a), strlen($b)) <= 300) {
+        return [$a, $b];
+    }
+    $from = max(0, strspn($a ^ $b, "\0") - 60);
+    $part = static fn(string $text): string => ($from > 0 ? "(from byte {$from} of " . strlen($text) . ') ' : '') . substr($text, $from, 300);
+
+    return [$part($a), $part($b)];
 }
 
 /** @return array{string, string, int} */
