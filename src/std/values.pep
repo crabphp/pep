@@ -3,6 +3,7 @@
 // Where one is wanted, the compiler makes it of an int, a float, a bool, a text, an enum, `none` or a list, in
 // Lowering.php, which knows the order of the variants.
 
+// In JSON it is the value itself. A number with a point or an exponent is a float there, and `[]` is a list of int. See Runtime.php.
 enum mysql.Value {
     Null
     Int { value: int }

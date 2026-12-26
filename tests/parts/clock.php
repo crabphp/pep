@@ -99,3 +99,27 @@ foreach ([
     [$output, $errors, $status] = $test("test \"a\" { {$call} }");
     same("{$call} in a test", [true, 1], [str_contains($errors, $problem) ?: $errors, $status]);
 }
+
+// Waiting for something.
+$folder = files(['a.pep' => <<<'PEP'
+    print("working")
+    time.sleep(0.2)
+    print("done")
+
+    test "waits" {
+        let work = test.start("")
+        test.until(fn() { test.output(work).contains("done") })
+        assert test.output(work) == "working\ndone\n"
+    }
+    test "fails as what it asks does" {
+        test.until(fn() { file.read("/no/such")? == "" })?
+    }
+    test "too long" {
+        print("before")
+        test.until(fn() { file.exists("/no/such") }, 1)
+    }
+    test "at once" { test.until(fn() { true }, 0) }
+    PEP]);
+[$output, $errors, $status] = execute([$pep, 'test', "{$folder}/a.pep"]);
+same('test.until', ["ok      waits\nFAILED  fails as what it asks does\nbefore\nFAILED  too long\nok      at once\n2 of 4 tests passed\n", true, true, 1], [$output, str_contains($errors, 'a.pep:15:5  This was not so within 1 second.'), str_contains($errors, 'there is no such file'), $status]);
+same('test.until outside of a test', "test.pep:1:1  `test.until` works only in a test. Elsewhere a loop with `time.sleep` does the same.\n", program('test.until(fn() { true })')[1]);

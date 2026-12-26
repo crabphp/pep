@@ -133,7 +133,7 @@ fn @mysql_number(from: int, length: int): int {
 fn @mysql_connection(): int {
     @mysql_called()
     let task = @get(46)
-    let own = @load(task + 168)
+    let own = @load(task + 168) // EACH: if own != 0 { @mysql_refuse_busy(own) }
     if own != 0 { return own }
     let d = @get(58)
     if d == 0 { @mysql_stop(@word("There is no database yet. Say which one with mysql.use(\"mysql://user:password@127.0.0.1:3306/shop\")")) }
@@ -161,7 +161,7 @@ fn @mysql_connection(): int {
         }
     }
     @store(task + 168, c)
-    @store(task + 112, @code(@mysql_end))
+    @store(task + 112, @code(@mysql_end)) // EACH: @store(task + 112, @code(@mysql_over))
     @store(task + 120, c)
     c
 }
@@ -192,7 +192,7 @@ fn @mysql_wait_for_one(d: int, task: int): int {
 
 // At the end of a task, also when a mistake ended it.
 fn @mysql_end(c: int) {
-    let task = @get(46)
+    let task = @get(46) // AGAIN: @store(task + 384, 0)
     if @load(task + 168) != c { return }
     @store(task + 168, 0)
     if @load(c + 8) == 1 {
@@ -215,7 +215,7 @@ fn @mysql_end(c: int) {
     // ATTEMPT: @mysql_close(c)
     // ATTEMPT: return
     // ATTEMPT: }
-    let d = @load(c + 88)
+    let d = @load(c + 88) // AGAIN: @store(c + 120, 0)
     let next = @load(d + 48)
     if next == 0 {
         @store(c + 104, @get(56))
@@ -290,7 +290,7 @@ fn @mysql_open(d: int): int {
     let task = @get(46)
     @store(c + 8, 1)
     @store(task + 168, c)
-    @store(task + 112, @code(@mysql_end))
+    @store(task + 112, @code(@mysql_end)) // EACH: @store(task + 112, @code(@mysql_over))
     @store(task + 120, c)
     @watch(socket)
     let started = @call(42, socket, address, 16)
@@ -808,7 +808,7 @@ fn @mysql_list(sql: int, number: int, list: int, letter: int, json: int, name: i
 }
 
 // Where the `?` with this number is when it stands alone in `in (?)`. -2 when there are others with it, and -1 when it is anywhere
-// else, or not there. Then word 61 has how many there are. Those in quotes and comments do not count.
+// else, or not there. Then word 61 has how many there are. Those in quotes and comments do not count. With rows.pep it is -3 less its place for the one in `values ?`.
 fn @mysql_find_in(sql: int, number: int): int {
     let from = sql + 16
     let length = @load(sql + 8)
@@ -851,12 +851,12 @@ fn @mysql_find_in(sql: int, number: int): int {
             let start = from + at
             while at < length && @mysql_is_letter(@load_byte(from + at)) { at += 1 }
             let size = from + at - start
-            before = if @mysql_is_word(start, size, @word("in")) { 1 } else { 0 }
+            before = if @mysql_is_word(start, size, @word("in")) { 1 } else { 0 } // ROWS: if @mysql_is_word(start, size, @word("values")) || @mysql_is_word(start, size, @word("value")) { before = 4 }
             // A question of its own, which gives the values.
             if @mysql_is_word(start, size, @word("select")) || @mysql_is_word(start, size, @word("with")) { open = open - open % 2 }
         } else {
             let isOfIn = before == 1 || (before > 1 && open % 2 == 1)
-            if byte == 63 {
+            if byte == 63 { // ROWS: if count == number && before == 4 { return -3 - at }
                 if count == number && before > 1 && open % 2 == 1 {
                     found = at
                     isAlone = before == 2
@@ -1367,4 +1367,10 @@ fn @mysql_sure(sql: int, kinds: int, values: int, duplicate: int): int {
     let done = @mysql_run(sql, kinds, values, duplicate)
     if @get(6) != 0 { @mysql_stop(@join(@word("MySQL: "), @load(done))) }
     done
+}
+
+// Whether a transaction is open here: in the function of `mysql.transaction`, and after a `start transaction`.
+fn mysql.inTransaction(): bool {
+    let c = @load(@get(46) + 168)
+    c != 0 && @load(c + 24) % 2 == 1
 }

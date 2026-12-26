@@ -12,13 +12,13 @@ use Pep\Ast\Node;
 final class Library
 {
     /** What a part needs from others. Those that are not in Lexer::MODULES are only for them. */
-    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'http' => ['watch', 'said'], 'async' => ['said'], 'transaction' => ['async', 'said', 'time'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash', 'time'], 'lines' => ['file'], 'files' => ['http', 'file'], 'streams' => ['http'], 'open' => ['client', 'streams', 'file'], 'bodies' => ['http', 'file'], 'form' => ['http', 'json', 'fields'], 'run' => ['file', 'program', 'test'], 'options' => ['program', 'json', 'fields'], 'csv' => ['json', 'fields'], 'clock' => ['time', 'test']];
+    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'http' => ['watch', 'said'], 'async' => ['said'], 'rows' => ['values'], 'transaction' => ['async', 'said', 'time'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash', 'time'], 'lines' => ['file'], 'writing' => ['file'], 'files' => ['http', 'file'], 'streams' => ['http'], 'open' => ['client', 'streams', 'file'], 'bodies' => ['http', 'file'], 'form' => ['http', 'json', 'fields'], 'run' => ['file', 'program', 'test'], 'options' => ['program', 'json', 'fields'], 'csv' => ['json', 'fields'], 'clock' => ['time', 'test']];
 
     /** Other files of a part, as most programs with a server ask nobody else anything: the names in one bring it along. */
-    private const array MORE = ['file' => ['lines'], 'http' => ['files', 'streams', 'bodies', 'client', 'open', 'beside', 'form'], 'json' => ['fields'], 'mysql' => ['values', 'transaction'], 'program' => ['lines', 'run', 'options', 'stopping'], 'test' => ['run', 'clock']];
+    private const array MORE = ['file' => ['lines', 'writing'], 'http' => ['files', 'streams', 'bodies', 'client', 'open', 'beside', 'form'], 'json' => ['fields'], 'mysql' => ['values', 'transaction'], 'program' => ['lines', 'run', 'options', 'stopping'], 'test' => ['run', 'clock']];
 
     /** What the compiler makes itself: see Checker and Runtime. */
-    private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run', 'Sql']];
+    private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run', 'each', 'Sql']];
 
     /** Parts without a file: all in them is a value that the lexer knows. */
     private const array ONLY_VALUES = ['math'];
@@ -30,7 +30,7 @@ final class Library
     public const array ONLY_GIVE = [
         'crypto.random', 'crypto.same', 'crypto.sha256', 'crypto.sign', 'crypto.token', 'csv.line', 'file.exists', 'file.isFolder', 'file.isLink',
         'http.allValues', 'http.asked', 'http.askedAt', 'http.client', 'http.cookie', 'http.fields', 'http.file', 'http.header', 'http.headerOf', 'http.headers', 'http.isOk', 'http.json', 'http.makeHead', 'http.makeRequest', 'http.mistake', 'http.passOn', 'http.pieces', 'http.readValues', 'http.redirect', 'http.setCookie', 'http.static', 'http.stream', 'http.text', 'http.uploads', 'http.values',
-        'json.changed', 'json.isThere', 'json.valid', 'json.valueOf', 'json.write', 'mysql.raw', 'program.args', 'program.env', 'program.readOptions', 'program.stopping', 'shared.count', 'shared.left', 'shared.text', 'test.output', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text', 'url.origin', 'url.query', 'url.sameOrigin', 'url.text',
+        'json.changed', 'json.isThere', 'json.rawOf', 'json.valid', 'json.valueOf', 'json.write', 'mysql.inTransaction', 'mysql.raw', 'program.args', 'program.env', 'program.readOptions', 'program.stopping', 'shared.count', 'shared.left', 'shared.text', 'test.output', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text', 'url.origin', 'url.query', 'url.sameOrigin', 'url.text',
     ];
 
     /** What had a name of its own before parameters had defaults, and takes the same values under the other one. */
@@ -137,12 +137,19 @@ final class Library
                 }
             }
         }
+        // A name says nothing about these: see Rows.
+        if (isset($modules['mysql']) && array_any($tokens, static fn(Token $token): bool => $token->kind === TokenKind::Chunk && Rows::isIn($token->text))) {
+            $modules['rows'] = true;
+        }
+        if (in_array('each', $names['mysql'] ?? [], true)) {
+            $modules['each'] = true;
+        }
         foreach (array_keys($modules) as $module) {
             $modules += array_fill_keys(self::NEEDS[$module] ?? [], true);
         }
 
         $marks = [...$tests || $isTested ? ['// TEST: '] : [], ...$tests && $isBeside ? ['// BESIDE: '] : [], ...isset($modules['lines']) ? ['// LINES: '] : [], ...in_array('askedAt', $names['http'] ?? [], true) ? ['// SINCE: '] : [], ...in_array('mistake', $names['http'] ?? [], true) ? ['// MISTAKE: '] : [], ...isset($modules['files']) ? ['// FILES: '] : [],
-            ...isset($modules['async']) ? ['// ASYNC: ', ...isset($modules['mysql']) ? ['// ASYNC MYSQL: '] : []] : [], ...self::marksOfStreams($modules), ...isset($modules['bodies']) ? ['// BODIES: ', ...isset($modules['async']) ? ['// BODIES ASYNC: '] : []] : [], ...isset($modules['open']) ? ['// OPEN: ', ...isset($modules['async']) ? ['// ASYNC OPEN: '] : [], ...in_array('attempt', $names['async'] ?? [], true) ? ['// ATTEMPT OPEN: '] : []] : [], ...isset($modules['client']) && (isset($modules['open']) || in_array('passOn', $names['http'] ?? [], true)) ? ['// PASSING: '] : [], ...self::marksOfAttempts($modules, $names), ...self::marksOfHeld($modules, $names), ...isset($modules['stopping']) ? ['// STOPPING: '] : []];
+            ...isset($modules['async']) ? ['// ASYNC: ', ...isset($modules['mysql']) ? ['// ASYNC MYSQL: '] : []] : [], ...self::marksOfStreams($modules), ...isset($modules['bodies']) ? ['// BODIES: ', ...isset($modules['async']) ? ['// BODIES ASYNC: '] : []] : [], ...isset($modules['open']) ? ['// OPEN: ', ...isset($modules['async']) ? ['// ASYNC OPEN: '] : [], ...in_array('attempt', $names['async'] ?? [], true) ? ['// ATTEMPT OPEN: '] : []] : [], ...isset($modules['client']) && (isset($modules['open']) || in_array('passOn', $names['http'] ?? [], true)) ? ['// PASSING: '] : [], ...self::marksOfAttempts($modules, $names), ...self::marksOfHeld($modules, $names), ...isset($modules['stopping']) ? ['// STOPPING: '] : [], ...isset($modules['rows']) ? ['// ROWS: '] : [], ...isset($modules['each']) ? ['// EACH: '] : [], ...isset($modules['writing']) ? ['// WRITES: '] : [], ...in_array('Mode', $names['json'] ?? [], true) ? ['// STRICT: '] : []];
 
         return array_merge(...array_map(static fn(string $module): array => self::statements($module, $marks), array_keys($modules)));
     }
@@ -174,7 +181,7 @@ final class Library
             return $isAgain ? ['// ALONE: ', '// AGAIN: '] : [];
         }
 
-        return ['// ALONE: ', '// ATTEMPT: ', ...$isAgain ? ['// AGAIN: '] : [], ...isset($modules['file']) ? ['// ATTEMPT FILE: '] : [], ...isset($modules['lines']) ? ['// ATTEMPT LINES: '] : []];
+        return ['// ALONE: ', '// ATTEMPT: ', ...$isAgain ? ['// AGAIN: '] : [], ...isset($modules['file']) ? ['// ATTEMPT FILE: '] : [], ...isset($modules['lines']) ? ['// ATTEMPT LINES: '] : [], ...isset($modules['writing']) ? ['// ATTEMPT WRITES: '] : []];
     }
 
     /**

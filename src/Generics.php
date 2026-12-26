@@ -722,7 +722,7 @@ final class Generics
                 [$node, $type, $who] = $given[$index];
                 $wanted = match (true) {
                     self::isKnown($type, $types) => $this->with($type, $types, $position),
-                    $round === 3 => $this->functionFor($node, $type, $types, $position),
+                    $round === 3 => $this->functionFor($node, $type, $types, $position, isset($this->types()[$name])),
                     default => $this->withAnyFailure($name, $type, $types, $position),
                 };
                 $actual[$index] = ($this->value)($node, $wanted);
@@ -886,8 +886,9 @@ final class Generics
      * What is known of a function that is wanted, for one that says the rest.
      *
      * @param array<int, Type> $types
+     * @param bool $isPart Whether it is for a field, and not for a call.
      */
-    private function functionFor(Expression $node, Type $type, array $types, Position $position): ?Type
+    private function functionFor(Expression $node, Type $type, array $types, Position $position, bool $isPart): ?Type
     {
         $wanted = ($type->inner ?? $type)->function;
         if ($wanted === null) {
@@ -900,7 +901,7 @@ final class Generics
                 self::isKnown($parameter, $types) => $this->with($parameter, $types, $position),
                 $written === null => Type::anything(),
                 $written->type !== null => ($this->type)($written->type, null),
-                default => throw new Problem($written->position, "Nothing here says what `{$written->name}` is, so it needs a type.", "{$written->name}: int"),
+                default => throw Habits::untyped($written, $isPart),
             };
         }
 

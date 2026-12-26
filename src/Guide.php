@@ -16,11 +16,11 @@ final class Guide
 
     /** What the compiler makes itself and no file of the library has. */
     private const array MADE = [
-        'json' => ['json.read(text: string): T fails json.Invalid', 'json.write(value: T): string'],
+        'json' => ['json.read(text: string, mode: json.Mode = json.Mode.Loose): T fails json.Invalid', 'json.write(value: T): string'],
         'math' => ['math.pi: float', 'math.e: float'],
         'mysql' => [
             'mysql.query(statement: mysql.Sql, value, value ...): list<T>', 'mysql.one(statement: mysql.Sql, value, value ...): T fails mysql.NoRow',
-            'mysql.run(statement: mysql.Sql, value, value ...): mysql.Done fails mysql.Duplicate', 'mysql.Sql, the type of a statement',
+            'mysql.run(statement: mysql.Sql, value, value ...): mysql.Done fails mysql.Duplicate', 'mysql.each(statement: mysql.Sql, value, value ..., work: fn(T) fails E): int fails E', 'mysql.Sql, the type of a statement',
         ],
     ];
 
@@ -126,7 +126,7 @@ final class Guide
     private static function linesOf(string $file, string $module): array
     {
         // Some fields are only in programs that name what they are for, and belong into the reference all the same.
-        $source = str_replace(['// BODIES: ', '// OPEN: file:'], ["\n", "\nfile:"], (string) file_get_contents(__DIR__ . "/std/{$file}.pep"));
+        $source = str_replace(['// BODIES: ', '// OPEN: file:', '// STRICT: '], ["\n", "\nfile:", ''], (string) file_get_contents(__DIR__ . "/std/{$file}.pep"));
         preg_match_all("/^(fn|struct|error|enum) {$module}\.\w+/m", $source, $found, PREG_OFFSET_CAPTURE);
         $lines = [];
         foreach ($found[0] as $index => [$start, $at]) {

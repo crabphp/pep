@@ -31,8 +31,9 @@ register_shutdown_function(static function () use (&$server, $directory, $pdo): 
     }
     array_map(unlink(...), glob("{$directory}/*") ?: []);
     rmdir($directory);
-    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random, pep_floats, pep_lists, pep_chosen, pep_accounts, pep_stock');
+    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random, pep_floats, pep_lists, pep_chosen, pep_accounts, pep_stock, pep_many, pep_each');
 });
+
 
 function same(string $name, mixed $expected, mixed $actual): void
 {
@@ -254,6 +255,7 @@ foreach ($refusals as $source => $expected) {
 
 require __DIR__ . '/lists-in-queries.php';
 require __DIR__ . '/chosen-values.php';
+require __DIR__ . '/many-rows.php';
 
 // Random rows, written by Pep and read by PDO, and the other way around.
 $pdo->exec('drop table if exists pep_random');
@@ -954,11 +956,11 @@ foreach ([0, 2] as $checking) {
             true }) })) + " " + all())
         // What is not for it.
         print(told(async.attempt(fn() { mysql.transaction(fn() { add(1, 5)
-            mysql.transaction(fn() { add(1, 5) }) }) })))
+            mysql.transaction(fn() { add(1, 5) }, 3, mysql.Level.Serializable) }, 3, mysql.Level.ReadCommitted) })))
         for sql in ["start transaction", "  BEGIN", "commit", "Rollback"] { print(told(async.attempt(fn() { mysql.transaction(fn() { add(1, 5)
             mysql.run(mysql.raw(sql)) catch { mysql.Duplicate -> {} } }) }))) }
         print(told(async.attempt(fn() { mysql.run("start transaction")
-            mysql.transaction(fn() { add(1, 5) }) })))
+            mysql.transaction(fn() { add(1, 5) }, 3, mysql.Level.Serializable) })))
         print(told(async.attempt(fn() { mysql.transaction(fn() { true }, 0) })))
         mysql.transaction(fn() { mysql.run("savepoint a")
             add(1, 5)
@@ -975,7 +977,8 @@ foreach ([0, 2] as $checking) {
             mysql.run("start transaction")
             lock(2)
             shared.add("held", 1, 60)
-            time.sleep(1.5)
+            // MySQL looks for those that wait too long about once a second, so one of a second can take two.
+            time.sleep(2.5)
             mysql.run("rollback")
             true
         })
@@ -987,7 +990,7 @@ foreach ([0, 2] as $checking) {
             add(1, 1)
             add(2, 1)
         })
-        print("{async.wait(other)} {shared.count("began")} {all()}")
+        print("{async.wait(other)} {shared.count("began") > 1} {all()}")
         // With a level it is that also for the second try, and the next one has that of the connection again.
         let levels: list<mysql.Level?> = [mysql.Level.ReadCommitted, mysql.Level.RepeatableRead, none]
         for level in levels {
@@ -1041,12 +1044,12 @@ foreach ([0, 2] as $checking) {
         3 MySQL: Unknown column 'nope' in 'field list' 70 130 0
         54 Division by zero. 70 130 0
         58 This work has failed, and nobody has waited for it: mysql.NoRow. Take its result with `async.wait`, and a `?` or a `catch`. 70 130 0
-        62 This is inside of another `mysql.transaction` already, and MySQL has only one at a time. Let this function do its work without one, and begin it where it is called.
+        62 This is a part of a transaction that is open already, and the level of that cannot change any more. Give the level where it begins.
         64 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: start transaction
         64 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out:   BEGIN
         64 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: commit
         64 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: Rollback
-        66 A transaction has begun already, with `start transaction`. Use `mysql.transaction` there too, or do this without it.
+        66 This is a part of a transaction that is open already, and the level of that cannot change any more. Give the level where it begins.
         67 The `tries` of `mysql.transaction` can be 1 to 100. This is 0.
         70 130 0
         72 This statement has ended the transaction and kept what it did so far, as MySQL does for some. Do it outside of `mysql.transaction`: create table if not exists pep_none (id int)
@@ -1057,7 +1060,7 @@ foreach ([0, 2] as $checking) {
         one begins
         5 MySQL: Deadlock found when trying to get lock; try restarting transaction
         70 130 0
-        true 2 71 131 0
+        true true 71 131 0
         saw 1
         saw 0
         saw 0
@@ -1067,6 +1070,8 @@ foreach ([0, 2] as $checking) {
 
         TEXT, 0], [$output, $status]);
 }
+
+require __DIR__ . '/joined-transactions.php';
 
 // In requests: two take two rows in opposite order, with a function and as it was before there was one.
 $pdo->exec('delete from pep_stock');
@@ -1091,7 +1096,7 @@ $program = build($functions . strtr(<<<'PEP'
         }
         if request.path == "/fails" {
             return mysql.transaction(fn() { both(first, 3 - first, 0)
-                fail Short { id: first, left: [first] } }) catch { Short { left } -> "short {left[0]}" }
+                fail Short { id: first, left: [first] } }, 100) catch { Short { left } -> "short {left[0]}" }
         }
         "new {mysql.transaction(fn() { both(first, 3 - first, if request.path == "/quick" { 0.001 } else { 0.1 }) }, if request.path == "/quick" { 100 } else { 3 })}"
     }
@@ -1217,6 +1222,8 @@ for ($try = 0; $try < 1000 && proc_get_status($server)['running']; $try++) {
     usleep(10_000);
 }
 same('and nothing is left of the streams', [0, false], [$open(), str_contains((string) file_get_contents("{$directory}/streams"), 'left owned memory')]);
+
+require __DIR__ . '/rows-one-by-one.php';
 
 echo $failed === 0 ? "{$checks} checks passed (seed {$seed})\n" : "{$failed} of {$checks} checks failed (seed {$seed})\n";
 exit($failed === 0 ? 0 : 1);

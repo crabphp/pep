@@ -94,7 +94,7 @@ final class Lowering
     private const string OWNED = ':owned';
 
     /** What has a name like a function of the library, and is written by the compiler for each type. */
-    private const array WRITTEN = ['json.read', 'json.write', 'mysql.query', 'mysql.one', 'mysql.run'];
+    private const array WRITTEN = ['json.read', 'json.write', 'mysql.query', 'mysql.one', 'mysql.run', 'mysql.each'];
 
     /** The functions of the runtime for what a string can do. All of them make something new. */
     private const array OF_TEXT = [
@@ -296,6 +296,10 @@ final class Lowering
             // No piece of work outlives what started it.
             $this->called['@async_end'] = true;
             $this->add(new Ir\Call(null, '@async_end', []));
+        }
+        if (($name === self::SCRIPT || $name === self::TESTED) && isset($this->program->functions['@writes_end'])) {
+            $this->called['@writes_end'] = true;
+            $this->add(new Ir\Call(null, '@writes_end', []));
         }
         $this->leave($result);
         $this->failingTest();
@@ -2046,6 +2050,13 @@ final class Lowering
             $this->add(new Ir\Call($result ?? $this->allocate($this->type($node)), '@mysql_sure', $arguments));
             return;
         }
+        if ($node->function === 'mysql.each') {
+            // The function that gets the rows cannot fail.
+            [$function, $arguments] = $this->statementCall($node);
+            $this->called[$function] = true;
+            $this->add(new Ir\Call($result ?? $this->allocate(Type::int()), $function, $arguments));
+            return;
+        }
         if ($node->function === 'mysql.query') {
             [$function, $arguments] = $this->statementCall($node);
             $this->called[$function] = true;
@@ -2198,7 +2209,8 @@ final class Lowering
     {
         return isset($this->program->callees[$call])
             ? $this->program->types[$this->program->callees[$call]]->function->fails ?? []
-            : $this->program->functions[$call instanceof Ast\Call ? $this->program->called($call) : '']->fails ?? [];
+            : ($call instanceof Ast\Call && $call->function === 'mysql.each' ? $this->program->types[$call->arguments[count($call->arguments) - 1]]->function->fails ?? [] : null)
+            ?? $this->program->functions[$call instanceof Ast\Call ? $this->program->called($call) : '']->fails ?? [];
     }
 
     /** For a mistake that only the standard library notices: which line asked for it. */
@@ -2241,14 +2253,43 @@ final class Lowering
             };
         };
         $given = $this->operands($node->arguments);
+        $row = $work = $signature = null;
+        if ($node->function === 'mysql.each') {
+            // The rest is a statement like any other.
+            $work = array_pop($given);
+            $signature = $this->type($node->arguments[count($node->arguments) - 1])->function ?? throw new \LogicException();
+            $row = $signature->parameters[0];
+            $node = new Ast\Call($node->position, $node->function, array_slice($node->arguments, 0, -1));
+        }
+        $more = function () use ($node, $letter, $row, $work, $signature): array {
+            if ($row === null || $work === null || $signature === null) {
+                return $this->fieldsAndError($node, $letter);
+            }
+            $code = $this->constant(0);
+            if (Runtime::hasTextInColumn($row)) {
+                $this->read[] = $row;
+                $this->called[Runtime::fromColumns($row)] = true;
+                $this->add(new Ir\FunctionAddress($code = $this->allocate(Type::int()), Runtime::fromColumns($row)));
+            }
+
+            return [$this->fieldsOfRow($row, $letter), $code, $work, $this->constant((int) ($signature->fails !== []))];
+        };
         if (array_any(array_slice($node->arguments, 1), fn(Expression $value): bool => ($this->type($value)->item ?? $this->type($value))->name === 'mysql.Value')) {
-            return ['@' . strtr($node->function, '.', '_'), [...$this->sqlValues($node, $given), ...$this->fieldsAndError($node, $letter)]];
+            return ['@' . strtr($node->function, '.', '_'), [...$this->sqlValues($node, $given), ...$more()]];
         }
         $kinds = implode('', array_map(fn(Expression $value): string => $letter($this->type($value)), array_slice($node->arguments, 1)));
         $this->sayPlace($node->position);
-        $hasList = false;
+        $hasList = $hasRows = false;
+        $rows = $this->placeOfRows($node);
         foreach (array_slice($node->arguments, 1) as $index => $value) {
             $type = $this->type($value);
+            if ($index === $rows || ($rows === -1 && Rows::canBe($type))) {
+                $this->called['@mysql_rows'] = $this->called['@mysql_spread'] = $hasList = $hasRows = true;
+                $about = $this->aboutRows($type, $letter, $rows === -1 ? null : Rows::columns((string) Rows::whole($node->arguments[0])));
+                $this->add(new Ir\Call($text = $this->allocate(Type::int()), '@mysql_rows', [$given[0], $this->constant($index), $given[$index + 1], $about]));
+                $given[$index + 1] = $text;
+                continue;
+            }
             $item = ($type->inner ?? $type)->item;
             if ($item !== null) {
                 // In `in (?)` it is its items. Only mysql.pep knows whether it is there, as the statement may be made while running.
@@ -2280,7 +2321,51 @@ final class Lowering
             }
         }
 
-        return ['@' . strtr($node->function, '.', '_'), [...$arguments, ...$this->fieldsAndError($node, $letter)]];
+        return [$hasRows ? '@mysql_run_rows' : '@' . strtr($node->function, '.', '_'), [...$arguments, ...$more()]];
+    }
+
+    /** Which value of a statement is the rows of `values ?`, null when none is, and -1 when only the running program knows. */
+    private function placeOfRows(Ast\Call $node): ?int
+    {
+        if ($node->function !== 'mysql.run' || !isset($this->program->functions['@mysql_rows'])) {
+            return null;
+        }
+        $text = Rows::whole($node->arguments[0]);
+
+        return $text === null ? -1 : Rows::place($text);
+    }
+
+    /**
+     * What std/rows.pep has to know of a list: what is in a row, the code for each value in it that is a text in a column, and the same three
+     * things that a list has elsewhere.
+     *
+     * @param \Closure(Type): string $letter
+     * @param ?list<string> $columns Those that are filled, when the compiler knows them.
+     */
+    private function aboutRows(Type $type, \Closure $letter, ?array $columns): int
+    {
+        $list = $type->inner ?? $type;
+        $item = $list->item ?? throw new \LogicException();
+        $parts = $item->isStruct ? array_column($item->fields, 'type') : [$item->item ?? $item];
+        $letters = array_map(static fn(Type $part): string => ($part->inner ?? $part)->name === 'mysql.Value' ? 'v' : $letter($part), $parts);
+        $text = $item->isStruct
+            ? implode('', array_map(static fn(string $name, string $one): string => "{$one}{$name}\n", array_keys($item->fields), $letters))
+            : ($item->item === null ? '-' : '=') . $letters[0];
+        $address = function (string $function): int {
+            $this->add(new Ir\FunctionAddress($code = $this->allocate(Type::int()), $function));
+
+            return $code;
+        };
+        $isUsed = $item->isStruct && $columns !== null ? array_map(static fn(string $name): bool => in_array($name, $columns, true), array_keys($item->fields)) : array_fill(0, count($parts), true);
+        $codes = array_map(fn(Type $part, bool $isUsed, string $one): int => $isUsed && $one !== 'v' && Runtime::isTextInColumn($part) ? $address(Runtime::toColumn($part)) : $this->constant(0), $parts, $isUsed, $letters);
+        $this->add(new Build($all = $this->allocate(Type::int()), true, $codes));
+        $isPlain = in_array($item, [Type::int(), Type::float(), Type::bool(), Type::string()], true);
+        $this->add(new Build($about = $this->allocate(Type::int()), true, [
+            $this->staticText($text), $all, $this->constant($isPlain ? ord($letter($item)) : ($item->isPlainEnum() ? ord('t') : 0)),
+            $address(Runtime::toColumn($type)), $item->isPlainEnum() ? $address(Runtime::nameOf($item)) : $this->constant(0),
+        ]));
+
+        return $about;
     }
 
     /**
@@ -2337,12 +2422,7 @@ final class Lowering
         $arguments = [];
         if ($node->function !== 'mysql.run') {
             $row = $this->program->types[$node];
-            $row = $node->function === 'mysql.query' ? $row->item ?? throw new \LogicException() : $row;
-            $fields = '';
-            foreach ($row->fields as $name => $field) {
-                $fields .= $letter($field['type']) . "{$name}\n";
-            }
-            $arguments[] = $this->staticText($row->isStruct ? $fields : '=' . $letter($row));
+            $arguments[] = $this->fieldsOfRow($node->function === 'mysql.query' ? $row->item ?? throw new \LogicException() : $row, $letter);
         }
         $error = ['mysql.one' => 'mysql.NoRow', 'mysql.run' => 'mysql.Duplicate'][$node->function] ?? null;
         if ($error !== null) {
@@ -2350,6 +2430,17 @@ final class Lowering
         }
 
         return $arguments;
+    }
+
+    /** @param \Closure(Type): string $letter */
+    private function fieldsOfRow(Type $row, \Closure $letter): int
+    {
+        $fields = '';
+        foreach ($row->fields as $name => $field) {
+            $fields .= $letter($field['type']) . "{$name}\n";
+        }
+
+        return $this->staticText($row->isStruct ? $fields : '=' . $letter($row));
     }
 
     /** Makes enums, lists and so on of the texts that a statement gave for them, where they are. */
@@ -2393,9 +2484,14 @@ final class Lowering
         $arguments = null;
         if (isset($this->program->callees[$node])) {
             $this->callValue($node, $given);
-        } elseif (in_array($function, ['mysql.query', 'mysql.one', 'mysql.run'], true)) {
+        } elseif (in_array($function, ['mysql.query', 'mysql.one', 'mysql.run', 'mysql.each'], true)) {
             [$function, $arguments] = $this->statementCall($node);
         } elseif ($function === 'json.read' || $function === '@json_read_all') {
+            $arguments = $this->operands($node->arguments);
+            if (count($arguments) === 2) {
+                $this->called['@json_mode'] = true;
+                $this->add(new Ir\Call(null, '@json_mode', [array_pop($arguments)]));
+            }
             $function = $function === 'json.read' ? Runtime::readJson($this->program->types[$node]) : Runtime::readAllJson($this->program->types[$node]);
             $this->read[] = $this->program->types[$node];
         } elseif ($isOwned) {

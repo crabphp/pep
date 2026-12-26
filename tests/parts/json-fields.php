@@ -19,12 +19,25 @@ final class Fitting
         'Gaps' => ['a' => ['field int'], 'b' => ['field State'], 'c' => ['field Gaps'], 'd' => ['field map string string'], 'e' => ['field float']],
         'Order' => [
             'id' => ['int'], 'state' => ['State'], 'late' => ['State', 'done'], 'lines' => ['list Line'], 'prices' => ['map int float'], 'notes' => ['map string Line', ['k' => ['quantity' => 5, 'name' => 'n', 'tags' => [], 'gap' => self::GONE]]],
-            'note' => ['field string'], 'size' => ['field int', 5], 'gaps' => ['Gaps'], 'line' => ['field Line'], 'on' => ['bool?'], 'off' => ['bool?', true], 'first' => ['Line'], 'last' => ['Line', ['quantity' => 9, 'name' => 'z', 'tags' => ['t'], 'gap' => null]], 'counts' => ['list int?', [1, null]], 'parent' => ['Order?'], 'title' => ['string'],
+            'note' => ['field string'], 'size' => ['field int', 5], 'gaps' => ['Gaps'], 'line' => ['field Line'], 'on' => ['bool?'], 'off' => ['bool?', true], 'first' => ['Line'], 'last' => ['Line', ['quantity' => 9, 'name' => 'z', 'tags' => ['t'], 'gap' => null]], 'counts' => ['list int?', [1, null]], 'parent' => ['Order?'], 'title' => ['string'], 'raw' => ['raw'], 'rawer' => ['list raw'], 'rawest' => ['raw?'], 'pick' => ['value'], 'picks' => ['list value', [1, 'a']],
         ],
     ];
 
     /** @var list<string> */
     public array $problems = [];
+
+    /** Whether a name without a field is a problem. */
+    public static bool $isStrict = false;
+
+    /** @var list<string> Parts that are kept as they are. A text with their number stands for each. */
+    private static array $raw = [];
+
+    private static function raw(mixed $value): string
+    {
+        self::$raw[] = json_encode($value, JSON_THROW_ON_ERROR);
+
+        return 'raw part ' . count(self::$raw) - 1 . '.';
+    }
 
     /** A `list int?` is always there. */
     private static function isMaybe(string $type): bool
@@ -68,6 +81,13 @@ final class Fitting
             return $value;
         }
 
+        if ($type === 'raw') {
+            return self::random(['int', 'string', 'Line', 'list float'][mt_rand(0, 3)], $depth + 1);
+        }
+        if ($type === 'value') {
+            return self::random(['int', 'float', 'bool', 'string', 'list int', 'list float', 'list bool', 'list string'][mt_rand(0, 7)], $depth);
+        }
+
         return match ($type) { 'int' => mt_rand(-99, 99), 'float' => mt_rand(-99, 99) / 4, 'bool' => mt_rand(0, 1) === 1, 'string' => ['', 'a"b', 'é'][mt_rand(0, 2)], 'State' => ['New', 'done', 'new'][mt_rand(0, 2)] };
     }
 
@@ -85,7 +105,8 @@ final class Fitting
             str_starts_with($type, 'list') => [],
             str_starts_with($type, 'map') => new stdClass(),
             isset(self::FIELDS[$type]) => array_map(static fn(array $field): mixed => array_key_exists(1, $field) ? $field[1] : self::nothing($field[0]), self::FIELDS[$type]),
-            default => ['int' => 0, 'float' => 0.0, 'bool' => false, 'string' => '', 'State' => 'New'][$type],
+            $type === 'raw' => self::raw(null),
+            default => ['int' => 0, 'float' => 0.0, 'bool' => false, 'string' => '', 'State' => 'New', 'value' => null][$type],
         };
     }
 
@@ -98,6 +119,37 @@ final class Fitting
         [$kind, $of] = explode(' ', $type, 2) + [1 => ''];
         if ($kind === 'field') {
             return $value === null ? [null, false] : $this->fitted($value, $of, $at);
+        }
+        if ($type === 'raw') {
+            return [self::raw($value), false];
+        }
+        if ($type === 'value') {
+            // The program sees only how it is written, where 4.0 is a 4.
+            $isFloat = static fn(mixed $one): bool => is_float($one) && floor($one) !== $one;
+            $first = is_array($value) ? $value[0] ?? 0 : 0;
+            $of = match (true) {
+                $value === null => null,
+                is_string($value) => 'string',
+                is_bool($value) => 'bool',
+                is_int($value), is_float($value) => $isFloat($value) ? 'float' : 'int',
+                !is_array($value) => '',
+                is_string($first) => 'list string',
+                is_bool($first) => 'list bool',
+                default => (static function () use ($value, $isFloat): string {
+                    foreach ($value as $one) {
+                        if ($isFloat($one) || !(is_int($one) || is_float($one))) {
+                            return $isFloat($one) ? 'list float' : 'list int';
+                        }
+                    }
+
+                    return 'list int';
+                })(),
+            };
+            if ($of === '') {
+                $this->note($at, 'needs a number, a text, true, false, null or a list of one of these');
+            }
+
+            return $of === null || $of === '' ? [null, $of === ''] : $this->fitted($value, $of, $at);
         }
         $problem = match (true) {
             $kind === 'list' => is_array($value) ? null : 'needs a list',
@@ -137,6 +189,8 @@ final class Fitting
             if (isset(self::FIELDS[$type][$name])) {
                 [$fitted, $isOther] = $this->fitted($one, self::FIELDS[$type][$name][0], ltrim("{$at}.{$name}", '.'));
                 $found[$name] = $isOther ? $without[$name] : $fitted;
+            } elseif (self::$isStrict) {
+                $this->note(ltrim("{$at}.{$name}", '.'), 'is not known here');
             }
         }
         foreach (self::FIELDS[$type] as $name => $field) {
@@ -176,7 +230,10 @@ final class Fitting
         $fitting = new self();
         [$fitted, $isOther] = $fitting->fitted($value, 'Order', '');
 
-        return $isOther || count($fitting->problems) > 99 ? null : [json_encode(self::written($fitted), JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $fitting->problems];
+        $json = json_encode(self::written($fitted), JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $json = preg_replace_callback('/"raw part (\d+)\."/', static fn(array $one): string => self::$raw[(int) $one[1]], $json);
+
+        return $isOther || count($fitting->problems) > 99 ? null : [$json, $fitting->problems];
     }
 }
 
@@ -185,18 +242,19 @@ $start = <<<'PEP'
     struct Line { quantity: int, name: string = "x", tags: list<string>, gap: json.Field<list<string>> }
     struct Gaps { a: json.Field<int>, b: json.Field<State>, c: json.Field<Gaps>, d: json.Field<map<string, string>>, e: json.Field<float> }
     struct Order { id: int, state: State, late: State = State.Done, lines: list<Line>, prices: map<int, float>, notes: map<string, Line> = ["k": Line { quantity: 5, name: "n", tags: [], gap: json.Field.Missing }],
-        note: json.Field<string>, size: json.Field<int> = json.Field.Value { value: 5 }, gaps: Gaps, line: json.Field<Line>, on: bool?, off: bool? = true, first: Line, last: Line = Line { quantity: 9, name: "z", tags: ["t"], gap: json.Field.Null }, counts: list<int?> = [1, none], parent: Order?, title: string }
+        note: json.Field<string>, size: json.Field<int> = json.Field.Value { value: 5 }, gaps: Gaps, line: json.Field<Line>, on: bool?, off: bool? = true, first: Line, last: Line = Line { quantity: 9, name: "z", tags: ["t"], gap: json.Field.Null }, counts: list<int?> = [1, none], parent: Order?, title: string,
+        raw: json.Raw, rawer: list<json.Raw>, rawest: json.Raw?, pick: mysql.Value, picks: list<mysql.Value> = [1, "a"] }
     fn all(text: string) {
-        let read: json.Read<Order> = json.readAll(text) catch { json.Invalid { problems } -> {
+        let read: json.Read<Order> = json.readAll(text, MODE) catch { json.Invalid { problems } -> {
             print("no " + problems.map(fn(p) { "{p.field} {p.problem}" }).join(";"))
             return
         } }
         // Where everything fits it is the same.
-        let whole: Order? = json.read(text) catch { json.Invalid { problems } -> {
+        let whole: Order? = json.read(text, MODE) catch { json.Invalid { problems } -> {
             if problems != read.problems { print("other problems") }
             none
         } }
-        let again: Order = json.read(json.write(read.value)) catch { _ -> program.exit(1) }
+        let again: Order = json.read(json.write(read.value), json.Mode.Strict) catch { _ -> program.exit(1) }
         if again != read.value && !json.write(read.value).contains("null") { print("another one again") }
         if json.write(again) != json.write(read.value) && json.isThere(read.value.size) { print("others are left out") }
         if whole != none && whole != read.value { print("another value") }
@@ -206,31 +264,37 @@ $start = <<<'PEP'
 
     PEP;
 $literal = static fn(string $text): string => 'all("' . strtr($text, ['\\' => '\\\\', '"' => '\\"', '{' => '\\{', "\n" => '\\n']) . "\")\n";
-$source = $start;
-$expected = $texts = [];
-while (count($texts) < 500) {
-    $value = Fitting::random('Order');
-    $found = Fitting::of($value);
-    if ($found === null) {
-        continue;
+foreach (['Loose', 'Strict'] as $mode) {
+    Fitting::$isStrict = $mode === 'Strict';
+    $source = str_replace('MODE', "json.Mode.{$mode}", $start);
+    $expected = $texts = [];
+    while (count($texts) < 300) {
+        $value = Fitting::random('Order');
+        $found = Fitting::of($value);
+        if ($found === null) {
+            continue;
+        }
+        $texts[] = $text = json_encode($value, JSON_THROW_ON_ERROR);
+        // What is kept as it is has its spaces too, so only a text without any is written with them.
+        $text = str_contains($text, '"raw') || mt_rand(0, 1) ? $text : json_encode($value, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
+        $expected[] = $found[0] . ' ' . strtr(implode(';', $found[1]), "\n", ' ');
+        $source .= $literal($text);
     }
-    $texts[] = $text = json_encode($value, (mt_rand(0, 1) * JSON_PRETTY_PRINT) | JSON_THROW_ON_ERROR);
-    $expected[] = $found[0] . ' ' . strtr(implode(';', $found[1]), "\n", ' ');
-    $source .= $literal($text);
+    foreach ([0, 2] as $checking) {
+        file_put_contents("{$directory}/program", (new Compiler($source, 'test.pep', $checking))->compile());
+        chmod("{$directory}/program", 0o700);
+        [$output] = execute(['timeout', '20', "{$directory}/program"]);
+        $output = explode("\n", rtrim($output, "\n"));
+        $wrong = array_keys(array_filter($expected, static fn(string $line, int $index): bool => $line !== ($output[$index] ?? null), ARRAY_FILTER_USE_BOTH));
+        same("as much of random JSON as fits, {$mode} (checking {$checking})", [], array_map(static fn(int $i): array => [$texts[$i], $expected[$i], $output[$i] ?? null], array_slice($wrong, 0, 1)));
+    }
 }
-foreach ([0, 2] as $checking) {
-    file_put_contents("{$directory}/program", (new Compiler($source, 'test.pep', $checking))->compile());
-    chmod("{$directory}/program", 0o700);
-    [$output] = execute(['timeout', '20', "{$directory}/program"]);
-    $output = explode("\n", rtrim($output, "\n"));
-    $wrong = array_keys(array_filter($expected, static fn(string $line, int $index): bool => $line !== ($output[$index] ?? null), ARRAY_FILTER_USE_BOTH));
-    same("as much of random JSON as fits (checking {$checking})", [], array_map(static fn(int $i): array => [$texts[$i], $expected[$i], $output[$i] ?? null], array_slice($wrong, 0, 1)));
-}
+$start = str_replace(', MODE', '', $start);
 foreach ([
     '' => 'no  needs an object; ends too early',
     '[1]' => 'no  needs an object',
     '{"id":"x","state":nope}' => 'no id needs a whole number;state needs a text;state has something in it that is not JSON',
-    '{"id":"x"} {' => 'no id needs a whole number;state is missing;lines is missing;prices is missing;gaps is missing;first is missing;title is missing; has something after its end',
+    '{"id":"x"} {' => 'no id needs a whole number;state is missing;lines is missing;prices is missing;gaps is missing;first is missing;title is missing;raw is missing;rawer is missing;pick is missing; has something after its end',
     '{"lines":[' . str_repeat('1,', 500) . '1]}' => 'no ' . implode(';', array_map(static fn(int $i): string => "lines[{$i}] needs an object", range(0, 99))),
 ] as $text => $line) {
     same('nothing can be read of ' . substr($text, 0, 40), ["{$line}\n", '', 0], program($start . $literal($text)));

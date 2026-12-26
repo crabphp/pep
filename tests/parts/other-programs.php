@@ -211,3 +211,26 @@ $folder = files(['a.pep' => <<<'PEP'
     print(file.read(program.args()[2])?)
     PEP, 'ask.php' => '<?php $answer = (string) @file_get_contents($argv[1]); file_put_contents("{$argv[2]}.new", $answer); rename("{$argv[2]}.new", $argv[2]);']);
 same('what has started when a server stops', ["5\n", '', 0], execute(['timeout', '20', $pep, 'run', "{$folder}/a.pep", "{$folder}/started", "{$folder}/ask.php", "{$folder}/answer"]));
+
+// A time limit: TERM, and KILL for who does not listen. In a script and in a request, where others go on.
+$marker = 'pep-late-' . bin2hex(random_bytes(6));
+$source = <<<'PEP'
+    fn run(script: string, seconds: int): string {
+        let start = time.milliseconds()
+        let result = program.run("sh", ["-c", script, "MARKER"], "", [], 1000000, seconds) catch {
+            program.Problem { command, problem } -> return "{command}: {problem} {(time.milliseconds() - start) / 1000}"
+        }
+        "{result.status} {result.output.trim()} {(time.milliseconds() - start) / 1000}"
+    }
+    let cases = ["echo in time", "echo a; exec sleep 30", "exec sleep 30 >&- 2>&-", "trap '' TERM; while true; do sleep 0.1; done", "trap 'exit 5' TERM; while true; do sleep 0.1; done", "exec yes >&2 | cat"]
+
+    PEP;
+$source = str_replace('MARKER', $marker, $source);
+$late = 'sh: it still ran after 1 second, and was stopped';
+[$output, $errors, $status] = execute([$build($source . "for one in cases.slice(0, 5) { print(run(one, 1)) }\nprint(run(\"exit 7\", 0))")]);
+same('a time limit', [["0 in time 0", "{$late} 1", "{$late} 1", "{$late} 3", "{$late} 1", '7  0'], '', 0], [explode("\n", trim($output)), $errors, $status]);
+same('and none is left', true, $isGone($marker));
+[$output, $errors, $status] = execute([$build($source . "let start = time.milliseconds()\nfor line in async.map(cases.slice(0, 5), fn(one) { run(one, 1).slice(0, 10) }) { print(line) }\nprint(time.milliseconds() - start < 5500)")]);
+same('a time limit beside other work', [['0 in time ', 'sh: it sti', 'sh: it sti', 'sh: it sti', 'sh: it sti', 'true'], '', 0], [explode("\n", rtrim($output, "\n")), $errors, $status]);
+same('and none is left of those', true, $isGone($marker));
+same('a time that is none', 1, execute([$build('program.run("true", [], "", [], 5, -1)?')])[2]);

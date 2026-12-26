@@ -185,6 +185,20 @@ foreach (["print('''\n  {a}\n  ''')", "print(\"\"\"\n  \\{a}\n  \"\"\")"] as $so
 }
 same('the last thing in a file is a text', ['', '', 0], program("let a = \"\"\"\n  a\n  \"\"\""));
 
+// Braces with nothing between them are what they are, also next to values and to braces with a `\`.
+$pieces = ['{}' => '{}', '{id}' => '5', '\{' => '{', '}' => '}', 'a' => 'a', ' ' => ' ', '\"' => '"', '\\\\' => '\\', '{"{}".repeat(2)}' => '{}{}', '{ id }' => '5'];
+$short = $long = $expected = '';
+for ($i = 0; $i < 300; $i++) {
+    $some = array_rand($pieces, mt_rand(2, count($pieces)));
+    shuffle($some);
+    $text = implode('', $some);
+    $short .= "print(\"{$text}{}\")\n";
+    $long .= "  {$text}{}\n";
+    $expected .= strtr($text, $pieces) . "{}\n";
+}
+same('two braces', [$expected, '', 0], program("let id = 5\n{$short}"));
+same('two braces in a long text', [$expected, '', 0], program("let id = 5\nprint(\"\"\"\n{$long}  \"\"\")"));
+
 // What an agent wrote first, for its table and its queries.
 same('a long statement', [], (new Compiler(<<<'PEP'
     struct User { id: int, name: string, tags: list<string> }

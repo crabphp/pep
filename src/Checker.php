@@ -239,6 +239,10 @@ class Checker
             $this->functions['json.read'] = new Signature([Type::string()], Type::anything(), ['json.Invalid' => $this->structs['json.Invalid']]);
             // What json.readAll is made of, in std/fields.pep.
             $this->functions['@json_read_all'] = $this->functions['json.read'];
+            if (isset($this->structs['json.Mode'])) {
+                $loose = new VariantOf($script->position, 'json.Mode', 'Loose', []);
+                $this->functions['json.read'] = new Signature([Type::string(), $this->structs['json.Mode']], Type::anything(), $this->functions['json.read']->fails, [1 => $loose]);
+            }
             // And http.readValues, in std/form.pep.
             $this->functions['@http_read_values'] = new Signature([Type::string()], Type::anything());
             // And program.options and csv.read: what the fields of a struct are, as text, and the struct out of a text for each.
@@ -249,6 +253,8 @@ class Checker
             // With as many values as the statement has question marks: see mysql().
             $this->functions['mysql.query'] = new Signature([Type::sql()], Type::anything());
             $this->functions['mysql.one'] = new Signature([Type::sql()], Type::anything(), ['mysql.NoRow' => $this->structs['mysql.NoRow']]);
+            // And with a function for the rows, which says what they are and what it all fails with: see each().
+            $this->functions['mysql.each'] = new Signature([Type::sql()], Type::int());
             $this->functions['mysql.run'] = new Signature([Type::sql()], $this->structs['mysql.Done'], ['mysql.Duplicate' => $this->structs['mysql.Duplicate']]);
         }
         $this->signatures();
@@ -860,8 +866,7 @@ class Checker
         }
         $parameters = [];
         foreach ($node->parameters as $index => $parameter) {
-            $parameters[] = $parameter->type !== null ? $this->type($parameter->type) : $wanted->parameters[$index]
-                ?? throw new Problem($parameter->position, "Nothing here says what `{$parameter->name}` is, so it needs a type.", "{$parameter->name}: int");
+            $parameters[] = $parameter->type !== null ? $this->type($parameter->type) : $wanted->parameters[$index] ?? throw Habits::untyped($parameter);
         }
         $result = $node->result !== null ? $this->resultOf($node->result, $node->fails) : $wanted?->result ?? Type::nothing();
         $isFound = $node->fails === [] && $expected?->takesAnyFailure() === true;
@@ -904,7 +909,8 @@ class Checker
                     $this->body($body, $result, 'This function', $node->position);
                 }
             } elseif ($result === Type::anything()) {
-                if ($before === count($this->problems) && $given === Type::nothing() && $this->isOnlyDone) {
+                // What can only fail gives nothing either.
+                if ($before === count($this->problems) && $this->isOnlyDone && ($given === Type::nothing() || $given === Type::never())) {
                     $done = new Boolean($position = $node->body->position, true);
                     $body = new Block($position, [...$body->statements, $done]);
                     $given = $this->types[$done] = Type::bool();
@@ -1179,6 +1185,7 @@ class Checker
         $type = null;
         $outside = $this->declaring;
         $this->declaring = $node->name;
+        $before = count($this->problems);
         try {
             $given = $node->type === null ? null : $this->type($node->type);
             $type = $given;
@@ -1186,6 +1193,9 @@ class Checker
             if ($given !== null && $given !== $type) {
                 throw new Problem($node->value->position, "`{$node->name}` is {$given->described()}, but this is {$type->described()}.", self::convert($given, $type, $node->value));
             }
+            $this->problems = [...array_slice($this->problems, 0, $before), ...array_map(static fn(Problem $problem): Problem => Habits::typeOfVariable($node, $problem), array_slice($this->problems, $before))];
+        } catch (Problem $problem) {
+            throw Habits::typeOfVariable($node, $problem);
         } finally {
             $this->declaring = $outside;
             $this->declare($node->name, $node->position, $type, $node->changes, $node);
@@ -1498,8 +1508,7 @@ class Checker
             throw new Problem($position, 'Where this function goes, nothing handles ' . self::names($missing) . '. Handle it here with `catch`.', self::armFor($missing) . ' -> ...');
         }
         if ($missing !== []) {
-            $all = [...array_keys($this->function->fails), ...array_keys($missing)];
-            throw new Problem($position, 'This function has to say that it can fail with ' . self::names($missing) . '.', 'fails ' . implode(', ', $all));
+            throw new Problem($position, 'This function has to say that it can fail with ' . $this->failuresAs($missing) . '.', 'fails ' . $this->failsWritten($this->function->fails + $missing));
         }
     }
 
@@ -1522,6 +1531,40 @@ class Checker
         $last = array_pop($quoted);
 
         return $quoted === [] ? $last : implode(', ', $quoted) . " and {$last}";
+    }
+
+    /**
+     * The name of a set with just these errors, of which there are several, or null.
+     *
+     * @param array<string, Type> $errors
+     */
+    private function setOf(array $errors): ?string
+    {
+        foreach (count($errors) < 2 ? [] : array_keys($this->given) as $name) {
+            if (!isset($this->broken[$name]) && $this->isSet($name) && $this->errorsOf($name) == $errors) {
+                return $name;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * What something fails with, for a message: a name for all of it comes first.
+     *
+     * @param array<string, Type> $errors
+     */
+    private function failuresAs(array $errors): string
+    {
+        $set = $this->setOf($errors);
+
+        return ($set === null ? '' : "`{$set}`, which is ") . self::names($errors);
+    }
+
+    /** @param array<string, Type> $errors */
+    private function failsWritten(array $errors): string
+    {
+        return $this->setOf($errors) ?? implode(', ', array_keys($errors));
     }
 
     private function propagate(Propagate $node, ?Type $expected): Type
@@ -1565,7 +1608,7 @@ class Checker
     protected function unhandled(Call|CallValue|MethodCall $node, array $fails): Problem
     {
         $call = Habits::text($node);
-        $who = self::nameOf($node) . ' can fail with ' . self::names($fails) . '.';
+        $who = self::nameOf($node) . ' can fail with ' . $this->failuresAs($fails) . '.';
         if (!$this->isDeferred && ($this->function === null || $this->found !== null || array_diff_key($fails, $this->function->fails) === [])) {
             return new Problem($node->position, "{$who} Pass that on with `?`, or handle it with `catch`.", "{$call}?");
         }
@@ -1576,7 +1619,7 @@ class Checker
             $this->isDefault, $this->ofParameter !== null => ' Handle it with `catch`, as a default cannot fail.',
             $this->function->result === Type::never() => ' Handle it with `catch`, as a function that is `never` does not come back, also not with a failure.',
             $this->isGivenAway => ' Handle it with `catch`, as nothing does where this function goes.',
-            default => ' Handle it with `catch`. To pass it on with `?`, this function has to say `fails ' . implode(', ', array_keys($this->function->fails + $fails)) . '`.',
+            default => ' Handle it with `catch`. To pass it on with `?`, this function has to say `fails ' . $this->failsWritten($this->function->fails + $fails) . '`.',
         }, $write);
     }
 
@@ -1608,6 +1651,7 @@ class Checker
         return match (true) {
             isset($this->callees[$call]) => $this->types[$this->callees[$call]]->function->fails ?? [],
             $call instanceof Call && self::isSure($call) !== null => [],
+            $call instanceof Call && $call->function === 'mysql.each' => $this->types[$call->arguments[count($call->arguments) - 1]]->function->fails ?? [],
             $call instanceof Call => $this->functions[$call->function]->fails ?? [],
             default => [],
         };
@@ -1721,7 +1765,7 @@ class Checker
             }
             $this->needListed($left, $node->passesOn);
         } elseif ($left !== []) {
-            throw new Problem($node->position, "{$name} can also fail with " . self::names($left) . '. Handle it, or pass it on with `?` after the `}`.', self::armFor($left) . ' -> ...');
+            throw new Problem($node->position, "{$name} can also fail with " . $this->failuresAs($left) . '. Handle it, or pass it on with `?` after the `}`.', self::armFor($left) . ' -> ...');
         }
         if ($before !== count($this->problems)) {
             // Already reported, inside.
@@ -2276,6 +2320,7 @@ class Checker
                 match (true) {
                     $actual->inner === $type => Habits::text($node) . ' ?? ...',
                     $type->item !== null && $this->isSqlValue($type->item) => $actual->item === null ? '[' . Habits::text($node) . ']' : Habits::text($node) . '.map(fn(x): mysql.Value { x })',
+                    $who === '`file.close`' && $actual->name === 'file.Writer' => 'file.finish(' . Habits::text($node) . ')?',
                     $type->function !== null => Habits::example($type, $node instanceof Name && $actual->function !== null ? $node->name : null),
                     $type === Type::bool() && $actual === Type::int() && $node instanceof Name => "{$node->name} != 0",
                     $type === Type::bool() && $node instanceof Binary && $node->operator->isOfBits() => Habits::calculated($node) . ' != 0',
@@ -2572,6 +2617,9 @@ class Checker
             if (!$type->isStruct) {
                 throw new Problem($node->position, "`{$node->struct}` is {$type->described()}, and no struct.");
             }
+        }
+        if ($type?->name === 'json.Raw' && !$node->position->isLibrary) {
+            throw new Problem($node->position, 'Only `json.read` and `json.rawOf` make a `json.Raw`, so what is in it is always JSON.', 'json.rawOf(...)');
         }
         $type ?? throw new Problem($node->position, "There is no struct `{$node->struct}`.", $this->program?->elsewhere($node->struct, $node->position));
         if ($node->from !== null) {
@@ -3045,7 +3093,7 @@ class Checker
         $function = $node->function ?? $node->name;
         if (isset($this->functions[$function])) {
             $signature = $this->functions[$function];
-            if (in_array(Type::anything(), [$signature->result, ...$signature->parameters], true) || str_starts_with($function, 'mysql.')) {
+            if (in_array(Type::anything(), [$signature->result, ...$signature->parameters], true) || (str_starts_with($function, 'mysql.') && $function !== 'mysql.inTransaction')) {
                 throw new Problem($node->position, "`{$node->name}` is no value, as what it takes and gives is not always the same. Write a function that calls it.", $function === 'json.write' ? 'fn(x: int): string { json.write(x) }' : null);
             }
             $this->names[$node] = $function;
@@ -3142,13 +3190,21 @@ class Checker
                 $this->statement = $outside;
             }
         }
-        $types = array_map(function (Expression $value): Type {
+        $text = $node->function === 'mysql.run' && isset($this->functions['@mysql_rows']) ? Rows::whole($sql) : null;
+        $rows = $text === null ? null : Rows::place($text);
+        $types = array_map(function (Expression $value, int $index) use ($rows): Type {
+            if ($index === $rows) {
+                // The values of a row that is written there can be of several types.
+                $areLists = $value instanceof ListOf && $value->items !== [] && array_all($value->items, static fn(Expression $row): bool => $row instanceof ListOf);
+
+                return $this->value($value, $areLists ? Type::list(Type::list($this->structs['mysql.Value'])) : null);
+            }
             $this->ofStatement = $value;
 
             return $this->value($value);
-        }, array_slice($node->arguments, 1));
+        }, array_slice($node->arguments, 1), array_keys(array_slice($node->arguments, 1)));
         // Each of these lists has as many values as it happens to have while running.
-        $lists = count(array_filter($types, fn(Type $type): bool => $this->isSqlValue($type->item)));
+        $lists = count(array_filter($types, fn(Type $type, int $index): bool => $index !== $rows && $this->isSqlValue($type->item), ARRAY_FILTER_USE_BOTH));
         $count = count($types) - $lists;
         if ($isWhole) {
             // Not those in quotes or comments.
@@ -3160,22 +3216,79 @@ class Checker
         }
         $parameters = [Type::sql()];
         $areSqlValues = $lists > 0 || array_any($types, $this->isSqlValue(...));
+        if ($text !== null && isset($types[$rows ?? 0])) {
+            $rows === null ? array_map(static fn(Expression $value, Type $type) => Rows::refuseParentheses($text, $value, $type), array_slice($node->arguments, 1), $types) : Rows::check($node, $text, $node->arguments[$rows + 1], $types[$rows], $this->needColumn(...));
+        }
+        if ($rows !== null && $areSqlValues) {
+            throw new Problem($node->position, 'Next to the rows of `values ?` the other values are plain ones, and no `mysql.Value`.');
+        }
         foreach (array_slice($node->arguments, 1) as $index => $value) {
             $type = $types[$index];
+            if ($index === $rows) {
+                $parameters[] = $type;
+                continue;
+            }
             if ($areSqlValues) {
                 // Next to a `mysql.Value` everything is one.
                 $parameters[] = $this->isSqlValue($type->item) ? $type : $this->structs['mysql.Value'];
                 continue;
             }
-            if ($type->generic === 'json.Field') {
-                throw new Problem($value->position, "This is `{$type->name}`, and a statement can leave nothing out. Ask with `json.isThere` whether it is there, and give its value.", 'json.valueOf(' . Habits::text($value) . ')');
-            }
-            // Any other value goes in as text: an enum as its name, and all else as JSON.
-            $this->needJson($type, $value->position);
+            $this->needColumn($type, $value);
             $parameters[] = $type;
         }
 
         return new Signature($parameters, $signature->result, self::isSure($node) === null ? $signature->fails : []);
+    }
+
+    /** `mysql.each("select ...", id, fn(row: Check) { ... })`: a statement with its values, and last what is done with each row. */
+    private function each(Call $node, bool $isHandled): Type
+    {
+        $given = $node->arguments;
+        $work = array_pop($given);
+        $statement = new Call($node->position, $node->function, $given, $node->name);
+        $write = 'mysql.each("select ...", fn(row: Row) { ... })';
+        if ($given === []) {
+            throw new Problem($node->position, '`mysql.each` needs a statement, its values, and last a function that gets each row.', $write);
+        }
+        $wanted = null;
+        if ($work instanceof FunctionOf && count($work->parameters) === 1) {
+            $row = $work->parameters[0];
+            if ($row->type === null) {
+                throw new Problem($row->position, "Nothing here says what `{$row->name}` is, and that is what each row becomes.", "fn({$row->name}: Row) {");
+            }
+            $wanted = Type::function(new Signature([$this->type($row->type)], Type::nothing(), ['?' => Type::anyFailure()]));
+        }
+        $type = $this->value($work, $wanted);
+        $function = $type->function;
+        if ($function === null || count($function->parameters) !== 1) {
+            throw new Problem($work->position, "The last value of `mysql.each` is a function that gets each row, and this is {$type->described()}.", $function === null ? $write : 'fn(row: Row) { ... }');
+        }
+        $signature = $this->statementWith($statement, $this->functions[$node->function]);
+        foreach ($given as $index => $argument) {
+            $this->expect($argument, $signature->parameters[$index], "`{$node->function}`");
+        }
+        if ($function->result->hasValue()) {
+            throw new Problem($work->position, "The function of `mysql.each` gives nothing, and this one gives {$function->result->described()}. To read no more rows, let it fail.");
+        }
+        $this->needRow($statement, $function->parameters[0]);
+        $this->types[$work] = $type;
+        $this->types[$node] = $signature->result;
+        if ($function->fails !== [] && !$isHandled) {
+            throw $this->unhandled($node, $function->fails);
+        }
+
+        return $signature->result;
+    }
+
+    /** What a column can take: numbers and texts, and any other value goes in as text, an enum as its name, and all else as JSON. */
+    private function needColumn(Type $type, Expression $value): void
+    {
+        if ($type->generic === 'json.Field') {
+            throw new Problem($value->position, "This is `{$type->name}`, and a statement can leave nothing out. Ask with `json.isThere` whether it is there, and give its value.", 'json.valueOf(' . Habits::text($value) . ')');
+        }
+        if (!$this->isSqlValue($type)) {
+            $this->needJson($type, $value->position);
+        }
     }
 
     /** The first word of a statement that stores nothing which may be there only once. Null when it may, or when only the running program knows. */
@@ -3213,8 +3326,14 @@ class Checker
             // Looked at once it is known.
             return;
         }
+        if ($row->name === 'json.Raw') {
+            throw new Problem($node->position, 'A row has a field for each column, so a `json.Raw` is one of them.', 'struct Row { data: json.Raw }');
+        }
         if ($row->isStruct && $row->fields !== []) {
             foreach ($row->fields as $name => $field) {
+                if ($this->isSqlValue($field['type'])) {
+                    throw new Problem($node->position, "What is in the column `{$name}` always has the same type, so its field does too, such as `int` or `string`, and no `mysql.Value`.", "{$name}: string");
+                }
                 if ($field['type']->generic === 'json.Field') {
                     throw new Problem($node->position, "A column is always there, and `{$name}` is a `{$field['type']->name}`. Let it be null with `?`.", "{$name}: " . Type::maybe($field['type']->arguments[0]->inner ?? $field['type']->arguments[0])->name);
                 }
@@ -3232,7 +3351,7 @@ class Checker
             // Looked at once it is known.
             return;
         }
-        if (!$type->isStruct || $type->fields === []) {
+        if (!$type->isStruct || $type->fields === [] || $type->name === 'json.Raw') {
             throw new Problem($position, "A query and a form have a name for each value, so they become a struct with a field for each, and not {$type->described()}.", 'struct Filter { search: string?, page: int = 1 }');
         }
         $isSimple = static fn(Type $one): bool => $one->isParameter || $one->isPlainEnum() || in_array($one, [Type::int(), Type::float(), Type::string(), Type::bool()], true);
@@ -3254,7 +3373,7 @@ class Checker
             return;
         }
         $isLine = $position->file === 'csv.pep';
-        if (!$type->isStruct || $type->fields === []) {
+        if (!$type->isStruct || $type->fields === [] || $type->name === 'json.Raw') {
             throw $isLine
                 ? new Problem($position, "A line of CSV becomes a struct with a field for each column that you need, and not {$type->described()}. `csv.fields` gives all of them as texts.", 'struct Order { product: string, price: float }')
                 : new Problem($position, "Options have names, so they become a struct with a field for each, and not {$type->described()}.", 'struct Options { json: bool = false, top: int = 10 }');
@@ -3300,6 +3419,10 @@ class Checker
                 $next[] = $part->arguments[0];
                 continue;
             }
+            if ($this->isSqlValue($part)) {
+                // It is what is in it.
+                continue;
+            }
             if ($part->isEnum && !$part->isPlainEnum()) {
                 throw new Problem($position, "`{$part->name}` is an enum with data, which has no usual form in JSON. Put it into a struct of your own.");
             }
@@ -3310,6 +3433,10 @@ class Checker
     protected function needCount(Signature $signature, Call $node): void
     {
         $count = count($node->arguments);
+        if ($count === 2 && in_array($node->function, ['json.read', 'json.readAll'], true) && !$signature->takes(2)) {
+            // The other one is only there in a program that names it: see json.Mode in std/fields.pep.
+            throw new Problem($node->position, "The second value of `{$node->function}` is a `json.Mode`.", "{$node->function}(" . Habits::text($node->arguments[0]) . ', json.Mode.Strict)');
+        }
         if (!$signature->takes($count)) {
             throw new Problem($node->position, "`{$node->function}` takes {$signature->count()}, and got {$count}.");
         }
@@ -3369,6 +3496,9 @@ class Checker
         if ($signature === null) {
             $elsewhere = $this->elsewhere($node->function, $node->position);
             throw ($elsewhere === null ? Habits::call($node->function, $node->arguments, $node->position) : null) ?? new Problem($node->position, "There is no function `{$node->function}`.", $elsewhere, isset($this->broken[$node->function]));
+        }
+        if ($node->function === 'mysql.each') {
+            return $this->each($node, $isHandled);
         }
         $isStatement = in_array($node->function, ['mysql.query', 'mysql.one', 'mysql.run'], true);
         if ($isStatement) {

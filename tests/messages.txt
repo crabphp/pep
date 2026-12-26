@@ -35,7 +35,7 @@ Write: User { ...user, name: "Dau" }
 # What is called almost like that, or like it with more behind it.
 let a = file.readAll("x")
 ----
-1:9 There is no such thing in `file`. It has `Problem`, `read`, `write`, `replace`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `changed`, `mode`, `setMode`, `list`, `lock`, `unlock`, `Reader`, `open`, `line` and `close`.
+1:9 There is no such thing in `file`. It has `Problem`, `read`, `write`, `replace`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `changed`, `mode`, `setMode`, `list`, `lock`, `unlock`, `Reader`, `open`, `line`, `close`, `Writer`, `create`, `put` and `finish`.
 Write: file.read
 ====
 fn handle(r: http.Request): http.Response { http.text("") }
@@ -97,14 +97,9 @@ print("{") && part.endsWith("}")
 1:8 A value in a text does not start with `"`. For a plain brace write `\{`, or put the text in `'`, which takes no values.
 Write: '{'
 ====
-print("{}")
-----
-1:8 There is nothing between these braces. For a plain brace write `\{`, or put the text in `'`, which takes no values.
-Write: '{}'
-====
 print("a{ }")
 ----
-1:9 There is nothing between these braces. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+1:9 There are only spaces between these braces, and no value. Without them `{}` is the two braces. For a plain brace write `\{`, or put the text in `'`, which takes no values.
 Write: 'a{ }'
 ====
 print("[0-9]{3}-[0-9]{ 4 }")
@@ -184,7 +179,7 @@ Write: '/users/{id}'
 let time = 5
 print("/{file}")
 ----
-2:10 There is no such thing in `file`. It has `Problem`, `read`, `write`, `replace`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `changed`, `mode`, `setMode`, `list`, `lock`, `unlock`, `Reader`, `open`, `line` and `close`. If this `{` is meant as it is, write `\{`, or put the text in `'`.
+2:10 There is no such thing in `file`. It has `Problem`, `read`, `write`, `replace`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `changed`, `mode`, `setMode`, `list`, `lock`, `unlock`, `Reader`, `open`, `line`, `close`, `Writer`, `create`, `put` and `finish`. If this `{` is meant as it is, write `\{`, or put the text in `'`.
 Write: '/{file}'
 ====
 print("{name(1)}")
@@ -366,10 +361,10 @@ print("\\d{3}\"")
 1:11 These braces only put a `3` there, and are not in the text themselves. For a plain brace write `\{`, or put the text in `'`, which takes no values.
 Write: '\\d{3}"'
 ====
-print("a\n{}")
+print("a\n{ }")
 ----
-1:11 There is nothing between these braces. For a plain brace write `\{`.
-Write: \{}
+1:11 There are only spaces between these braces, and no value. Without them `{}` is the two braces. For a plain brace write `\{`.
+Write: {}
 ====
 match 5 { 'five' -> 1, _ -> 2 }
 let n: int = 'five'
@@ -1820,12 +1815,12 @@ Write: Stop
 Write: Stop
 10:29 `Problems` is listed twice.
 11:30 This function has to say that it can fail with `Gone`.
-Write: fails Stop, Gone
+Write: fails Problems
 12:8 `Problems` is a set of errors, and stands only after `fails`.
 Write: fails Problems
 13:9 `Problems` is a set of errors, and stands only after `fails`.
 Write: fails Problems
-14:9 `c` can fail with `Stop` and `Gone`. Pass that on with `?`, or handle it with `catch`.
+14:9 `c` can fail with `Problems`, which is `Stop` and `Gone`. Pass that on with `?`, or handle it with `catch`.
 Write: c(...)?
 15:22 `Problems` is a set of errors, and an arm is for one. All that are left have the arm `_`.
 Write: _ -> ...
@@ -2375,7 +2370,7 @@ type Bad = A | B
 fn f<T>(x: T): T fails Bad { fail A }
 f(1)
 ----
-5:1 `f` can fail with `A` and `B`. Pass that on with `?`, or handle it with `catch`.
+5:1 `f` can fail with `Bad`, which is `A` and `B`. Pass that on with `?`, or handle it with `catch`.
 Write: f(...)?
 ====
 # Values for MySQL that are chosen while running.
@@ -2440,7 +2435,7 @@ Write: let value: json.Read<int> = json.readAll(...)?
 2:25 `json.readAll` can fail with `json.Invalid`. Pass that on with `?`, or handle it with `catch`.
 Write: json.readAll(...)?
 3:34 `json.readAll` does not work with `T` as a `fn(int): int`. `json.Read<fn(int): int>` has a function in it, which is code and nothing to write down. Leave it out, in a struct of its own.
-4:1 There is no such thing in `json`. It has `read`, `write`, `Problem`, `Invalid`, `valid`, `Read`, `readAll`, `Field`, `changed`, `isThere` and `valueOf`.
+4:1 There is no such thing in `json`. It has `read`, `write`, `Problem`, `Invalid`, `valid`, `Read`, `readAll`, `Mode`, `Raw`, `rawOf`, `Field`, `changed`, `isThere` and `valueOf`.
 ====
 # Fields that can be left out.
 struct Changes { note: json.Field<string>? }
@@ -2906,7 +2901,7 @@ Write: file.lock(...)?
 ====
 test "a" { assert test.runn().status == 0 }
 ----
-1:19 There is no such thing in `test`. It has `run`, `Process`, `start`, `output`, `wait`, `stop`, `kill`, `setTime` and `forward`.
+1:19 There is no such thing in `test`. It has `run`, `Process`, `start`, `output`, `wait`, `stop`, `kill`, `setTime`, `forward` and `until`.
 Write: test.run
 ====
 # A `$` before a name, as in PHP, where there is such a variable.
@@ -3102,7 +3097,7 @@ test "a" { test.setTime("2026-12-25") }
 test "b" { test.advance(5) }
 ----
 1:25 `test.setTime` needs an `int`, and this is a `string`.
-2:12 There is no such thing in `test`. It has `run`, `Process`, `start`, `output`, `wait`, `stop`, `kill`, `setTime` and `forward`.
+2:12 There is no such thing in `test`. It has `run`, `Process`, `start`, `output`, `wait`, `stop`, `kill`, `setTime`, `forward` and `until`.
 ====
 # The scripts that tests run.
 fn go(script: string) { test.start(script) }
@@ -3427,3 +3422,182 @@ Write: (0..5).len
 let a: list<float> = 0..5
 ----
 1:23 `a` is a `list<float>`, but this is a `list<int>`.
+====
+# Many rows in one statement.
+struct Row { id: int, name: string, mail: string, how: fn(int): int }
+let rows: list<Row> = []
+let row = Row { id: 1, name: "a", mail: "b", how: fn(x) { x } }
+mysql.run("insert into users (name, mail) values ?", rows)?
+mysql.run("insert into users (name, mial) values ?", rows)?
+mysql.run("insert into users values ?", rows)?
+mysql.run("insert into users (name, how) values ?", rows)?
+mysql.run("insert into users (name, mail) values ?", row)?
+mysql.run("insert into users (name, mail) values (?)", rows)?
+mysql.run("insert into users (name, mail) values ?", ["a", "b"])?
+mysql.run("insert into users (name, mail) values ?", [["a", 1], ["b"]])?
+mysql.run("insert into users (name, mail) values ?", ["a": 1])?
+mysql.run("insert into users (name, mail) values ?", rows, 5)?
+let v: mysql.Value = 5
+mysql.run("insert into users (name, mail) values ? on duplicate key update id = ?", rows, v)?
+let one: list<mysql.Value> = ["a", 5]
+mysql.run("insert into users (name, mail) values ?", one)?
+mysql.run("insert into users (name, mail) values ?", rows)
+----
+5:1 This statement has a column `mial`, and `Row` has no field with that name. It has `mail`.
+6:1 Which field goes into which column is said by their names, so write the columns.
+Write: (id, name, mail, how) values ?
+7:53 The field `how` of `Row` cannot go into a column. This is a function, which is code and nothing to write down. Call it.
+8:54 `values ?` takes a list of rows, each a struct or a list of values, and this is `Row`.
+Write: [row]
+9:56 For a list of rows, each with a value for every column, the `?` stands without parentheses.
+Write: values ?
+10:54 This statement has 2 columns, and each row here is one value, a `string`. Give a list of structs or of lists.
+11:65 This statement has 2 columns, and this row has values for 1.
+12:54 `values ?` takes a list of rows, each a struct or a list of values, and this is a `map<string, int>`.
+13:1 This statement has 1 `?`, and gets 2 values.
+15:1 Next to the rows of `values ?` the other values are plain ones, and no `mysql.Value`.
+17:54 `values ?` takes a list of rows, each a struct or a list of values, and this is a `list<mysql.Value>`.
+Write: [one]
+18:1 `mysql.run` can fail with `mysql.Duplicate`. Pass that on with `?`, or handle it with `catch`.
+Write: mysql.run(...)?
+====
+# Rows one by one.
+struct Row { id: int, name: string }
+error Gone { id: int }
+fn show(row: Row) { print(row.name) }
+fn later(row: Row): bool { true }
+mysql.each("select id, name from users", show)
+mysql.each("select id, name from users", fn(row) { print(row.name) })
+mysql.each("select id, name from users where id = ?", 5)
+mysql.each("select id, name from users")
+mysql.each(show)
+mysql.each("select id, name from users where id = ?", show)
+mysql.each("select id, name from users", later)
+mysql.each("select id, name from users", fn(row: Row) { fail Gone { id: row.id } })
+mysql.each("select id, name from users", show)?
+mysql.each("select id, name from users", fn(id: int, name: string) { print(name) })
+mysql.each("select id, name from users", fn(row: list<string>) { print(row[0]) })
+fn all() fails Gone { mysql.each("select id, name from users", fn(row: Row) { fail Gone { id: 5 } })? }
+fn some() { mysql.each("select id, name from users", fn(row: Row) { fail Gone { id: 5 } })? }
+----
+6:45 Nothing here says what `row` is, and that is what each row becomes.
+Write: fn(row: Row) {
+7:55 The last value of `mysql.each` is a function that gets each row, and this is an `int`.
+Write: mysql.each("select ...", fn(row: Row) { ... })
+8:1 `mysql.each` needs a statement, its values, and last a function that gets each row.
+Write: mysql.each("select ...", fn(row: Row) { ... })
+9:1 `mysql.each` needs a statement, its values, and last a function that gets each row.
+Write: mysql.each("select ...", fn(row: Row) { ... })
+10:1 This statement has 1 `?`, and gets 0 values.
+11:42 The function of `mysql.each` gives nothing, and this one gives a `bool`. To read no more rows, let it fail.
+12:1 `mysql.each` can fail with `Gone`. Pass that on with `?`, or handle it with `catch`.
+Write: mysql.each(...)?
+13:47 `mysql.each` cannot fail. Remove the `?`.
+14:42 The last value of `mysql.each` is a function that gets each row, and this is a `fn(int, string)`.
+Write: fn(row: Row) { ... }
+15:1 A row cannot become a `list<string>`. It can be a struct with a field for each column.
+17:91 This function has to say that it can fail with `Gone`.
+Write: fails Gone
+====
+# JSON that is kept as it is, and what is strict.
+struct Event { kind: string, data: json.Raw }
+struct Row { id: int, v: mysql.Value }
+let a = json.Raw { text: "[" }
+let b: json.Raw = json.read("[1]")?
+let c = json.Raw { ...b, text: "x" }
+let e = Event { kind: "x", data: "[]" }
+let d: json.Raw = mysql.one("select 1 as text")?
+let f: Row = mysql.one("select 1 as id, 2 as v")?
+let g: Event = json.read("[]", true)?
+let h: Event = json.read("[]", json.Mode.Strict, 5)?
+struct Any { how: fn(int): int }
+let i = json.rawOf(Any { how: fn(x) { x } })
+let j: list<json.Raw> = csv.read("a")?
+----
+3:9 Only `json.read` and `json.rawOf` make a `json.Raw`, so what is in it is always JSON.
+Write: json.rawOf(...)
+5:9 Only `json.read` and `json.rawOf` make a `json.Raw`, so what is in it is always JSON.
+Write: json.rawOf(...)
+6:34 `data` needs `json.Raw`, and this is a `string`.
+7:19 A row has a field for each column, so a `json.Raw` is one of them.
+Write: struct Row { data: json.Raw }
+8:14 What is in the column `v` always has the same type, so its field does too, such as `int` or `string`, and no `mysql.Value`.
+Write: v: string
+9:32 `json.read` needs `json.Mode`, and this is a `bool`.
+10:16 `json.read` takes 1 or 2 values, and got 3.
+12:9 `json.rawOf` does not work with `T` as `Any`. `Any` has a function in it, which is code and nothing to write down. Leave it out, in a struct of its own.
+13:25 `csv.read` takes 2 or 3 values, and got 1.
+====
+struct Event { kind: string }
+let g: Event = json.read("[]", true)?
+----
+2:16 The second value of `json.read` is a `json.Mode`.
+Write: json.read("[]", json.Mode.Strict)
+====
+# What a function in a list, a field or a call gets, where only the type of the variable could say it.
+struct Column<T> { value: fn(T): string }
+struct Link { title: string }
+let by = match 1 { 1 -> [Column { value: fn(t) { t.title } }], _ -> [] }
+let one = Column { value: fn(t) { t.title } }
+let f = fn(t) { t }
+let g: list<Column<Link>> = match 1 { 1 -> [Column { value: fn(t) { t.title } }], _ -> [] }
+print(fn(t) { t })
+----
+3:45 Nothing here says what `t` is. Write the type of `by`, and it follows from that.
+Write: let by: ... =
+4:30 Nothing here says what `t` is. Write the type of `one`, and it follows from that.
+Write: let one: ... =
+5:12 Nothing here says what `t` is, so it needs a type.
+Write: t: int
+7:10 Nothing here says what `t` is, so it needs a type.
+Write: t: int
+====
+# A set of errors is named before what is in it.
+error A
+error B { n: int }
+error C
+type Problems = A | B | C
+type Two = A | B
+fn all(n: int): int fails Problems { if n == 1 { fail A }
+if n == 2 { fail B { n } }
+if n == 3 { fail C }
+n }
+fn two(n: int): int fails Two { if n == 1 { fail A }
+if n == 2 { fail B { n } }
+n }
+fn only(n: int): int fails A { if n == 1 { fail A }
+n }
+all(1)
+fn x(): int { all(1)? }
+fn y(): int { all(1) }
+fn z(): int fails C { two(1)? }
+fn w(): int { all(1) catch { A -> 1 } }
+fn v(): int { only(1)? }
+fn u(): int fails A { two(1)? }
+----
+15:1 `all` can fail with `Problems`, which is `A`, `B` and `C`. Pass that on with `?`, or handle it with `catch`.
+Write: all(...)?
+16:21 This function has to say that it can fail with `Problems`, which is `A`, `B` and `C`.
+Write: fails Problems
+17:15 `all` can fail with `Problems`, which is `A`, `B` and `C`. Handle it with `catch`. To pass it on with `?`, this function has to say `fails Problems`.
+Write: all(...) catch { A -> ..., B -> ..., C -> ... }
+18:29 This function has to say that it can fail with `Two`, which is `A` and `B`.
+Write: fails Problems
+19:22 `all` can also fail with `B` and `C`. Handle it, or pass it on with `?` after the `}`.
+Write: B -> ...
+20:22 This function has to say that it can fail with `A`.
+Write: fails A
+21:29 This function has to say that it can fail with `B`.
+Write: fails Two
+====
+# A transaction that can only fail, and a writer that is no reader.
+error Halfway
+mysql.transaction(fn() { fail Halfway }) catch { Halfway -> {} }
+let o = async.attempt(fn() { fail Halfway }) catch { Halfway -> async.Outcome.Done { value: true } }
+let out = file.create("x")?
+file.close(out)
+file.line(out)
+----
+5:12 `file.close` needs `file.Reader`, and this is `file.Writer`.
+Write: file.finish(out)?
+6:11 `file.line` needs `file.Reader`, and this is `file.Writer`.

@@ -9,8 +9,10 @@ struct program.Result { status: int, output: string, errors: string }
 // `problem` says why it did not run, or not up to its end.
 error program.Problem { command: string, problem: string }
 
-// The environment is that of this program, and what `env` has. `limit` is how many bytes the program may print, all together.
-fn program.run(command: string, arguments: list<string> = [], input: string = "", env: map<string, string> = [], limit: int = 104857600): program.Result fails program.Problem {
+// The environment is that of this program, and what `env` has. `limit` is how many bytes the program may print, all together, and `seconds` how
+// long it may run, or 0 for as long as it wants.
+fn program.run(command: string, arguments: list<string> = [], input: string = "", env: map<string, string> = [], limit: int = 104857600, seconds: int = 0): program.Result fails program.Problem {
+    if seconds < 0 || seconds > 31536000 { @stop(@place(@word("")), @word("The time of `program.run` can be 1 to 31536000 seconds, which is a year, or 0 for no limit. This one is {seconds}.")) }
     if limit < 0 || limit > 1073741824 {
         @stop(@place(@word("")), @word("The limit of `program.run` can be 0 to 1073741824 bytes, which is 1 GB. This one is {limit}."))
     }
@@ -19,14 +21,14 @@ fn program.run(command: string, arguments: list<string> = [], input: string = ""
         // An empty folder in there would mean the one where the program runs, in which anybody may have put something.
         files = (program.env("PATH") ?? "/usr/local/bin:/usr/bin:/bin").split(":").filter(fn(folder) { folder != "" }).map(fn(folder) { folder + "/" + command })
     }
-    @run(files, command, arguments, input, env, limit)?
+    @run(files, command, arguments, input, env, limit, seconds)?
 }
 
 // Runs the script of the file that is tested, or another one of the project, as `pep run` would, in a process of its own.
 fn test.run(arguments: list<string> = [], input: string = "", env: map<string, string> = [], script: string = ""): program.Result {
     if @get(29) == 0 { @stop(@place(@word("")), @word("`test.run` works only in a test. Elsewhere `program.run` runs another program.")) }
     let opened = @test_program(script)
-    let result = @run([@test_place(opened)], @test_name(script), arguments, input, @test_env(env), 104857600) catch {
+    let result = @run([@test_place(opened)], @test_name(script), arguments, input, @test_env(env), 104857600, 0) catch {
         program.Problem { problem } -> {
             @stop(@place(@word("")), @word("The script did not run: {problem}."))
             program.Result { status: 1, output: "", errors: "" }
@@ -195,7 +197,7 @@ fn @memory_file(from: int, length: int): int {
 }
 
 // Starts the first of these files that is there, waits until it is over, and gives all that it printed.
-fn @run(files: list<string>, name: string, arguments: list<string>, input: string, env: map<string, string>, limit: int): program.Result fails program.Problem {
+fn @run(files: list<string>, name: string, arguments: list<string>, input: string, env: map<string, string>, limit: int, seconds: int): program.Result fails program.Problem {
     let places = @scratch(files.len * 8 + 8)
     for i, path in files { @store(places + i * 8, @file_path(path)) }
     let given = @run_arguments([name] + arguments)
@@ -224,7 +226,7 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
     @call(3, @run_file(pipes, 6), 0, 0)
     if problem < 0 {
         for i in [1, 2, 4] { @call(3, @run_file(pipes, i), 0, 0) }
-        if id > 0 { @run_status(id) }
+        if id > 0 { @run_status(id, 0) }
         fail program.Problem { command: name, problem: @run_problem(problem) }
     }
     // For each stream where it comes together, and how long it is.
@@ -232,10 +234,21 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
     let output = @map_memory(room)
     let errors = @map_memory(room)
     let lengths = @scratch(16)
-    let isAll = @run_talk(@run_file(pipes, 1), @run_file(pipes, 2), @run_file(pipes, 4), input, output, errors, lengths, limit)
+    let end = if seconds == 0 { 0 } else { @run_clock() + seconds * 1000 }
+    let isAll = @run_talk(@run_file(pipes, 1), @run_file(pipes, 2), @run_file(pipes, 4), input, output, errors, lengths, limit, end)
     // kill
     if !isAll { @call(62, id, 9, 0) }
-    let status = @run_status(id)
+    var status = @run_status(id, if isAll { end } else { 0 })
+    let isLate = status < 0
+    if isLate {
+        // With TERM it can finish, and has two seconds for that.
+        @call(62, id, 15, 0)
+        status = @run_status(id, @run_clock() + 2000)
+        if status < 0 {
+            @call(62, id, 9, 0)
+            status = @run_status(id, 0)
+        }
+    }
     // A mistake ends this here, and in a server only this request: then these two would stay for ever.
     if @load(lengths) + @load(lengths + 8) + 1024 > @get(48) - @get(0) {
         @call(11, output, room, 0)
@@ -246,6 +259,7 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
     @call(11, output, room, 0)
     @call(11, errors, room, 0)
     if !isAll { fail program.Problem { command: name, problem: "it printed more than {limit} bytes, and was stopped" } }
+    if isLate { fail program.Problem { command: name, problem: "it still ran after {seconds} " + (if seconds == 1 { "second" } else { "seconds" }) + ", and was stopped" } }
     result
 }
 
@@ -290,8 +304,15 @@ fn @run_child(places: int, count: int, given: int, around: int, pipes: int, pare
     @call(231, 127, 0, 0)
 }
 
-// Writes and reads until the program has closed all. False when it printed too much.
-fn @run_talk(to: int, from: int, other: int, input: string, output: int, errors: int, lengths: int, limit: int): bool {
+// Milliseconds that no change of the time of day changes.
+fn @run_clock(): int {
+    let time = @scratch(16)
+    @call(228, 1, time, 0)
+    @load(time) * 1000 + @load(time + 8) / 1000000
+}
+
+// Writes and reads until the program has closed all, or until its end, when that is not 0. False when it printed too much.
+fn @run_talk(to: int, from: int, other: int, input: string, output: int, errors: int, lengths: int, limit: int, end: int): bool {
     let files = @scratch(24)
     @store(files, to)
     @store(files + 8, from)
@@ -314,11 +335,13 @@ fn @run_talk(to: int, from: int, other: int, input: string, output: int, errors:
     var isAll = true
     if input == "" { @run_close(files, asked, 0) }
     while isAll && @load(files) + @load(files + 8) + @load(files + 16) != -3 {
+        let left = if end == 0 { 3600000 } else { end - @run_clock() }
+        if left <= 0 { break }
         if @get(46) == @get(45) {
-            // A signal came in between, and it says nothing about them.
-            if @call(7, asked, 3, -1) < 0 { continue }
+            // Nothing came, or a signal in between, and that says nothing about them.
+            if @call(7, asked, 3, left) <= 0 { continue }
         } else if @call(7, asked, 3, 0) == 0 {
-            @run_wait(files)
+            @run_wait(files, (left + 999) / 1000)
             continue
         }
         for i in 0..3 {
@@ -358,20 +381,34 @@ fn @run_close(files: int, asked: int, index: int) {
 }
 
 // In a server: until something comes for one of them. Meanwhile others go on.
-fn @run_wait(files: int) {
+fn @run_wait(files: int, seconds: int) {
     for i in 0..3 { if @load(files + i * 8) >= 0 { @store(@get(41) + @load(files + i * 8) * 128 + 8, @get(46)) } }
-    @task_wait(3600)
+    @task_wait(seconds)
     for i in 0..3 { if @load(files + i * 8) >= 0 { @store(@get(41) + @load(files + i * 8) * 128 + 8, 0) } }
 }
 
-fn @run_status(id: int): int {
+// The status of a program that is over, or -1 when it still runs at its end, unless that is 0.
+fn @run_status(id: int, end: int): int {
     let place = @scratch(8)
     @store(place, 0)
     // It may go on for long after it has closed all streams. pidfd_open: in a server, a file that can be read when it is over.
-    let ended = if @get(46) == @get(45) { -1 } else { @call(434, id, 0, 0) }
+    let ended = if @get(46) == @get(45) && end == 0 { -1 } else { @call(434, id, 0, 0) }
     if ended >= 0 {
         @watch(ended)
-        while @syscall(61, id, place, 1, 0, 0, 0) == 0 { @wait_for(ended, 0, 3600) }
+        while @syscall(61, id, place, 1, 0, 0, 0) == 0 {
+            let left = if end == 0 { 3600000 } else { end - @run_clock() }
+            if left <= 0 {
+                @unwatch(ended)
+                @call(3, ended, 0, 0)
+                return -1
+            }
+            if @get(46) == @get(45) {
+                // For poll: the file, and in the higher half that it waits to read.
+                @store(place, ended + 4294967296)
+                @call(7, place, 1, left)
+                @store(place, 0)
+            } else { @wait_for(ended, 0, (left + 999) / 1000) }
+        }
         @unwatch(ended)
         @call(3, ended, 0, 0)
     } else {

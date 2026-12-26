@@ -4,7 +4,7 @@
 // ends a statement of it because of a deadlock or a lock that was not free in time, the piece is left without a word, and with it all
 // that it had in memory. Then the next one starts. On the last try it is a mistake like any other.
 //
-// A task that is such a piece has a 1 at 384. In what async.pep says about the place of the caller, 24 is whether to begin again
+// A task that is such a piece has a 1 at 384, and a 2 while it is in one that is a part of a `start transaction`. In what async.pep says about the place of the caller, 24 is whether to begin again
 // here, 32 how many tries are left, and 40 the text of the level, or 0. What follows AGAIN in a comment of a library file is for a program with this file.
 
 // How much a transaction sees of what others do at the same time. See the manual of MySQL.
@@ -12,7 +12,9 @@ enum mysql.Level { ReadUncommitted = "read uncommitted", ReadCommitted = "read c
 
 // Commits what `work` did when it comes to its end, and rolls back when it fails. `tries` is how often it is begun at most, each
 // time with this `level`, or that of the connection.
+// Inside of another one, or after a `start transaction`, it is a part of that, and only what it did itself is taken back when it fails.
 fn mysql.transaction<T, E>(work: fn(): T fails E, tries: int = 3, level: mysql.Level? = none): T fails E {
+    if @transaction_joins(tries, if let set = level { @word("set transaction isolation level {set}") } else { 0 }) { return @transaction_joined(work)? }
     let done = @transaction(@word(fn(_: int) {
         @transaction_begin()
         let call: fn(): int = @value(@word(work))
@@ -31,10 +33,53 @@ fn mysql.transaction<T, E>(work: fn(): T fails E, tries: int = 3, level: mysql.L
     copied()?
 }
 
-fn @transaction(work: int, tries: int, level: int): int {
+// Whether one is open already.
+fn @transaction_joins(tries: int, level: int): bool {
     @mysql_called()
     if tries < 1 || tries > 100 { @mysql_stop(@word("The `tries` of `mysql.transaction` can be 1 to 100. This is {tries}.")) }
-    if @load(@get(46) + 384) == 1 { @mysql_stop(@word("This is inside of another `mysql.transaction` already, and MySQL has only one at a time. Let this function do its work without one, and begin it where it is called.")) }
+    if !mysql.inTransaction() { return false }
+    let task = @get(46)
+    let open = if @load(task + 384) == 1 { @load(@load(task + 336) + 40) } else { 0 }
+    if level != 0 && (open == 0 || @same_text(level, open) == 0) { @mysql_stop(@word("This is a part of a transaction that is open already, and the level of that cannot change any more. Give the level where it begins.")) }
+    true
+}
+
+fn @transaction_joined<T, E>(work: fn(): T fails E): T fails E {
+    let point = @transaction_point()
+    var isRight = false
+    defer { @transaction_leave(point, isRight) }
+    let value = work()?
+    isRight = true
+    value
+}
+
+// A place in the transaction to come back to. Those inside of each other have the numbers 1, 2 and so on, and the next one with a number
+// takes the place of the last. The connection knows the last one at 120. Gives twice the number, and one more when the transaction was begun by hand.
+fn @transaction_point(): int {
+    let task = @get(46)
+    let c = @mysql_connection()
+    let number = @load(c + 120) + 1
+    @store(c + 120, number)
+    @mysql_command(c, 3, @join(@word("savepoint pep_"), @int_text(number)))
+    @mysql_done(c)
+    if @load(task + 384) != 0 { return number * 2 }
+    @store(task + 384, 2)
+    number * 2 + 1
+}
+
+fn @transaction_leave(point: int, isRight: bool) {
+    let task = @get(46)
+    @store(task + 192, @word("At the end of a transaction: "))
+    let c = @mysql_connection()
+    if !isRight {
+        @mysql_command(c, 3, @join(@word("rollback to savepoint pep_"), @int_text(point / 2)))
+        @mysql_done(c)
+    }
+    @store(c + 120, point / 2 - 1)
+    if point % 2 == 1 { @store(task + 384, 0) }
+}
+
+fn @transaction(work: int, tries: int, level: int): int {
     let place = @get(60)
     let group = @scratch(72)
     var left = tries
@@ -46,8 +91,7 @@ fn @transaction(work: int, tries: int, level: int): int {
         @store(group + 40, level)
         @set(60, place)
         // Here, as the piece would wait for one in a place for work, of which there are fewer than of requests.
-        let c = @mysql_connection()
-        if @load(c + 24) % 2 == 1 { @mysql_stop(@word("A transaction has begun already, with `start transaction`. Use `mysql.transaction` there too, or do this without it.")) }
+        @mysql_connection()
         @async_alone(work, group)
         if @load(group + 24) == 0 { return group }
         // Those that were in each other's way should not meet again: a few milliseconds, and more each time.
@@ -67,6 +111,7 @@ fn @transaction_begin() {
     let c = @load(starter + 168)
     @transaction_give(c, starter, task, @code(@transaction_over))
     @store(task + 384, 1)
+    @store(c + 120, 0)
     @mysql_called()
     // It is for the next one only, so each try says it.
     let level = @load(@load(task + 336) + 40)
@@ -81,9 +126,9 @@ fn @transaction_begin() {
 // A connection goes from one task to another, with what has to happen to it at the end of that.
 fn @transaction_give(c: int, from: int, to: int, last: int) {
     @store(from + 168, 0)
-    @store(from + 112, 0)
+    @store(from + 112, 0) // EACH: if @load(from + 840) != 0 { @store(from + 112, @code(@mysql_over)) }
     @store(to + 168, c)
-    @store(to + 112, last)
+    @store(to + 112, last) // EACH: if @load(to + 840) != 0 { @store(to + 112, @code(@mysql_over)) }
     @store(to + 120, c)
 }
 
@@ -134,7 +179,7 @@ fn @transaction_over(c: int) {
 // MySQL has refused a statement. When that was because of others, and a try is left, this does not come back.
 fn @mysql_again(c: int, packet: int) {
     let task = @get(46)
-    if @load(task + 384) == 0 { return }
+    if @load(task + 384) != 1 { return }
     let code = @mysql_code(packet)
     let group = @load(task + 336)
     if (code != 1213 && code != 1205) || @load(group + 32) == 0 { return }
@@ -160,7 +205,7 @@ fn @transaction_allows(sql: int) {
 
 // Others do so too, such as `create table`. Then what came before would stay, and be done again after a deadlock.
 fn @transaction_still(c: int, sql: int) {
-    if @load(@get(46) + 384) == 1 && @load(c + 24) % 2 == 0 {
+    if @load(@get(46) + 384) != 0 && @load(c + 24) % 2 == 0 {
         @mysql_stop(@join(@word("This statement has ended the transaction and kept what it did so far, as MySQL does for some. Do it outside of `mysql.transaction`: "), @mysql_start_of(sql)))
     }
 }

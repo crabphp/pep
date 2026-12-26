@@ -106,6 +106,35 @@ final class RandomMemory
         if old.value.l != [t, ""] || old.problems.len != 3 || old.value.n != 7 || old.value.more[1] != x || read.problems.len != 0 { program.exit(9) }
         if t.len % 2 == 0 { old.value.x } else { read.value.more[0] }
         }
+        struct Sealed { x: json.Raw, more: list<json.Raw>, by: map<string, json.Raw> = [], o: json.Raw? = none, v: list<mysql.Value> }
+        fn sealed<T>(x: T, t: string): T {
+        var s = Sealed { x: json.rawOf(x), more: [json.rawOf(t)], by: ["k": json.rawOf([x, x])], v: [t, 5] }
+        let old = s
+        s.more.push(s.x)
+        s.o = s.more[1]
+        s.x = json.rawOf("gone")
+        s.v.push([t, t])
+        let back: Sealed = json.read(json.write(s), json.Mode.Strict) catch { _ -> program.exit(8) }
+        s = old
+        if back.more != [json.rawOf(t), old.x] || (back.o ?? old.x) != old.x || back.v != [t, 5, [t, t]] || s.v.len != 2 { program.exit(9) }
+        let all: list<T> = json.read((back.by["k"] ?? s.x).text) catch { _ -> program.exit(8) }
+        let one: T = json.read(if t.len % 2 == 0 { back.more[1].text } else { s.x.text }) catch { _ -> program.exit(8) }
+        if t.len % 3 == 0 { all[1] } else { one }
+        }
+        fn filed(t: string, l: list<string>): string {
+        let path = "FILED"
+        let out = file.create(path) catch { _ -> program.exit(8) }
+        defer { file.delete(path) catch { _ -> {} } }
+        var piece = t
+        for x in l {
+        file.put(out, piece) catch { _ -> program.exit(8) }
+        piece = x + piece.slice(0, 0)
+        }
+        file.put(out, piece) catch { _ -> program.exit(8) }
+        piece = "gone"
+        file.finish(out) catch { _ -> program.exit(8) }
+        file.read(path) catch { _ -> program.exit(8) }
+        }
         struct Held<T, Z> { work: fn(): T fails Z, seen: list<T> = [], t: string = "held" }
         fn passed<T, Z>(x: T, work: fn(T): T fails Z): T fails Z {
         var all = [x]
@@ -148,6 +177,7 @@ final class RandomMemory
 
     private const string GENERIC_PHP = <<<'PHP'
         function itself($x) { return $x; }
+        function filed($t, $l) { return $t . implode('', $l); }
         function box($one, $all = [], $more = [], $o = null) { return ['one' => $one, 'all' => $all, 'more' => $more, 'o' => $o]; }
         function boxed($x, $y) { return box($x, [$y, $x], ['a' => $y], $y); }
         function unboxed($b, $n) { return [$b['one'], $b['all'][0] ?? $b['one'], $b['more']['a'] ?? $b['one'], $b['o'] ?? $b['one']][$n % 4]; }
@@ -430,7 +460,7 @@ final class RandomMemory
             . "fn showE(e: E): string { match e { Empty -> \"empty\", Two { t, l } -> t + \"|\" + l.join(\",\"), One { s } -> \"one {s.t}{s.l.len}{s.o ?? \"-\"}\", More { of, o } -> { var out = \"(\"\nfor x in of { out += showE(x) }\nout + (o ?? \"none\") + \")\" } } }\n";
         $pep .= "struct F { f: fn(string): string, t: string, g: (fn(S): S fails Plain, Bad)? = none }\nfn keepS(c: S): S { c }\nfn tail(t: string, l: list<string>): fn(string): string { fn(x) { x + t + \"{l.len}\" } }\nfn pick(f: fn(string): string, g: fn(string): string, t: string): fn(string): string { if t.len % 2 == 0 { f } else { g } }\n";
         $php = "function badOf(\$t, \$l, \$s) { \$l[] = 'of'; return ['t' => \$t, 'l' => \$l, 's' => \$s]; }\nfunction bad(\$b) { return new Bad(\$b['t'], \$b['s'], \$b['l']); }\nfunction keepS(\$c) { return \$c; }\nfunction tail(\$t, \$l) { return new Remembering('tailed', [\$t, \$l]); }\nfunction tailed(\$t, \$l, \$x) { return \$x . \$t . count(\$l); }\nfunction pick(\$f, \$g, \$t) { return strlen(\$t) % 2 === 0 ? \$f : \$g; }\n";
-        $pep .= self::GENERIC;
+        $pep .= str_replace('FILED', "{$GLOBALS['directory']}/filed", self::GENERIC);
         $php .= self::GENERIC_PHP;
         $this->hasValues = mt_rand(0, 2) === 0;
         $pep .= $this->hasValues ? self::VALUES : '';
@@ -1213,6 +1243,11 @@ final class RandomMemory
         if ($depth > 0 && $this->hasPieces && mt_rand(0, 14) === 0) {
             return $this->throughPieces($type, $scope, $depth - 1, $functions);
         }
+        if ($depth > 0 && $type === 'T' && mt_rand(0, 14) === 0) {
+            [$a, $b] = $this->value('T', $scope, $depth - 1, $functions);
+            [$c, $d] = $this->value('L', $scope, $depth - 1, $functions);
+            return ["filed({$a}, {$c})", "filed({$b}, {$d})"];
+        }
         if ($depth > 0 && $type === 'L' && mt_rand(0, 9) === 0) {
             // A range as a list, of no numbers when it ends before it starts, at once or in a variable that changes.
             [$a, $b] = $this->value('T', $scope, $depth - 1, $functions);
@@ -1540,6 +1575,7 @@ final class RandomMemory
             $ways[] = ["gapped({$a}, {$a}, {$o})", "either({$b}, {$b}, {$p} ?? '')"];
             // Once, as it may print something.
             $ways[] = ["partly({$a}, {$c})", "itself({$b})"];
+            $ways[] = ["sealed({$a}, {$c})", "itself({$b})"];
         }
         if ($type === 'L') {
             [$f, $g] = $this->unnamed(['T'], 'T', false, true, $scope);

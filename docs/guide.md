@@ -21,14 +21,14 @@ print(2 > 1)         // -> true
 - [Match](#match), [if](#if), [loops](#loops): `match`, `for`, `while`, `break`, `continue`
 - [Functions](#functions): defaults, [as values](#functions-as-values), [`type`](#names-for-types), [`<T>`](#types-for-any-type), [that remember](#functions-that-remember), [`never`](#functions-that-do-not-come-back)
 - [Failures](#failures): `error`, `fail`, `fails`, `catch`, `?`; [passed on](#passing-on-the-failures-of-a-function) with `fails E`; [cleaning up](#cleaning-up): `defer`
-- [Tests](#tests): `test`, `assert`, `pep test`; [of commands](#testing-a-command): `test.run`, `test.start`, `test.output`, `test.wait`, `test.stop`, `test.kill`, `test.Process`; [the time](#the-time-in-a-test): `test.setTime`, `test.forward`
+- [Tests](#tests): `test`, `assert`, `pep test`; [of commands](#testing-a-command): `test.run`, `test.start`, `test.output`, `test.wait`, `test.stop`, `test.kill`, `test.Process`; [waiting](#waiting-in-a-test): `test.until`; [the time](#the-time-in-a-test): `test.setTime`, `test.forward`
 - [More than one file](#more-than-one-file): `use`, `pub`
-- [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; `file.lock`, `file.unlock`
+- [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; [piece by piece](#piece-by-piece): `file.create`, `file.put`, `file.finish`, `file.Writer`; `file.lock`, `file.unlock`
 - [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.Invalid`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
 - [The program itself](#the-program-itself): `program.args`, `program.env`, `program.input`, `program.line`, `program.warn`, `program.exit`; [stopping](#a-script-that-runs-until-it-is-told-to-stop): `program.stopping`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`
-- [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`
+- [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`; [strict](#names-that-nobody-knows): `json.Mode`; [parts as they are](#parts-that-stay-as-they-are): `json.Raw`, `json.rawOf`
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.headers`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
@@ -38,7 +38,7 @@ print(2 > 1)         // -> true
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`
 - [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
 - [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`; [when a mistake must not end the rest](#work-that-may-make-a-mistake): `async.attempt`, `async.Outcome`
-- [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [transactions](#transactions): `mysql.transaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
+- [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [many rows](#many-rows): `values ?`, [large results](#large-results): `mysql.each`, [transactions](#transactions): `mysql.transaction`, `mysql.inTransaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
 - [Processes](#processes), [mistakes while running](#mistakes-while-running), and what [Pep does not have](#pep-does-not-have)
 
 ## Types
@@ -152,7 +152,7 @@ An `int` next to a `float` becomes one, and so does a whole number that is writt
 
 Text stands in `"`. A value in `{ }` is put in: `int`, `float`, `bool` and `string` can be. `+` joins two texts, and never a text and a number.
 
-**Every `{` in it starts a value.** It is `"{name}"`, and neither `"$name"` nor `"${name}"` nor `"{$name}"`. For a dollar before a variable write `"$" + "{price}"`. A plain `{` is `\{`, and a plain `}` needs nothing. The value in the braces cannot start with a text of its own, but for a method of one, as in `{"-".repeat(5)}`.
+**Every `{` in it starts a value.** It is `"{name}"`, and neither `"$name"` nor `"${name}"` nor `"{$name}"`. For a dollar before a variable write `"$" + "{price}"`. A plain `{` is `\{`, and a plain `}` needs nothing. Only `{}`, with nothing in it, is the two braces: `"{}"` is an empty object in JSON. The value in the braces cannot start with a text of its own, but for a method of one, as in `{"-".repeat(5)}`.
 
 **In `'` a text is raw**, as in PHP: nothing is put in, and only `\'` and `\\` mean something else than what is there. So it is right for a route, for JSON, for HTML, and for a brace alone.
 
@@ -183,6 +183,7 @@ for word in "a b c".split(" ") {
 ```pep
 let id = 5
 print("\{\"id\":{id}}")               // -> {"id":5}
+print("{}")                          // -> {}
 ```
 
 **Over several lines** a text stands between `"""`, with values in `{ }`, or between `'''`, where nothing at all has a meaning of its own, also no `\`. It starts on the line after the first quotes. The last ones stand on a line of their own, and their indentation is taken away from every line. Quotes in it need no `\`.
@@ -1130,7 +1131,7 @@ test "greets" {
 
 test "a worker that is stopped" {
     let worker = test.start("greet.pep", ["Dau", "--forever"], ["GREETING": "Ciao"])
-    while !test.output(worker).contains("Hello") { time.sleep(0.01) }
+    test.until(fn() { test.output(worker).contains("Hello") })
     let result = test.stop(worker)
     assert result.status == 143
     assert result.output == "Hello Dau\n"
@@ -1144,6 +1145,26 @@ test "a worker that is stopped" {
 - What does not end within 10 seconds lets the test fail. `test.wait(process, 60)` and `test.stop(process, 60)` wait longer.
 - What still runs when the test ends, however it ends, is killed.
 - When the test fails, what each of these scripts has printed stands below the line that says why, as does what a server from [`http.start`](#testing-a-handler) has printed.
+
+### Waiting in a test
+
+What happens beside the test takes a moment. `test.until(question)` asks again and again until the answer is `true`, and lets the test fail with its line when that was not so within 10 seconds, or as many as the second value says:
+
+```pep
+test "the worker writes its file" {
+    let path = "/tmp/pep-guide-done.txt"
+    let work = async.start(fn() {
+        time.sleep(0.05)
+        file.write(path, "done")?
+        true
+    })
+    test.until(fn() { file.exists(path) }, 5)
+    async.wait(work)?
+    file.delete(path)?
+}
+```
+
+The question can fail, such as with a `?` after `mysql.one` or `http.get`. That ends the waiting, and `test.until` fails with the same.
 
 ### The time in a test
 
@@ -1287,6 +1308,25 @@ file.delete(path)?
 - `file.open(path)` gives a `file.Reader` and can fail with `file.Problem`. `file.line(log)` gives the next line without its end, `\n` or `\r\n`, as `lines()` does, and `none` after the last. Lines can have any length and any bytes.
 - The file is closed after its last line. Who leaves the loop earlier writes `file.close(log)`, or it stays open until the end of the program. In a server it is also closed when its request ends by a mistake. A closed one gives no more lines.
 - `program.line()` is the same for standard input: `let line = program.line() ?? break`.
+
+### Piece by piece
+
+A large file is written the same way. `file.put` collects small pieces, so a line at a time is fast:
+
+```pep
+let path = "/tmp/pep-guide-numbers.csv"
+let out = file.create(path, "600")?
+file.put(out, "number,square\n")?
+for i in 1..1001 { file.put(out, "{i},{i * i}\n")? }
+file.finish(out)?
+print(file.read(path)?.lines().len)               // -> 1001
+file.delete(path)?
+```
+
+- `file.create(path)` makes the file, or empties the one that is there, and gives a `file.Writer`. The second value is a [mode](#private-files-and-whole-ones), as for `file.write`.
+- What was put is in the file when `file.finish(out)` comes back, and before that whenever 64 KB are together. All three can fail with `file.Problem`, such as when the disk is full. After a `file.put` that failed the file is closed.
+- One that nobody has finished is written to its end and closed when its request, the test or the script is over, and after a mistake in [`async.attempt`](#work-that-may-make-a-mistake). A script that ends with a mistake loses what was not written yet. Only `file.finish` tells you whether all went well.
+- Others can read the file while it grows. One that must appear as a whole gets another name first, and then its own with `file.rename`.
 
 ### One at a time
 
@@ -1554,12 +1594,13 @@ let missing = program.run("no-such-program") catch {
 - The program gets the environment of yours, and the fourth value adds variables to it or replaces them.
 - Without an `input` it finds the end of its standard input at once.
 - Output and errors together can be up to 100 MB. The fifth value is another limit in bytes. What prints more is stopped, and that is a failure.
-- It also waits for what the program has left running with the same output. For a limit in time run it through `timeout`: `program.run("timeout", ["5", "git", "fetch"])`.
+- The sixth value is a limit in time: `program.run("git", ["fetch"], "", [], 104857600, 30)` gives it 30 seconds. After that it gets a TERM signal, and when it still runs two seconds later a KILL signal, and the call fails with `it still ran after 30 seconds, and was stopped`. What that program has started itself may go on.
+- It also waits for what the program has left running with the same output, but not longer than that limit.
 - When your program ends first, the other one gets a TERM signal. In a server the request waits, and others go on.
 
 ## JSON
 
-`json.write` makes JSON of any value, and `json.read` makes a value of JSON. What it reads is the type it is for, so that has to be written. A field with a default may be missing, and so may one with a type like `string?`, which then is `none`. `none` is `null` in JSON, and a map is an object. Fields that the struct does not have are ignored.
+`json.write` makes JSON of any value, and `json.read` makes a value of JSON. What it reads is the type it is for, so that has to be written. A field with a default may be missing, and so may one with a type like `string?`, which then is `none`. `none` is `null` in JSON, and a map is an object. Fields that the struct does not have are ignored, unless you ask to [hear of them](#names-that-nobody-knows).
 
 ```pep
 struct Todo { title: string, done: bool = false, tags: list<string> = [] }
@@ -1627,6 +1668,65 @@ print(change(memo, '{"title":"Shrimps"}')?.note ?? "no note")  // -> They walk s
 ```
 
 `json.changed(field, old)` is the new value, or the old one where the field was left out. `json.isThere(field)` says whether it was there, also as `null`, and `json.valueOf(field)` is a `string?`.
+
+### Names that nobody knows
+
+With `json.Mode.Strict` as the last value of `json.read` or `json.readAll`, a name that the struct does not have is a problem too, with its place and among the others. So a client hears that `colour` was not taken, or that it wrote `titel`:
+
+```pep
+struct Part { name: string, price: float }
+struct Product { title: string, parts: list<Part> }
+
+let sent = '{"titel":"Crab","parts":[{"name":"claw","price":"5","colour":"red"}]}'
+let read: json.Read<Product> = json.readAll(sent, json.Mode.Strict)?
+for wrong in read.problems { print("{wrong.field} {wrong.problem}") }
+// -> titel is not known here
+// -> parts[0].price needs a number
+// -> parts[0].colour is not known here
+// -> title is missing
+```
+
+### Parts that stay as they are
+
+A field of the type `json.Raw` has its part of the JSON as it was sent, whatever that is: for events, settings and payloads whose shape the program does not know, or only later. `json.write` puts it in as it is.
+
+```pep
+struct Event { kind: string, data: json.Raw }
+struct Payment { cents: int }
+
+let event: Event = json.read('{"kind":"paid","data":{"cents":500,"by":["card",1]}}')?
+print(event.data.text)       // -> {"cents":500,"by":["card",1]}
+print(json.write(event))     // -> {"kind":"paid","data":{"cents":500,"by":["card",1]}}
+if event.kind == "paid" {
+    let payment: Payment = json.read(event.data.text)?
+    print(payment.cents)     // -> 500
+}
+print(json.write(Event { kind: "paid", data: json.rawOf(Payment { cents: 5 }) }))   // -> {"kind":"paid","data":{"cents":5}}
+```
+
+- `text` is always right JSON, as only `json.read` and `json.rawOf(value)` make one. For a text from somewhere else, `let data: json.Raw = json.read(text)?` looks whether it is. With spaces between its parts it keeps them.
+- `null` is a value like any other: `{"data":null}` has the `text` `null`. With `json.Raw?` it is `none`.
+- In a row of [MySQL](#mysql) it is a column with JSON.
+
+So the items of a list can also be read one by one, where one that is wrong must not spoil the others:
+
+```pep
+struct Item { id: int, title: string }
+struct Feed { items: list<json.Raw> }
+
+let feed: Feed = json.read('{"items":[{"id":1,"title":"Crab"},{"id":"two"},{"id":3,"title":"Shrimp"}]}')?
+var items: list<Item> = []
+for i, raw in feed.items {
+    let item: Item = json.read(raw.text) catch {
+        json.Invalid { field, problem } -> {
+            print("items[{i}].{field} {problem}")     // -> items[1].id needs a whole number
+            continue
+        }
+    }
+    items.push(item)
+}
+print(items.map(fn(item) { item.title }).join(", "))  // -> Crab, Shrimp
+```
 
 `json.valid(text)` says whether a text is JSON at all, whatever is in it, by the rules of `json.read`: UTF-8, and at most 100 lists and objects inside each other.
 
@@ -2512,6 +2612,84 @@ print(show(1).status)
 - A field cannot start with a capital, and a column can. Give it another name in the statement: `select Name as name from countries`. What `show ...` gives has names that cannot be changed, so ask `information_schema` for the same.
 - A `?` that goes into a function of MySQL that wants JSON, as in `json_valid(?)`, is made JSON before the function sees it. So a broken text is a mistake of the statement, with the status 500. Write `json_valid(cast(? as char))`, or ask [`json.valid`](#json) without the database.
 
+### Many rows
+
+A list of rows goes in with one statement. Its `?` stands right behind `values`, without parentheses:
+
+```pep server
+struct Customer { id: int = 0, name: string, email: string, tags: list<string> = [] }
+
+fn save(customers: list<Customer>): int fails mysql.Duplicate {
+    let done = mysql.run("insert into customers (name, email, tags) values ?", customers)?
+    done.changed
+}
+
+fn count(words: list<string>, now: int) {
+    mysql.run("""
+        insert into words (word, seen, times) values ? as new
+        on duplicate key update times = words.times + new.times, seen = ?
+        """, words.map(fn(word): list<mysql.Value> { [word, now, 1] }), now) catch { mysql.Duplicate -> {} }
+}
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+print(save([Customer { name: "Ada", email: "ada@example.org" }, Customer { name: "Bob", email: "bob@example.org" }])?)
+```
+
+- With a list of structs each column gets the field with its name. So the columns are written, each needs a field, and a field without a column, as `id` here, is not stored. The compiler says when a column has none.
+- A row can also be a list, with a value for each column in their order: a `list<list<string>>`, a `list<list<mysql.Value>>`, or right there as in `[["Ada", 5], ["Bob", 7]]`. With a single column a `list<string>` will do.
+- `replace into` and `insert ignore` work as well, and so does what stands behind the rows, with values of its own.
+- The list can have any length, and an empty one does nothing. More than 1000 rows, or more than about 1 MB, go in several statements, which are still all or nothing: after a `mysql.Duplicate` none of the rows is there. In a transaction that is open only they are taken back. Without one they get one of their own.
+- `changed` counts all rows as MySQL does, where one that `on duplicate key update` has changed is 2. `id` is the number of the first new row.
+- What a row gets from MySQL itself, as with `now()`, cannot stand in `values ?`. Give the value, or let the column have a default.
+
+### Large results
+
+`mysql.query` has all rows in memory. `mysql.each` reads them one by one as they come, and calls a function with each. So a result of any size needs the memory of one row:
+
+```pep server
+struct Check { id: int, time: int, status: int }
+error Enough
+
+fn export(service: int, path: string): int fails file.Problem {
+    let out = file.create(path)?
+    let count = mysql.each("select id, time, status from checks where service = ? order by id", service, fn(row: Check) {
+        file.put(out, csv.line([time.iso(row.time), "{row.status}"]) + "\n")?
+    })?
+    file.finish(out)?
+    count
+}
+
+fn history(service: int): http.Response {
+    http.stream(["Content-Type": "text/csv"], fn(send) {
+        send("time,status\n")
+        mysql.each("select id, time, status from checks where service = ? order by id", service, fn(row: Check) {
+            send(csv.line([time.iso(row.time), "{row.status}"]) + "\n")
+        })
+    })
+}
+
+fn firstBad(service: int) {
+    mysql.each("select id, time, status from checks where service = ? order by id", service, fn(row: Check) {
+        if row.status >= 500 {
+            print(time.text(row.time))
+            fail Enough
+        }
+    }) catch { Enough -> {} }
+}
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+print(export(5, "/tmp/checks.csv")?)
+firstBad(5)
+```
+
+- The function comes last, after the values. What a row becomes stands at its parameter: a struct or one value, as for `mysql.query`. The call gives how many rows there were.
+- In [`http.stream`](#answers-piece-by-piece) the rows go to the client as they come, as in `history`. While that is slow, so is the reading, and the connection is not free for others: a worker can have 10 of these at the same time. The way with a `limit` for each page, as shown there, keeps none.
+- **It ends early when the function fails**, and fails with the same. For who only wants no more rows that is an error of its own, as `Enough` here. The function gives nothing back. As it has [copies](#functions-that-remember) of its variables, a sum is better made by MySQL: `select sum(...)`.
+- **The connection is busy** until the last row was read. What the function asks goes over another connection of the worker, so it does not see what was set on this one, and each such request needs two of the 10. What a transaction there has not committed at the end of the function is rolled back.
+- **In a transaction** `mysql.each` works, and sees what that has changed. But there is only one connection, so a statement in the function is a mistake. Put it into the first one with a `join`, or read the rows with `mysql.query`.
+- MySQL waits as long as the function works with a row, and ends the connection when nothing was read for 60 seconds (`net_write_timeout`). Then it is a mistake.
+- After a failure in a script or a transaction all other rows are still read, and thrown away, as the connection stays. So give a `limit` where you know one.
+
 ### Transactions
 
 What is done in `mysql.transaction` happens as a whole or not at all. When its function comes to its end, that is kept. When it fails, all is taken back, and the failure goes on to whoever called:
@@ -2547,7 +2725,44 @@ print(answer(5, 2).status)
 - **So everything in the function can happen more than once**, and only what it does in this database is taken back. Do nothing else in there: no mail, no call to a service, no file, no `shared.add`. Give back what is needed for that, and do it after the transaction.
 - It gives what the function gives, or `true` when that is nothing. A `return` in it leaves only the function, and what was done so far is kept. A mistake in the function takes all back, and is one of the request as always.
 - The function is a [piece of work](#work-that-runs-at-once), on the connection of the caller: what was set there before counts in it too. It has copies of its variables, so what it finds out is what it gives back. Pieces that it starts itself, and an `async.attempt` in it, have connections of their own and are not in the transaction.
-- One inside another is a mistake, as MySQL has only one at a time: let the inner function do its work without, and begin it further out. So are `commit`, `rollback` and `start transaction` in it, and statements with which MySQL ends a transaction, such as `create table`. `savepoint` works.
+- `commit`, `rollback` and `start transaction` in it are mistakes, and so are statements with which MySQL ends a transaction, such as `create table`. `savepoint` works.
+
+**One inside another is a part of it.** So a function that has to store two things together says so with `mysql.transaction`, and does not have to know whether whoever calls it has begun one:
+
+```pep server
+error Full
+
+fn note(text: string) fails mysql.Duplicate {
+    mysql.run("insert into notes (text) values (?)", text)?
+}
+
+fn book(seat: int, name: string) fails Full, mysql.Duplicate {
+    mysql.transaction(fn() {
+        note("{name} wants {seat}")?
+        let left: int = mysql.one("select count(*) from seats where id = ? and name is null for update", seat) catch { _ -> 0 }
+        if left == 0 { fail Full }
+        mysql.run("update seats set name = ? where id = ?", name, seat)?
+    })?
+}
+
+fn bookBoth(name: string): string fails mysql.Duplicate {
+    mysql.transaction(fn() {
+        note("{name} is here")?
+        book(1, name) catch { Full -> return "nothing", mysql.Duplicate -> return "nothing" }
+        book(2, name) catch { Full -> return "only one", mysql.Duplicate -> return "only one" }
+        "both"
+    })?
+}
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+print(bookBoth("Ada")?)
+```
+
+- When the inner one fails, what it did itself is taken back, with a `savepoint`, and the failure goes on. Who catches that goes on with the outer one, and all else that was done stays: in the example the note that Ada is here, and the first seat. Who passes it on lets the outer one fail, which takes back everything.
+- Nothing is kept for good before the end of the outer one.
+- After a deadlock the outer one begins again, from its first line. The `tries` of an inner one mean nothing, and another level than that of the outer one is a mistake.
+- After a `start transaction` it is a part of that in the same way. There a deadlock is a mistake, as nobody can begin it again.
+- `mysql.inTransaction()` says whether one is open. In a piece of `async.start` it is `false`, as that has a connection of its own.
 
 Without the function, `mysql.run("start transaction")` begins one and `mysql.run("commit")` keeps what it did, with a [`defer`](#cleaning-up) for all other ways out. A deadlock is a mistake there. What a request does not end is rolled back when it is over, also after a mistake. A script and a test have one connection for all they do, so there a forgotten `rollback` takes what comes next into the same transaction.
 
@@ -2607,6 +2822,19 @@ mysql.use("mysql://user:password@127.0.0.1:3306/shop")
 print(search(100, ["crab", "shrimp"])?.total)
 ```
 
+In JSON such a value is the value itself, so a `list<mysql.Value>` can be a part of a struct that is written and read again, such as the place where a page ended or what a job needs:
+
+```pep
+struct Cursor { sort: string, after: list<mysql.Value> }
+
+let text = json.write(Cursor { sort: "price", after: [9.0, "crab", 5, none] })
+print(text)                                     // -> {"sort":"price","after":[9.0,"crab",5,null]}
+let cursor: Cursor = json.read(text)?
+print(cursor.after == [9.0, "crab", 5, none])   // -> true
+```
+
+A number with a point or an exponent is a `float` there, and any other an `int`. Only an empty list has nothing that says its type, and becomes one of `int`, which is the same for MySQL.
+
 A struct or a map goes in with `json.write`, and a `list<int>` becomes a list of values, each for a `?` of its own, with `ids.map(fn(id): mysql.Value { id })`. For `in (?)` push the plain list, as above.
 
 While a request waits for the database, others go on. Each worker opens up to 10 connections. The connection has no TLS, so the network up to the database has to be trusted.
@@ -2637,7 +2865,7 @@ What people reach for who know other languages, and what to write instead:
 - **Timers and work after the answer.** `time.sleep` waits in the middle of a request. What has to happen every minute or later is another program, started by cron or with a [loop](#a-script-that-runs-until-it-is-told-to-stop) and `time.sleep` in it, that finds in the database what there is to do.
 - **WebSockets, HTTP/2 and HTTPS in the server.** What a server has to tell a browser goes through [events](#answers-piece-by-piece), and a proxy in front speaks the others.
 - **A handler that starts before the body of its request is there.** A large one is [in a file](#large-bodies) by then, and what is too much is refused while it comes in.
-- **JSON without a type.** `json.valid` says whether a text is any. To look into it, write a struct with the fields that you need, or a `map`.
+- **JSON without a type.** `json.valid` says whether a text is any. To look into it, write a struct with the fields that you need, or a `map`. What is only passed on is a [`json.Raw`](#parts-that-stay-as-they-are).
 - **Pictures**, such as their size. Pep has only their bytes: `byteAt` and `slice`.
 - **Regular expressions.** Use `split`, `indexOf`, `slice` and `match` on a list.
 - **An ORM and migrations.** Write the SQL.

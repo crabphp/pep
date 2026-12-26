@@ -109,6 +109,9 @@ final class Runtime
     /** Whether the program reads as much of some JSON as fits. */
     private bool $readsAll = false;
 
+    /** Whether some JSON may have no other names than those of the structs: see json.Mode in std/fields.pep. */
+    private bool $isStrict = false;
+
     /** Whether it reads a query or a form into a struct. */
     private bool $readsForms = false;
 
@@ -371,6 +374,7 @@ final class Runtime
         }
         $runtime->calls = $calls;
         $runtime->readsAll = array_any(array_keys($calls), static fn(string $name): bool => str_starts_with($name, '@parse_all_json:'));
+        $runtime->isStrict = isset($calls['@json_mode']);
         $runtime->readsForms = array_any(array_keys($calls), static fn(string $name): bool => str_starts_with($name, '@parse_form:'));
         $runtime->readsTexts = array_any(array_keys($calls), static fn(string $name): bool => str_starts_with($name, '@parse_texts:'));
         $runtime->compares = array_any(array_keys($calls), static fn(string $name): bool => preg_match('/^@(?:same_function$|(?:same|find_item|show):)/', $name) === 1);
@@ -428,7 +432,7 @@ final class Runtime
      */
     private function needed(array $names, int $checking): string
     {
-        $functions = self::functionsIn(str_replace(['CHECKING', 'TASKS'], [(string) $checking, isset($this->given['@stream_send']) ? '32768' : '4096'], (string) file_get_contents(__DIR__ . '/runtime.pep')) . $this->source);
+        $functions = self::functionsIn(str_replace(['CHECKING', 'TASKS', ...isset($this->given['@writes_over']) ? ['// WRITES: '] : []], [(string) $checking, isset($this->given['@stream_send']) ? '32768' : '4096', "\n"], (string) file_get_contents(__DIR__ . '/runtime.pep')) . $this->source);
         $hasNumbers = false;
         $source = [];
         while ($names !== []) {
@@ -607,7 +611,7 @@ final class Runtime
     private function json(Type $type): void
     {
         $read = self::name('read_json', $type);
-        $this->source .= 'fn ' . self::readJson($type) . "(text: int): int {\n@json_start(text)\nlet value = {$read}()\n"
+        $this->source .= 'fn ' . self::readJson($type) . "(text: int): int {\n@json_start(text)\n{$this->takeMode()}let value = {$read}()\n"
             . "if @json_next() != -1 { @json_fail(@word(\"has something after its end\")) }\n"
             . "if @get(52) == 0 {\n@set(" . self::ERROR . ", 0)\nreturn value\n}\n"
             . 'let error = @json_error()' . "\n@set(" . self::ERROR . ", {$this->invalid})\nerror\n}\n";
@@ -657,9 +661,55 @@ final class Runtime
             }
             $this->source .= '@json_note(0, @word(' . self::written('is none of ' . implode(', ', $type->shownAs())) . "))\n0\n}\n";
         }
-        if ($type->isStruct) {
+        if ($type->name === 'mysql.Value') {
+            $this->jsonOfValue($type);
+        } elseif ($type->name === 'json.Raw') {
+            $this->source .= 'fn ' . self::writeJson($type) . "(at: int, value: int): int {\nlet text = @load(value)\nif at + @load(text + 8) > @get(48) { @no_memory() }\n@write_bytes(at, text)\n}\n"
+                . "fn {$read}(): int {\n@json_next()\nlet from = @get(50)\n@json_skip()\nif @get(51) == 0 { return 0 }\nlet length = @get(50) - from\n"
+                // The name of a field that nobody asked for was passed over without a look at its bytes.
+                . "if !@is_utf8(from, length) { return @json_fail(@word(\"is not valid UTF-8\")) }\nlet raw = @scratch(8)\n@store(raw, @copied_text(from, length))\nraw\n}\n"
+                . 'fn ' . self::name('empty_json', $type) . "(): int {\nlet raw = @scratch(8)\n@store(raw, @word(\"null\"))\nraw\n}\n";
+        } elseif ($type->isStruct) {
             $this->jsonOfStruct($type, $read);
         }
+    }
+
+    /** At the start of a text: whether what was asked for is this one. */
+    private function takeMode(): string
+    {
+        return $this->isStrict ? "@set(28, @get(28) % 2 * 2)\n" : '';
+    }
+
+    /** What is done with a name that no field has. */
+    private function passOver(): string
+    {
+        return $this->isStrict ? "if @get(28) == 2 { @json_unknown(length) } else { @json_skip() }\n" : "@json_skip()\n";
+    }
+
+    /** A `mysql.Value` is the value in it, whose type says which one it is: see std/values.pep. */
+    private function jsonOfValue(Type $type): void
+    {
+        $write = 'fn ' . self::writeJson($type) . "(at: int, value: int): int {\nlet number = @load(value)\n";
+        foreach (array_values($type->variants) as $number => $fields) {
+            foreach ($fields as $field) {
+                $write .= "if number == {$number} { return " . self::writeJson($field['type']) . "(at, @load(value + 8)) }\n";
+            }
+        }
+        $this->source .= "{$write}@write_bytes(at, @word(\"null\"))\n}\n" . self::readValue($type, self::name('read_json', $type), static fn(Type $inside): string => self::name('read_json', $inside));
+    }
+
+    /** @param \Closure(Type): string $reader What reads a value that is in it. */
+    private static function readValue(Type $type, string $name, \Closure $reader): string
+    {
+        $reads = "fn {$name}(): int {\nlet number = @mysql_kind(@json_next())\nif number < 0 { return @json_wrong(@word(\"needs a number, a text, true, false, null or a list of one of these\")) }\n"
+            . "if number == 0 { return if @json_word(@word(\"null\"), 4) == 1 { " . self::variant(0) . " } else { @json_skip() } }\nvar value = 0\n";
+        foreach (array_values($type->variants) as $number => $fields) {
+            foreach ($fields as $field) {
+                $reads .= "if number == {$number} { value = {$reader($field['type'])}() }\n";
+            }
+        }
+
+        return "{$reads}let new = @scratch(16)\n@store(new, number)\n@store(new + 8, value)\nnew\n}\n";
     }
 
     /**
@@ -673,7 +723,7 @@ final class Runtime
         $orNothing = static fn(Type $inside): string => 'var value = ' . self::readsAll($inside) . "()\nif @json_is_other() { value = " . self::nothing($inside) . " }\n";
         if ($type->generic === 'json.Read') {
             $value = $type->fields['value']['type'];
-            $this->source .= 'fn ' . self::readAllJson($type) . "(text: int): int {\n@json_start(text)\nlet value = " . self::readsAll($value) . "()\n"
+            $this->source .= 'fn ' . self::readAllJson($type) . "(text: int): int {\n@json_start(text)\n{$this->takeMode()}let value = " . self::readsAll($value) . "()\n"
                 . "if @json_next() != -1 { @json_fail(@word(\"has something after its end\")) }\nif @get(51) == 0 || @json_is_other() {\n"
                 . "let error = @json_error()\n@set(" . self::ERROR . ", {$this->invalid})\nreturn error\n}\n@set(" . self::ERROR . ", 0)\n"
                 . "let read = @scratch(16)\n@store(read, value)\n@store(read + 8, if @get(52) == 0 { @json_no_items() } else { @load(@json_error() + 16) })\nread\n}\n";
@@ -697,7 +747,10 @@ final class Runtime
         if ($type->generic === 'json.Field') {
             $this->source .= self::readField($read, self::readsAll($type->arguments[0]), '');
         }
-        if ($type->isStruct) {
+        if ($type->name === 'mysql.Value') {
+            $this->source .= self::readValue($type, $read, self::readsAll(...));
+        }
+        if ($type->isStruct && $type->name !== 'json.Raw') {
             $this->allOfStruct($type, $read);
         }
     }
@@ -731,7 +784,7 @@ final class Runtime
         }
         $new = 'let new = @scratch(' . 8 * max(1, count($type->fields)) . ")\n";
         $this->source .= "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\n{$variables}var more = @json_first(125)\nwhile more == 1 {\nlet length = @json_key()\n"
-            . "{$keys}@json_skip()\nmore = @json_more(125)\n}\nif @get(51) == 0 { return 0 }\n{$missing}{$new}{$fill}new\n}\n"
+            . "{$keys}{$this->passOver()}more = @json_more(125)\n}\nif @get(51) == 0 { return 0 }\n{$missing}{$new}{$fill}new\n}\n"
             . 'fn ' . self::name('empty_json', $type) . "(): int {\n{$new}{$empty}new\n}\n";
     }
 
@@ -796,7 +849,7 @@ final class Runtime
     /** The function that reads as much of a value as fits. What has no parts either fits or not. */
     private static function readsAll(Type $type): string
     {
-        return self::name($type->isPlainEnum() || !$type->isInMemory() || $type === Type::string() ? 'read_json' : 'read_all_json', $type);
+        return self::name($type->isPlainEnum() || !$type->isInMemory() || $type === Type::string() || $type->name === 'json.Raw' ? 'read_json' : 'read_all_json', $type);
     }
 
     /** What a value is where JSON has nothing for it, and the program does not say what then. */
@@ -1000,7 +1053,7 @@ final class Runtime
         $write .= $number === 0 ? "@store_byte(to, 123)\nto += 1\n" : '';
         $this->source .= "{$write}@store_byte(to, 125)\nto + 1\n}\n"
             . "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\n{$variables}var more = @json_first(125)\nwhile more == 1 {\nlet length = @json_key()\n"
-            . "{$keys}@json_skip()\nmore = @json_more(125)\n}\nif @get(51) == 0 { return 0 }\n{$missing}"
+            . "{$keys}{$this->passOver()}more = @json_more(125)\n}\nif @get(51) == 0 { return 0 }\n{$missing}"
             . 'let new = @scratch(' . 8 * max(1, $number) . ")\n{$fill}new\n}\n";
     }
 

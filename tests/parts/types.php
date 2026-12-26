@@ -272,7 +272,7 @@ same('sets of errors in files', ["10\n20\n30\n5\n", '', 0], $inSets('main'));
 same('what a pub set names', ['', implode('', array_map(static fn(array $one): string => "private.pep:{$one[0]}  `{$one[1]}` is private to this file, and `{$one[2]}` is `pub`. What a `pub` names has to be `pub` as well.\nWrite: pub {$one[3]} {$one[1]}\n", [['4:16', 'A', 'One', 'error'], ['5:20', 'A', 'Two', 'error'], ['6:18', 'C', 'Three', 'type'], ['7:23', 'C', 'f', 'type']])), 1], $inSets('private'));
 same('mistakes with a set of another file', ['', "wrong.pep:5:19  There is no `Nothing` in app.pep. It has `Stop`, `Gone`, `Problems`, `Run`, `run`.\n", 1], $inSets('wrong'));
 file_put_contents("{$sets}/wrong.pep", str_replace('app.Nothing', 'app.Gone', (string) file_get_contents("{$sets}/wrong.pep")));
-same('more of them', ['', "wrong.pep:2:8  `app.Problems` is a set of errors, and stands only after `fails`.\nWrite: fails app.Problems\nwrong.pep:3:25  This function has to say that it can fail with `app.Stop` and `app.Gone`.\nWrite: fails app.Stop, app.Gone\nwrong.pep:4:19  There is no error `Problems`.\nWrite: app.Problems\n", 1], $inSets('wrong'));
+same('more of them', ['', "wrong.pep:2:8  `app.Problems` is a set of errors, and stands only after `fails`.\nWrite: fails app.Problems\nwrong.pep:3:25  This function has to say that it can fail with `app.Problems`, which is `app.Stop` and `app.Gone`.\nWrite: fails app.Problems\nwrong.pep:4:19  There is no error `Problems`.\nWrite: app.Problems\n", 1], $inSets('wrong'));
 
 file_put_contents("{$folder}/web/types.pep", file_get_contents("{$folder}/web/types.pep") . "type Hidden = int\n");
 $run = static fn(string $file, string $command = 'run'): array => execute("cd {$folder} && {$pep} {$command} {$file}.pep");
