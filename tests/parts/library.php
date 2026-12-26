@@ -454,7 +454,7 @@ modes('forms and files', str_replace('DIR', $directory, <<<'PEP'
     print(send("/dev/null", []))
     PEP), <<<'TEXT'
     {"n0":"value 28","n1":"value 29","n2":"value 23","n3":"value 24","n4":"value 25","n5":"value 26","n6":"value 27"}
-    30 {"name":"f29","file":"29.txt","type":"text/plain","body":"file 29"} file 0
+    30 {"name":"f29","file":"29.txt","type":"text/plain","body":"file 29","size":7} file 0
     {"a":"1","b":"c d"} 0
     200 text/css; charset=utf-8 p Last-Modified 1
     200 text/html; charset=utf-8 home Last-Modified 1
@@ -524,7 +524,7 @@ $source = <<<'PEP'
     let picture = http.Upload { name: "picture", file: "a.png", type: "image/png", body: "\r\n--Pep" }
     let request = http.makeRequest(http.Call { url: "/", method: "POST", form: ["title": "Crab"], uploads: [picture, http.Upload { name: "none", file: "", body: "" }] })
     print(http.fields(request)["title"] ?? "none")
-    print(http.uploads(request) == [picture])
+    print(http.uploads(request) == [http.Upload { ...picture, size: picture.body.len }])
     PEP;
 same('requests of calls', [<<<'TEXT'
     GET / []  Host: localhost|Connection: close|User-Agent: Pep|

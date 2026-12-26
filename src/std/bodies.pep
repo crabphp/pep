@@ -581,12 +581,18 @@ fn @bodies_file(s: int): string {
     @value(@bodies_path(s, files + 64))
 }
 
-// The path of a file of a form: `number` counts those that have a name. The body is that of the request that the server is about to answer, or of a copy
+// Which of the files of the request this one of a form is, or 0: `number` counts those that have a name. The body is that of the request that the server is about to answer, or of a copy
 // of it, when it starts with the word that belongs to its files.
-fn @bodies_upload(body: int, number: int): string {
+fn @bodies_upload(body: int, number: int): int {
     var task = @get(46) // BODIES ASYNC: if @load(task + 344) != 0 { task = @load(task + 344) }
-    if @get(27) == 0 { return "" }
+    if @get(27) == 0 { return 0 }
     let files = @load(task + 440)
-    if files == 0 || number >= @load(files) || @load(body + 8) < 36 || @equal(body + 16, files + 24, 36) == 0 { return "" }
-    @value(@bodies_path(@load(task + 464), files + 64 + number * 64))
+    if files == 0 || number >= @load(files) || @load(body + 8) < 36 || @equal(body + 16, files + 24, 36) == 0 { return 0 }
+    files + 64 + number * 64
+}
+
+fn @bodies_upload_path(one: int): string {
+    if one == 0 { return "" }
+    var task = @get(46) // BODIES ASYNC: if @load(task + 344) != 0 { task = @load(task + 344) }
+    @value(@bodies_path(@load(task + 464), one))
 }

@@ -23,7 +23,7 @@ print(2 > 1)         // -> true
 - [Failures](#failures): `error`, `fail`, `fails`, `catch`, `?`; [passed on](#passing-on-the-failures-of-a-function) with `fails E`; [cleaning up](#cleaning-up): `defer`
 - [Tests](#tests): `test`, `assert`, `pep test`; [of commands](#testing-a-command): `test.run`, `test.start`, `test.output`, `test.wait`, `test.stop`, `test.kill`, `test.Process`; [waiting](#waiting-in-a-test): `test.until`; [the time](#the-time-in-a-test): `test.setTime`, `test.forward`
 - [More than one file](#more-than-one-file): `use`, `pub`
-- [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; [piece by piece](#piece-by-piece): `file.create`, `file.put`, `file.finish`, `file.Writer`; `file.lock`, `file.unlock`
+- [Files](#reading-and-writing-files): `file.read`, `file.part`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; [piece by piece](#piece-by-piece): `file.create`, `file.put`, `file.finish`, `file.Writer`; `file.lock`, `file.unlock`
 - [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.Invalid`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
@@ -1266,7 +1266,7 @@ let text = file.read(path) catch {
 print(text)                                       // -> there is no such file
 ```
 
-These can fail with `file.Problem`, which has the `path` and the `problem`. Only `file.exists`, `file.isFolder` and `file.isLink` cannot. `file.write` replaces what was there. `file.list(path)` gives the names in a directory, in order. `file.makeFolder(path)` makes a folder with those above it, and is fine with one that is there. `file.deleteFolder(path)` deletes one with nothing in it. `file.rename(from, to)` also moves, and replaces a file that has the name already. `file.size(path)` is how many bytes a file has. What is read and written can be any bytes.
+These can fail with `file.Problem`, which has the `path` and the `problem`. Only `file.exists`, `file.isFolder` and `file.isLink` cannot. `file.write` replaces what was there. `file.list(path)` gives the names in a directory, in order. `file.makeFolder(path)` makes a folder with those above it, and is fine with one that is there. `file.deleteFolder(path)` deletes one with nothing in it. `file.rename(from, to)` also moves, and replaces a file that has the name already. `file.size(path)` is how many bytes a file has. `file.part(path, from, length)` gives at most `length` bytes from the byte `from` on, where the first is 0, less at the end of the file and `""` behind it. It reads only those, so the start of a file of many GB costs nothing: `file.part(path, 0, 12)`. What is read and written can be any bytes.
 
 `file.isFolder(path)` is also true for a link to a folder. Such a link can lead back up, so a program that goes through all folders below one leaves out what `file.isLink(path)` says is a link.
 
@@ -1934,7 +1934,7 @@ fn handle(request: http.Request): http.Response {
         file.write("uploads/" + crypto.token(), upload.body) catch {
             file.Problem { problem } -> return http.Response { status: 500, body: problem }
         }
-        print("{upload.name} {upload.file} {upload.type} {upload.body.len}")
+        print("{upload.name} {upload.file} {upload.type} {upload.size}")
     }
     http.text(title)
 }
@@ -1943,7 +1943,7 @@ http.serve("127.0.0.1:8080", handle)?
 ```
 
 - `http.fields(request)` is a `map<string, string>` of the text fields of a form, whichever way it was sent. Of a name that is there twice the last counts.
-- `http.uploads(request)` is a `list<http.Upload>` of the files in a form with `enctype="multipart/form-data"`. `name` is the field, `file` the name of the file without folders, `type` what the client says it is, and `body` its bytes, exactly as they were sent. A field in which nobody chose a file is not there.
+- `http.uploads(request)` is a `list<http.Upload>` of the files in a form with `enctype="multipart/form-data"`. `name` is the field, `file` the name of the file without folders, `type` what the client says it is, `body` its bytes, exactly as they were sent, and `size` how many those are. In one that you make yourself, for a call or a test, `size` can be left out: nobody looks at it. A field in which nobody chose a file is not there.
 - Do not use `file` as the name to store it under: a stranger chose it. It has no `/` and no `\` in it and is not `..`, but it can be `.htaccess`, have a new line or a zero byte in it, or be the name of another file.
 - The `body` of a file may be no text, and neither may what else a form or a query has in it. `isUtf8()` says so, before JSON stops the request.
 - A part of a form that is broken or cut off is left out.
@@ -1973,9 +1973,9 @@ let folder = http.Folder { path: "incoming", fileLimit: 2 * 1073741824 }
 http.serve("127.0.0.1:8080", handle, http.Settings { bodyLimit: 5 * 1073741824, folder })?
 ```
 
-- **Every file of a form** is then in a file. `path` of the `http.Upload` says where, and its `body` is always `""`. The text fields stay in memory, up to 1 MB of them, and a form can have 100 files.
+- **Every file of a form** is then in a file. `path` of the `http.Upload` says where, and its `body` is always `""`. `size` is how many bytes the file has, there as in memory. The text fields stay in memory, up to 1 MB of them, and a form can have 100 files.
 - **Any other body** is in a file when it has more than `from` bytes, or 1 MB without it. `file` of the request says where, and its `body` is `""` then. A smaller one is in `body` as always, and `file` is `""`.
-- `http.saveUpload(upload, path)` and `http.saveBody(request, path)` put it in its place in one step, wherever it is now, so they also work without a folder and in a test. To look into a file first there is [`file.open`](#line-by-line), or `program.run`.
+- `http.saveUpload(upload, path)` and `http.saveBody(request, path)` put it in its place in one step, wherever it is now, so they also work without a folder and in a test. To look at the start of a file first, for example whether it is what its `type` says, there is `file.part(upload.path, 0, 12)`, or `upload.body.slice(0, 12)` when `path` is `""`, as without a folder and in a test.
 - **What the handler does not take is deleted** when its request is over, also after a mistake. Nothing is left of a client that goes away in the middle. When the server itself was killed, it deletes what is left there at its next start.
 - The folder has to exist, and to be on the same disk as the place where the files go. Nobody else can read what is in it. Do not put it into a folder that `http.static` shows.
 - **The limits count while the bytes come in**, and the answer does not wait for the rest: 413 for more than the `bodyLimit` in all or the `fileLimit` in one file, and 507 when less than `free` bytes, or 100 MB without it, would stay free on the disk.

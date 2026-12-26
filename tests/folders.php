@@ -39,6 +39,11 @@ $source = <<<'PEP'
         // Another body with the same names has no files here.
         let others = http.uploads(http.Request { ...request, body: request.body.slice(3) })
         for other in others { if other.path != "" { return http.Response { status: 500, body: "of others" } } }
+        for one in uploads {
+            let start = if one.path == "" { one.body.slice(0, 12) } else { file.part(one.path, 0, 12) catch { _ -> "none" } }
+            let all = if one.path == "" { one.body } else { file.read(one.path) catch { _ -> "none" } }
+            if one.size != all.len || start != all.slice(0, 12) { return http.Response { status: 500, body: "a wrong size" } }
+        }
         let files = uploads.map(fn(upload) { "{shown(upload.name)} {shown(upload.file)} {upload.type} {upload.body.len} " + if upload.path == "" { "none" } else { told(upload.path) } })
         let isForm = (http.header(request, "Content-Type") ?? "").startsWith("multipart")
         http.json(json.write(Seen { fields, files, body: if isForm { 0 } else { request.body.len }, file: if request.file == "" { "" } else { told(request.file) } }))
