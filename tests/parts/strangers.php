@@ -43,3 +43,26 @@ $name = str_repeat('a', 2000);
     print(async.wait(other))
     PEP);
 same('JSON that is larger than memory', ["20071\nThere is not enough memory.\nstill here\n", 0], [$output, $status]);
+
+// Which bytes the name of a header can have stood in memory that others had used before, so with luck any byte could be in one.
+$listener = stream_socket_server('tcp://127.0.0.1:0');
+$program = (new Pep\Compiler(<<<'PEP'
+    fn asked(url: string): string {
+        let answer = http.send(http.Call { url, limit: 1000 }) catch { http.Failed { reason, problem } -> return "{reason} {problem}" }
+        "{answer.status}"
+    }
+    // What a function used is free at its end, and full of junk here.
+    fn used(): int { "x".repeat(400000).len }
+    print(used())
+    print(asked(program.args()[0]))
+    PEP, 'client.pep'))->with(2, false)->compile();
+file_put_contents("{$directory}/client", $program);
+chmod("{$directory}/client", 0o700);
+foreach (["Transfer-Encoding : chunked\r\n\r\n0\r\n\r\n", "A\xffB: c\r\n\r\n"] as $rest) {
+    $client = proc_open(["{$directory}/client", 'http://' . stream_socket_get_name($listener, false)], [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+    $socket = stream_socket_accept($listener, 10);
+    fread($socket, 4096);
+    fwrite($socket, "HTTP/1.1 200 OK\r\n{$rest}");
+    fclose($socket);
+    same('a header with a name that is none', ["400000\nAnswer The answer of the server is not HTTP.\n", 0], [stream_get_contents($pipes[1]), proc_close($client)]);
+}

@@ -962,6 +962,7 @@ fn @dns_name(packet: int, length: int, from: int, to: int): int {
 fn @client_read(c: int, isSecure: bool, data: int, room: int, limit: int, isHead: bool) {
     // What the server part keeps about a request, as far as its functions need it here.
     let s = @scratch(2304)
+    @fill(s, 0, 2304)
     @http_name_bytes(s + 2048)
     @store(s + 112, limit)
     var start = 0
