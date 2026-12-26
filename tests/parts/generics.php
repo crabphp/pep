@@ -188,6 +188,26 @@ modes('next to the rest of the language', <<<'PEP'
 
     TEXT);
 
+// What a function without a name says of its types counts more than what is wanted, where both would do.
+modes('what a function says, where a type may be missing', <<<'PEP'
+    fn same<T>(f: fn(): T): T { f() }
+    fn both<T>(x: T, f: fn(T): T): T { f(x) }
+    fn listed<T>(f: fn(): T): list<T> { [f(), f()] }
+    fn maybe<T>(f: fn(): T?): list<T> { [f() ?? f() ?? program.exit(1)] }
+    let a: string? = same(fn(): string { "a" + "b" })
+    let b: string? = same(fn(): string? { "b" })
+    let c: string? = same(fn() { "c" })
+    let d: string? = same(fn(): string? { none })
+    let e: float? = both(1, fn(x: float): float { x / 2 })
+    let f: string? = both("f", fn(x: string) { x + x })
+    let g: string? = both(none, fn(x) { x ?? "g" })
+    let h: list<string?> = listed(fn(): string? { "h" })
+    let i: list<string?> = maybe(fn(): string? { "i" })
+    let j: (fn(int): int)? = same(fn(): (fn(int): int) { fn(x) { x + 1 } })
+    print((a ?? "-") + (b ?? "-") + (c ?? "-") + (d ?? "-") + (f ?? "-") + (g ?? "-") + (h[1] ?? "-") + (i[0] ?? "-"))
+    print("{e ?? 0} {(j ?? fn(x: int): int { x })(4)}")
+    PEP, "abbc-ffghi\n0.5 5\n");
+
 // Made from another one with `...`, and failing with a set of errors.
 modes('with sets of errors and other fields', <<<'PEP'
     error A

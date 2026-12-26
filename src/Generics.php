@@ -139,7 +139,7 @@ final class Generics
                 $this->failures[$node->name] = ($this->failures[$node->name] ?? []) + ($isFailures ? [$name => true] : []);
             }
             $fails = $node instanceof FunctionDeclaration ? array_column($node->fails, 1) : [];
-            foreach (self::written($node) as $type) {
+            foreach (self::allTypes($node) as $type) {
                 array_push($fails, ...array_column($type->fails, 1), ...($type->name === '|' ? array_column($type->of, 'name') : []));
                 foreach ($type->of as $index => $one) {
                     if (isset($names[$one->name]) && isset($this->types[$type->name]->types[$index])) {
@@ -160,7 +160,7 @@ final class Generics
     }
 
     /** @return list<TypeName> Every type that stands in the first lines of it, and those in them. */
-    private static function written(StructDeclaration|EnumDeclaration|TypeDeclaration|FunctionDeclaration $node): array
+    private static function allTypes(StructDeclaration|EnumDeclaration|TypeDeclaration|FunctionDeclaration $node): array
     {
         $all = [];
         $next = match (true) {
@@ -227,7 +227,7 @@ final class Generics
     public function refuseNames(StructDeclaration|EnumDeclaration|TypeDeclaration|FunctionDeclaration $node, \Closure $isType): void
     {
         $used = [];
-        foreach (self::written($node) as $type) {
+        foreach (self::allTypes($node) as $type) {
             $used += [$type->name => true] + array_fill_keys(array_column($type->fails, 1), true);
         }
         $isLast = false;
@@ -705,8 +705,18 @@ final class Generics
         foreach ($rounds as $round => $indexes) {
             if ($round === 1 && $expected !== null && $expected->hasValue() && $expected !== Type::anything()) {
                 $more = $types;
-                if (self::match($result, $result->isParameter || $result->inner !== null ? $expected : $expected->inner ?? $expected, $more)) {
-                    $types = $more;
+                $wanted = $result->isParameter || $result->inner !== null ? $expected : $expected->inner ?? $expected;
+                if (self::match($result, $wanted, $more)) {
+                    $written = $this->written($given);
+                    if (array_any($written, fn(array $one): bool => self::isKnown($one[0], $more) && $this->with($one[0], $more, $position) !== $one[1])) {
+                        // Where a `string?` is wanted a `string` will do, and one of the functions says that it is one.
+                        array_walk($written, static function (array $one) use (&$types): void {
+                            self::match($one[0], $one[1], $types);
+                        });
+                        self::match($result, $wanted, $types);
+                    } else {
+                        $types = $more;
+                    }
                 }
             }
             foreach ($indexes as $index) {
@@ -739,6 +749,33 @@ final class Generics
         }
 
         return array_values(array_map(static fn(Type $type): Type => $types[spl_object_id($type)], $this->parameters[$name]));
+    }
+
+    /**
+     * The types that functions without a name say themselves, each behind the one with a `T` that it is for.
+     *
+     * @param list<array{Expression, Type, string}> $given
+     * @return list<array{Type, Type}>
+     */
+    private function written(array $given): array
+    {
+        $all = [];
+        foreach ($given as [$node, $type]) {
+            $wanted = ($type->inner ?? $type)->function;
+            if (!$node instanceof FunctionOf || $wanted === null || count($wanted->parameters) !== count($node->parameters)) {
+                continue;
+            }
+            foreach ($node->parameters as $index => $parameter) {
+                if ($parameter->type !== null) {
+                    $all[] = [$wanted->parameters[$index], ($this->type)($parameter->type, null)];
+                }
+            }
+            if ($node->result !== null && $node->result->name !== 'never') {
+                $all[] = [$wanted->result, ($this->type)($node->result, null)];
+            }
+        }
+
+        return $all;
     }
 
     /**
