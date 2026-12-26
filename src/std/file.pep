@@ -292,7 +292,7 @@ fn @file_held_over(task: int, isRight: bool) {
     while i >= 0 {
         let lock = @get(16) + 8 + i * 40
         if @load(lock + 32) == task {
-            if isRight { @store(lock + 32, 0) } else { @file_unlock(lock) }
+            if !isRight { @file_unlock(lock) } // HOLDS: if isRight { @http_lets_go(lock + 32) }
         }
         i -= 1
     }

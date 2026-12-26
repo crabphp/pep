@@ -9,6 +9,7 @@
 - Run `php tests/run.php` before every commit. It starts the files in `tests/parts` side by side. It prints its seed; pass it back to repeat a failure, with the name of a part to run only that one.
 - `taskset -c 2-3 php tests/http.php` keeps a test to those processors, with its servers too. On a machine that others use, run one test at a time.
 - After a change to `src/std/http.pep`, `src/std/shared.pep` or to machine code also run `php tests/http.php`, and with `slow` when it is about time limits. When it is about connections or stopping, or `src/std/watch.pep`, also `php tests/restarts.php`.
+- After a change to what reads a request, a form or an answer also run `php tests/fuzz.php 120` and `php tests/fuzz-client.php 60`. They print how to see the bytes of what they find.
 - After a change to `client.pep`, `tls.pep`, `certificate.pep`, `keys.pep` or `cipher.pep` in `src/std` run `php tests/client.php`, and with the internet `php tests/online.php`.
 - After a change to tasks or to `src/std/async.pep` also run `php tests/async.php`, and after one to tasks or to `src/std/mysql.pep` also `tests/mysql.php`, with a database that may be written to. Its first lines say how.
 - Between two places where a task may wait, others run. Never leave something half done in memory that tasks share.

@@ -1694,8 +1694,9 @@ fn @http_held_over(task: int, isRight: bool) {
         @store(task + 360, 0)
     }
     if @load(task + 496) == 0 { return }
-    // HOLDS LINES: @lines_held_over(task, isRight)
+    // The locks first: the table of the files is large, and is only gone through while there is something left.
     // HOLDS FILE: @file_held_over(task, isRight)
+    // HOLDS LINES: @lines_held_over(task, isRight)
     @store(task + 496, 0)
 }
 
