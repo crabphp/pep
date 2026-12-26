@@ -35,7 +35,7 @@ Write: User { ...user, name: "Dau" }
 # What is called almost like that, or like it with more behind it.
 let a = file.readAll("x")
 ----
-1:9 There is no such thing in `file`. It has `Problem`, `read`, `write`, `replace`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `changed`, `mode`, `setMode`, `list`, `lock`, `unlock`, `Reader`, `open`, `line`, `close`, `Writer`, `create`, `put` and `finish`.
+1:9 There is no such thing in `file`. It has `Problem`, `read`, `part`, `write`, `replace`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `changed`, `mode`, `setMode`, `list`, `lock`, `unlock`, `Reader`, `open`, `line`, `close`, `Writer`, `create`, `put` and `finish`.
 Write: file.read
 ====
 fn handle(r: http.Request): http.Response { http.text("") }
@@ -179,7 +179,7 @@ Write: '/users/{id}'
 let time = 5
 print("/{file}")
 ----
-2:10 There is no such thing in `file`. It has `Problem`, `read`, `write`, `replace`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `changed`, `mode`, `setMode`, `list`, `lock`, `unlock`, `Reader`, `open`, `line`, `close`, `Writer`, `create`, `put` and `finish`. If this `{` is meant as it is, write `\{`, or put the text in `'`.
+2:10 There is no such thing in `file`. It has `Problem`, `read`, `part`, `write`, `replace`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `changed`, `mode`, `setMode`, `list`, `lock`, `unlock`, `Reader`, `open`, `line`, `close`, `Writer`, `create`, `put` and `finish`. If this `{` is meant as it is, write `\{`, or put the text in `'`.
 Write: '/{file}'
 ====
 print("{name(1)}")
