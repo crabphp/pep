@@ -543,6 +543,7 @@ foreach ([
     "let n = 1\nprint(crypto.random(-9223372036854775807, 9223372036854775807))" => 'test.pep:2:7  This result does not fit in an int.',
     "var a = [1]\nlet n = time.now()\na.insert(5, n)" => 'test.pep:3:3  There is no place 5 in this list, whose `len` is 1.',
     "fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serve(\"127.0.0.1:1\", h, http.Settings { bodyLimit: -1 })?" => 'test.pep:2:1  The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is -1.',
+    "fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serve(\"127.0.0.1:1\", h, http.Settings { stopLimit: 0 })?" => 'test.pep:2:1  The stopLimit of a server can be 1 to 3600 seconds. This one is 0.',
 ] as $source => $expected) {
     [, $errors, $status] = program($source);
     same("a mistake with the library: {$source}", ["{$expected}\n", 1], [$errors, $status]);

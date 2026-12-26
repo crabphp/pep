@@ -12,7 +12,7 @@ use Pep\Ast\Node;
 final class Library
 {
     /** What a part needs from others. Those that are not in Lexer::MODULES are only for them. */
-    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash'], 'lines' => ['file'], 'run' => ['file', 'program', 'test']];
+    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'http' => ['watch'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash'], 'lines' => ['file'], 'run' => ['file', 'program', 'test']];
 
     /** Other files of a part, as most programs with a server ask nobody else anything: the names in one bring it along. */
     private const array MORE = ['file' => ['lines'], 'http' => ['client', 'beside'], 'json' => ['fields'], 'mysql' => ['values'], 'program' => ['lines', 'run'], 'test' => ['run']];
