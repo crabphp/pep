@@ -970,6 +970,34 @@ There is no `?` after such a call. Without a name any failure will do. When it d
 
 An `assert` that is not so ends its test and shows both sides, as in `This is not so: 4 == 3`, also of lists and structs. A failure that a `?` passes on ends it too. Each test is a process of its own, so nothing is left for the next one. A test sees functions, constants and types, but not the variables of the script.
 
+### Testing a command
+
+`test.run(arguments, input, env)` runs the script of the file, in a process of its own as `pep run` would, and gives a `program.Result` with its `status`, `output` and `errors`, as [`program.run`](#other-programs) does. All three can be left out.
+
+```pep
+let name = program.args().first() ?? {
+    program.warn("Usage: greet NAME")
+    program.exit(2)
+}
+print("{program.env("GREETING") ?? "Hello"} {name}")
+
+test "greets" {
+    assert test.run(["Dau"]).output == "Hello Dau\n"
+    assert test.run(["Dau"], "", ["GREETING": "Ciao"]).output == "Ciao Dau\n"
+}
+
+test "wrong use says how" {
+    let result = test.run()
+    assert result.status == 2
+    assert result.output == ""
+    assert result.errors == "Usage: greet NAME\n"
+}
+```
+
+It runs in the same folder as the test, with the same environment and what `env` adds. It works only in a test, and waits until the script is over, so for a server take [`http.start`](#testing-a-handler). When a test ends, everything that it has started is ended too.
+
+### Many files
+
 `pep test` alone runs the tests of every `.pep` file below this folder, and `pep test shop` of those below `shop`. It ends with one line for all of them, and with status 1 when anything failed. The files are compiled at the same time, on all processors, and run one after the other, as tests of two files may use the same table or folder. Where they do not, `pep test --side-by-side` runs them at the same time as well. The output stays in the order of the files, and there what is written to standard error comes with the rest on standard output.
 
 ## More than one file
@@ -1041,6 +1069,47 @@ These can fail with `file.Problem`, which has the `path` and the `problem`. Only
 
 `file.isFolder(path)` is also true for a link to a folder. Such a link can lead back up, so a program that goes through all folders below one leaves out what `file.isLink(path)` says is a link.
 
+### Line by line
+
+`file.read` has all of a file in memory. A large one is read line by line, which needs only a small part of it at a time:
+
+```pep
+let path = "/tmp/pep-guide-log.txt"
+file.write(path, "GET /\nPOST /todos\r\nGET /todos")?
+let log = file.open(path)?
+var count = 0
+while true {
+    let line = file.line(log) ?? break
+    if line.startsWith("GET ") { count += 1 }
+}
+print(count)                                      // -> 2
+file.delete(path)?
+```
+
+- `file.open(path)` gives a `file.Reader` and can fail with `file.Problem`. `file.line(log)` gives the next line without its end, `\n` or `\r\n`, as `lines()` does, and `none` after the last. Lines can have any length and any bytes.
+- The file is closed after its last line. Who leaves the loop earlier writes `file.close(log)`, or it stays open until the end of the program. A closed one gives no more lines.
+- `program.line()` is the same for standard input: `let line = program.line() ?? break`.
+
+### One at a time
+
+Two runs of a command that read a file, change it and write it can lose what the other one did. With a lock on the file the second one waits:
+
+```pep
+let path = "/tmp/pep-guide-count.txt"
+file.lock(path)?
+let count = if file.exists(path) { file.read(path)?.toInt() ?? 0 } else { 0 }
+file.write(path, "{count + 1}")?
+file.unlock(path)
+print(file.read(path)?)                           // -> 1
+file.delete(path)?
+```
+
+- `file.lock(path)` waits until no other program has this lock. `file.unlock(path)` gives it back, and so does the end of the program, however it ends.
+- It only keeps out those who ask for the lock as well. Lock before you read, not only before you write.
+- The file does not have to be there, and may be replaced or deleted. The lock is on a file beside it with `.lock` behind its name, `count.txt.lock`, which is made and stays there.
+- To lock a file twice without giving it back is a mistake.
+- It is for commands and for short moments. In a [server](#a-web-server) the whole worker waits meanwhile, with all its requests, and a request that ends without `file.unlock` keeps the lock. There use the database or [`shared`](#what-all-workers-share).
+
 ## Time
 
 A moment is an `int`: the seconds since the start of 1970, in UTC. So a difference is a plain `-`, and tomorrow is `+ 86400`.
@@ -1077,9 +1146,35 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 
 - `program.args()` is a list of what stands after the file: `pep run hello.pep Dau`.
 - `program.env("DATABASE_URL")` is a variable of the environment, as a `string?`. Passwords belong there and not in the source.
-- `program.input()` is all that comes in on standard input.
+- `program.input()` is all that comes in on standard input, or what is left of it after [`program.line()`](#line-by-line), which gives the next line.
 - `program.warn(text)` writes a line to standard error, for messages that are not part of the result. `print` writes to standard output.
 - `program.exit(1)` ends the program with this status. Without it the status is 0, and 1 after a mistake. It counts as leaving, so it can stand in an arm of a `catch`, after a `??` and at the end of a function that gives something. In a request of a [server](#a-web-server) it is a mistake: that request gets the status 500 and the server goes on.
+
+### Other programs
+
+`program.run(command, arguments, input)` runs another program, waits until it is over, and gives its `status`, its `output` and its `errors`, which is what it wrote to standard error:
+
+```pep
+let sorted = program.run("sort", ["-r"], "milk\ntea\n")?
+print(sorted.output.trim())                       // -> tea milk
+let result = program.run("sh", ["-c", "echo $GREETING; exit 3"], "", ["GREETING": "hello"])?
+print("{result.status} {result.output.trim()}")   // -> 3 hello
+let missing = program.run("no-such-program") catch {
+    program.Problem { command, problem } -> {
+        print("{command}: {problem}")             // -> no-such-program: there is no such program
+        program.exit(0)
+    }
+}
+```
+
+- It fails with `program.Problem` only when the program cannot be started or prints too much. Any status is a result, so look at it: 0 means that all went well. One that a signal ended has 128 and the number of the signal.
+- There is no shell. Each argument arrives as it is, with its spaces, `*` and `$`, so one that comes from a stranger cannot start anything else. It can still be read as an option when it starts with a `-`.
+- A name without a `/` is looked for in the folders of `PATH`, and never in the current one.
+- The program gets the environment of yours, and the fourth value adds variables to it or replaces them.
+- Without an `input` it finds the end of its standard input at once.
+- Output and errors together can be up to 100 MB. The fifth value is another limit in bytes. What prints more is stopped, and that is a failure.
+- It also waits for what the program has left running with the same output. For a limit in time run it through `timeout`: `program.run("timeout", ["5", "git", "fetch"])`.
+- When your program ends first, the other one gets a TERM signal. In a server the request waits, and others go on.
 
 ## JSON
 
