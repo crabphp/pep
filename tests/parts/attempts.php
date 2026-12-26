@@ -110,6 +110,35 @@ foreach ([
             "early" })
         print(told(async.attempt(fn() { async.wait(before) + "!" })))
         PEP, null],
+    // The work goes on in the scratch memory of who calls: what is there stays, and what it gives may be that.
+    'values of the caller, and of others that wait' => [<<<'PEP'
+        fn tried(name: string, by: int): string {
+            let before = [name + "<", "{by}"]
+            let same = async.attempt(fn() { before })
+            let part = async.attempt(fn() { turn()
+                let long = name.repeat(100)
+                turn()
+                [before[0], long.slice(0, 3), "{long.len / by}"] })
+            let after = [">" + name]
+            before.join("") + (match same { Done { value } -> value.join(""), Mistake -> "never" }) +
+                (match part { Done { value } -> value.join(" "), Mistake { message, line } -> message + "{line}" }) + after[0]
+        }
+        for line in async.map(["ab", "cd", "ef", "gh"], fn(name) { tried(name, if name == "cd" { zero } else { 2 }) + tried(name + "!", 1) }, 3) { print(line) }
+        fn deep(n: int, zero: int): string {
+            let own = "{n}"
+            let below = async.attempt(fn() { if n == 0 { "{1 / zero}" } else { deep(n - 1, zero) } })
+            own + (match below { Done { value } -> value, Mistake -> "x" }) + own
+        }
+        print(deep(5, zero))
+        fn failing(n: int): string fails Gone {
+            let own = "own" + "{n}"
+            let got = async.attempt(fn() { let seen = [own, own + "?"]
+                if n > 1 { fail Gone { name: seen[1], seen } }
+                seen.len })?
+            own + (match got { Done { value } -> "{value}", Mistake -> "" })
+        }
+        for n in 0..4 { print(failing(n) catch { Gone { name, seen } -> name + seen.join(",") }) }
+        PEP, "ab<2ab<2ab< aba 100>abab!<1ab!<1ab!< ab! 300>ab!\ncd<0cd<0Division by zero.18>cdcd!<1cd!<1cd!< cd! 300>cd!\nef<2ef<2ef< efe 100>efef!<1ef!<1ef!< ef! 300>ef!\ngh<2gh<2gh< ghg 100>ghgh!<1gh!<1gh!< gh! 300>gh!\n543210x012345\nown02\nown12\nown2?own2,own2?\nown3?own3,own3?\n"],
     'large ones' => ["let all = async.attempt(fn() { \"x\".repeat(3000000) })\nmatch all { Done { value } -> print(value.len), Mistake -> {} }\nlet broken = async.attempt(fn() { var l = [\"a\".repeat(3000000)]\nl.push(l[0])\nl[2 + zero] })\nprint(match broken { Done -> \"done\", Mistake { line } -> \"{line}\" })", "3000000\n16\n"],
     // It leaves the function without a name, as it would one with a name.
     'a return in the work' => [<<<'PEP'

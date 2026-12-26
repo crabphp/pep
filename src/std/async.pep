@@ -33,6 +33,9 @@
 // that the library has open for a moment, or 0. And only a piece: 288 its place for the result, 296 its
 // starter, 320 its work, 328 what that gets, 336 where async.map counts those that run, or 0, 344 the request or script it is part of.
 
+// The piece of an async.attempt has no scratch memory of its own but goes on in that of its starter, which does nothing but wait. So what
+// it gives is where any other function would leave it, and nobody has to copy it. After a mistake the end goes back to where it was.
+//
 // Whoever calls async.attempt or mysql.transaction waits for one piece, with this in the scratch memory of the call: 0 whether it
 // runs, 8 whether it has failed, as for async.map, 16 which of the two it is (1 or 2), 24 whether a transaction has to begin
 // again, 32 how many files and locks it has that are open, or how many tries are left, 40 the async.attempt around it, or 0, 48 the place for the result, and
@@ -92,23 +95,17 @@ enum async.Outcome<T> { Done { value: T }, Mistake { message: string, file: stri
 // fails with what `work` fails with.
 fn async.attempt<T, E>(work: fn(): T fails E): async.Outcome<T> fails E {
     let attempt = @async_attempt(@word(fn(_: int) {
+        // Nothing in here may be a value in scratch memory: then the end of this function would take back what the work has made.
         let call: fn(): int = @value(@word(work))
         let value = call()
-        let problem = @failure(work)
-        let before = @async_to_starter()
-        @async_done(@kept(work, problem, value), problem, before)
+        @async_left(value, @failure(work))
     }))
     if @load(attempt + 56) == 3 {
         let said = @said_parts(@value(attempt + 72))
         return async.Outcome.Mistake { file: said[0], line: said[1].toInt() ?? 0, message: said[2] }
     }
-    // It runs when the copy is made that this gives.
-    defer { @freed(work, @async_problem(attempt + 48), @load(attempt + 48)) }
-    let copied = fn(): T fails E {
-        let outcome: fn(int): T fails E = @value(@word(@async_outcome))
-        outcome(attempt + 48)?
-    }
-    async.Outcome.Done { value: copied()? }
+    let outcome: fn(int): T fails E = @value(@word(@async_outcome))
+    async.Outcome.Done { value: outcome(attempt + 48)? }
 }
 
 fn @async_stop(problem: int) { @stop(@place(@word("")), problem) }
@@ -143,7 +140,8 @@ fn @async_too_many() {
 // False when there are too many already. The piece runs until it waits or is over.
 fn @async_begin(place: int, work: int, given: int, group: int): bool {
     let starter = @get(46)
-    let root = if @load(starter + 344) == 0 { starter } else { @load(starter + 344) }
+    let above = @load(starter + 344)
+    let root = if above == 0 { starter } else { above }
     if @load(root + 304) >= 1000 || @get(20) >= 3000 { return false }
     if starter == @get(45) { @async_open() }
     let task = @task_take()
@@ -164,33 +162,54 @@ fn @async_begin(place: int, work: int, given: int, group: int): bool {
     if group != 0 { @store(group, @load(group) + 1) }
     let line = @get(60)
     let loop = @get(45)
-    if @get(21) == 1 { @async_clock() }
-    // When it waits for the first time it goes back to the loop, and that is this task for so long.
+    // When it waits for the first time it goes back to the loop, and that is this task for so long. @async_late looks at the clock then,
+    // and not before, as most never wait and asking Linux takes longer than all the rest.
     @set(45, starter)
-    let state = @task_begin(task, @code(@async_piece), place)
+    // As in @task_begin, without its calls.
+    @store(task + 72, place)
+    @store(task - 8, @code(@async_main))
+    @store(task, task - 56)
+    @store(task + 16, 0)
+    @store(task + 88, 1)
+    @switch(task)
+    let state = @load(task + 88)
     @set(45, loop)
     @set(60, line)
     if state == 3 { @task_give(task) } else if @get(21) == 1 { @async_late(task) }
     true
 }
 
+// In place of @task_main, for pieces.
+fn @async_main(task: int) {
+    @guarded(@code(@async_piece), @load(task + 72))
+    // It has done so itself, unless a mistake has ended it on the way.
+    if @load(task + 112) != 0 { @task_settle() }
+    @store(task + 88, 3)
+    @switch(@get(45))
+}
+
 // A piece from its start to its end.
 fn @async_piece(place: int) {
     let task = @get(46)
+    let group = @load(task + 336)
+    // ATTEMPT: let isAttempt = group != 0 && place == group + 48 && @load(group + 16) == 1
+    // ATTEMPT: let mark = @get(0)
+    // ATTEMPT: let end = @get(48)
+    // ATTEMPT: if isAttempt { @async_share(@load(@load(task + 296) + 8), @load(@load(task + 296) + 40), @load(@load(task + 296) + 48)) }
     @guarded(@code(@async_work), task)
     // After a mistake it may be that of the starter.
     @set(1, task + 512)
-    let group = @load(task + 336)
     // MOMENT: if @load(place + 8) == 1 { @async_drop_open(task) }
     // ATTEMPT: if @load(place + 8) == 1 { @async_mistake(task) }
     // Its connection to the database first, as its own pieces may wait for one.
-    @task_settle()
+    if @load(task + 112) != 0 || @get(39) != 0 { @task_settle() }
     let isWhole = @async_settle(@load(place + 8) == 2)
     // AGAIN: if !isWhole && place == group + 48 { @store(group + 24, 0) }
-    let isRight = isWhole && @load(place + 8) != 1 // ATTEMPT: @async_give_back(task, isRight)
+    let isRight = isWhole && @load(place + 8) != 1 // ATTEMPT WRITES: @writes_give_back(task, @load(task + 352), isRight)
+    // ATTEMPT: if isAttempt && @load(group + 32) != 0 { @async_give_back(group, isRight) }
     // Nothing waits from here on.
     if !isRight { @store(place + 8, 3) }
-    let starter = @load(task + 296)
+    let starter = @load(task + 296) // ATTEMPT: if isAttempt { @async_unshare(starter, isRight, mark, end) }
     let root = @load(task + 344) // ALONE: let wasWrong = @load(starter + 280)
     @store(starter + 264, @load(starter + 264) - 1)
     @store(root + 304, @load(root + 304) - 1)
@@ -210,8 +229,15 @@ fn @async_piece(place: int) {
         next = @load(waiting + 312)
         @task_ready(waiting)
     }
-    @fill(task + 256, 0, 96)
-    // A request may have this task next.
+    // A request may have this task next. Those from 256 to 280 are 0 already.
+    @store(task + 288, 0)
+    @store(task + 296, 0)
+    @store(task + 304, 0)
+    @store(task + 312, 0)
+    @store(task + 320, 0)
+    @store(task + 328, 0)
+    @store(task + 336, 0)
+    @store(task + 344, 0)
     // ATTEMPT: @store(task + 352, 0)
 }
 
@@ -238,15 +264,37 @@ fn @async_done(result: int, problem: int, before: int) {
     @store(place + 8, if problem == 0 { 2 } else { 3 + problem })
 }
 
+// The same for async.attempt, where it stays where it is.
+fn @async_left(result: int, problem: int) {
+    let place = @load(@get(46) + 288)
+    @store(place, result)
+    @store(place + 8, if problem == 0 { 2 } else { 3 + problem })
+}
+
+// From here on the scratch memory of this piece is what its starter has left, of the script not more than a task has.
+fn @async_share(mark: int, end: int, start: int) {
+    @set(0, mark)
+    @set(48, if end - mark > 268369920 { mark + 268369920 } else { end })
+    @set(49, start)
+}
+
+// `mark` and `end` are those of its own.
+fn @async_unshare(starter: int, isRight: bool, mark: int, end: int) {
+    if isRight { @store(starter + 8, @get(0)) } else { @release(@load(starter + 8)) }
+    @set(0, mark)
+    @set(48, end)
+    @set(49, mark)
+}
+
 // Waiting
 
 fn @async_problem(place: int): int { if @load(place + 8) > 3 { @load(place + 8) - 3 } else { 0 } }
 
 // What is in a place, as a function that can fail gives it: the number of the error goes into word 6, and else a 0.
 fn @async_outcome(place: int): int {
-    let problem = @async_problem(place)
-    if problem != 0 { @store(@get(46) + 392, @get(22)) }
-    @set(6, problem)
+    let state = @load(place + 8)
+    if state > 3 { @store(@get(46) + 392, @get(22)) }
+    @set(6, if state > 3 { state - 3 } else { 0 })
     @load(place)
 }
 
@@ -291,13 +339,25 @@ fn @async_alone(work: int, group: int) {
 fn @async_attempt(work: int): int {
     // Where the machine code puts what a mistake says, for the whole process.
     if @get(33) == 0 { @set(33, @map_memory(4096)) }
+    let task = @get(46)
     let attempt = @scratch(4184)
-    @fill(attempt, 0, 88)
+    @store(attempt, 0)
+    @store(attempt + 8, 0)
     @store(attempt + 16, 1)
-    @store(attempt + 40, @load(@get(46) + 352))
+    @store(attempt + 24, 0)
+    @store(attempt + 32, 0)
+    @store(attempt + 40, @load(task + 352))
+    @store(attempt + 48, 0)
+    @store(attempt + 56, 0)
+    @store(attempt + 64, 0)
+    @store(attempt + 72, 0)
+    @store(attempt + 80, 0)
     // The connection of a script stays its own, with all that belongs to it. Those of others have to do for many.
-    if @get(46) != 17592186044416 { @async_lend() }
-    @async_alone(work, attempt)
+    if task != 17592186044416 && @load(task + 168) != 0 { @async_lend() }
+    // As @async_alone.
+    if !@async_begin(attempt + 48, work, 0, attempt) { @async_too_many() }
+    while @load(attempt) != 0 { @async_rest(task) }
+    if @load(task + 280) == 1 { @leave() }
     attempt
 }
 
@@ -335,9 +395,7 @@ fn @async_let_go(place: int) {
 }
 
 // At the end of an async.attempt. After a mistake they are closed. Else they are open for whoever goes on, and belong to the one around it.
-fn @async_give_back(task: int, isRight: bool) {
-    let attempt = @load(task + 352) // ATTEMPT WRITES: @writes_give_back(task, attempt, isRight)
-    if attempt == 0 || attempt != @load(task + 336) || @load(attempt + 32) == 0 { return }
+fn @async_give_back(attempt: int, isRight: bool) {
     // ATTEMPT FILE: @file_give_back(attempt, isRight)
     // ATTEMPT LINES: @lines_give_back(attempt, isRight) // ATTEMPT OPEN: @opens_give_back(attempt, isRight)
 }
@@ -408,6 +466,11 @@ fn @async_tell(place: int) {
 // `isRight` is whether it has come to its own end. Then one that has failed unheard is a mistake too.
 fn @async_settle(isRight: bool): bool {
     let task = @get(46)
+    if @load(task + 256) == 0 && @load(task + 264) == 0 && @load(task + 280) == 0 {
+        // Most have started nothing.
+        @store(task + 392, 0)
+        return true
+    }
     while @load(task + 264) != 0 { @async_rest(task) }
     if isRight && @load(task + 280) == 0 {
         let lost = @async_lost(task)
