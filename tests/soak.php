@@ -9,7 +9,8 @@ declare(strict_types=1);
 // 60 seconds without an argument; it is made to run for hours. It makes and drops tables that start with pep_soak.
 //
 // The clients, 1 or 2 processes, mix orders in JSON, rows and transactions, files, cookies and passwords, work at once, calls to
-// another service, mistakes in `async.attempt`, deadlocks, downloads and jobs. They keep connections, ask several things at once, send
+// another service, mistakes in `async.attempt`, deadlocks, downloads and jobs, answers that are made piece by piece or passed on from the other
+// service, and bodies and forms that go to files. They keep connections, ask several things at once, send
 // slowly, send nonsense, and hang up in the middle. One server and one worker, the steady ones, run from the start to the end.
 // Another server is replaced by a new version again and again, another worker is stopped or killed, and the other service goes away.
 //
@@ -114,7 +115,7 @@ final class Client
                 2 => $this->nonsense(),
                 3, 4, 5, 6 => $this->severalOnOne(),
                 7, 8, 9, 10 => $this->severalAtOnce(),
-                11 => $this->download(),
+                11 => mt_rand(0, 2) === 0 ? $this->brokenOff() : $this->download(),
                 12, 13 => $this->severalAtOnce($this->transfer(...)),
                 14, 15, 16 => $this->severalAtOnce(),
                 default => $this->oneByOne(),
@@ -179,6 +180,17 @@ final class Client
         while (($header = @fgets($connection)) !== false && $header !== "\r\n") {
             [$name, $value] = [...explode(': ', rtrim($header, "\r\n"), 2), ''];
             $headers[strtolower($name)] = $value;
+        }
+        if (($headers['transfer-encoding'] ?? '') === 'chunked') {
+            $body = '';
+            while (($size = @fgets($connection)) !== false && ($size = (int) hexdec(rtrim($size))) > 0) {
+                $body .= (string) @stream_get_contents($connection, $size);
+                @fgets($connection);
+            }
+            // Without the last chunk it was broken off, which is another answer.
+            $headers['is-whole'] = $size === 0 && @fgets($connection) === "\r\n" ? 'yes' : 'no';
+
+            return [(int) substr($line, 9, 3), $headers, $body . ($headers['is-whole'] === 'yes' ? '' : ' and no end')];
         }
         $length = (int) ($headers['content-length'] ?? 0);
 
@@ -338,12 +350,28 @@ final class Client
         }
     }
 
+    /** An answer that ends in the middle by a mistake: for HTTP/1.1 without its last chunk, and for HTTP/1.0 with an error of the connection. */
+    private function brokenOff(): void
+    {
+        $count = mt_rand(1, 4) * 100;
+        $connection = $this->connect(mt_rand(0, 1));
+        fwrite($connection, self::get("/lines?count={$count}&how=mistake&name={$this->name()}"));
+        $right = implode('', array_map(static fn(int $i): string => "line {$i}\n", range(0, intdiv($count, 2) - 1)));
+        $this->check(['broken off', "/lines of {$count}", static fn(array $r): bool => $r[0] === 200 && $r[2] === "{$right} and no end"], self::response($connection), 'by a mistake');
+        fclose($connection);
+    }
+
     /** What is asked here changes nothing that is known, as nobody can say whether it was still done. */
     private function hangUp(): void
     {
         $connection = $this->connect(mt_rand(0, 1));
         [$a, $b] = [mt_rand(1, 5), mt_rand(6, 10)];
-        $bytes = match (mt_rand(0, 9)) {
+        $form = $this->form(false)[1];
+        $bytes = match (mt_rand(0, 13)) {
+            10 => self::get('/lines?count=' . mt_rand(1, 60_000)),
+            11 => self::get('/passed?' . ['large', 'lines', 'slow', 'late', 'cut'][mt_rand(0, 4)]),
+            12 => substr($form, 0, mt_rand(0, 1) ? mt_rand(1, strlen($form)) : max(1, strlen($form) - mt_rand(1, 60))),
+            13 => substr(self::post('/echo', random_bytes(mt_rand(100_000, 1_000_000))), 0, mt_rand(100, 300_000)),
             0 => substr($this->order()[1], 0, mt_rand(1, 150)),
             1 => self::get('/big?' . mt_rand(0, 40_000)) . self::get('/'),
             2 => self::get('/sleep?20'),
@@ -459,7 +487,9 @@ final class Client
             $n < 34 => $this->lanes(),
             $n < 44 => $this->services(),
             $n < 64 => $this->attempt(),
-            $n < 72 => $this->counted(),
+            $n < 68 => $this->counted(),
+            $n < 74 => $this->passed(),
+            $n < 80 => $this->lines(),
             $n < 88 => $this->transfer(),
             default => $this->job(),
         };
@@ -515,6 +545,39 @@ final class Client
             }
             return true;
         }];
+    }
+
+    /** An answer of the other service that is passed on, or read by the server piece by piece. */
+    private function passed(): array
+    {
+        $kind = ['say', 'slow', 'broken', 'large', 'lines', 'cut'][mt_rand(0, 5)];
+        $right = ['say' => 'said', 'slow' => 'slowly', 'broken' => 'broken', 'large' => str_repeat('x', 200_000), 'lines' => implode('', array_map(static fn(int $i): string => "line {$i}\n", range(0, 999)))];
+        $before = @file_get_contents("{$this->folder}/service-state");
+        $isUp = fn(): bool => str_ends_with((string) $before, 'up') && @file_get_contents("{$this->folder}/service-state") === $before;
+        // One that breaks off would take the connection with it, and with that all other answers.
+        $how = $kind === 'cut' ? ['', 'file'][mt_rand(0, 1)] : ['pass', 'pass', 'pass', '', 'file', 'first', 'mistake'][mt_rand(0, 6)];
+        if ($how === 'pass' && in_array($kind, ['large', 'lines'], true)) {
+            $how = '';
+        }
+        if ($how === 'pass') {
+            return ['passed on', self::get("/passed?{$kind}"), static fn(array $r): bool => [$r[0], $r[2]] === [$kind === 'broken' ? 503 : 200, $right[$kind]] || (!$isUp() && $r[0] === 502)];
+        }
+        $status = $kind === 'broken' ? 503 : 200;
+        $expected = match (true) {
+            $how === 'mistake' => "Something went wrong here.\n",
+            $how === 'first' => "{$status} first",
+            $kind === 'cut' => 'Answer',
+            default => "{$status} " . strlen($right[$kind]),
+        };
+
+        return ["fetched: {$how}", self::get("/fetched?kind={$kind}&how={$how}"), static fn(array $r): bool => $r[2] === $expected || (!$isUp() && $r[0] === 200 && in_array($r[2], ['Connection', 'Answer', 'Time'], true))];
+    }
+
+    private function lines(): array
+    {
+        $count = mt_rand(0, 9) === 0 ? mt_rand(0, 20_000) : mt_rand(0, 300);
+
+        return ['lines', self::get("/lines?count={$count}"), static fn(array $r): bool => $r[0] === 200 && ($r[1]['is-whole'] ?? '') === 'yes' && $r[2] === ($count === 0 ? '' : implode('', array_map(static fn(int $i): string => "line {$i}\n", range(0, $count - 1))))];
     }
 
     private function attempt(): array
@@ -1170,6 +1233,9 @@ const SERVICE = <<<'PEP'
                 http.text("too late")
             }
             "/large" -> http.text("x".repeat(200000))
+            "/lines" -> http.stream([], fn(send) { for i in 0..1000 { send("line {i}\n") } })
+            // It breaks off in the middle, by a mistake.
+            "/cut" -> http.stream([], fn(send) { for i in 0..1000 { send("line {i}{[1][i / 500]}\n") } })
             _ -> http.Response { status: 503, body: "broken" }
         }
     }
@@ -1224,7 +1290,7 @@ foreach ([SIGINT, SIGTERM, SIGHUP] as $signal) {
         exit(128 + $signal);
     });
 }
-foreach (['files', 'counts', 'jobs', 'public/static/pictures', 'public/static/large'] as $folder) {
+foreach (['files', 'bodies', 'counts', 'jobs', 'public/static/pictures', 'public/static/large'] as $folder) {
     mkdir("{$directory}/{$folder}", 0o700, true);
 }
 foreach (['a.css' => 'a { color: red }', 'pictures/b.png' => random_bytes(70_000), 'index.html' => '<h1>Hello</h1>', "pictures/\u{e9} x.bin" => random_bytes(3_000), '.hidden' => 'no', 'pictures/large.bin' => ''] as $name => $content) {
@@ -1388,7 +1454,7 @@ $probe = static function (string $address, array $workers) use ($ask, $say, $isS
 };
 /** What may be in a log. */
 $isWanted = static fn(string $line): bool => preg_match('~^(Listening on http://127\.0\.0\.1:\d+|(steady|changed-\d+) says bye|)$~', $line) === 1
-    || preg_match('/^soak\.pep:\d+:\d+  (There is no place -?\d+ in this list, whose `len` is \d+\.|This work has failed, and nobody has waited for it: .*)$/', $line) === 1
+    || preg_match('/^(?:soak|service)\.pep:\d+:\d+  (There is no place -?\d+ in this list, whose `len` is \d+\.|This work has failed, and nobody has waited for it: .*|The answer that is passed on here broke off: .*)$/', $line) === 1
     || ($isStrict && preg_match('/^0 \d+$/', $line) === 1);
 
 /** Microseconds of a processor that the steady server needs for an answer, always to the same requests, as what the clients ask is by chance. */
@@ -1529,6 +1595,9 @@ $pause = static function (bool $isLast) use (
     }
     if ((int) $pdo->query('select count(*) from pep_soak_blobs')->fetchColumn() !== 0) {
         $say('blobs were left behind');
+    }
+    if (($left = array_diff(scandir("{$directory}/bodies"), ['.', '..'])) !== []) {
+        $say('bodies of requests are left: ' . implode(' ', $left));
     }
     if (($left = glob("{$directory}/files/*")) !== []) {
         $say(count($left) . ' files were left behind: ' . implode(' ', array_map(basename(...), array_slice($left, 0, 5))));

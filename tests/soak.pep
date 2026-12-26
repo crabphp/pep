@@ -126,20 +126,24 @@ fn work(numbers: Numbers): Worked {
     }
 }
 
+// The body, wherever it is: a large one is in a file.
+fn whole(request: http.Request): string fails file.Problem { if request.file == "" { request.body } else { file.read(request.file)? } }
+
 // A form with files. They go to the disk and back, whatever bytes they have.
 fn form(request: http.Request): Form fails file.Problem {
     var files: list<Sent> = []
     let uploads = http.uploads(request)
     var back: list<string> = []
+    var bodies: list<string> = []
     for upload in uploads {
         let path = "{program.args()[2]}/{crypto.token()}"
-        file.write(path, upload.body)?
+        let sent = if upload.path == "" { upload.body } else { file.read(upload.path)? }
+        bodies.push(sent)
+        http.saveUpload(upload, path)?
         back.push(file.read(path)?)
         file.delete(path)?
-        files.push(Sent { name: upload.name, file: upload.file, type: upload.type, length: upload.body.len, hash: crypto.sha256(upload.body) })
+        files.push(Sent { name: upload.name, file: upload.file, type: upload.type, length: sent.len, hash: crypto.sha256(sent) })
     }
-    var bodies: list<string> = []
-    for upload in uploads { bodies.push(upload.body) }
     Form { fields: http.fields(request), files: files, same: back == bodies }
 }
 
@@ -278,6 +282,61 @@ fn count(name: string, isMistake: bool): string fails file.Problem {
     }
 }
 
+// Answers that are made piece by piece, and those of others
+
+// So many lines, of which each has its number. In the middle it can make a mistake, with a file and a lock that are open then.
+fn lines(count: int, how: string, name: string): http.Response {
+    let path = "{program.args()[2]}/held-{name}"
+    http.stream(["Content-Type": "text/csv"], fn(send) {
+        var reader: file.Reader? = none
+        if how == "mistake" {
+            file.write(path, "first\nsecond\n")?
+            file.lock(path)?
+            reader = file.open(path)?
+            // They are open all the same when the names are gone.
+            file.delete(path)?
+            file.delete(path + ".lock")?
+        }
+        for i in 0..count {
+            if i % 100 == 50 { twice(i) }
+            if i % 100 == 99 { time.sleep(0.001) }
+            if how == "mistake" && i == count / 2 { send([how][i + 1]) }
+            send("line {i}\n")
+        }
+    })
+}
+
+// The answer of the second server as it comes, or what was wrong with it.
+fn passed(kind: string): http.Response {
+    http.open(http.Call { url: "http://{program.args()[3]}/{kind}", seconds: 1 }) catch { http.Failed { reason } -> http.Response { status: 502, body: "{reason}" } }
+}
+
+// The same, read here piece by piece, up to its end or only the first one, or into a file.
+fn fetched(kind: string, how: string): string fails file.Problem {
+    let call = http.Call { url: "http://{program.args()[3]}/{kind}", seconds: 1 }
+    if how == "file" {
+        let path = "{program.args()[2]}/{crypto.token()}"
+        let answer = http.download(call, path) catch {
+            http.Failed { reason } -> return "{reason}"
+            file.Problem { path: where, problem } -> fail file.Problem { path: where, problem }
+        }
+        if !http.isOk(answer) { return "{answer.status} {answer.body.len}" }
+        let size = file.size(path)?
+        file.delete(path)?
+        return "{answer.status} {size}"
+    }
+    let answer = http.open(call) catch { http.Failed { reason } -> return "{reason}" }
+    var size = 0
+    while true {
+        let piece = http.read(answer) catch { http.Failed { reason } -> return "{reason}" }
+        size += (piece ?? break).len
+        // It is left open then, for the server to close.
+        if how == "first" { return "{answer.status} first" }
+        if how == "mistake" { return [how][size] }
+    }
+    "{answer.status} {size}"
+}
+
 // Transactions and jobs
 
 struct Transfer { from: int, to: int, amount: int, how: string }
@@ -339,7 +398,13 @@ fn answer(request: http.Request): http.Response fails Refused, mysql.Duplicate, 
     match request.method + " " + request.path {
         "GET /" -> http.text("Hello")
         "POST /bill" -> http.json(json.write(readOrder(request)?))
-        "POST /echo" -> http.Response { body: request.body, headers: [http.Header { name: "X-Length", value: "{request.body.len}" }] }
+        "POST /echo" -> {
+            let body = whole(request)?
+            http.Response { body, headers: [http.Header { name: "X-Length", value: "{body.len}" }] }
+        }
+        "GET /lines" -> lines((values["count"] ?? "").toInt() ?? 0, values["how"] ?? "", values["name"] ?? "")
+        "GET /passed" -> passed(request.query)
+        "GET /fetched" -> http.text(fetched(values["kind"] ?? "", values["how"] ?? "")?)
         "GET /values" -> http.json(json.write(values))
         "GET /cookie" -> {
             let name = values["name"] ?? "session"
@@ -383,7 +448,7 @@ fn answer(request: http.Request): http.Response fails Refused, mysql.Duplicate, 
         }
         "POST /file" -> http.text(inFile(request.query, request.body)?)
         "POST /form" -> http.json(json.write(form(request)?))
-        "POST /blob" -> blob((values["id"] ?? "").toInt() ?? 0, request.body)?
+        "POST /blob" -> blob((values["id"] ?? "").toInt() ?? 0, whole(request)?)?
         "POST /numbers" -> {
             let numbers: Numbers = json.read(request.body) catch { json.Invalid { field, problem } -> fail Refused { status: 422, problem: "{field} {problem}" } }
             http.json(json.write(work(numbers)))
@@ -426,5 +491,6 @@ fn handle(request: http.Request): http.Response {
 }
 
 mysql.use(program.args()[1])
-http.serve(program.args()[0], handle, http.Settings { bodyLimit: 3 * 1048576, log: true })?
+let folder = http.Folder { path: program.args()[2] + "/../bodies", from: 100000 }
+http.serve(program.args()[0], handle, http.Settings { bodyLimit: 3 * 1048576, log: true, folder })?
 print("stopped")
