@@ -112,17 +112,24 @@ final class Uses
 
     /**
      * What is looked for from the folder of a file upwards, as `/shop/users`: in the first folder that has it.
+     * The file itself is only meant when there is no other: `/notes` in `tests/notes.pep` is the one above.
      */
     private static function above(string $file, string $path): ?string
     {
+        $own = realpath($file);
+        $itself = null;
         foreach (array_keys(self::folders($file)) as $up) {
             $target = self::path($file, $up . ltrim($path, '/'));
-            if (is_file($target)) {
+            if (!is_file($target)) {
+                continue;
+            }
+            if ($own === false || realpath($target) !== $own) {
                 return $target;
             }
+            $itself ??= $target;
         }
 
-        return null;
+        return $itself;
     }
 
     /**

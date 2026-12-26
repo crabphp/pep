@@ -1065,7 +1065,7 @@ print(users.limit)                                // -> 100
 ```
 
 - The path starts from the folder of the file with the `use`, and has no `.pep`: `use "../users"` is one folder up.
-- A path that starts with `/` is looked for from that folder upwards, and the first one with such a file counts: in all files of a project `use "/shop/users"` is the same `shop/users.pep`. It is not looked for above your home folder.
+- A path that starts with `/` is looked for from that folder upwards, and the first one with such a file counts: in all files of a project `use "/shop/users"` is the same `shop/users.pep`. A file does not find itself this way: `/notes` in `tests/notes.pep` is the `notes.pep` above. It is not looked for above your home folder.
 - `use "shop/users" as buyers` gives it another name, for when two files or a file and a part of Pep, such as `time`, have the same one.
 - A variable or a parameter may be called like a file that is used. From there to the end of its block `users.len` is about the variable, so after `let users = users.all()` there is no `users.find`. `users.User` is still the type of that file.
 - Only the file that is started runs code. One that another file uses has declarations and tests and nothing else, so put code in a function that others call.
