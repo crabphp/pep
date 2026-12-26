@@ -36,6 +36,13 @@ final class Layout
     /** Where the program called the library, as a text for messages, or 0: see Lowering::sayCaller(). */
     public const int CALLER = self::WORDS + 60 * 8;
 
+    /** Where the last mistake is kept as it was told, or 0, and how long that is: see http.mistake. */
+    public const int MISTAKE = self::WORDS + 33 * 8;
+    public const int MISTAKE_LENGTH = self::WORDS + 34 * 8;
+
+    /** How much of it. */
+    public const int MISTAKE_SIZE = 4096;
+
     /** The stack of a call that a mistake ends, instead of the program; 0 outside of one. */
     public const int GUARD = self::WORDS + 62 * 8;
 

@@ -21,7 +21,7 @@ print(2 > 1)         // -> true
 - [Match](#match), [if](#if), [loops](#loops): `match`, `for`, `while`, `break`, `continue`
 - [Functions](#functions): defaults, [as values](#functions-as-values), [`type`](#names-for-types), [`<T>`](#types-for-any-type), [that remember](#functions-that-remember), [`never`](#functions-that-do-not-come-back)
 - [Failures](#failures): `error`, `fail`, `fails`, `catch`, `?`; [passed on](#passing-on-the-failures-of-a-function) with `fails E`; [cleaning up](#cleaning-up): `defer`
-- [Tests](#tests): `test`, `assert`, `pep test`, `test.run`
+- [Tests](#tests): `test`, `assert`, `pep test`; [of commands](#testing-a-command): `test.run`, `test.start`, `test.output`, `test.wait`, `test.stop`, `test.kill`, `test.Process`
 - [More than one file](#more-than-one-file): `use`, `pub`
 - [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; `file.lock`, `file.unlock`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
@@ -30,8 +30,8 @@ print(2 > 1)         // -> true
 - [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
-- [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`
-- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [files](#files) for browsers: `http.static`
+- [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
+- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [files](#files) for browsers: `http.file`, `http.static`
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`
@@ -487,7 +487,7 @@ An enum without any data can be printed and compared, and is its name in JSON an
 ```pep
 enum Status { Open = "open", InProgress = "in-progress" }
 print(Status.InProgress)             // -> in-progress
-let read: Status = json.read("\"open\"")?
+let read: Status = json.read('"open"')?
 print(read == Status.Open)           // -> true
 ```
 
@@ -1085,7 +1085,7 @@ An `assert` that is not so ends its test and shows both sides, as in `This is no
 
 ### Testing a command
 
-`test.run(arguments, input, env)` runs the script of the file, in a process of its own as `pep run` would, and gives a `program.Result` with its `status`, `output` and `errors`, as [`program.run`](#other-programs) does. All three can be left out.
+`test.run(arguments, input, env, script)` runs the script of the file, in a process of its own as `pep run` would, and gives a `program.Result` with its `status`, `output` and `errors`, as [`program.run`](#other-programs) does. All of these can be left out.
 
 ```pep
 let name = program.args().first() ?? {
@@ -1108,6 +1108,37 @@ test "wrong use says how" {
 ```
 
 It runs in the same folder as the test, with the same environment and what `env` adds. It works only in a test, and waits until the script is over, so for a server take [`http.start`](#testing-a-handler). When a test ends, everything that it has started is ended too.
+
+`script` is another script of the project, so tests can have a file of their own. This is `greet.pep`:
+
+```pep greet.pep
+let name = program.args().first() ?? program.exit(2)
+print("Hello {name}")
+while program.args().contains("--forever") { time.sleep(0.01) }
+```
+
+And this could be `tests/greet.pep`. `test.start(script, arguments, env, input)` starts a script beside the test and goes on, for a worker that is stopped or killed in the middle:
+
+```pep
+test "greets" {
+    assert test.run(["Dau"], "", [], "greet.pep").output == "Hello Dau\n"
+}
+
+test "a worker that is stopped" {
+    let worker = test.start("greet.pep", ["Dau", "--forever"], ["GREETING": "Ciao"])
+    while !test.output(worker).contains("Hello") { time.sleep(0.01) }
+    let result = test.stop(worker)
+    assert result.status == 143
+    assert result.output == "Hello Dau\n"
+}
+```
+
+- The script is looked for in the folder of the file with the test, and then in those above it. Another file comes before the file itself, so in `tests/greet.pep` the name `greet.pep` is the one above. `../greet.pep` counts from the folder of the test. `""` is the script of the file itself.
+- It is compiled along with the test, as `pep run` would, only with [cheap hashes](#passwords-and-tokens). So its name stands in the call, as a text or a [`const`](#constants), and its mistakes are told by `pep test`.
+- `test.start` gives a `test.Process`, whose `id` is its number in Linux. `test.output(process)` is what it has printed so far.
+- `test.stop(process)` sends a TERM signal and `test.kill(process)` a KILL signal, which ends it in the middle of whatever it does. `test.wait(process)` waits until it ends by itself. All three wait for its end and give its `program.Result`, also a second time. After a signal the status is 128 and its number: 143 for TERM, 137 for KILL.
+- What does not end within 10 seconds lets the test fail. `test.wait(process, 60)` and `test.stop(process, 60)` wait longer.
+- What still runs when the test ends, however it ends, is killed.
 
 ### Many files
 
@@ -1314,9 +1345,9 @@ let missing = program.run("no-such-program") catch {
 ```pep
 struct Todo { title: string, done: bool = false, tags: list<string> = [] }
 
-let todo: Todo = json.read("\{\"title\":\"Learn\"\}")?
+let todo: Todo = json.read('{"title": "Learn"}')?
 print(json.write(todo))      // -> {"title":"Learn","done":false,"tags":[]}
-let wrong: Todo = json.read("\{\"title\":5\}") catch {
+let wrong: Todo = json.read('{"title": 5}') catch {
     json.Invalid { field, problem } -> {
         print("{field} {problem}")   // -> title needs a text
         Todo { title: "none" }
@@ -1534,6 +1565,24 @@ http.serve("127.0.0.1:8080", handle, http.Settings { problem: wrong })?
 
 It gets the status and its name, such as 413 and `Content Too Large`. That is the case after a mistake in the handler (500), for a request that cannot be read or is too large (400, 413, 414, 417, 431, 501, 505), and when a worker has no room for one more (503). The status stays what it was, whatever the response says. `http.client()` works in it, and `http.asked()` gives the request, as far as it is known, for example to look up the `Origin` in its `head`. After a mistake in the handler (500) that is all of it. Else `body` is always `""`, and so are `method`, `path` and `query` when the first line was wrong. `head` has the lines that came whole and right, up to the first that did not or that is too much: so also after too many cookies (431) the `Origin` is there when it came before them. In a test all of it is `""`. It may ask a database. After a mistake in it the client gets the plain text that it would have got without it.
 
+After a mistake in the handler `http.mistake()` says which one, for a report or an answer while you develop:
+
+```pep
+struct Report { status: int, message: string, at: string? = none }
+
+fn wrong(status: int, reason: string): http.Response {
+    let mistake = http.mistake() ?? return http.json(json.write(Report { status, message: reason }))
+    http.json(json.write(Report { status, message: mistake.message, at: "line {mistake.line}" }))
+}
+
+test "it says what went wrong" {
+    let server = http.start(fn(request) { http.text("{1 / request.body.len}") }, http.Settings { problem: wrong })
+    assert http.get(server.address)?.body == '{"status":500,"message":"Division by zero.","at":"line 9"}'
+}
+```
+
+It is an `http.Mistake` with the `file`, the `line` and the `message`, the same as in the log, or `none` when the handler made no mistake. A response that cannot be sent, such as one with the status 99, has no place: then `file` is `""` and `line` is 0. Do not show it to strangers.
+
 `http.askedAt()` is when the server had all of the request, for a log of your own: `time.microseconds() - http.askedAt()` is how long it took so far. It works in every handler and in `problem`. Outside of a server, as in a test that calls the handler, it is the moment of the call.
 
 ### Forms and uploads
@@ -1579,6 +1628,36 @@ http.serve("127.0.0.1:8080", handle)?
 
 ### Files
 
+`http.file(path, headers)` is an answer that is a file, for a download that the handler has to allow first:
+
+```pep
+fn export(request: http.Request): http.Response {
+    if http.cookie(request, "session") != "secret" { return http.Response { status: 403 } }
+    let headers = ["Content-Type": "text/csv", "Content-Disposition": "attachment; filename=\"orders.csv\""]
+    http.file("/tmp/pep-guide-export.csv", headers) catch {
+        file.Problem { problem } -> http.Response { status: 404, body: problem }
+    }
+}
+
+test "only who may gets the export" {
+    file.write("/tmp/pep-guide-export.csv", "id,price\n7,5\n")?
+    defer { file.delete("/tmp/pep-guide-export.csv") catch { _ -> {} } }
+    assert export(http.Request {}).status == 403
+    let response = export(http.Request { head: http.makeHead(["Cookie": "session=secret"]) })
+    assert response.type == "text/csv"
+    assert response.body == "id,price\n7,5\n"
+}
+```
+
+- The server sends it in pieces and never has all of it in memory, however large it is. Others are answered meanwhile.
+- It fails with `file.Problem` before anything is sent: when there is no such file, or this program may not read it. The path is taken as it is, so put nothing into it that a stranger wrote: for that there is `http.static`.
+- Without a `Content-Type` in `headers` the type comes from the end of the name.
+- It is an `http.Response` like any other, so a function around the handler can change its status and add headers. In a server its `body` is `""`, and a text that is put there is sent in place of the file. In a test that calls the handler, `body` has all of the file.
+- A file that is replaced or deleted meanwhile is sent as it was, so write a new one beside it and use `file.rename`. When it becomes shorter, the connection is closed before the end, and the client sees that something is missing.
+- Parts of a file, for which a client asks with `Range`, are not there: it always gets all of it.
+
+`http.static` is for a whole folder:
+
 ```pep server
 fn handle(request: http.Request): http.Response {
     if request.path == "/hello" { return http.text("Hello") }
@@ -1588,7 +1667,7 @@ fn handle(request: http.Request): http.Response {
 http.serve("127.0.0.1:8080", handle)?
 ```
 
-`http.static(request, folder)` answers a GET or HEAD with the file that the path asks for: `/css/a.css` is `public/css/a.css`, and a path that ends with `/` asks for the `index.html` there. It gives `none` when there is no such file, so the program can go on. Nothing outside of the folder can be reached, also not through a link, and names that start with a dot are never given. The type comes from the end of the name. A browser that has the file already gets a 304. A file can have up to 100 MB, and all of it is read for each answer.
+`http.static(request, folder)` answers a GET or HEAD with the file that the path asks for: `/css/a.css` is `public/css/a.css`, and a path that ends with `/` asks for the `index.html` there. It gives `none` when there is no such file, so the program can go on. Nothing outside of the folder can be reached, also not through a link, and names that start with a dot are never given. The type comes from the end of the name. A browser that has the file already gets a 304. Files are sent as with `http.file`, so they can have any size.
 
 [examples/pictures.pep](../examples/pictures.pep) puts these together.
 

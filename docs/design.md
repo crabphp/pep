@@ -285,7 +285,7 @@ test "adds" {
 No model has seen Pep, so the tools have to teach it:
 
 - **Errors that teach.** The compiler recognizes habits from PHP, JavaScript and Rust, and answers with the Pep way. A `Write:` line is only there when it is right where it stands; else the message says what there is to choose from. What only comes from another mistake is not told, and one mistake is one message.
-- `pep guide` prints the language guide for the installed version.
+- `pep guide` prints the language guide for the installed version, `pep guide mysql` only the sections about that, and `pep guide reference` a line for each name of the library, which is made from its source.
 - `pep check --json` prints errors in a form tools can read.
 - `pep fmt` has one style and no settings.
 

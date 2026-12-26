@@ -7,9 +7,10 @@ namespace Pep\X86;
 /** The few routines that are written as machine code by hand: printing, stopping, and copying bytes. */
 final class Routines
 {
-    public static function write(Assembler $a): void
+    /** @param bool $keeps Whether the program asks for what a mistake said. */
+    public static function write(Assembler $a, bool $keeps): void
     {
-        self::stop($a);
+        self::stop($a, $keeps);
         self::print($a);
         self::flush($a);
         self::copy($a);
@@ -22,7 +23,7 @@ final class Routines
     }
 
     /** Ends the program with the message at rbx, of r14 bytes. What was printed before the mistake comes out first. */
-    private static function stop(Assembler $a): void
+    private static function stop(Assembler $a, bool $keeps): void
     {
         $a->label('stop');
         $a->jump('E8', 'flush');                            // call flush
@@ -30,6 +31,12 @@ final class Routines
         $a->emit('4C 89 F2');                               // mov rdx, r14
         $a->emit('BF 02 00 00 00');                         // mov edi, 2
         $a->jump('E8', 'write');                            // call write
+        if ($keeps) {
+            $a->emit('41 56 53');                           // push r14, rbx: one piece
+            $a->emit('48 89 E6');                           // mov rsi, rsp
+            $a->emit('BA 01 00 00 00');                     // mov edx, 1
+            $a->jump('E8', 'stop.keep');                    // call stop.keep
+        }
         $a->jump('E9', 'fail');                             // jmp fail
 
         // The same, and then the text at rcx and a new line. In one piece, as other processes write there too.
@@ -50,6 +57,10 @@ final class Routines
         $a->emit('BA 03 00 00 00');                         // mov edx, 3
         $a->emit('B8 14 00 00 00');                         // mov eax, 20 (writev)
         $a->emit('0F 05');                                  // syscall
+        $a->label('stop.said');
+        if ($keeps) {
+            $a->jump('E8', 'stop.keep');                    // call stop.keep
+        }
         $a->label('fail');
         $a->absolute('83', 7, Layout::GUARD);               // cmp qword [guard], 0
         $a->emit('00');
@@ -58,6 +69,37 @@ final class Routines
         $a->label('exit');
         $a->emit('B8 E7 00 00 00');                         // mov eax, 231 (exit_group)
         $a->emit('0F 05');                                  // syscall
+        if ($keeps) {
+            self::keep($a);
+        }
+    }
+
+    /** Copies the message, which is rdx pieces at rsi as for writev, to where the program finds it. */
+    private static function keep(Assembler $a): void
+    {
+        $a->label('stop.keep');
+        $a->absolute('8B', Registers::RDI, Layout::MISTAKE); // mov rdi, [mistake]
+        $a->emit('48 85 FF');                               // test rdi, rdi
+        $a->jump('0F 84', 'keep.done');                     // jz
+        $a->emit('49 89 F0');                               // mov r8, rsi
+        $a->emit('49 89 D1');                               // mov r9, rdx
+        $a->emit('45 31 D2');                               // xor r10d, r10d: how much it is so far
+        $a->label('keep.next');
+        $a->emit('49 8B 30');                               // mov rsi, [r8]
+        $a->emit('49 8B 48 08');                            // mov rcx, [r8 + 8]
+        $a->emit('B8');                                     // mov eax, size
+        $a->int32(Layout::MISTAKE_SIZE);
+        $a->emit('4C 29 D0');                               // sub rax, r10: the room that is left
+        $a->emit('48 39 C1');                               // cmp rcx, rax
+        $a->emit('48 0F 47 C8');                            // cmova rcx, rax
+        $a->emit('49 01 CA');                               // add r10, rcx
+        $a->emit('F3 A4');                                  // rep movsb
+        $a->emit('49 83 C0 10');                            // add r8, 16
+        $a->emit('49 FF C9');                               // dec r9
+        $a->jump('0F 85', 'keep.next');                     // jnz
+        $a->absolute('89', 10, Layout::MISTAKE_LENGTH);     // mov [length], r10
+        $a->label('keep.done');
+        $a->emit('C3');                                     // ret
     }
 
     /** The same for a place that is not in a list, which is on the stack below the length of that. */
@@ -93,7 +135,7 @@ final class Routines
         $a->emit('BA 06 00 00 00');                         // mov edx, 6
         $a->emit('B8 14 00 00 00');                         // mov eax, 20 (writev)
         $a->emit('0F 05');                                  // syscall
-        $a->jump('E9', 'fail');                             // jmp fail
+        $a->jump('E9', 'stop.said');                        // jmp stop.said
 
         // The digits of rax end at rdi. Gives where they start in rsi, and how many there are in rdx.
         $a->label('stop.digits');
