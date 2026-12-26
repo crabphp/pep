@@ -39,6 +39,13 @@ $source = <<<'PEP'
         // Another body with the same names has no files here.
         let others = http.uploads(http.Request { ...request, body: request.body.slice(3) })
         for other in others { if other.path != "" { return http.Response { status: 500, body: "of others" } } }
+        for one in uploads {
+            let start = http.part(one, 0, 12) catch { _ -> "none" }
+            let end = http.part(one, (one.size - 5).max(0), int.max) catch { _ -> "none" }
+            let behind = http.part(one, one.size, 5) catch { _ -> "none" }
+            let all = if one.path == "" { one.body } else { file.read(one.path) catch { _ -> "none" } }
+            if one.size != all.len || start != all.slice(0, 12) || end != all.slice((all.len - 5).max(0)) || behind != "" { return http.Response { status: 500, body: "a wrong size" } }
+        }
         let files = uploads.map(fn(upload) { "{shown(upload.name)} {shown(upload.file)} {upload.type} {upload.body.len} " + if upload.path == "" { "none" } else { told(upload.path) } })
         let isForm = (http.header(request, "Content-Type") ?? "").startsWith("multipart")
         http.json(json.write(Seen { fields, files, body: if isForm { 0 } else { request.body.len }, file: if request.file == "" { "" } else { told(request.file) } }))
@@ -109,6 +116,14 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     $files = static fn(): int => count(scandir("/proc/{$worker}/fd") ?: []);
     $most = static fn(): int => preg_match('/VmHWM:\s+(\d+)/', (string) file_get_contents("/proc/{$worker}/status"), $found) === 1 ? (int) $found[1] : 0;
     $before = $files();
+    // A handler may still be at work for a client that has left, and longer on a busy machine. What is really left stays for good.
+    $isDone = static function () use ($folder, $files, $before): array {
+        for ($try = 0; $try < 300 && [$folder(), $files()] !== [[], $before]; $try++) {
+            usleep(10_000);
+        }
+
+        return [$folder(), $files()];
+    };
     /** Sends this in pieces of random or of these sizes. */
     $send = static function ($socket, string $bytes, int $size = 0): void {
         for ($at = 0; $at < strlen($bytes); $at += $count) {
@@ -121,6 +136,24 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
         }
     };
     $head = static fn(string $path, string $more, ?int $length): string => "POST {$path} HTTP/1.1\r\nHost: x\r\n{$more}" . ($length === null ? "Transfer-Encoding: chunked\r\n" : "Content-Length: {$length}\r\n") . "\r\n";
+
+    if ($checking === 0) {
+        // What pieces of a body have touched goes back to Linux, also when none was larger than 256 KB.
+        $memory = static fn(): int => preg_match('/VmRSS:\s+(\d+)/', (string) file_get_contents("/proc/{$worker}/status"), $found) === 1 ? (int) $found[1] : 0;
+        ask($head('/put?length', '', 2000) . $some(2000), $port);
+        $atFirst = $memory();
+        fwrite($socket = connect($port), $head('/put?length', '', 10 * 240_000));
+        for ($i = 0; $i < 10; $i++) {
+            usleep(5_000);
+            fwrite($socket, substr($random, 0, 240_000));
+        }
+        same("{$how}: pieces of 240 KB", 'file 2400000', response($socket)[2]);
+        $touched = $memory();
+        usleep(5_500_000);
+        same("{$how}: their memory", [true, true], [$touched - $atFirst > 100 ?: $touched - $atFirst, $memory() - $atFirst < 80 ?: $memory() - $atFirst]);
+        $socket = null;
+        usleep(20_000);
+    }
 
     // A plain body, around the size from which it is a file, whole and in chunks.
     foreach ([0, 1, 999, 1000, 1001, 5000, 65_535, 1_000_000, 1_114_112, 3_000_000] as $size) {
@@ -164,8 +197,7 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
         }
     }
     $socket = null;
-    usleep(20_000);
-    same("{$how}: nothing is left", [[], $before], [$folder(), $files()]);
+    same("{$how}: nothing is left", [[], $before], $isDone());
     // What a client writes itself about our word is nothing.
     $forged = 'pep-' . str_repeat('0', 32) . "\r\n" . $parts([['f', 'a', 'a/b', 'x']]);
     same("{$how}: a word that somebody has guessed", ['f a a/b 0 ' . $told('x')], json_decode(ask($bytes = $head('/form', "Content-Type: {$multipart}\r\n", strlen($forged)) . $forged, $port)[2], true)['files']);
@@ -298,8 +330,7 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
         $i % 2 === 0 && usleep(mt_rand(0, 2000));
         fclose($socket);
     }
-    usleep(200_000);
-    same("{$how}: nothing is left of those that leave", [[], $before], [$folder(), $files()]);
+    same("{$how}: nothing is left of those that leave", [[], $before], $isDone());
     same("{$how}: the same worker all the time", $worker, (int) file_get_contents("/proc/{$pid}/task/{$pid}/children"));
 
     // One that is killed leaves its file, and the next one deletes that.

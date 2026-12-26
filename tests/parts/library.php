@@ -318,7 +318,7 @@ foreach ([
     "fn h(r: http.Request): string { \"\" }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[2, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is a `fn(http.Request): string`.', 'fn h(request: http.Request): http.Response {']],
     "error A\nfn h(r: http.Request): http.Response fails A { fail A }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[3, 27, 'This function can fail with `A`, and here it may not fail. Handle it in the function with `catch`.', 'A -> ...']],
     'http.serve("127.0.0.1:1", 5)?' => [[1, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is an `int`.', 'fn(request) { ... }']],
-    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `Client`, `Mistake`, `CannotListen`, `text`, `json`, `redirect`, `makeHead`, `client`, `asked`, `askedAt`, `mistake`, `header`, `cookie`, `setCookie`, `values`, `allValues`, `fields`, `uploads`, `serve`, `headers`, `passOn`, `file`, `static`, `Piece`, `stream`, `pieces`, `Folder`, `saveUpload`, `saveBody`, `Call`, `Reason`, `Failed`, `get`, `post`, `postForm`, `isOk`, `headerOf`, `send`, `makeRequest`, `open`, `read`, `close`, `download`, `Server`, `start`, `stop`, `setClient` and `readValues`.', null]],
+    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `End`, `Upload`, `Client`, `Mistake`, `CannotListen`, `text`, `json`, `redirect`, `makeHead`, `client`, `asked`, `askedAt`, `mistake`, `header`, `cookie`, `setCookie`, `values`, `allValues`, `fields`, `uploads`, `serve`, `headers`, `passOn`, `file`, `static`, `Piece`, `stream`, `pieces`, `Folder`, `saveUpload`, `saveBody`, `part`, `Call`, `Reason`, `Failed`, `get`, `post`, `postForm`, `isOk`, `headerOf`, `send`, `makeRequest`, `open`, `read`, `close`, `download`, `Server`, `start`, `stop`, `setClient` and `readValues`.', null]],
     'let x = @word("a")' => [[1, 9, 'Pep does not know `@`.', null]],
 ] as $source => $expected) {
     same("refuse {$source}", $expected, array_map(
@@ -454,7 +454,7 @@ modes('forms and files', str_replace('DIR', $directory, <<<'PEP'
     print(send("/dev/null", []))
     PEP), <<<'TEXT'
     {"n0":"value 28","n1":"value 29","n2":"value 23","n3":"value 24","n4":"value 25","n5":"value 26","n6":"value 27"}
-    30 {"name":"f29","file":"29.txt","type":"text/plain","body":"file 29"} file 0
+    30 {"name":"f29","file":"29.txt","type":"text/plain","body":"file 29","size":7} file 0
     {"a":"1","b":"c d"} 0
     200 text/css; charset=utf-8 p Last-Modified 1
     200 text/html; charset=utf-8 home Last-Modified 1
@@ -524,7 +524,7 @@ $source = <<<'PEP'
     let picture = http.Upload { name: "picture", file: "a.png", type: "image/png", body: "\r\n--Pep" }
     let request = http.makeRequest(http.Call { url: "/", method: "POST", form: ["title": "Crab"], uploads: [picture, http.Upload { name: "none", file: "", body: "" }] })
     print(http.fields(request)["title"] ?? "none")
-    print(http.uploads(request) == [picture])
+    print(http.uploads(request) == [http.Upload { ...picture, size: picture.body.len }])
     PEP;
 same('requests of calls', [<<<'TEXT'
     GET / []  Host: localhost|Connection: close|User-Agent: Pep|

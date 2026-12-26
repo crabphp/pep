@@ -23,7 +23,7 @@ print(2 > 1)         // -> true
 - [Failures](#failures): `error`, `fail`, `fails`, `catch`, `?`; [passed on](#passing-on-the-failures-of-a-function) with `fails E`; [cleaning up](#cleaning-up): `defer`
 - [Tests](#tests): `test`, `assert`, `pep test`; [of commands](#testing-a-command): `test.run`, `test.start`, `test.output`, `test.wait`, `test.stop`, `test.kill`, `test.Process`; [waiting](#waiting-in-a-test): `test.until`; [the time](#the-time-in-a-test): `test.setTime`, `test.forward`
 - [More than one file](#more-than-one-file): `use`, `pub`
-- [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; [piece by piece](#piece-by-piece): `file.create`, `file.put`, `file.finish`, `file.Writer`; `file.lock`, `file.unlock`
+- [Files](#reading-and-writing-files): `file.read`, `file.part`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; [piece by piece](#piece-by-piece): `file.create`, `file.put`, `file.finish`, `file.Writer`; `file.lock`, `file.unlock`
 - [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.Invalid`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
@@ -32,7 +32,7 @@ print(2 > 1)         // -> true
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.headers`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
-- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`
+- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`, `http.part`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.End`
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`
@@ -1266,7 +1266,7 @@ let text = file.read(path) catch {
 print(text)                                       // -> there is no such file
 ```
 
-These can fail with `file.Problem`, which has the `path` and the `problem`. Only `file.exists`, `file.isFolder` and `file.isLink` cannot. `file.write` replaces what was there. `file.list(path)` gives the names in a directory, in order. `file.makeFolder(path)` makes a folder with those above it, and is fine with one that is there. `file.deleteFolder(path)` deletes one with nothing in it. `file.rename(from, to)` also moves, and replaces a file that has the name already. `file.size(path)` is how many bytes a file has. What is read and written can be any bytes.
+These can fail with `file.Problem`, which has the `path` and the `problem`. Only `file.exists`, `file.isFolder` and `file.isLink` cannot. `file.write` replaces what was there. `file.list(path)` gives the names in a directory, in order. `file.makeFolder(path)` makes a folder with those above it, and is fine with one that is there. `file.deleteFolder(path)` deletes one with nothing in it. `file.rename(from, to)` also moves, and replaces a file that has the name already. `file.size(path)` is how many bytes a file has. `file.part(path, from, length)` gives at most `length` bytes from the byte `from` on, where the first is 0, less at the end of the file and `""` behind it. It reads only those, so the start of a file of many GB costs nothing: `file.part(path, 0, 12)`. What is read and written can be any bytes.
 
 `file.isFolder(path)` is also true for a link to a folder. Such a link can lead back up, so a program that goes through all folders below one leaves out what `file.isLink(path)` says is a link.
 
@@ -1306,7 +1306,7 @@ file.delete(path)?
 ```
 
 - `file.open(path)` gives a `file.Reader` and can fail with `file.Problem`. `file.line(log)` gives the next line without its end, `\n` or `\r\n`, as `lines()` does, and `none` after the last. Lines can have any length and any bytes.
-- The file is closed after its last line. Who leaves the loop earlier writes `file.close(log)`, or it stays open until the end of the program. In a server it is also closed when its request ends by a mistake. A closed one gives no more lines.
+- The file is closed after its last line. Who leaves the loop earlier writes `file.close(log)`, or it stays open until the end of the program, or in a server until its [request is over](#a-web-server). A closed one gives no more lines.
 - `program.line()` is the same for standard input: `let line = program.line() ?? break`.
 
 ### Piece by piece
@@ -1346,7 +1346,7 @@ file.delete(path)?
 - It only keeps out those who ask for the lock as well. Lock before you read, not only before you write.
 - The file does not have to be there, and may be replaced or deleted. The lock is on a file beside it with `.lock` behind its name, `count.txt.lock`, which is made and stays there.
 - To lock a file twice without giving it back is a mistake.
-- It is for commands and for short moments. In a [server](#a-web-server) the whole worker waits meanwhile, with all its requests, and a request that ends without `file.unlock` keeps the lock, but for one that ends by a [mistake](#mistakes-while-running). There use the database or [`shared`](#what-all-workers-share).
+- It is for commands and for short moments. In a [server](#a-web-server) the whole worker waits meanwhile, with all its requests, until `file.unlock` or the [end of the request](#a-web-server) that has the lock. There use the database or [`shared`](#what-all-workers-share).
 
 ## CSV
 
@@ -1752,7 +1752,9 @@ fn handle(request: http.Request): http.Response {
 http.serve("127.0.0.1:8080", handle)?
 ```
 
-`http.serve` calls the function for each request, until Ctrl+C or a TERM signal, and then [finishes](#running-it-for-real) what has started. It fails with `http.CannotListen`, which has the `address` and the `problem`, when it cannot start, such as when something else uses the port. A function around it lists that: `fn start() fails http.CannotListen`. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500. What the request had is given back then: its memory, its connection to the database, its files from `file.open` and its locks from `file.lock`.
+`http.serve` calls the function for each request, until Ctrl+C or a TERM signal, and then [finishes](#running-it-for-real) what has started. It fails with `http.CannotListen`, which has the `address` and the `problem`, when it cannot start, such as when something else uses the port. A function around it lists that: `fn start() fails http.CannotListen`. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
+
+**What a request had is given back when its answer is done**, however it ended: its memory, its connection to the database, what it has opened with `file.open` or `file.create`, and its locks from `file.lock`. An answer that is [sent later](#answers-piece-by-piece) is done when the function of its `http.stream` is over, and one from [`http.file`](#files) when the file is sent or the client has left.
 
 - `http.Request` has `method`, `path`, `query` (what comes after the `?`), `head` (all headers, as they were sent) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, the first one with that name. `http.headers(request)` is a `list<http.Header>` of all, in their order, and `http.cookie(request, "session")` a cookie.
 - `http.client()` says who sent the request that is being answered: an `http.Client` with `address`, such as `192.0.2.5`, and `port`. Behind a proxy that is the proxy. What a proxy says about the client is in a header such as `X-Forwarded-For`, which anybody can send, so read it only when the address is that of your own proxy. In the script it is `127.0.0.1` with the port 0, and in a test as well until [http.setClient](#testing-a-handler) says otherwise.
@@ -1867,6 +1869,7 @@ http.serve("127.0.0.1:8080", handle, http.Settings { bodyLimit: 20 * 1048576, lo
 - `log: true` prints a line for each answer: the time in UTC, the method, the path, the status, the bytes sent and the milliseconds it took, as in `2026-12-25T05:06:07Z GET /todos 200 312 0.42`. The query is left out, as it may have secrets. A request that could not be read has `-` for what is not known.
 - `stopLimit` is how many seconds requests that have started get when the server [stops](#running-it-for-real): 30, or 1 to 3600.
 - `ready` is a function that gets the address, such as `http://127.0.0.1:8080`, once clients can connect. With the port 0, as in `http.serve("127.0.0.1:0", ...)`, Linux takes a free one, and this and the line that is printed say which: `http.Settings { ready: fn(address) { print(address) } }`. The requests are answered when it is over, so it cannot ask the server itself. `http.start` does not call it, as it gives the address.
+- `ended` is a function that hears of the [end of each `http.stream`](#answers-piece-by-piece), as the handler is over long before.
 - `problem` is a function that gives the answer where the server has to make one itself:
 
 ```pep server
@@ -1932,7 +1935,7 @@ fn handle(request: http.Request): http.Response {
         file.write("uploads/" + crypto.token(), upload.body) catch {
             file.Problem { problem } -> return http.Response { status: 500, body: problem }
         }
-        print("{upload.name} {upload.file} {upload.type} {upload.body.len}")
+        print("{upload.name} {upload.file} {upload.type} {upload.size}")
     }
     http.text(title)
 }
@@ -1941,7 +1944,7 @@ http.serve("127.0.0.1:8080", handle)?
 ```
 
 - `http.fields(request)` is a `map<string, string>` of the text fields of a form, whichever way it was sent. Of a name that is there twice the last counts.
-- `http.uploads(request)` is a `list<http.Upload>` of the files in a form with `enctype="multipart/form-data"`. `name` is the field, `file` the name of the file without folders, `type` what the client says it is, and `body` its bytes, exactly as they were sent. A field in which nobody chose a file is not there.
+- `http.uploads(request)` is a `list<http.Upload>` of the files in a form with `enctype="multipart/form-data"`. `name` is the field, `file` the name of the file without folders, `type` what the client says it is, `body` its bytes, exactly as they were sent, and `size` how many those are. In one that you make yourself, for a call or a test, `size` can be left out: nobody looks at it. A field in which nobody chose a file is not there.
 - Do not use `file` as the name to store it under: a stranger chose it. It has no `/` and no `\` in it and is not `..`, but it can be `.htaccess`, have a new line or a zero byte in it, or be the name of another file.
 - The `body` of a file may be no text, and neither may what else a form or a query has in it. `isUtf8()` says so, before JSON stops the request.
 - A part of a form that is broken or cut off is left out.
@@ -1959,7 +1962,9 @@ fn handle(request: http.Request): http.Response {
         }
     }
     for upload in http.uploads(request) {
-        if upload.type != "video/mp4" { return http.Response { status: 422, body: "Only films" } }
+        // Its first bytes say what it is, and `type` only what the client says. Those of an MP4 have `ftyp` in them.
+        let start = http.part(upload, 0, 12) catch { file.Problem { problem } -> return http.Response { status: 500, body: problem } }
+        if start.slice(4, 8) != "ftyp" { return http.Response { status: 422, body: "Only films" } }
         http.saveUpload(upload, "films/" + crypto.token()) catch {
             file.Problem { problem } -> return http.Response { status: 500, body: problem }
         }
@@ -1971,9 +1976,9 @@ let folder = http.Folder { path: "incoming", fileLimit: 2 * 1073741824 }
 http.serve("127.0.0.1:8080", handle, http.Settings { bodyLimit: 5 * 1073741824, folder })?
 ```
 
-- **Every file of a form** is then in a file. `path` of the `http.Upload` says where, and its `body` is always `""`. The text fields stay in memory, up to 1 MB of them, and a form can have 100 files.
+- **Every file of a form** is then in a file. `path` of the `http.Upload` says where, and its `body` is always `""`. `size` is how many bytes the file has, there as in memory. The text fields stay in memory, up to 1 MB of them, and a form can have 100 files.
 - **Any other body** is in a file when it has more than `from` bytes, or 1 MB without it. `file` of the request says where, and its `body` is `""` then. A smaller one is in `body` as always, and `file` is `""`.
-- `http.saveUpload(upload, path)` and `http.saveBody(request, path)` put it in its place in one step, wherever it is now, so they also work without a folder and in a test. To look into a file first there is [`file.open`](#line-by-line), or `program.run`.
+- `http.saveUpload(upload, path)` and `http.saveBody(request, path)` put it in its place in one step, wherever it is now, so they also work without a folder and in a test. `http.part(upload, from, length)` gives a part of it in the same way, as [`file.part`](#reading-and-writing-files) does of a file, and has only that in memory: `http.part(upload, 0, 12)` is how it starts.
 - **What the handler does not take is deleted** when its request is over, also after a mistake. Nothing is left of a client that goes away in the middle. When the server itself was killed, it deletes what is left there at its next start.
 - The folder has to exist, and to be on the same disk as the place where the files go. Nobody else can read what is in it. Do not put it into a folder that `http.static` shows.
 - **The limits count while the bytes come in**, and the answer does not wait for the rest: 413 for more than the `bodyLimit` in all or the `fileLimit` in one file, and 507 when less than `free` bytes, or 100 MB without it, would stay free on the disk.
@@ -2029,7 +2034,7 @@ test "only who may gets the export" {
 - Without a `Content-Type` in `headers` the type comes from the end of the name.
 - It is an `http.Response` like any other, so a function around the handler can change its status and add headers. In a server its `body` is `""`, and a text that is put there is sent in place of the file. In a test that calls the handler, `body` has all of the file.
 - A file that is replaced or deleted meanwhile is sent as it was, so write a new one beside it and use `file.rename`. When it becomes shorter, the connection is closed before the end, and the client sees that something is missing.
-- Parts of a file, for which a client asks with `Range`, are not there: it always gets all of it.
+- **A part of the file** is what a client gets that asks for one with `Range`, as browsers do for video and for a download that goes on after a break: `bytes=0-99`, `bytes=100-` or the last ones with `bytes=-100`. The server does that by itself for GET and an answer with the status 200, and makes it a 206, or a 416 when the file is not that long. Who asks for several parts at once, or in a way that is not right, gets all of it. With `If-Range` there is a part only while the file is the same: that goes by the `ETag` of the answer, which the server writes itself, or by the `ETag` or `Last-Modified` in your `headers`. `"Accept-Ranges": "none"` in there turns all of this off. In a test that calls the handler there is always the whole file.
 
 `http.static` is for a whole folder:
 
@@ -2042,7 +2047,7 @@ fn handle(request: http.Request): http.Response {
 http.serve("127.0.0.1:8080", handle)?
 ```
 
-`http.static(request, folder)` answers a GET or HEAD with the file that the path asks for: `/css/a.css` is `public/css/a.css`, and a path that ends with `/` asks for the `index.html` there. It gives `none` when there is no such file, so the program can go on. Nothing outside of the folder can be reached, also not through a link, and names that start with a dot are never given. The type comes from the end of the name. A browser that has the file already gets a 304. Files are sent as with `http.file`, so they can have any size.
+`http.static(request, folder)` answers a GET or HEAD with the file that the path asks for: `/css/a.css` is `public/css/a.css`, and a path that ends with `/` asks for the `index.html` there. It gives `none` when there is no such file, so the program can go on. Nothing outside of the folder can be reached, also not through a link, and names that start with a dot are never given. The type comes from the end of the name. A browser that has the file already gets a 304. Files are sent as with `http.file`, so they can have any size, and a client can ask for a part of one.
 
 [examples/pictures.pep](../examples/pictures.pep) puts these together.
 
@@ -2076,10 +2081,31 @@ http.serve("127.0.0.1:8080", fn(_) { history() })?
 - **`send` waits while the client is slow**, and other requests go on meanwhile. A text can have any length and any bytes. Many small ones leave together: when 64 KB are there, or when the function waits for something. `http.asked()` and `http.client()` work as in the handler.
 - **The head leaves with the first `send`**, and `send("")` sends only that. A mistake before it, such as a wrong statement, is a 500 as always.
 - **After a mistake or a failure later on**, the connection ends without the end of the answer, and the log has the line. Browsers, `curl` and `http.get` see that it is not whole. The function can fail with anything, with a `?`.
-- **When the client goes away**, one of the next `send`s does not come back, and nothing is written to the log. It can take one or two until Linux knows. After that and after a mistake all is given back as after a request: its memory, its connection to the database with what is open there rolled back, and also files from `file.open` and locks from `file.lock`. A `defer` does not run. What has to happen in any case stands behind an [`async.attempt`](#work-that-may-make-a-mistake) in the function, which has the `send`s in it.
+- **When the client goes away**, one of the next `send`s does not come back, and nothing is written to the log. It can take one or two until Linux knows. All is given back then as after any [request](#a-web-server), and what is open in the database is rolled back. A `defer` does not run. What has to happen in any case stands behind an [`async.attempt`](#work-that-may-make-a-mistake) in the function, which has the `send`s in it.
 - Between two `send`s or in `time.sleep` it does not keep its connection to the database, as only 10 streams could run otherwise. In a transaction it does.
 - [Pieces of work](#work-that-runs-at-once) that it starts can `send` too. What one gives to `send` is never mixed with that of another.
 - A client that takes nothing for 30 seconds is left, and so is a stream that sends nothing for an hour.
+
+**How a stream ended** is what `ended` in the [settings](#settings) gets, with the status that it had, once for each. `http.End.Whole` is one that was sent to its end, with `Left` the client went away before that, and with `Broken` a mistake or a failure broke it off:
+
+```pep
+fn line(status: int, end: http.End): string {
+    let request = http.asked()
+    let took = (time.microseconds() - http.askedAt()) / 1000000
+    "{request.method} {request.path} {status} {end} after {took} s"
+}
+
+// For a server: http.Settings { ended: fn(status, end) { print(line(status, end)) } }
+
+test "the log has the end of a stream" {
+    let settings = http.Settings { ended: fn(status, end) { shared.put("log", line(status, end), 60) } }
+    let server = http.start(fn(_) { http.stream([], fn(send) { send("all of it") }) }, settings)
+    assert http.get(server.address)?.body == "all of it"
+    test.until(fn() { shared.text("log") == "GET / 200 Whole after 0 s" })
+}
+```
+
+`http.asked()`, `http.askedAt()`, `http.client()` and, after a mistake, `http.mistake()` work in it, and it may ask a database. The client has the answer by then, and only its next request waits. A mistake before the first `send` is a 500, of which `problem` hears. What the server breaks off when it stops, as the `stopLimit` is over, is not told.
 
 **Events for a browser** are such an answer that never ends. In the page, `new EventSource("/events")` gets them, and asks again when the connection ends:
 

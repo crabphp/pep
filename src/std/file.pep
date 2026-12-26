@@ -37,6 +37,42 @@ fn file.read(path: string): string fails file.Problem {
     @value(text)
 }
 
+// At most `length` bytes from the byte `from` on, less at the end of the file, and `""` behind it. Nothing else of it is read.
+fn file.part(path: string, from: int, length: int): string fails file.Problem {
+    if from < 0 { @stop(@place(@word("")), @word("`file.part` counts from the start of the file, where the first byte is 0, and got {from}. For the last 12 bytes write `file.part(path, file.size(path)? - 12, 12)`.")) }
+    if length < 0 { @stop(@place(@word("")), @word("`file.part` gives so many bytes, 0 or more, and got {length}. Write it like `file.part(path, 0, 12)`.")) }
+    // open: to read, not waiting for a pipe, and closed when another program starts.
+    let opened = @file_call(2, path, 526336, 0)
+    if opened < 0 { fail file.Problem { path: path, problem: @file_problem(opened) } }
+    // MOMENT: @store(@get(46) + 360, opened)
+    let text = @scratch(16)
+    var size = 0
+    var problem = 0
+    // Room only for what is there, as `length` can be anything. As in file.read it goes on where the last ended.
+    var step = 65536
+    // No file is that long.
+    let start = from.min(4611686018427387904)
+    while size < length {
+        let to = @scratch(step.min(length - size))
+        // pread64
+        let count = @syscall(17, opened, text + 16 + size, step.min(length - size), start + size, 0, 0)
+        @set(0, text + 16 + size + count.max(0))
+        if count == -4 { continue }
+        if count <= 0 {
+            problem = count
+            break
+        }
+        size += count
+        if step < 1048576 { step *= 2 }
+    }
+    @syscall(3, opened, 0, 0, 0, 0, 0)
+    // MOMENT: @store(@get(46) + 360, 0)
+    if problem < 0 { fail file.Problem { path: path, problem: @file_problem(problem) } }
+    @store(text, 0)
+    @store(text + 8, size)
+    @value(text)
+}
+
 // All of the file is the text after this. With a mode, such as "600", it has that before anything is written.
 fn file.write(path: string, text: string, mode: string = "") fails file.Problem {
     // open: to write, made when it is not there, and emptied, but with a mode only after it has that.
@@ -246,7 +282,7 @@ fn file.lock(path: string) fails file.Problem {
     @copy(lock, about, 16)
     @store(lock + 16, opened)
     @store(locks, count + 1)
-    // ATTEMPT: @async_holds(lock + 24) // STREAM: @stream_holds(0, lock) // HOLDS: @http_holds(lock + 32)
+    // ATTEMPT: @async_holds(lock + 24) // HOLDS: @http_holds(lock + 32)
 }
 
 // Gives the lock back. Nothing happens when this program does not have it.
@@ -285,14 +321,14 @@ fn @file_give_back(attempt: int, isRight: bool) {
     }
 }
 
-// The locks of a request that is over: given back after a mistake.
-fn @file_held_over(task: int, isRight: bool) {
+// The locks of a request that is over, or of what it has left them to: given back, or left to `next`.
+fn @file_held_by(owner: int, next: int) {
     if @get(16) == 0 { return }
     var i = @load(@get(16)) - 1
     while i >= 0 {
         let lock = @get(16) + 8 + i * 40
-        if @load(lock + 32) == task {
-            if !isRight { @file_unlock(lock) } // HOLDS: if isRight { @http_lets_go(lock + 32) }
+        if @load(lock + 32) == owner {
+            if next == 0 { @file_unlock(lock) } // HOLDS: if next != 0 { @http_hands_on(lock + 32, next) }
         }
         i -= 1
     }
@@ -366,6 +402,7 @@ fn @file_problem(number: int): string {
         -21 -> "it is a directory"
         -27 -> "the file is larger than it may be"
         -28 -> "the disk is full"
+        -29 -> "it is no file with an end, but a device or a pipe"
         -30 -> "the disk can only be read"
         -39 -> "the folder is not empty"
         -40 -> "a link in the path leads back to itself, or there are too many"

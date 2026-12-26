@@ -27,6 +27,9 @@ $source = <<<'PEP'
         let path = request.path.slice(1)
         if path == "hello" { return http.text("Hello") }
         if path == "export" { return open("large", ["content-type": "text/csv", "Content-Disposition": "attachment; filename=\"orders.csv\""]) }
+        if path.startsWith("static/") { return http.static(http.Request { ...request, path: path.slice(6) }, "DIRECTORY/sent") ?? http.Response { status: 404 } }
+        if path == "tagged" { return open("large", ["ETag": request.query]) }
+        if path == "whole" { return open("large", ["Accept-Ranges": "none"]) }
         if path == "many" {
             var all: list<http.Response> = []
             for i in 0..20 { all.push(open(if i % 2 == 0 { "large" } else { "small.html" })) }
@@ -90,6 +93,57 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     }
     same("{$how}: so can that to a request that is refused", [400, '<b>small</b>', 'close'], [($r = ask("GET / HTTP/1.1\r\n\r\n", $port))[0], $r[2], $r[1]['connection']]);
     same("{$how}: many files, and one of them", [true, '<b>small</b>'], [$one('/many?4')[2] === $large, $one('/many?5')[2]]);
+
+    // Parts of a file, against the file itself.
+    $part = static function (string $target, string $range, string $more = '') use ($one): array {
+        $r = $one($target, "Range: {$range}\r\n{$more}");
+
+        return [$r[0], $r[1]['content-range'] ?? null, $r[2], $r[1]['accept-ranges'] ?? null, $r[1]['content-length'] ?? null];
+    };
+    $of = static fn(string $text, int $from, int $to): array => [206, "bytes {$from}-{$to}/" . strlen($text), substr($text, $from, $to - $from + 1), 'bytes', (string) ($to - $from + 1)];
+    $all = static fn(string $text): array => [200, null, $text, 'bytes', (string) strlen($text)];
+    $none = static fn(string $text): array => [416, 'bytes */' . strlen($text), '', 'bytes', '0'];
+    foreach (['/large' => $large, '/static/large' => $large, '/65536' => $edge, '/65537' => "{$edge}a", '/large?late' => $large, '/static/small.html' => '<b>small</b>'] as $target => $text) {
+        $end = strlen($text) - 1;
+        $wanted = [
+            'bytes=0-0' => $of($text, 0, 0), 'bytes=0-' => $of($text, 0, $end), 'BYTES=3-7' => $of($text, 3, 7), "bytes={$end}-" => $of($text, $end, $end), "bytes=5-{$end}" => $of($text, 5, $end), 'bytes=005-99999999999999999999999' => $of($text, 5, $end),
+            'bytes=-1' => $of($text, $end, $end), 'bytes=-7' => $of($text, $end - 6, $end), 'bytes=-99999999999999999999999' => $of($text, 0, $end),
+            'bytes=' . ($end + 1) . '-' => $none($text), 'bytes=99999999999999999999999-' => $none($text), 'bytes=-0' => $none($text),
+            'bytes=0-1,3-4' => $all($text), 'bytes=0-1,' => $all($text), 'bytes=7-3' => $all($text), 'bytes=-' => $all($text), 'bytes=' => $all($text), 'bytes' => $all($text), '0-1' => $all($text), 'bytes=a-3' => $all($text), 'bytes=1-b' => $all($text),
+            'bytes=--1' => $all($text), 'bytes=+1-2' => $all($text), 'bytes= 1-2' => $all($text), 'lines=0-1' => $all($text), '' => $all($text),
+        ];
+        for ($i = 0; $i < 20; $i++) {
+            $from = mt_rand(0, $end);
+            $to = mt_rand($from, min($end, $from + [10, 65_535, 65_536, 65_537, 10_000_000][$i % 5]));
+            $wanted["bytes={$from}-{$to}"] = $of($text, $from, $to);
+        }
+        foreach ($wanted as $range => $expected) {
+            $given = $part($target, $range);
+            same("{$how}: {$target} with {$range}", true, $given === $expected ?: array_replace($given, [2 => substr($given[2], 0, 50) . ' ' . strlen($given[2])]));
+        }
+    }
+    same("{$how}: parts of an empty file", [$none(''), $none(''), $all('')], [$part('/empty', 'bytes=0-'), $part('/empty', 'bytes=-0'), $part('/empty', 'bytes=-5')]);
+    same("{$how}: two ranges in two lines", $all('<b>small</b>'), $part('/small.html', 'bytes=0-1', "Range: bytes=3-4\r\n"));
+    same("{$how}: no part of another answer", [[203, null, true, null], [200, null, 'other', null], [200, null, true, 'none']], [
+        [($r = $part('/large?copy', 'bytes=0-1'))[0], $r[1], $r[2] === $large, $r[3]], array_slice($part('/large?other', 'bytes=0-1'), 0, 4), [($r = $part('/whole', 'bytes=0-1'))[0], $r[1], $r[2] === $large, $r[3]],
+    ]);
+    same("{$how}: only GET", [200, 200, 'bytes', (string) strlen($large)], [
+        ask("POST /small.html HTTP/1.1\r\nHost: x\r\nRange: bytes=0-1\r\nContent-Length: 0\r\n\r\n", $port)[0],
+        ($r = (static function () use ($port): ?array { fwrite($s = connect($port), "HEAD /large HTTP/1.1\r\nHost: x\r\nRange: bytes=0-1\r\n\r\n"); return response($s, true); })())[0], $r[1]['accept-ranges'] ?? null, $r[1]['content-length'],
+    ]);
+    // A download that goes on, unless the file is another one by now.
+    file_put_contents("{$directory}/sent/changes", 'the first one');
+    $tag = $one('/changes')[1]['etag'];
+    $changed = $one('/static/changes')[1]['last-modified'];
+    same("{$how}: only one of the two", [true, false, false], [preg_match('/^"[\d-]+"$/', $tag) === 1, isset($one('/changes')[1]['last-modified']), isset($one('/static/changes')[1]['etag'])]);
+    same("{$how}: the same file", [[206, 'first'], [206, 'first'], [200, 'the first one'], [200, 'the first one'], [200, 'the first one']], array_map(static fn(array $r): array => [$r[0], $r[2]], [
+        $part('/changes', 'bytes=4-8', "If-Range: {$tag}\r\n"), $part('/static/changes', 'bytes=4-8', "If-Range: {$changed}\r\n"), $part('/changes', 'bytes=4-8', "If-Range: W/{$tag}\r\n"),
+        $part('/changes', 'bytes=4-8', "If-Range: {$changed}\r\n"), $part('/static/changes', 'bytes=4-8', "If-Range: Sat, 26 Dec 2020 00:00:00 GMT\r\n"),
+    ]));
+    usleep(20_000);
+    file_put_contents("{$directory}/sent/changes", 'the other one');
+    same("{$how}: another one", $all('the other one'), $part('/changes', 'bytes=4-8', "If-Range: {$tag}\r\n"));
+    same("{$how}: with a tag of its own", [['"a"', 206], ['"a"', 200], ['W/"a"', 200]], array_map(static fn(array $two): array => [($r = $one("/tagged?{$two[0]}", "Range: bytes=1-2\r\nIf-Range: {$two[1]}\r\n"))[1]['etag'], $r[0]], [['"a"', '"a"'], ['"a"', '"b"'], ['W/"a"', 'W/"a"']]));
 
     // In the order of the requests, also when the client reads only later.
     $socket = connect($port);
@@ -160,7 +214,7 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     }
     same("{$how}: and then it ends", [false, 0], [$now['running'], $now['exitcode']]);
     $log = (string) file_get_contents("{$file}.log");
-    same("{$how}: the log has its length", true, preg_match_all('~ GET /large 200 251659\d\d ~', $log) > 5);
+    same("{$how}: the log has its length", true, preg_match_all('~ GET /large 200 25166\d\d\d ~', $log) > 5);
     same("{$how}: and what went wrong", [true, 4, true, false], [
         str_contains($log, 'A file became shorter while it was sent, so its answer was broken off.'), substr_count($log, 'The file of this response is closed, as it was opened for another request. Call `http.file` or `http.static` for each answer.'),
         str_contains($log, 'The server writes the header `Content-Length` itself.'), str_contains($log, 'left owned memory'),

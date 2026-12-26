@@ -146,13 +146,24 @@ $source = <<<'PEP'
         if depth > 0 { deep(send, depth - 1) }
     }
 
+    fn ended(status: int, end: http.End) {
+        // It may wait, and forget what it has.
+        if http.asked().query.endsWith("-3") || http.asked().path == "/until" { time.sleep(0.001) }
+        file.lock("DIRECTORY/streams/ended") catch { _ -> {} }
+        let reader = file.open("DIRECTORY/streams/file") catch { _ -> return }
+        let took = (time.microseconds() - http.askedAt()) / 100000
+        let mistake = http.mistake()
+        note("ended", "{status} {end} {http.asked().path} {took} {if let one = mistake { one.message } else { "-" }}\n")
+        if http.asked().query == "-3,5,-3" { print("{1 / (took - took)}") }
+    }
+
     fn wrong(status: int, reason: string): http.Response {
         let mistake = http.mistake() ?? return http.Response { type: "text/wrong", body: "none" }
         if mistake.message.contains("badly") { return http.stream([], fn(send) { send("a") }) }
         http.Response { type: "text/wrong", body: mistake.message }
     }
 
-    http.serve("ADDRESS", marked(handle), http.Settings { log: true, problem: wrong, stopLimit: 5 })?
+    http.serve("ADDRESS", marked(handle), http.Settings { log: true, problem: wrong, stopLimit: 5, ended })?
     PEP;
 $bytes = static fn(int $count): string => substr(str_repeat("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-\n", intdiv($count, 64) + 1), 0, $count);
 /**
@@ -406,6 +417,34 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
         same("{$how}: who reads nothing for 30 seconds is left", $before, $files());
         fclose($socket);
     }
+
+    // The end of each is heard of, once, also when it is only made while the client takes it.
+    usleep(100_000);
+    $noted('ended');
+    $endings = static function () use ($noted): string {
+        usleep(100_000);
+
+        return $noted('ended');
+    };
+    same("{$how}: an answer that is whole", [true, "200 Whole /made 0 -\n"], [$one('/made?5,-3')[4], $endings()]);
+    same("{$how}: with another status, and how long it took", "203 Whole /made 0 -\n200 Whole /head 2 -\n", $one('/made?5,copy') === null || $one('/head') === null ? '' : $endings());
+    same("{$how}: one that broke off", "200 Broken /made 0 Division by zero.\n200 Broken /made 0 The function of this `http.stream` has failed: Broken { at: -2 }\n200 Broken /broken-piece 0 Division by zero.\n", $one('/made?5,-1') === null || $one('/made?5,-2') === null || $one('/broken-piece?0') === null ? '' : $endings());
+    same("{$how}: none that never began, and no other answer", [500, 204, 'Hello', 'other', ''], [$one('/made?-1')[0], $one('/nothing')[0], $one('/hello')[2], $one('/made?5,other')[2], $endings()]);
+    fwrite($socket = connect($port), $get('/until?1000'));
+    fread($socket, 1000);
+    fclose($socket);
+    same("{$how}: one whose client left", "200 Left /until 0 -\n", $endings());
+    // Its function is over long before, and the last of it has not gone yet.
+    fwrite($socket = connect($port), $get('/made?2600000,60000'));
+    fread($socket, 1000);
+    $early = $endings();
+    fclose($socket);
+    same("{$how}: or left with the last of it", ['', "200 Left /made 1 -\n"], [$early, $endings()]);
+    fwrite($socket = connect($port), $get('/made?2600000,60000') . $get('/hello'));
+    usleep(150_000);
+    $r = $streamed($socket);
+    same("{$how}: or took it late, and asked for more", [2_660_000, 'Hello', "200 Whole /made 1 -\n"], [strlen($r[2]), response($socket)[2], $endings()]);
+    same("{$how}: a mistake in there is nobody's", [true, "200 Whole /made 0 -\n", 'Hello'], [$one('/made?-3,5,-3')[4], $endings(), $one('/hello')[2]]);
 
     // Stopping: a stream that asks ends by itself, and one that waits for its client goes on.
     fwrite($events = connect($port), $get('/events'));

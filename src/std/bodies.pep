@@ -39,6 +39,15 @@ fn http.saveUpload(upload: http.Upload, path: string) fails file.Problem { @bodi
 // The same with the whole body of a request.
 fn http.saveBody(request: http.Request, path: string) fails file.Problem { @bodies_save(request.file, request.body, path)? }
 
+// At most `length` bytes of a file that a form sent, from the byte `from` on, whether it is in memory or in a file. As file.part gives them.
+fn http.part(upload: http.Upload, from: int, length: int): string fails file.Problem {
+    if from < 0 { @stop(@place(@word("")), @word("`http.part` counts from the start of the file, where the first byte is 0, and got {from}. For the last 12 bytes write `http.part(upload, upload.size - 12, 12)`.")) }
+    if length < 0 { @stop(@place(@word("")), @word("`http.part` gives so many bytes, 0 or more, and got {length}. Write it like `http.part(upload, 0, 12)`.")) }
+    if upload.path != "" { return file.part(upload.path, from, length)? }
+    let start = from.min(upload.body.len)
+    upload.body.slice(start, start + length.min(upload.body.len - start))
+}
+
 fn @bodies_save(from: string, body: string, path: string) fails file.Problem {
     if from == "" {
         // Two requests can save to the same place at once, in two workers, and somebody may read there. So it gets its name when all is
@@ -118,7 +127,7 @@ fn @bodies_sweep(folder: string) {
 
 // Whether this request has a body that is looked at while it comes in: a form, one in chunks, or a large one.
 fn @bodies_takes(s: int, data: int, head: int): bool {
-    if @load(s + 2400) == 0 || (@load(s + 232) == 0 && @load(s + 360) == 0) { return false }
+    if @load(s + 232) == 0 && @load(s + 360) == 0 { return false }
     // The server refuses these two.
     if @load(s + 360) == 1 && (@load(s + 256) == 0 || @load(s + 272) == 1) { return false }
     if @load(s + 360) == 1 || @load(s + 232) > @load(s + 2416) { return true }
@@ -133,6 +142,7 @@ fn @bodies_takes(s: int, data: int, head: int): bool {
 fn @bodies_begin(s: int, c: int, socket: int, data: int, total: int) {
     let scratch = @get(0)
     @store(s + 2440, 0)
+    @store(s + 296, @load(s + 72))
     let head = @load(s + 224)
     let b = @map_memory(131072 + 65536 + @load(s + 136) + 2097152)
     @store(@get(27) + socket * 8, b)
@@ -202,7 +212,8 @@ fn @bodies_read(s: int, c: int, socket: int, b: int) {
         @http_close(s, socket)
         return
     }
-    if count > 262144 { @store(s + 296, @load(s + 72)) }
+    // All of this place goes back to Linux when nothing large came for a while, also what smaller pieces have touched.
+    @store(s + 296, @load(s + 72))
     // There is no limit for all of it, only for how long nothing comes.
     @store(c + 48, @load(s + 72) + 30)
     let scratch = @get(0)
@@ -577,16 +588,22 @@ fn @bodies_drop(s: int, files: int) {
 // The path of the file with the body, when that is one and no form.
 fn @bodies_file(s: int): string {
     let files = @load(@get(46) + 440)
-    if files == 0 || @load(files) == 0 || @load(s + 232) != 0 { return "" }
+    if @load(files) == 0 || @load(s + 232) != 0 { return "" }
     @value(@bodies_path(s, files + 64))
 }
 
-// The path of a file of a form: `number` counts those that have a name. The body is that of the request that the server is about to answer, or of a copy
+// Which of the files of the request this one of a form is, or 0: `number` counts those that have a name. The body is that of the request that the server is about to answer, or of a copy
 // of it, when it starts with the word that belongs to its files.
-fn @bodies_upload(body: int, number: int): string {
+fn @bodies_upload(body: int, number: int): int {
     var task = @get(46) // BODIES ASYNC: if @load(task + 344) != 0 { task = @load(task + 344) }
-    if @get(27) == 0 { return "" }
+    if @get(27) == 0 { return 0 }
     let files = @load(task + 440)
-    if files == 0 || number >= @load(files) || @load(body + 8) < 36 || @equal(body + 16, files + 24, 36) == 0 { return "" }
-    @value(@bodies_path(@load(task + 464), files + 64 + number * 64))
+    if files == 0 || number >= @load(files) || @load(body + 8) < 36 || @equal(body + 16, files + 24, 36) == 0 { return 0 }
+    files + 64 + number * 64
+}
+
+fn @bodies_upload_path(one: int): string {
+    if one == 0 { return "" }
+    var task = @get(46) // BODIES ASYNC: if @load(task + 344) != 0 { task = @load(task + 344) }
+    @value(@bodies_path(@load(task + 464), one))
 }

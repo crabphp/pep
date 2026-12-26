@@ -26,7 +26,7 @@ fn file.open(path: string): file.Reader fails file.Problem {
     @store(table + 56, count)
     let reader = file.Reader { id: count * 1048576 + opened }
     @lines_begin(table + opened * 64, reader.id)
-    // ATTEMPT: @async_holds(table + opened * 64 + 48) // STREAM: @stream_holds(reader.id, 0) // HOLDS: @http_holds(table + opened * 64 + 56)
+    // ATTEMPT: @async_holds(table + opened * 64 + 48) // HOLDS: @http_holds(table + opened * 64 + 56)
     // Linux opens some things that cannot be read, such as a folder, and says so only here.
     let problem = @lines_more(opened)
     if problem < 0 {
@@ -75,14 +75,13 @@ fn @lines_give_back(attempt: int, isRight: bool) {
     }
 }
 
-// The files of a request that is over: closed after a mistake.
-fn @lines_held_over(task: int, isRight: bool) {
+// The files of a request that is over, or of what it has left them to: closed, or left to `next`.
+fn @lines_held_by(owner: int, next: int) {
     var opened = 1
-    while @load(task + 496) > 0 && @get(15) != 0 && opened < 1048576 {
+    while @load(owner + 496) > 0 && @get(15) != 0 && opened < 1048576 {
         let place = @get(15) + opened * 64
-        if @load(place) != 0 && @load(place + 56) == task {
-            // HOLDS: @http_lets_go(place + 56)
-            if !isRight { @lines_close(opened) }
+        if @load(place) != 0 && @load(place + 56) == owner {
+            if next == 0 { @lines_close(opened) } // HOLDS: if next != 0 { @http_hands_on(place + 56, next) }
         }
         opened += 1
     }

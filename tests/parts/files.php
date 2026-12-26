@@ -85,6 +85,46 @@ $expected = <<<'TEXT'
 
     TEXT;
 modes('files', str_replace('DIR', $directory, $source), $expected);
+// A part of a file, in every mode of memory, and of a large one, which is never read as a whole.
+file_put_contents("{$directory}/digits", '0123456789');
+file_put_contents("{$directory}/parts", $random = random_bytes(3_000_000));
+posix_mkfifo("{$directory}/pipe", 0o600);
+$sparse = fopen("{$directory}/sparse", 'w');
+fwrite($sparse, "\x89PNG\r\n\x1a\nthe start");
+ftruncate($sparse, 1 << 30);
+fclose($sparse);
+modes('parts of a file', strtr(<<<'PEP'
+    fn part(name: string, from: int, length: int): string { file.part(name, from, length) catch { file.Problem { problem } -> problem } }
+    print([part("DIR/digits", 0, 4), part("DIR/digits", 8, 4), part("DIR/digits", 9, 1), part("DIR/digits", 10, 1), part("DIR/digits", int.max, int.max), part("DIR/digits", 3, 0), part("DIR/digits", 2, int.max)].join("|"))
+    for name in ["DIR", "DIR/nowhere", "DIR/pipe", ""] { print(part(name, 0, 5)) }
+    print(crypto.sha256(part("DIR/parts", 1234, 2500000)))
+    print(crypto.sha256(part("DIR/parts", 1000001, int.max)))
+    PEP, ['DIR' => $directory]), "0123|89|9||||23456789\nit is a directory\nthere is no such file\nit is no file with an end, but a device or a pipe\nthere is no such file\n"
+    . hash('sha256', substr($random, 1234, 2_500_000)) . "\n" . hash('sha256', substr($random, 1_000_001)) . "\n");
+[$output, $errors, $status] = program(strtr(<<<'PEP'
+    print(file.part("DIR/sparse", 0, 8)?.hex())
+    print(file.part("DIR/sparse", 1, 3)?)
+    print(file.part("DIR/sparse", file.size("DIR/sparse")? - 5, 12)?.len)
+    for line in file.read("/proc/self/status")?.lines() { if line.startsWith("VmHWM") { print(line.slice(6).trim().split(" ")[0]) } }
+    PEP, ['DIR' => $directory]));
+$lines = explode("\n", $output);
+same('the start of a file of 1 GB', ['89504e470d0a1a0a', 'PNG', '5', true], [$lines[0], $lines[1] ?? $errors, $lines[2] ?? null, (int) ($lines[3] ?? 99_999) < 400 ?: $output]);
+unlink("{$directory}/sparse");
+foreach (['-3, 5' => '`file.part` counts from the start of the file, where the first byte is 0, and got -3. For the last 12 bytes write `file.part(path, file.size(path)? - 12, 12)`.', '0, -1' => '`file.part` gives so many bytes, 0 or more, and got -1. Write it like `file.part(path, 0, 12)`.'] as $values => $message) {
+    same("a part {$values}", ['', "test.pep:1:7  {$message}\n", 1], program("print(file.part(\"{$directory}/digits\", {$values})?)"));
+}
+// The same of an upload, here one that a test makes up, in memory and in a file.
+$made = 'http.Upload { name: "f", file: "a", body: "0123456789" }';
+modes('parts of an upload', strtr(<<<'PEP'
+    fn part(upload: http.Upload, from: int, length: int): string { http.part(upload, from, length) catch { file.Problem { problem } -> problem } }
+    for upload in [MADE, http.Upload { name: "f", file: "a", body: "", path: "DIR/digits" }] {
+        print([part(upload, 0, 4), part(upload, 8, 4), part(upload, 9, 1), part(upload, 10, 1), part(upload, int.max, int.max), part(upload, 3, 0), part(upload, 2, int.max)].join("|"))
+    }
+    print(part(http.Upload { name: "f", file: "a", body: "", path: "DIR/nowhere" }, 0, 5))
+    PEP, ['DIR' => $directory, 'MADE' => $made]), "0123|89|9||||23456789\n0123|89|9||||23456789\nthere is no such file\n");
+foreach (['-3, 5' => '`http.part` counts from the start of the file, where the first byte is 0, and got -3. For the last 12 bytes write `http.part(upload, upload.size - 12, 12)`.', '0, -1' => '`http.part` gives so many bytes, 0 or more, and got -1. Write it like `http.part(upload, 0, 12)`.'] as $values => $message) {
+    same("a part {$values} of an upload", ['', "test.pep:1:7  {$message}\n", 1], program("print(http.part({$made}, {$values})?)"));
+}
 same('what was written is there', md5($long . $long), md5_file("{$directory}/long2"));
 same('others may read a new file, as the umask says', 0o666 & ~umask(), fileperms("{$directory}/long2") & 0o777);
 array_map(unlink(...), glob("{$directory}/more/{,.}[!.]*", GLOB_BRACE) ?: []);

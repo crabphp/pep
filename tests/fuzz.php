@@ -28,7 +28,7 @@ final class Damage
         '0', '1', 'a', 'f', '-1', '+1', '0x1', '00000000', 'ffffffff', '7fffffffffffffff', 'fffffffffffffff', 'ffffffffffffffffffff', '9223372036854775807', '99999999999999999999', "0\r\n\r\n", "5\r\nabcde\r\n", ';a=b',
         'Content-Length: 5', 'Content-Length: 0', 'Content-Length: 70000', 'Transfer-Encoding: chunked', 'Transfer-Encoding: gzip', 'Expect: 100-continue', 'Connection: close', 'Connection: keep-alive', 'Host: x', 'HTTP/1.0', 'HTTP/1.1', 'HTTP/2.0',
         'Content-Type: multipart/form-data; boundary=B', 'Content-Type: multipart/form-data; boundary=', 'Content-Type: multipart/form-data; boundary="B"', 'Content-Type: application/x-www-form-urlencoded', 'Content-Type', 'Content-Disposition', 'content-disposition: form-data; name="n"', 'filename="', 'filename=a', 'name="', 'name=',
-        'Cookie: a=%41; b=%; =; a', 'If-Modified-Since: Sun, 06 Nov 2094 08:49:37 GMT', 'GET', 'POST', 'HEAD', "GET /next HTTP/1.1\r\nHost: x\r\n\r\n", '[', ']', '{', '}', '\\u', '\\ud83d', '1e999', '[[[[[[[[', '://', '@', '[::1]',
+        'Cookie: a=%41; b=%; =; a', 'If-Modified-Since: Sun, 06 Nov 2094 08:49:37 GMT', 'Range: bytes=1-3', 'GET', 'POST', 'HEAD', "GET /next HTTP/1.1\r\nHost: x\r\n\r\n", '[', ']', '{', '}', '\\u', '\\ud83d', '1e999', '[[[[[[[[', '://', '@', '[::1]',
     ];
 
     public function __construct(private readonly int $seed) {}
@@ -64,7 +64,7 @@ final class Damage
     private function one(): string
     {
         $path = $this->pick(['/', '/a', '/%41/b', '/static/a.txt', '/static/%2e%2e/secret', '/static/', '/a?' . $this->text(8), '/?a=1&b=%41+c&a=2&n=5&f=1.5&on=on&all=1&all=2']);
-        $more = $this->pick(['', '', "Connection: close\r\n", "Expect: 100-continue\r\n", "Cookie: a=1; b=%3B%41; {$this->text(4)}\r\n", "X-Text: \t" . str_repeat('t', mt_rand(0, 200)) . "\t \r\n", "If-Modified-Since: Sun, 06 Nov 2094 08:49:37 GMT\r\n"]);
+        $more = $this->pick(['', '', "Connection: close\r\n", "Expect: 100-continue\r\n", "Cookie: a=1; b=%3B%41; {$this->text(4)}\r\n", "X-Text: \t" . str_repeat('t', mt_rand(0, 200)) . "\t \r\n", "If-Modified-Since: Sun, 06 Nov 2094 08:49:37 GMT\r\n", "Range: bytes=" . $this->pick(['', mt_rand(0, 9)]) . '-' . $this->pick(['', mt_rand(0, 9), '99999999999999999999']) . "\r\n", "Range: bytes={$this->text(3)}\r\n"]);
         $version = $this->pick(['1.1', '1.1', '1.1', '1.0']);
         if (mt_rand(0, 3) === 0) {
             return $this->pick(['GET', 'HEAD', 'DELETE']) . " {$path} HTTP/{$version}\r\nHost: x\r\n{$more}\r\n";
