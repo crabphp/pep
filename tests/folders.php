@@ -223,6 +223,7 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
         'a file that is too large, of a known length' => [413, $head('/big', '', 40_000_000) . $some(30_000_001)],
         'a file of a form' => [413, $head('/big', $type, 50_000_000) . $line . $some(30_000_010)],
         'fields that are too large' => [413, $head('/big', $type, 50_000_000) . "--B\r\nContent-Disposition: form-data; name=\"f\"\r\n\r\n" . $some(1_048_577)],
+        'the lines of a part, all there' => [431, $head('/big', $type, 50_000_000) . "--B\r\nContent-Disposition: form-data; name=\"" . str_repeat('a', 17_000) . "\"\r\n\r\n"],
         'the lines of a part' => [431, $head('/big', $type, 50_000_000) . "--B\r\nContent-Disposition: form-data; name=\"" . str_repeat('a', 17_000)],
         'too many files' => [413, $head('/big', $type, 50_000_000) . str_repeat("{$line}x\r\n", 101)],
         'a wrong chunk' => [400, $head('/big', '', null) . "5\r\nabcdefg\r\n"],
@@ -235,6 +236,29 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     usleep(50_000);
     same("{$how}: nothing is left of those", [[], true], [$folder(), $files() <= $before + 10]);
 
+    // Marks with nothing in between, and never an empty line, for which each of them looked through all the rest.
+    $body = str_repeat("--B\r\n", 150_000) . "--B--\r\n";
+    $start = microtime(true);
+    same("{$how}: a hundred thousand marks", [200, true], [ask($head('/form', $type, strlen($body)) . $body, $port)[0] ?? null, microtime(true) - $start < 2]);
+    // The lines of a part that end in a mark which is not all here have to wait like all others, and there is only so much room. More of them
+    // came to lie over the head of the request, and with it another one could be written there, behind the back of a proxy. That takes many
+    // bytes in one piece: the connection has to know large ones, and the worker something else to do.
+    $forged = "GET /big HTTP/1.1\r\nHost: forged\r\nX: ";
+    foreach ([90_000, 300_000] as $size) {
+        $socket = connect($port, 60);
+        for ($i = 0; $i < 6; $i++) {
+            fwrite($socket, $head('/put?length', '', 900_000) . $some(900_000));
+            response($socket);
+        }
+        fwrite($socket, $head('/form?late', '', 3) . 'abc');
+        usleep(10_000);
+        fwrite($socket, $head('/form', "Content-Type: {$multipart}\r\n", 400_000) . str_pad("--B\r\n" . str_repeat('a', 98_302) . $forged, $size, 'b') . "\r\n--B");
+        response($socket);
+        usleep(20_000);
+        @fwrite($socket, "--\r\n" . str_repeat('c', 400_000 - $size - 9));
+        $r = response($socket);
+        same("{$how}: {$size} bytes of lines in a part", [431, '431 Request Header Fields Too Large /form x', $worker], [$r[0] ?? null, $r[2] ?? null, (int) file_get_contents("/proc/{$pid}/task/{$pid}/children")]);
+    }
     // Going on, for a client that asks first.
     fwrite($socket = connect($port), $get('/hello') . $head('/put', "Expect: 100-continue\r\n", 5000));
     same("{$how}: a go", ['Hello', "HTTP/1.1 100 Continue\r\n\r\n"], [response($socket)[2], fgets($socket) . fgets($socket)]);

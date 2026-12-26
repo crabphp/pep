@@ -282,24 +282,25 @@ fn @bodies_parts(s: int, b: int, given: int, size: int) {
             break
         }
         if @load(b + 88) == 0 {
-            // From the new line behind the mark on, as there can be no lines at all.
-            let end = @find(text, @word("\r\n\r\n"), at)
-            // A mark before that is the end of this part, which has no more to it then.
-            if end < length { @store(text + 8, length.min(end + 4 + markSize)) }
+            // From the new line behind the mark on, as there can be no lines at all. First the next mark, and no further than
+            // the lines of a part may go: there can be a mark every few bytes, and an empty line nowhere.
+            @store(text + 8, length.min(at + 20000))
             let found = @bodies_mark(text, mark, at + 2)
+            @store(text + 8, found)
+            let end = @find(text, @word("\r\n\r\n"), at)
             @store(text + 8, length)
-            if found < end + 4 && found < length {
-                let after = @http_after_spaces(text, found + markSize)
-                if after + 2 > length && after - found < 1000 { break }
-                if @http_mark_ends(text, found + markSize) {
-                    @store(b + 88, if @load_byte(from + found + markSize) == 45 { 2 } else { 0 })
-                    at = after
-                    continue
-                }
-            }
-            if end == length {
-                if length - at > 16384 { @store(b + 144, 431) }
+            // Never more of them in one part, however they come in. What waits here has only so much room.
+            if end - at > 16384 + if end == length { markSize } else { 0 } {
+                @store(b + 144, 431)
                 break
+            }
+            if end == found {
+                // The mark is the end of this part, which has no more to it then.
+                let after = @http_after_spaces(text, found + markSize)
+                if found == length || after + 2 > length { break }
+                @store(b + 88, if @load_byte(from + found + markSize) == 45 { 2 } else { 0 })
+                at = after
+                continue
             }
             // The empty line can be the start of a mark that is not all here.
             let rest = length - end - 2
@@ -338,14 +339,15 @@ fn @bodies_parts(s: int, b: int, given: int, size: int) {
     if @load(b + 144) == 0 { @copy(b + 32768, from + at, length - at) }
 }
 
-// The next mark from here on that is one, or of which nobody can say it yet. Or else the length of the text.
+// The next mark from here on that is one, or of which nobody can say it yet. Or else the length of the text. One with a
+// thousand spaces behind it is none, as those would have to wait too.
 fn @bodies_mark(text: int, mark: int, from: int): int {
     let length = @load(text + 8)
     let size = @load(mark + 8)
     var at = @find(text, mark, from)
     while at < length {
         let after = @http_after_spaces(text, at + size)
-        if after + 2 > length || @http_mark_ends(text, at + size) { return at }
+        if after - at < 1000 && (after + 2 > length || @http_mark_ends(text, at + size)) { return at }
         at = @find(text, mark, at + 2)
     }
     length
