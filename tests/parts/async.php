@@ -143,6 +143,73 @@ foreach ([
         user.name })
         print("{(async.wait(some) ?? User { name: "?" }).name} {(async.wait(nobody) ?? User { name: "?" }).name} {text.join(",")}")
         PEP, "Dau ? no a,bb\n"],
+    'a piece that fails' => [<<<'PEP'
+        error Gone { name: string, seen: list<string> = [] }
+        error Closed
+        error Late { days: int }
+        fn find(name: string): User fails Gone, Closed {
+            turn()
+            if name.len == 1 { fail Gone { name: name + "?", seen: [name, "x" + name] } }
+            if name.len == 2 { fail Closed }
+            User { name: name + "!" }
+        }
+        fn tell(task: async.Task<User, Gone | Closed>): string {
+            (async.wait(task) catch { Gone { name, seen } -> User { name: name + seen.join("+") }, Closed -> User { name: "closed" } }).name
+        }
+        let all = ["a", "bb", "ccc"].map(fn(name) { async.start(fn() { find(name)? }) })
+        print(all.map(tell).join(" "))
+        print(all.reversed().map(tell).join(" "))
+        let sure: async.Task<User> = async.start(fn() { find("a") catch { _ -> User { name: "none" } } })
+        print(async.wait(sure).name + async.wait(all[2])?.name)
+        // At once, before anybody waits, and with a mark of the piece itself.
+        let quick = async.start(fn() { if all.len == 3 { fail Late { days: all.len } }
+        "no" })
+        print("{async.wait(quick) catch { Late { days } -> "late {days}" }}")
+        // Through a piece that waits for another one.
+        let outer = async.start(fn() {
+            let inner = async.start(fn() { find("z")? })
+            turn()
+            async.wait(inner)?.name + "."
+        })
+        print(async.wait(outer) catch { Gone { name, seen } -> name + seen.join("-"), Closed -> "closed" })
+        fn started(name: string): async.Task<User, Gone | Closed> { async.start(fn() { find(name)? }) }
+        fn first(names: list<string>): string fails Gone, Closed {
+            let tasks = names.map(started)
+            var out = ""
+            for task in tasks { out += async.wait(task)?.name }
+            out
+        }
+        print(first(["ddd", "eee"])?)
+        print(first(["ddd", "e", "ff"]) catch { Gone { seen } -> seen.join(","), Closed -> "closed" })
+        // What a later piece writes there does not change it.
+        let one = async.start(fn() { find("q")? })
+        let before = async.wait(one) catch { Gone { seen } -> User { name: "f", tags: seen }, Closed -> User { name: "g" } }
+        for i in 0..20 { async.wait(async.start(fn() { find("name{i}")? })) catch { _ -> continue } }
+        print(before.tags.join(",") + tell(one))
+        PEP, "a?a+xa closed ccc!\nccc! closed a?a+xa\nnoneccc!\nlate 3\nz?z-xz\nddd!eee!\ne,xe\nq,xqq?q+xq\n"],
+    'a map in which some fail' => [<<<'PEP'
+        error Gone { name: string, seen: list<string> = [] }
+        error Closed
+        fn work(n: int): list<string> fails Gone, Closed {
+            time.sleep(if n % 2 == 0 { 0.01 } else { 0 })
+            if n == 4 { fail Gone { name: "four" + "!", seen: ["s{n}"] } }
+            if n == 7 { fail Closed }
+            print("did {n}")
+            ["n{n}", "x"]
+        }
+        fn shown(all: list<int>, limit: int): string {
+            let done = async.map(all, work, limit) catch { Gone { name, seen } -> [[name], seen], Closed -> [["closed"]] }
+            done.map(fn(one) { one.join("+") }).join(" ")
+        }
+        print(shown([1, 2, 3], 2))
+        print(shown([1, 4, 7, 6, 5], 3))
+        print(shown([7, 4, 1], 1))
+        print(shown([], 1))
+        let again = async.map([[1, 2], [3, 4], [7]], fn(row) { async.map(row, fn(n) { work(n)?.len }, 1)?.sum() }, 1) catch { Gone { name } -> [name.len], Closed -> [] }
+        print(again.sum())
+        print(async.map(["a"], fn(name): string? fails Closed { if name == "b" { fail Closed }
+        none })?[0] ?? "none")
+        PEP, "did 1\ndid 3\ndid 2\nn1+x n2+x n3+x\ndid 1\nfour! s4\nclosed\n\ndid 1\ndid 2\ndid 3\n5\nnone\n"],
     'large results' => ["let all = async.map([1, 2, 3], fn(n) { turn()\n \"x\".repeat(n * 1500000) }, 2)\nprint(all.map(fn(text) { text.len }).sum())", "9000000\n"],
 ] as $name => [$source, $expected]) {
     modes($name, preg_match('/\bturn\(|slow|User|Shape|Later/', $source) === 1 ? $start . $source : $source, $expected);
@@ -203,8 +270,17 @@ same('what a script does goes on while pieces wait, and the other way round', ["
     var last = 0
     for n in 0..5000 { last = async.wait(async.start(fn() { n })) }
     print(last)
+    error Gone { text: string }
+    let bytes = status("VmRSS:")
+    var failed = 0
+    for n in 0..2000 {
+        let all = async.map([1, 2, 3, 4], fn(i) { if i == 3 { fail Gone { text: "gone {n}".repeat(100) } }
+        "text {n}".repeat(100) }, 2) catch { Gone { text } -> [text.slice(0, 1)] }
+        failed += all.len
+    }
+    print("{failed} {status("VmRSS:") - bytes < 1000}")
     PEP);
-same('20,000 pieces leave nothing behind', ["true true 0\n4999\n", '', 0], [$output, $errors, $status]);
+same('20,000 pieces leave nothing behind', ["true true 0\n4999\n2000 true\n", '', 0], [$output, $errors, $status]);
 
 // Mistakes.
 foreach ([
@@ -212,6 +288,8 @@ foreach ([
     'one that nobody waited for' => ["let zero = [0][0]\nasync.start(fn() { time.sleep(0.01)\n1 / zero })\nprint(\"end\")", ["end\n", "test.pep:3:3  Division by zero.\n", 1]],
     'in a piece of a piece' => ["let zero = [0][0]\nlet a = async.start(fn() { async.start(fn() { 1 / zero })\ntime.sleep(0.01)\n5 })\nprint(async.wait(a))", ['', "test.pep:2:49  Division by zero.\n", 1]],
     'in a map no other one starts' => ["let zero = [0][0]\nprint(async.map([1, 2, 3, 4, 5, 6], fn(n) { print(n)\ntime.sleep(if n == 2 { 0.02 } else { 0.3 })\nif n == 2 { 1 / zero } else { n } }, 2).sum())", ["1\n2\n", "test.pep:4:15  Division by zero.\n", 1]],
+    'a failure at the top' => ["let a = async.start(fn() { file.read(\"/there/is/none\")? })\nprint(\"before\")\nprint(async.wait(a)?)", ["before\n", "test.pep:3:20  file.Problem { path: /there/is/none, problem: there is no such file }\n", 1]],
+    'a mistake counts more than a failure' => ["let zero = [0][0]\nprint((async.map([1, 2], fn(n) { if n == 1 { time.sleep(0)\nfile.read(\"/there/is/none\")? }\n1 / zero }) catch { _ -> [5] }).len)", ['', "test.pep:4:3  Division by zero.\n", 1]],
     'the script makes one while pieces run' => ["let zero = [0][0]\nasync.start(fn() { time.sleep(5)\nprint(\"never\")\n1 })\nprint(1 / zero)", ['', "test.pep:5:9  Division by zero.\n", 1]],
     'calls without end' => ["fn deep(n: int): int { deep(n + 1) + 1 }\nlet a = async.start(fn() { deep(1) })\nprint(async.wait(a))", ['', null, 1]],
     'too many at once' => ["for i in 0..1001 { async.start(fn() { time.sleep(1)\ni }) }", ['', "test.pep:1:20  Too many pieces of work at once: a request or a script can have 1000, and all requests of a worker together 3000. `async.map(items, work, 10)` starts the next one when one is over.\n", 1]],

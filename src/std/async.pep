@@ -16,10 +16,11 @@
 // Words of the runtime: 17 the places for results, 18 the first free one, 19 how many were ever used, 20 how many pieces
 // run in this process, 21 whether a script or a test has a loop now, 22 the last number that a place got.
 //
-// A place for a result has 64 bytes: 0 the result, 8 whether the piece runs (1), has given it (2) or made a mistake (3), 16 the
-// first task that waits for it, 24 its number, or 0 when nobody has it, 32 the next one of the same starter, or the next free
-// one. A number is never used twice, so one whose starter is over is noticed. Those of async.map are the first 24 bytes only,
-// in its own scratch memory.
+// A place for a result has 64 bytes: 0 the result, 8 whether the piece runs (1), has given it (2), made a mistake (3) or has
+// failed (3 and the number of the error, whose fields are the result then, as after any call that fails), 16 the first
+// task that waits for it, 24 its number, or 0 when nobody has it, 32 the next one of the same starter, or the next free one. A
+// number is never used twice, so one whose starter is over is noticed. Those of async.map are the first 24 bytes only, in its own
+// scratch memory.
 //
 // What a task knows from 256 on: the first place for a result of its pieces, 264 how many of them run, 272 whether it waits
 // until one of them is over, 280 whether one made a mistake, 304, only for a request and the script, how many run below
@@ -27,33 +28,48 @@
 // starter, 320 its work, 328 what that gets, 336 where async.map counts those that run, or 0, 344 the request or script it is part of.
 
 // `id` means something only here, and the checker lets nobody else make one.
-struct async.Task<T> { id: int }
+struct async.Task<T, fails E> { id: int }
 
-// Starts `work` beside what comes after this. async.wait gives what it gives.
-fn async.start<T>(work: fn(): T): async.Task<T> {
+// Starts `work` beside what comes after this. async.wait gives what it gives, and fails with what it fails with.
+fn async.start<T, E>(work: fn(): T fails E): async.Task<T, E> {
     async.Task {
         id: @async_start(@word(fn(_: int) {
-            let value = work()
+            // Only the word that comes back, which is the result or what is known about the failure.
+            let call: fn(): int = @value(@word(work))
+            let value = call()
+            let problem = @failure(work)
             let before = @async_to_starter()
-            @async_done(@kept(value), before)
+            @async_done(@kept(work, problem, value), problem, before)
         }))
     }
 }
 
 // The result, as soon as it is there. Also a second time.
-fn async.wait<T>(task: async.Task<T>): T { @value(@async_wait(task.id)) }
+fn async.wait<T, E>(task: async.Task<T, E>): T fails E {
+    // Like a function that can fail it leaves the number of the error behind.
+    let ask: fn(int): T fails E = @value(@word(@async_wait))
+    ask(task.id)?
+}
 
-// Calls `work` for each item, for `limit` of them at the same time, and gives the results in the order of the items.
-fn async.map<T, R>(items: list<T>, work: fn(T): R, limit: int = 10): list<R> {
-    let results = @async_all(items.len, limit, @word(fn(i: int) {
-        let value = work(items[i])
+// Calls `work` for each item, for `limit` of them at the same time, and gives the results in the order of the items. When one
+// fails it starts no more, and fails like the first of them, in that order.
+fn async.map<T, R, E>(items: list<T>, work: fn(T): R fails E, limit: int = 10): list<R> fails E {
+    let places = @async_all(items.len, limit, @word(fn(i: int) {
+        let call: fn(T): int = @value(@word(work))
+        let value = call(items[i])
+        let problem = @failure(work)
         let before = @async_to_starter()
-        @async_done(@kept(value), before)
+        @async_done(@kept(work, problem, value), problem, before)
     }))
-    let all: list<R> = @value(results)
-    var mine = all
-    @freed(all)
-    mine
+    // It runs when the copy is made that this gives.
+    defer { for i in 0..items.len { if @load(places + i * 24 + 8) != 0 { @freed(work, @async_problem(places + i * 24), @load(places + i * 24)) } } }
+    let count = items.len
+    let copied = fn(): list<R> fails E {
+        let outcome: fn(int): list<R> fails E = @value(@word(@async_outcome))
+        // Made in here, as what was there before is not copied on the way out.
+        outcome(@async_together(places, count))?
+    }
+    copied()?
 }
 
 fn @async_stop(problem: int) { @stop(@place(@word("")), problem) }
@@ -122,9 +138,9 @@ fn @async_piece(place: int) {
     @set(1, task + 512)
     // Its connection to the database first, as its own pieces may wait for one.
     @task_settle()
-    let isRight = @async_settle() && @load(place + 8) == 2
+    let isRight = @async_settle() && @load(place + 8) != 1
     // Nothing waits from here on.
-    @store(place + 8, if isRight { 2 } else { 3 })
+    if !isRight { @store(place + 8, 3) }
     let starter = @load(task + 296)
     let root = @load(task + 344)
     let group = @load(task + 336)
@@ -133,6 +149,8 @@ fn @async_piece(place: int) {
     @set(20, @get(20) - 1)
     if group != 0 { @store(group, @load(group) - 1) }
     if !isRight { @store(starter + 280, 1) }
+    // async.map starts no more.
+    if group != 0 && @load(place + 8) > 3 { @store(group + 8, 1) }
     if @load(starter + 272) == 1 {
         @store(starter + 272, 0)
         @task_ready(starter)
@@ -160,17 +178,25 @@ fn @async_to_starter(): int {
     @load(heap + 8)
 }
 
-fn @async_done(result: int, before: int) {
+fn @async_done(result: int, problem: int, before: int) {
     let task = @get(46)
     // What async.start keeps goes with all memory of the starter, so nobody has to free it.
     if @load(task + 336) == 0 { @store(@get(1) + 8, before) }
     @set(1, task + 512)
     let place = @load(task + 288)
     @store(place, result)
-    @store(place + 8, 2)
+    @store(place + 8, if problem == 0 { 2 } else { 3 + problem })
 }
 
 // Waiting
+
+fn @async_problem(place: int): int { if @load(place + 8) > 3 { @load(place + 8) - 3 } else { 0 } }
+
+// What is in a place, as a function that can fail gives it: the number of the error goes into word 6, and else a 0.
+fn @async_outcome(place: int): int {
+    @set(6, @async_problem(place))
+    @load(place)
+}
 
 fn @async_wait(id: int): int {
     let place = @get(17) + id % 1048576 * 64
@@ -185,7 +211,7 @@ fn @async_wait(id: int): int {
         while @load(place + 8) == 1 { @task_wait(3600) }
     }
     if @load(place + 8) == 3 || @load(task + 280) == 1 { @leave() }
-    @load(place)
+    @async_outcome(place)
 }
 
 // Until one of its own pieces is over.
@@ -201,29 +227,41 @@ fn @async_lend() {
     // ASYNC MYSQL: if c != 0 && @load(c + 8) == 0 && @load(c + 24) % 2 == 0 { @mysql_end(c) }
 }
 
-// Gives a list in owned memory, with the results in it.
+// Gives the places with the results. Those of pieces that were not started, as one had failed, have a 0 at 8.
 fn @async_all(count: int, limit: int, work: int): int {
     if limit < 1 || limit > 1000 { @async_stop(@word("The limit of `async.map` can be 1 to 1000 pieces at once. This one is {limit}.")) }
     let task = @get(46)
-    let places = @scratch(count * 24 + 8)
-    // How many run.
+    let places = @scratch(count * 24 + 16)
+    // How many run, and whether one has failed.
     let group = places + count * 24
-    @store(group, 0)
+    @fill(places, 0, count * 24 + 16)
     if count > 0 { @async_lend() }
     for i in 0..count {
         while @load(group) >= limit { @async_rest(task) }
-        while @load(task + 280) == 0 && !@async_begin(places + i * 24, work, i, group) {
+        while @load(task + 280) == 0 && @load(group + 8) == 0 && !@async_begin(places + i * 24, work, i, group) {
             if @load(group) == 0 { @async_too_many() }
             @async_rest(task)
         }
-        if @load(task + 280) == 1 { break }
+        if @load(task + 280) == 1 || @load(group + 8) == 1 { break }
     }
     while @load(group) != 0 { @async_rest(task) }
     if @load(task + 280) == 1 { @leave() }
-    let list = @own_growing(16 + count * 8)
+    places
+}
+
+// The place of the first one that failed, or one with a list of all results, which only what copies it at once can use.
+fn @async_together(places: int, count: int): int {
+    let place = @scratch(32 + count * 8)
+    let list = place + 16
+    @store(place, list)
+    @store(place + 8, 2)
+    @store(list, 0)
     @store(list + 8, count)
-    for i in 0..count { @set_item(list, i, @load(places + i * 24)) }
-    list
+    for i in 0..count {
+        if @load(places + i * 24 + 8) > 3 { return places + i * 24 }
+        @set_item(list, i, @load(places + i * 24))
+    }
+    place
 }
 
 // The end of whoever may have started some: a request, or a piece. Waits for all of them, and says whether none made a mistake.

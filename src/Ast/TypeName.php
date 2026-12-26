@@ -11,7 +11,7 @@ final readonly class TypeName extends Node
     public function __construct(
         Position $position,
         public string $name,
-        /** @var list<TypeName> What is in `< >`, or in the `( )` of a function. */
+        /** @var list<TypeName> What is in `< >`, or in the `( )` of a function. With the name `|` they are errors, for an `E`. */
         public array $of = [],
         /** Whether there is a `?` after it. */
         public bool $isMaybe = false,
@@ -27,6 +27,9 @@ final readonly class TypeName extends Node
     public function written(): string
     {
         $of = implode(', ', array_map(static fn(self $type): string => $type->written(), $this->of));
+        if ($this->name === '|') {
+            return str_replace(', ', ' | ', $of);
+        }
         if ($this->name !== 'fn') {
             return $this->name . ($of === '' ? '' : "<{$of}>") . ($this->isMaybe ? '?' : '');
         }

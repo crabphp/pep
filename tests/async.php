@@ -98,6 +98,15 @@ $until = static function (int $port, string $path, string $wanted): string {
 
 $source = <<<'PEP'
     struct Page { a: string, b: list<string>, c: string? }
+    error Refused { path: string, tries: list<int> }
+    error Tired
+
+    fn risky(mark: string, n: int): list<string> fails Refused, Tired {
+        time.sleep(if n % 2 == 0 { 0.005 } else { 0 })
+        if n == 3 { fail Refused { path: mark + "{n}", tries: [n, n * 2] } }
+        if n == 4 { fail Tired }
+        [mark, "{n}"]
+    }
 
     fn slow(text: string, seconds: float): string {
         time.sleep(seconds)
@@ -150,6 +159,17 @@ $source = <<<'PEP'
                 shared.add("forgotten", 1, 600) })
                 "answer"
             }
+            "/fails" -> {
+                // Failures cross from piece to piece while other requests do the same.
+                let one = async.start(fn() { risky(mark, n % 5)? })
+                let two = async.start(fn() { async.wait(one)?.join("+") })
+                let all = async.map([1, 2, n % 5, 5], fn(i) { risky(mark, i)?.join("-") }, 2) catch {
+                    Refused { path, tries } -> [path, "{tries.sum()}"]
+                    Tired -> ["tired"]
+                }
+                let first = async.wait(two) catch { Refused { path, tries } -> "{path}/{tries.len}", Tired -> "tired" }
+                first + " " + all.join(" ")
+            }
             "/count" -> "{shared.count("finished")} {shared.count("forgotten")}"
             "/many" -> {
                 var numbers: list<int> = []
@@ -191,6 +211,25 @@ foreach ([0 => 'normal', 2 => 'junk and reuse'] as $checking => $mode) {
     same("the line of the piece is in the log ({$mode})", 3, substr_count((string) file_get_contents($log), "Division by zero."));
     same("a mistake of the request while its piece waits ({$mode})", ['500 Internal Server Error! /own!', '200 10 0'], [ask($port, '/own'), ask($port, '/count')]);
     same("one that nobody waits for is over before the answer ({$mode})", ['200 answer', '200 10 1'], [ask($port, '/forgotten'), ask($port, '/count')]);
+
+    // Pieces that fail, in requests that take turns.
+    $sockets = [];
+    for ($i = 0; $i < 60; $i++) {
+        $sockets[$i] = begin($port, "/fails?{$i}");
+    }
+    $wrong = [];
+    foreach ($sockets as $i => $socket) {
+        $n = $i % 5;
+        $expected = '200 ' . match ($n) {
+            3 => "{$i}#3/2 {$i}#3 9",
+            4 => 'tired tired',
+            default => "{$i}#+{$n} {$i}#-1 {$i}#-2 {$i}#-{$n} {$i}#-5",
+        };
+        if (($got = finish($socket)) !== $expected) {
+            $wrong[] = [$i, $got];
+        }
+    }
+    same("pieces that fail ({$mode})", [], $wrong);
 
     // Requests that take turns, each with its own.
     $sockets = [];
@@ -245,7 +284,7 @@ for ($i = 0; $i < 80; $i++) {
         // As many places for tasks as it ever needs at once, each with what the last one had.
         $before[0] = $memory($own);
     }
-    $sockets = array_map(static fn(int $n): mixed => begin($port, ['/many?1000', '/mistake?1', '/asked?1', '/mistake?3'][$n % 4]), range(0, 7));
+    $sockets = array_map(static fn(int $n): mixed => begin($port, ['/many?1000', '/mistake?1', '/fails?3', '/asked?1', '/mistake?3', '/fails?4'][$n % 6]), range(0, 7));
     array_map(finish(...), $sockets);
 }
 same('60,000 pieces leave no files', $before[1], $files($own));

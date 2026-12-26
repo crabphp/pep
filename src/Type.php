@@ -51,6 +51,9 @@ final class Type
     /** @var array<string, self> Of functions that give this, by what they take and fail with. */
     private array $functions = [];
 
+    /** @var array<string, self> Of an error: the sets of failures that it is the first of, by all that are in them. */
+    private array $sets = [];
+
     private function __construct(
         public readonly string $name,
         /** What a list has in it. */
@@ -66,18 +69,58 @@ final class Type
         public readonly ?Signature $function = null,
         /** The `T` of something generic, while that is checked for any type. No program that runs has one. */
         public readonly bool $isParameter = false,
+        /** @var ?array<string, self> Of what stands for an `E` after `fails`: the errors, by name. An `E` that is not known yet can be one of them. */
+        public readonly ?array $failures = null,
     ) {}
 
     /** A new one each time: each `T` is only that of its own declaration. */
-    public static function parameter(string $name): self
+    public static function parameter(string $name, bool $isFailures = false): self
     {
-        return new self($name, isParameter: true);
+        return new self($name, isParameter: true, failures: $isFailures ? [] : null);
     }
 
-    /** @return list<self> What it is made of, but for the fields of a struct. */
+    /**
+     * What a function fails with, as what stands for an `E`: one object for each set, also for the empty one.
+     *
+     * @param array<string, self> $errors
+     */
+    public static function failures(array $errors): self
+    {
+        if ($errors === []) {
+            return self::$simple['no failure'] ??= new self('nothing', failures: []);
+        }
+        ksort($errors);
+        $first = $errors[array_key_first($errors)];
+        if (count($errors) === 1 && $first->isParameter) {
+            return $first;
+        }
+
+        return $first->sets[implode(' ', array_map(spl_object_id(...), $errors))] ??= new self(implode(' | ', array_keys($errors)), failures: $errors);
+    }
+
+    /** What the place for a function takes that says itself what it fails with, while nobody knows that yet. */
+    public static function anyFailure(): self
+    {
+        return self::$simple['any failure'] ??= new self('?', failures: []);
+    }
+
+    /** @return array<string, self> The errors that this stands for, or the `E` itself where that can be any. */
+    public function errors(): array
+    {
+        return $this->isParameter || $this === self::anyFailure() ? [$this->name => $this] : $this->failures ?? [];
+    }
+
+    /** Whether a function of this type may fail with something that it says itself. */
+    public function takesAnyFailure(): bool
+    {
+        return isset($this->function->fails['?']);
+    }
+
+    /** @return list<self> What it is made of, but for the fields of a struct. Of what it fails with only an `E`. */
     public function parts(): array
     {
-        return [...array_values(array_filter([$this->item, $this->inner, $this->key, $this->value])), ...$this->arguments, ...$this->function === null ? [] : [...$this->function->parameters, $this->function->result]];
+        return [...array_values(array_filter([$this->item, $this->inner, $this->key, $this->value])), ...$this->arguments, ...$this->function === null ? [] : [...$this->function->parameters, $this->function->result],
+            ...array_values(array_filter($this->function->fails ?? $this->failures ?? [], static fn(self $one): bool => $one->isParameter))];
     }
 
     /** Whether there is a `T` in it that stands for any type. */
@@ -243,6 +286,9 @@ final class Type
     /** "an `int`", "a `bool`", and only "`User`" for a type of the program: it is "a user", but "an usher". */
     public function described(): string
     {
+        if ($this->failures !== null) {
+            return $this->failures === [] && !$this->isParameter ? 'nothing' : "`{$this->name}`";
+        }
         $type = $this;
         while ($type->inner !== null) {
             $type = $type->inner;

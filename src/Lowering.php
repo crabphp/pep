@@ -1967,15 +1967,14 @@ final class Lowering
             }
             return;
         }
+        if ($node->function === '@failure') {
+            // The number of what the function that this is has just failed with, or 0.
+            $fails = $this->type($node->arguments[0])->function->fails ?? [];
+            $this->add($fails === [] ? new Constant($result ?? $this->allocate(Type::int()), 0) : new Ir\Call($result ?? $this->allocate(Type::int()), '@get', [$this->constant(Runtime::ERROR)]));
+            return;
+        }
         if ($node->function === '@kept' || $node->function === '@freed') {
-            // For the memory that std/async.pep takes from one task to another.
-            $type = $this->type($node->arguments[0]);
-            $value = $this->value($node->arguments[0]);
-            if ($type->isInMemory()) {
-                $this->add($node->function === '@kept' ? new Ir\Call($result ?? $this->allocate(Type::int()), Runtime::keep($type), [$value]) : new Ir\Call(null, Runtime::free($type), [$value]));
-            } elseif ($result !== null) {
-                $this->add(new Copy($result, $value));
-            }
+            $this->outcome($node, $result);
             return;
         }
         if ($node->function === '@invoke') {
@@ -2026,6 +2025,49 @@ final class Lowering
             return;
         }
         $this->callTo($node, $this->program->called($node), $result);
+    }
+
+    /**
+     * `@kept(work, problem, value)`: what `work` gave or failed with, copied into owned memory. `@freed` frees that.
+     * For std/async.pep, which takes it from one task to another, and cannot name the types of a failure.
+     */
+    private function outcome(Ast\Call $node, ?int $result): void
+    {
+        $signature = $this->type($node->arguments[0])->function ?? throw new \LogicException();
+        $isKept = $node->function === '@kept';
+        $result ??= $this->allocate(Type::int());
+        [$problem, $value] = $this->operands(array_slice($node->arguments, 1));
+        $isKept && $this->add(new Copy($result, $value));
+        $after = $this->newBlock();
+        $types = [0 => $signature->result];
+        foreach ($signature->fails as $error) {
+            $types[$error->error] = $error;
+        }
+        foreach ($types as $number => $type) {
+            // Of an error without fields there is only its number.
+            if (!$type->isInMemory() || ($number > 0 && $type->fields === [])) {
+                continue;
+            }
+            $next = $signature->fails === [] ? null : $this->newBlock();
+            if ($next !== null) {
+                $one = $this->newBlock();
+                $this->end(new BranchCompare(Comparison::Equal, $problem, $this->constant($number), $one, $next));
+                $this->start($one);
+            }
+            $this->add(new Copy($typed = $this->allocate($type), $value));
+            if ($isKept) {
+                $this->add(new Ir\Call($kept = $this->allocate(Type::int()), Runtime::keep($type), [$typed]));
+                $this->add(new Copy($result, $kept));
+            } else {
+                $this->add(new Ir\Call(null, Runtime::free($type), [$typed]));
+            }
+            if ($next !== null) {
+                $this->end(new Jump($after));
+                $this->start($next);
+            }
+        }
+        $this->end(new Jump($after));
+        $this->start($after);
     }
 
     private function callTo(Ast\Call $node, string $function, ?int $result): void
@@ -2335,8 +2377,18 @@ final class Lowering
         return [$given, $error];
     }
 
+    /** In a function that fails with what it is given, for a use where that is nothing: the call, and nothing that looks at a failure. */
+    private function callThatWorks(Ast\Call|CallValue|MethodCall $node, ?int $result): void
+    {
+        $result !== null && $this->type($node)->hasValue() ? $this->into($result, $node) : $this->statement($node, null);
+    }
+
     private function propagate(Propagate $node, ?int $result): void
     {
+        if ($this->failsOf($node->call) === []) {
+            $this->callThatWorks($node->call, $result);
+            return;
+        }
         $worked = $this->newBlock();
         $failed = $this->newBlock();
         $after = $this->newBlock();
@@ -2349,17 +2401,29 @@ final class Lowering
 
     private function catch(CatchFailures $node, ?int $result): void
     {
+        if ($this->failsOf($node->call) === []) {
+            $this->callThatWorks($node->call, $result);
+            return;
+        }
         $after = $this->newBlock();
         $next = $this->newBlock();
         [$given, $error] = $this->callThatFails($node->call, $result, $this->newBlock(), $next);
         $this->end(new Jump($after));
         $left = $this->failsOf($node->call);
         foreach ($node->arms as $arm) {
+            if ($left === []) {
+                // Only where an `E` is nothing that has no arm already.
+                break;
+            }
             $this->start($next);
             $type = $arm->error === null ? null : $left[$arm->error];
-            unset($left[$arm->error ?? '']);
+            if ($type === null) {
+                $left = [];
+            } else {
+                unset($left[$arm->error]);
+            }
             // The last one left needs no question.
-            if ($type !== null && ($left !== [] || $node->passesOn !== null)) {
+            if ($type !== null && $left !== []) {
                 $body = $this->newBlock();
                 $next = $this->newBlock();
                 $this->end(new BranchCompare(Comparison::Equal, $error, $this->constant($type->error), $body, $next));
@@ -2377,7 +2441,7 @@ final class Lowering
             $this->block($arm->body, $result);
             $this->end(new Jump($after));
         }
-        if ($node->passesOn !== null) {
+        if ($node->passesOn !== null && $left !== []) {
             $this->start($next);
             $this->passOn($left, $given, $error, $node->passesOn);
         }

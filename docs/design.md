@@ -115,7 +115,7 @@ users.filter(fn(user) { user.age > 18 }).sorted(fn(a, b) { a.name < b.name })
 - There is one way to write one without a name, `fn(x) { ... }`, with a body like that of any other. The types may be left out where the place it is for says them.
 - A function that fails with less fits where one may fail with more. No other type of a function stands for another one.
 - `map`, `filter`, `find`, `any`, `all` and `sorted(less)` are all that lists have. There is no `each` and no `reduce`, as a `for` says the same, and nothing of this for maps.
-- What these get cannot fail. If it could, the call of `map` would have to say so, and for that a function would have to say that it fails with whatever another one does. Generics have no such thing.
+- What these get cannot fail, as a `for` says better where a loop is left in the middle. A function of your own can [take one that does](#generics).
 
 **A function without a name remembers the variables around it that it uses**, as they are at that moment:
 
@@ -148,6 +148,21 @@ The first web framework had a struct for each list with pages, and could not rea
 - Each use with other types is a copy of its own, so nothing is looked at while running, and a `T` costs nothing.
 - Everything with a `T` is checked once for a type like no other. So a mistake for every type is told where it is, also when nothing uses the function. What only some types cannot do is told where the type was chosen, with both lines.
 - Refused: what needs itself with ever larger types, which would be copies without end, a `T` that nothing has, and one that is called like a type.
+
+**A name that stands after `fails` is a set of failures**, so that a function can fail with what the one that it gets fails with:
+
+```
+fn retry<T, E>(times: int, work: fn(): T fails E): T fails E { ... }
+fn transaction<T, E>(work: fn(): T fails E): T fails E | mysql.Duplicate { ... }
+```
+
+`async.start`, a retry, a transaction and a middleware all needed it.
+
+- Nothing marks it in the `< >`: where it stands says what it is. It cannot be the type of a value as well.
+- It is found from the functions that are given, and is what any of them fails with. A function without a name says it by what it does, so nobody writes a list for `fn() { read(path)? }`. When nothing can fail the set is empty, and then a call takes no `?`.
+- In the function nothing is known of it: `?` passes it on, and `_` handles all of it.
+- In a type it comes last and can be left out, so that `async.Task<string>` stays the type of a piece that cannot fail.
+- It is a part of each copy, so that one for work which cannot fail looks at no failure.
 
 ## Control flow
 
@@ -287,7 +302,7 @@ Pointers, manual memory, null, exceptions, classes, inheritance, macros, build s
 
 ## Decided for later
 
-- **More for generics:** asking what a `T` can do, and a function that fails with whatever the one that it gets fails with. Not until real libraries need them.
+- **More for generics:** asking what a `T` can do. Not until real libraries need it.
 
 ## Undecided
 

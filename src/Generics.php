@@ -50,6 +50,9 @@ final class Generics
     /** @var array<string, array<string, Type>> The `T` of each of them that stands for any type. */
     private array $parameters = [];
 
+    /** @var array<string, array<string, true>> Those of them that stand for what a function fails with, as they come after a `fails`. */
+    private array $failures = [];
+
     /** @var array<string, Type> The types with those in them. */
     private array $open = [];
 
@@ -113,10 +116,77 @@ final class Generics
             } elseif ($node instanceof StructDeclaration || $node instanceof EnumDeclaration || $node instanceof TypeDeclaration) {
                 $this->types[$node->name] ??= $node;
             }
+        }
+        $this->findFailures($declarations);
+        foreach ($declarations as $node) {
             foreach ($node->types as [, $name]) {
-                $this->parameters[$node->name][$name] = Type::parameter($name);
+                $this->parameters[$node->name][$name] = Type::parameter($name, isset($this->failures[$node->name][$name]));
             }
         }
+    }
+
+    /**
+     * Which of the names in the `< >` are failures: those after a `fails`, and those in a place of another type that is for them.
+     *
+     * @param list<Ast\Node> $declarations
+     */
+    private function findFailures(array $declarations): void
+    {
+        $uses = [];
+        foreach ($declarations as $node) {
+            $names = array_column($node->types, 1, 1);
+            foreach ($node->types as [, $name, $isFailures]) {
+                $this->failures[$node->name] = ($this->failures[$node->name] ?? []) + ($isFailures ? [$name => true] : []);
+            }
+            $fails = $node instanceof FunctionDeclaration ? array_column($node->fails, 1) : [];
+            foreach (self::written($node) as $type) {
+                array_push($fails, ...array_column($type->fails, 1), ...($type->name === '|' ? array_column($type->of, 'name') : []));
+                foreach ($type->of as $index => $one) {
+                    if (isset($names[$one->name]) && isset($this->types[$type->name]->types[$index])) {
+                        $uses[] = [$node->name, $one->name, $type->name, $this->types[$type->name]->types[$index][1]];
+                    }
+                }
+            }
+            $this->failures[$node->name] += array_fill_keys(array_intersect($fails, $names), true);
+        }
+        do {
+            $isMore = false;
+            foreach ($uses as [$name, $own, $other, $its]) {
+                if (isset($this->failures[$other][$its]) && !isset($this->failures[$name][$own])) {
+                    $this->failures[$name][$own] = $isMore = true;
+                }
+            }
+        } while ($isMore);
+    }
+
+    /** @return list<TypeName> Every type that stands in the first lines of it, and those in them. */
+    private static function written(StructDeclaration|EnumDeclaration|TypeDeclaration|FunctionDeclaration $node): array
+    {
+        $all = [];
+        $next = match (true) {
+            $node instanceof FunctionDeclaration => [...array_column($node->parameters, 'type'), ...array_filter([$node->result])],
+            $node instanceof StructDeclaration => array_column($node->fields, 2),
+            $node instanceof EnumDeclaration => array_column(array_merge(...array_column($node->variants, 2)), 2),
+            $node instanceof TypeDeclaration => [$node->type],
+        };
+        while ($next !== []) {
+            $all[] = $type = array_pop($next);
+            array_push($next, ...$type->of, ...array_filter([$type->result]));
+        }
+
+        return $all;
+    }
+
+    /** Whether what stands here in the `< >` of a type is what something fails with. */
+    public function isForFailures(string $name, int $index): bool
+    {
+        return isset($this->failures[$name][$this->types[$name]->types[$index][1] ?? '']);
+    }
+
+    /** Whether a function fails with what another one does. */
+    public function passesOn(string $name): bool
+    {
+        return ($this->failures[$name] ?? []) !== [];
     }
 
     /** @return array<string, FunctionDeclaration> */
@@ -157,22 +227,27 @@ final class Generics
     public function refuseNames(StructDeclaration|EnumDeclaration|TypeDeclaration|FunctionDeclaration $node, \Closure $isType): void
     {
         $used = [];
-        $next = match (true) {
-            $node instanceof FunctionDeclaration => [...array_column($node->parameters, 'type'), ...array_filter([$node->result])],
-            $node instanceof StructDeclaration => array_column($node->fields, 2),
-            $node instanceof EnumDeclaration => array_column(array_merge(...array_column($node->variants, 2)), 2),
-            $node instanceof TypeDeclaration => [$node->type],
-        };
-        while ($next !== []) {
-            $type = array_pop($next);
-            $used[$type->name] = true;
-            array_push($next, ...$type->of, ...array_filter([$type->result]));
+        foreach (self::written($node) as $type) {
+            $used += [$type->name => true] + array_fill_keys(array_column($type->fails, 1), true);
         }
+        $isLast = false;
         foreach ($node->types as [$position, $name]) {
-            if ($isType($this->program?->own($name, $position) ?? $name)) {
+            // The library cannot know the names of a program, and its own count there.
+            if (!$position->isLibrary && $isType($this->program?->own($name, $position) ?? $name)) {
                 throw new Problem($position, "There is already a type `{$name}`, and here it is to stand for any type. Choose another name.", $name === 'T' ? 'U' : 'T');
             }
-            // An `async.Task<T>` is a number, of which only the checker knows what it stands for.
+            $isFailures = isset($this->failures[$node->name][$name]);
+            if ($isLast && !$isFailures && !$node instanceof FunctionDeclaration) {
+                // As it may be left out where the type is written.
+                $names = array_column($node->types, 1);
+                $types = array_filter($names, fn(string $name): bool => !isset($this->failures[$node->name][$name]));
+                throw new Problem($position, "What stands for failures comes last in the `< >`, as it can be left out where there are none. Put `{$name}` before it.", "{$node->name}<" . implode(', ', [...$types, ...array_diff($names, $types)]) . '>');
+            }
+            $isLast = $isFailures;
+            // An `async.Task<T, E>` is a number, of which only the checker knows what it stands for.
+            if (!isset($used[$name]) && !$position->isLibrary && $isFailures) {
+                throw new Problem($position, "No parameter of `{$node->name}` is a function that fails with `{$name}`, so nothing could say what it is. Take one, or name the errors after `fails`.", "work: fn(): int fails {$name}");
+            }
             if (!isset($used[$name]) && !$position->isLibrary) {
                 throw new Problem($position, $node instanceof FunctionDeclaration
                     ? "No parameter of `{$node->name}` has `{$name}` in its type, and its result has not, so nothing could say what it is. Remove it."
@@ -189,9 +264,13 @@ final class Generics
     public function typeOf(string $name, array $arguments, Position $position): Type
     {
         $node = $this->types[$name];
-        if (count($arguments) !== count($node->types)) {
-            throw new Problem($position, "`{$name}` takes " . count($node->types) . (count($node->types) === 1 ? ' type' : ' types') . ' in `< >`' . ($arguments === [] ? '.' : ', and got ' . count($arguments) . '.'), "{$name}<" . implode(', ', array_slice(['int', 'string', 'bool', 'float'], 0, max(1, min(4, count($node->types))))) . '>');
+        $most = count($node->types);
+        $least = $most - count($this->failures[$name]);
+        if (count($arguments) > $most || count($arguments) < $least) {
+            throw new Problem($position, "`{$name}` takes {$least}" . ($least === 1 ? ' type' : ' types') . ' in `< >`' . ($least === $most ? '' : ', and then what it fails with if it can') . ($arguments === [] ? '.' : ', and got ' . count($arguments) . '.'), $least === 0 ? $name : "{$name}<" . implode(', ', array_slice(['int', 'string', 'bool', 'float'], 0, min(4, $least))) . '>');
         }
+        // Who says nothing about failures means that there are none.
+        $arguments = array_pad($arguments, $most, Type::failures([]));
         $this->look($name);
         if (isset($this->broken[$name])) {
             throw new Problem($position, "`{$name}` has a mistake in its own lines.", isFollowUp: true);
@@ -226,7 +305,9 @@ final class Generics
             unset($this->made[$key]);
             throw $problem;
         }
-        $this->withDefaults[] = [$type, $node, $types, $this->origin ?? $position];
+        if (!in_array(Type::anyFailure(), $arguments, true)) {
+            $this->withDefaults[] = [$type, $node, $types, $this->origin ?? $position];
+        }
 
         return $type;
     }
@@ -270,7 +351,12 @@ final class Generics
     /** @param list<Type> $arguments */
     private static function nameWith(string $name, array $arguments): string
     {
-        return "{$name}<" . implode(', ', array_column($arguments, 'name')) . '>';
+        // As it is written: without what it could fail with, when it cannot.
+        while ($arguments !== [] && $arguments[count($arguments) - 1] === Type::failures([])) {
+            array_pop($arguments);
+        }
+
+        return $arguments === [] ? $name : "{$name}<" . implode(', ', array_column($arguments, 'name')) . '>';
     }
 
     /** @param list<Type> $arguments */
@@ -448,14 +534,84 @@ final class Generics
 
         return match (true) {
             $type->isParameter => $types[spl_object_id($type)] ?? $type,
+            $type->failures !== null => Type::failures(self::failsWith($type->failures, $types)),
             $type->item !== null => Type::list($of($type->item)),
             // What may be missing twice is only missing: there is no `string??`.
             $type->inner !== null => $of($type->inner)->inner !== null ? $of($type->inner) : Type::maybe($of($type->inner)),
             $type->key !== null && $type->value !== null => Type::map($of($type->key), $of($type->value)),
-            $type->function !== null => Type::function(new Signature(array_map($of, $type->function->parameters), $of($type->function->result), $type->function->fails)),
+            $type->function !== null => Type::function(new Signature(array_map($of, $type->function->parameters), $of($type->function->result), self::failsWith($type->function->fails, $types))),
             $type->generic !== null => $this->typeOf($type->generic, array_map($of, $type->arguments), $position),
             default => $type,
         };
+    }
+
+    /**
+     * What a function fails with, with the errors for each `E`.
+     *
+     * @param array<string, Type> $fails
+     * @param array<int, Type> $types
+     * @return array<string, Type>
+     */
+    private static function failsWith(array $fails, array $types): array
+    {
+        $all = [];
+        foreach ($fails as $name => $error) {
+            $all += isset($types[spl_object_id($error)]) ? $types[spl_object_id($error)]->errors() : [$name => $error];
+        }
+
+        return $all;
+    }
+
+    /**
+     * Notes what an `E` is: all that the other one fails with and that is not named next to it.
+     *
+     * Several functions may say it, and then it is what any of them fails with. That is noted under a number below 0,
+     * as another function can still add to it, and what a type says counts more.
+     *
+     * @param array<string, Type> $wanted
+     * @param array<string, Type> $actual
+     * @param array<int, Type> $types
+     */
+    private static function matchFailures(array $wanted, array $actual, array &$types, bool $isType): void
+    {
+        if (isset($actual['?'])) {
+            // Whatever that will be.
+            return;
+        }
+        $left = array_diff_key($actual, array_filter($wanted, static fn(Type $one): bool => !$one->isParameter));
+        $open = array_values(array_filter($wanted, static fn(Type $one): bool => $one->isParameter));
+        foreach ($open as $index => $one) {
+            $number = spl_object_id($one);
+            // With two of them, what another function has said is that one's.
+            $known = $types[$number] ?? $types[-$number] ?? null;
+            if ($index < count($open) - 1) {
+                $left = array_diff_key($left, $known?->errors() ?? []);
+                continue;
+            }
+            if ($isType) {
+                $types[$number] ??= Type::failures($left);
+            } else {
+                $types[-$number] = Type::failures((($types[-$number] ?? null)?->errors() ?? []) + $left);
+            }
+        }
+    }
+
+    /**
+     * With what is known of each `E` now. One that nothing has said anything about is nothing: no function that could fail was given.
+     *
+     * @param array<string, Type> $parameters
+     * @param array<int, Type> $types
+     * @return array<int, Type>
+     */
+    private static function withFailures(array $parameters, array $types): array
+    {
+        foreach ($parameters as $type) {
+            if ($type->failures !== null) {
+                $types[spl_object_id($type)] ??= $types[-spl_object_id($type)] ?? Type::failures([]);
+            }
+        }
+
+        return $types;
     }
 
     /**
@@ -468,6 +624,11 @@ final class Generics
     {
         if ($actual === Type::anything()) {
             // Whatever that will be.
+            return true;
+        }
+        if ($type->failures !== null) {
+            self::matchFailures($type->errors(), $actual->errors(), $types, true);
+
             return true;
         }
         if ($type->isParameter) {
@@ -484,6 +645,8 @@ final class Generics
                     return false;
                 }
             }
+
+            self::matchFailures($type->function->fails, $actual->function->fails, $types, false);
 
             return $type->function->result->isOpen() ? self::match($type->function->result, $actual->function->result, $types) : true;
         }
@@ -545,13 +708,18 @@ final class Generics
             }
             foreach ($indexes as $index) {
                 [$node, $type, $who] = $given[$index];
-                $wanted = self::isKnown($type, $types) ? $this->with($type, $types, $position) : ($round === 3 ? $this->functionFor($node, $type, $types, $position) : null);
+                $wanted = match (true) {
+                    self::isKnown($type, $types) => $this->with($type, $types, $position),
+                    $round === 3 => $this->functionFor($node, $type, $types, $position),
+                    default => $this->withAnyFailure($name, $type, $types, $position),
+                };
                 $actual[$index] = ($this->value)($node, $wanted);
                 if (!self::match($type, $actual[$index], $types)) {
                     ($this->need)($node, $actual[$index], $this->with($type, $types, $position), $who);
                 }
             }
         }
+        $types = self::withFailures($this->parameters[$name], $types);
         foreach ($this->parameters[$name] as $parameter => $type) {
             if (!isset($types[spl_object_id($type)])) {
                 $example = $this->with($result, $types + $this->allInts($name), $position);
@@ -570,10 +738,34 @@ final class Generics
         return array_values(array_map(static fn(Type $type): Type => $types[spl_object_id($type)], $this->parameters[$name]));
     }
 
+    /**
+     * An `async.Task<string?, E>` of which all but the `E` is known, for a value that is one: it says itself what it fails with.
+     *
+     * @param array<int, Type> $types
+     */
+    private function withAnyFailure(string $name, Type $type, array $types, Position $position): ?Type
+    {
+        if (($type->inner ?? $type)->generic === null) {
+            return null;
+        }
+        foreach ($this->parameters[$name] as $one) {
+            if ($one->failures !== null) {
+                $types[spl_object_id($one)] ??= Type::anyFailure();
+            }
+        }
+
+        return self::isKnown($type, $types) ? $this->with($type, $types, $position) : null;
+    }
+
     /** @return array<int, Type> For an example. */
     private function allInts(string $name): array
     {
-        return array_map(static fn(): Type => Type::int(), array_flip(array_map(spl_object_id(...), array_values($this->parameters[$name]))));
+        $all = [];
+        foreach ($this->parameters[$name] as $type) {
+            $all[spl_object_id($type)] = $type->failures === null ? Type::int() : Type::failures([]);
+        }
+
+        return $all;
     }
 
     /** Whether only what is expected can say what one of the types is, as with `json.read`. */
@@ -584,7 +776,7 @@ final class Generics
             return $type === $parameter || array_any($type->parts(), static fn(Type $part): bool => $has($part, $parameter));
         };
 
-        return array_any($this->parameters[$name], static fn(Type $parameter): bool => !array_any($signature->parameters, static fn(Type $type): bool => $has($type, $parameter)));
+        return array_any($this->parameters[$name], static fn(Type $parameter): bool => $parameter->failures === null && !array_any($signature->parameters, static fn(Type $type): bool => $has($type, $parameter)));
     }
 
     /** Whether what it is depends on what is expected. */
@@ -625,7 +817,11 @@ final class Generics
             };
         }
 
-        return Type::function(new Signature($parameters, self::isKnown($wanted->result, $types) ? $this->with($wanted->result, $types, $position) : Type::anything(), $wanted->fails));
+        // What an `E` is it says itself, unless a type has said it.
+        $unknown = array_filter($wanted->fails, static fn(Type $one): bool => $one->isParameter && !isset($types[spl_object_id($one)]));
+        $fails = self::failsWith(array_diff_key($wanted->fails, $unknown), $types);
+
+        return Type::function(new Signature($parameters, self::isKnown($wanted->result, $types) ? $this->with($wanted->result, $types, $position) : Type::anything(), $fails + ($unknown === [] ? [] : ['?' => Type::anyFailure()])));
     }
 
     /**
@@ -639,6 +835,7 @@ final class Generics
         $type = Type::function(($this->signature)($this->functions[$name], $this->parameters[$name]));
         $types = [];
         $isIt = $expected?->function !== null && self::match($type, $expected, $types);
+        $types = self::withFailures($this->parameters[$name], $types);
         if ($isIt && self::isKnown($type, $types)) {
             return $this->function($name, array_values(array_map(static fn(Type $type): Type => $types[spl_object_id($type)], $this->parameters[$name])), $node->position);
         }

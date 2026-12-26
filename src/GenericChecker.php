@@ -176,7 +176,12 @@ final class GenericChecker extends Checker
             fn(FunctionDeclaration $node, array $types, Signature $signature, string $name): array => $found(function () use ($node, $types, $signature, $name): void {
                 // With the defaults of this copy, whose types are its own.
                 $this->functions[$node->name] = $signature->defaults === [] ? $signature : new Signature($signature->parameters, $signature->result, $signature->fails, self::defaultsOf($node));
-                $this->with($types, fn() => $this->bodyOf($node, $signature, $name));
+                $this->isCopy = $this->generics->passesOn($name);
+                try {
+                    $this->with($types, fn() => $this->bodyOf($node, $signature, $name));
+                } finally {
+                    $this->isCopy = false;
+                }
             }),
             fn(StructDeclaration|EnumDeclaration $node, Type $type, array $types): array => $found(function () use ($node, $type, $types): void {
                 foreach ($node instanceof StructDeclaration ? [$type->fields] : $type->variants as $fields) {
@@ -202,15 +207,49 @@ final class GenericChecker extends Checker
     protected function type(TypeName $name): Type
     {
         $type = $this->parameters[$name->name] ?? null;
+        if ($type?->failures !== null) {
+            throw new Problem($name->position, "`{$name->name}` stands after a `fails`, so it is what a function fails with, and no type of a value. For that take another name, such as `T`.", "fails {$name->name}");
+        }
         if ($type !== null && $name->of === []) {
             // There is no `string??`, so `T?` is the `T` when that may be missing by itself.
             return $name->isMaybe && $type->inner === null ? Type::maybe($type) : $type;
         }
         if (!$name->isMaybe && isset($this->generics->types()[$name->name])) {
-            return $this->generics->typeOf($name->name, array_map($this->type(...), $name->of), $name->position);
+            $arguments = [];
+            foreach ($name->of as $index => $one) {
+                $arguments[] = $this->generics->isForFailures($name->name, $index) ? $this->failuresIn($name->name, $one) : $this->type($one);
+            }
+
+            return $this->generics->typeOf($name->name, $arguments, $name->position);
         }
 
         return parent::type($name);
+    }
+
+    /** `NotFound | Closed` where a type takes what it fails with. */
+    private function failuresIn(string $of, TypeName $name): Type
+    {
+        foreach ($name->name === '|' ? $name->of : [$name] as $one) {
+            if ($one->of !== [] || $one->isMaybe || $one->name === 'fn' || in_array($one->name, ['int', 'float', 'bool', 'string'], true)) {
+                throw new Problem($one->position, "Here `{$of}` takes what it fails with, which is the name of an error, or several with a `|` between them, and not a type. Leave it out when it cannot fail.");
+            }
+        }
+
+        return Type::failures($this->errors(array_map(static fn(TypeName $one): array => [$one->position, $one->name], $name->name === '|' ? $name->of : [$name])));
+    }
+
+    protected function failuresOf(string $name): ?Type
+    {
+        $type = $this->parameters[$name] ?? null;
+
+        return $type?->failures === null ? null : $type;
+    }
+
+    protected function cannotFail(Call|CallValue|MethodCall $call): string
+    {
+        return $call instanceof Call && isset($this->chosen[$call]) && $this->generics->passesOn($call->function)
+            ? self::nameOf($call) . ' fails only with what it is given, and nothing here can fail.'
+            : parent::cannotFail($call);
     }
 
     protected function assertFails(AssertFails $node): void

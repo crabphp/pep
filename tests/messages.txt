@@ -1848,13 +1848,6 @@ let x = Problems.Gone
 4:9 `Problems` is a set of errors, and stands only after `fails`.
 Write: fails Problems
 ====
-error Gone
-error Closed
-fn a(): int fails Gone | Closed { 1 }
-----
-3:24 After `fails` a comma stands between two errors. A `|` stands between them where a `type` gives them a name.
-Write: fails Gone, Closed
-====
 # Generics: what is wrong for every type is told once, also when nothing uses it.
 fn first<T>(items: list<T>): T? { itms.get(0) }
 print(first([1]) ?? 0)
@@ -3038,30 +3031,6 @@ Write: let value: json.Read<int> = http.readValues(...)
 3:14 Nothing here says what `T` of `http.readValues` is. Write the type on the `let`.
 Write: let value: json.Read<int> = http.readValues(...)
 ====
-# Work that runs at once: what an agent writes that knows it from other languages.
-fn weather(): string fails file.Problem { file.read("weather")? }
-let a = async.start(fn() { weather() })
-let b = async.start(fn() { weather()? })
-let c = async.start(weather)
-let d = async.start(weather())
-let e = async.start(fn() { print("only this") })
-let f = async.map(["a"], file.read)
-let g = async.map(["a"], fn(name) { file.read(name)? })
-----
-2:28 `weather` can fail with `file.Problem`. A piece of work that runs beside others cannot fail. Give what stands in for the value, such as `none`.
-Write: weather() catch { file.Problem -> none }
-3:37 A piece of work that runs beside others cannot fail. Handle `file.Problem` here, and give what stands in for the value, such as `none`.
-Write: catch { file.Problem -> none }
-4:21 A piece of work that runs beside others cannot fail. This function can, with `file.Problem`. Write one that calls it, and gives what stands in for the value, such as `none`.
-Write: fn() { weather() catch { _ -> none } }
-5:21 `weather` can fail with `file.Problem`. Pass that on with `?`, or handle it with `catch`.
-Write: weather()?
-6:21 A piece of work has to give something, as that is what is waited for, and this one can end without. Give `true` at its end when it only does something.
-7:26 A piece of work that runs beside others cannot fail. This function can, with `file.Problem`. Write one that calls it, and gives what stands in for the value, such as `none`.
-Write: fn(x) { file.read(x) catch { _ -> none } }
-8:52 A piece of work that runs beside others cannot fail. Handle `file.Problem` here, and give what stands in for the value, such as `none`.
-Write: catch { file.Problem -> none }
-====
 let a: async.Task<int> = async.Task { id: 4 }
 let b = async.start(fn() { 4 })
 print(json.write(b))
@@ -3079,3 +3048,135 @@ Write: async.wait(...)
 Write: async.wait(b)
 6:7 `print` can show `string`, `int`, `float`, `bool` and an enum without data, and this is `async.Task<int>`.
 Write: async.wait(b)
+====
+# Work that runs at once: what an agent writes that knows it from other languages.
+fn weather(): string fails file.Problem { file.read("weather")? }
+let a = async.start(fn() { weather() })
+let b = async.start(fn() { weather()? })
+let c = async.start(weather)
+let d = async.start(weather())
+let e = async.start(fn() { print("only this") })
+let f = async.map(["a"], file.read)
+let g = async.map(["a"], fn(name) { name + name })?
+async.start(weather)
+print(async.wait(b))
+print(async.wait(b)? + async.wait(async.start(fn() { "x" }))?)
+let h: string = b
+----
+2:28 `weather` can fail with `file.Problem`. Pass that on with `?`, or handle it with `catch`.
+Write: weather()?
+5:21 `weather` can fail with `file.Problem`. Pass that on with `?`, or handle it with `catch`.
+Write: weather()?
+6:21 A piece of work has to give something, as that is what is waited for, and this one can end without. Give `true` at its end when it only does something.
+7:9 `async.map` can fail with `file.Problem`. Pass that on with `?`, or handle it with `catch`.
+Write: async.map(...)?
+8:51 `async.map` fails only with what it is given, and nothing here can fail. Remove the `?`.
+9:1 Nobody waits for this piece of work, so nobody would hear that it failed with `file.Problem`. Wait for it, or handle the failure in it with `catch`.
+Write: let task = async.start(...)
+10:7 `async.wait` can fail with `file.Problem`. Pass that on with `?`, or handle it with `catch`.
+Write: async.wait(...)?
+11:61 `async.wait` fails only with what it is given, and nothing here can fail. Remove the `?`.
+12:17 `h` is a `string`, but this is `async.Task<string, file.Problem>`.
+Write: async.wait(b)?
+====
+error Gone
+let t = async.start(fn() { file.read("a")? })
+let u: async.Task<string> = async.start(fn() { file.read("a")? })
+let v: async.Task<string, string> = t
+let w: async.Task<string, Lost> = t
+let x: async.Task<string, file.Problem | Gone> = t
+let y: async.Task = t
+let z: async.Task<string, Gone, int> = t
+----
+3:62 Where this function goes, nothing handles `file.Problem`. Handle it here with `catch`.
+Write: file.Problem -> ...
+4:27 Here `async.Task` takes what it fails with, which is the name of an error, or several with a `|` between them, and not a type. Leave it out when it cannot fail.
+5:27 There is no error `Lost`.
+Write: error Lost
+6:50 `x` is `async.Task<string, Gone | file.Problem>`, but this is `async.Task<string, file.Problem>`.
+7:8 `async.Task` takes 1 type in `< >`, and then what it fails with if it can.
+Write: async.Task<int>
+8:8 `async.Task` takes 1 type in `< >`, and then what it fails with if it can, and got 3.
+Write: async.Task<int>
+====
+# A function that fails with what the one that it gets fails with.
+fn twice<T, E>(work: fn(): T fails E): T fails E { work()? }
+let a = twice(fn() { 1 })?
+let b = twice(fn() { file.read("a")? })
+let c = twice(fn() { 1 }) catch { _ -> 2 }
+fn f(): string { twice(fn() { file.read("a")? })? }
+----
+2:26 `twice` fails only with what it is given, and nothing here can fail. Remove the `?`.
+3:9 `twice` can fail with `file.Problem`. Pass that on with `?`, or handle it with `catch`.
+Write: twice(...)?
+4:27 `twice` fails only with what it is given, and nothing here can fail. Remove the `catch`.
+5:49 This function has to say that it can fail with `file.Problem`.
+Write: fails file.Problem
+====
+fn a<T, E>(work: fn(): T fails E): T { work() }
+fn b<T, E>(work: fn(): T fails E): T { work()? }
+fn c<T, E>(work: fn(): T fails E): T fails E { fail E }
+fn d<T, E>(work: fn(): T fails E): T fails E { fail file.Problem { path: "", problem: "" } }
+fn e<E>(work: fn(): int fails E): int fails E { [1].map(fn(x) { work()? }).sum() }
+fn f<E>(work: fn(): int fails E): int fails E { defer { work()? }
+1 }
+----
+1:40 `work` can fail with `E`. Handle it with `catch`. To pass it on with `?`, this function has to say `fails E`.
+Write: work() catch { _ -> ... }
+2:46 This function has to say that it can fail with `E`.
+Write: fails E
+3:53 `E` is whatever another function fails with, so there is none to make. A `?` behind the call of that function passes it on.
+Write: work()?
+4:48 This function has to say that it can fail with `file.Problem`.
+Write: fails E, file.Problem
+5:71 Where this function goes, nothing handles `E`. Handle it here with `catch`.
+Write: _ -> ...
+6:63 A `defer` cannot pass on `E`, as it runs when its block is left already. Handle it here with `catch`.
+Write: _ -> ...
+====
+error Gone
+fn a<E>(work: fn(): int fails E | Gone): int { work() catch { Gone -> 1 } }
+fn b<E>(work: fn(): int fails E | Gone): int { work() catch { E -> 1, Gone -> 2 } }
+fn c<E>(work: fn(): int fails E): int { work() catch { Gone -> 1 } }
+----
+2:55 `work` can also fail with `E`. Handle it, or pass it on with `?` after the `}`.
+Write: _ -> ...
+3:63 `E` stands for any failures, and an arm is for one. All of them have the arm `_`.
+Write: _ -> ...
+4:56 `work` can fail with anything here, so nobody knows whether `Gone` is one of those. All of them have the arm `_`.
+Write: _ -> ...
+====
+fn a<T, E>(x: T): T fails E { x }
+fn b<T, E>(x: T): list<T> { [x] }
+struct Job<E, T> { work: fn(): T fails E }
+fn c<E>(x: E, work: fn() fails E) {}
+let d: list<string | int> = []
+----
+1:9 No parameter of `a` is a function that fails with `E`, so nothing could say what it is. Take one, or name the errors after `fails`.
+Write: work: fn(): int fails E
+2:9 No parameter of `b` has `E` in its type, and its result has not, so nothing could say what it is. Remove it.
+3:15 What stands for failures comes last in the `< >`, as it can be left out where there are none. Put `T` before it.
+Write: Job<T, E>
+4:12 `E` stands after a `fails`, so it is what a function fails with, and no type of a value. For that take another name, such as `T`.
+Write: fails E
+5:13 A `|` stands only between the names of errors, where something says what it fails with. What can be one of several is an `enum`.
+Write: enum Either { ... }
+====
+fn a<fails E>(work: fn() fails E) {}
+----
+1:6 In `< >` stands only the name. It is for failures when it stands after a `fails` further on.
+Write: fn retry<T, E>(work: fn(): T fails E): T fails E {
+====
+# One that takes no function that can fail.
+fn once<T>(work: fn(): T): T { work() }
+fn read(): string fails file.Problem { file.read("a")? }
+print(once(fn() { file.read("a")? }))
+print(once(fn() { file.read("a") }))
+print(once(read))
+----
+3:33 Where this function goes, nothing handles `file.Problem`. Handle it here with `catch`.
+Write: file.Problem -> ...
+4:19 `file.read` can fail with `file.Problem`. Handle it with `catch`, as nothing does where this function goes.
+Write: file.read(...) catch { file.Problem -> ... }
+5:12 This function can fail with `file.Problem`, and here it may not fail. Handle it in the function with `catch`.
+Write: file.Problem -> ...

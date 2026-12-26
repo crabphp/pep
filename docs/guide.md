@@ -20,7 +20,7 @@ print(2 > 1)         // -> true
 - [Structs](#structs), [missing values](#missing-values), [enums](#enums): `...`, `?`, `none`, `if let`
 - [Match](#match), [if](#if), [loops](#loops): `match`, `for`, `while`, `break`, `continue`
 - [Functions](#functions): defaults, [as values](#functions-as-values), [`type`](#names-for-types), [`<T>`](#types-for-any-type), [that remember](#functions-that-remember)
-- [Failures](#failures): `error`, `fail`, `fails`, `catch`, `?`; [cleaning up](#cleaning-up): `defer`
+- [Failures](#failures): `error`, `fail`, `fails`, `catch`, `?`; [passed on](#passing-on-the-failures-of-a-function) with `fails E`; [cleaning up](#cleaning-up): `defer`
 - [Tests](#tests): `test`, `assert`, `pep test`, `test.run`
 - [More than one file](#more-than-one-file): `use`, `pub`
 - [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; `file.lock`, `file.unlock`
@@ -661,7 +661,7 @@ let request = Request { method: "GET", path: "/" }
 print((byPath[request.path] ?? missing)(request))                   // -> Welcome
 ```
 
-- A function that can [fail](#failures) says so in its type, `fn(int): string fails NotFound`, and is called with `?` or `catch`. One that fails with less can be where one that fails with more is wanted.
+- A function that can [fail](#failures) says so in its type, `fn(int): string fails NotFound`, and is called with `?` or `catch`. One that fails with less can be where one that fails with more is wanted. To take one that fails with anything, [write `fails E`](#passing-on-the-failures-of-a-function).
 - One that may be missing is `(fn(int): string)?`, in parentheses, as `fn(int): string?` gives a `string?`. They are also needed around the type of a function that another one gives back, when one of them has a `fails`: see below.
 - What comes out of a call or a map is called at once: `make()(1)`, `(routes[path] ?? missing)(request)`. In a field it looks like a method: `route.handle(request)`.
 - `==` says whether two are the same function, and remember the same. A function cannot be printed, be JSON, be stored in a database or be the key of a map.
@@ -886,9 +886,44 @@ fn order(isOpen: bool, count: int): int fails Problems, Closed {
 print(order(true, 5) catch { TooFew { left } -> left, _ -> 0 })  // -> 3
 ```
 
-It stands only after `fails`, also in the type of a function, in another such `type`, or next to other errors. It means the same as writing them all, so `fail`, `catch` and messages name the errors themselves.
+It stands only after `fails`, also in the type of a function, in another such `type`, or next to other errors. It means the same as writing them all, so `fail`, `catch` and messages name the errors themselves. After `fails` itself a comma and a `|` between two errors mean the same.
 
 An arm names the fields it uses, `TooFew { left }`, and can give one another name, `TooFew { left: rest }`. There are no exceptions, no `try` and no `throw`.
+
+### Passing on the failures of a function
+
+A function that is handed another one can fail with whatever that one fails with. A name in the `< >` that stands after a `fails` is for this:
+
+```pep
+error Busy { by: string }
+error Closed
+
+fn retry<T, E>(times: int, work: fn(int): T fails E): T fails E {
+    for i in 1..times { return work(i) catch { _ -> continue } }
+    work(times)?
+}
+
+fn whenOpen<T, E>(isOpen: bool, work: fn(): T fails E): T fails E | Closed {
+    if !isOpen { fail Closed }
+    work()?
+}
+
+fn save(i: int): string fails Busy {
+    if i < 3 { fail Busy { by: "round {i}" } }
+    "saved in round {i}"
+}
+
+print(retry(5, save)?)                                          // -> saved in round 3
+print(retry(2, save) catch { Busy { by } -> by })               // -> round 2
+print(retry(2, fn(i) { i * 10 }))                               // -> 10
+print(whenOpen(true, fn() { save(1)? }) catch { Busy -> "busy", Closed -> "closed" })  // -> busy
+print(whenOpen(false, fn() { 1 }) catch { Closed -> 0 })        // -> 0
+```
+
+- What `E` is follows from the function that is given: all that a `?` or a `fail` in it lets out. For one that cannot fail it is nothing, and then the call takes no `?`, as in the third line. When two functions have the same `E` it is what any of them fails with.
+- Nothing is known of an `E`. A `?` passes it on, and in a `catch` it has the arm `_`. An error that is named next to it, `fails E | Closed`, can have an arm of its own.
+- A `type`, a struct and an enum can have one, after all other names in the `< >`: `type Work<T, E> = fn(T) fails E`. Who writes that type names the errors, `Work<int, Busy | Closed>`, or leaves them out when there are none, `Work<int>`.
+- It costs nothing while running, as with a `T`.
 
 ### Errors as values
 
@@ -1710,8 +1745,8 @@ fn weather(): Weather fails http.Failed, json.Invalid {
 
 fn dashboard(): http.Response {
     let orders = async.start(fn() { openOrders() })                    // async.Task<list<Order>>
-    let today = async.start(fn() { weather() catch { _ -> none } })    // async.Task<Weather?>
-    let page = Page { orders: async.wait(orders), weather: async.wait(today) }
+    let today = async.start(fn() { weather()? })                       // async.Task<Weather, http.Failed | json.Invalid>
+    let page = Page { orders: async.wait(orders), weather: async.wait(today) catch { _ -> none } }
     http.json(json.write(page))
 }
 
@@ -1734,9 +1769,30 @@ let one = async.start(fn() { deliver("/d") })
 print(async.wait(one) + async.wait(one))                          // -> 400
 ```
 
+What a piece fails with goes to who waits for it, as if it had been called there:
+
+```pep
+error Gone { hook: string }
+
+fn deliver(hook: string): string fails Gone {
+    time.sleep(0.01)
+    if hook == "/gone" { fail Gone { hook } }
+    "sent to {hook}"
+}
+
+let one = async.start(fn() { deliver("/gone")? })
+let two = async.start(fn() { deliver("/a")? })
+print(async.wait(one) catch { Gone { hook } -> "no {hook}" })     // -> no /gone
+print(async.wait(two)?)                                           // -> sent to /a
+let all = async.map(["/b", "/gone", "/c"], fn(hook) { deliver(hook)? }) catch { Gone { hook } -> [hook] }
+print(json.write(all))                                            // -> ["/gone"]
+```
+
 - `async.start` runs the function until it waits for the first time, and then the line after it. `async.wait` gives the result, waiting if it is not there yet, and gives the same again when it is asked twice.
 - **Only waiting is shared**: for the database, another service, `time.sleep`, `program.run`. Pieces take turns on one processor, so calculating is not faster in them, and one that calculates for long holds up all others, as do files, `file.lock` and reading standard input.
-- **A piece cannot fail.** It handles what can go wrong with `catch`, and gives what stands in for the value: `none`, a variant of an enum, or a struct with the problem in it. It has to give something: `true` when it only does something.
+- **A failure waits for `async.wait`.** That takes a `?` or a `catch` when the piece can fail, and only then, and fails in the same way when it is asked twice. A failure in a piece that nobody waits for is lost without a word, so `async.start` of one that can fail may not stand alone in a line.
+- When an item of `async.map` fails, it starts no more, waits for those that run, and fails like the first of them in the order of the items. To go on with the others, handle it in the function with `catch`.
+- A piece has to give something: `true` when it only does something.
 - **It has copies** of the variables that it uses, as every function without a name, so nothing that changes is shared. What it finds out is what it gives back.
 - **Nothing outlives its starter.** A request waits for all of its pieces before its answer is sent, also for those that nobody asked, and so do a script and a test at their end. `program.exit` ends all at once. A piece that starts others waits for them in the same way, and only it and its pieces can ask for their results.
 - **A mistake in a piece**, such as a division by zero, is one of the whole request: the log has the line of the piece, the other pieces are finished, `async.map` starts no more, and the answer has the status 500. A script ends with status 1.

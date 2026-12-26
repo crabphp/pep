@@ -740,14 +740,12 @@ final class Parser
         do {
             $name = $this->name('the name of an error');
             $fails[] = [$name->position, $this->own($name->text)];
-            $more = $this->at(TokenKind::Comma) && (!$isType || $this->errorFollows());
+            // A `|` says the same, as in a `type` with several errors.
+            $more = $this->at(TokenKind::Pipe) || ($this->at(TokenKind::Comma) && (!$isType || $this->errorFollows()));
             if ($more) {
                 $this->takeOperator();
             }
         } while ($more);
-        if ($this->at(TokenKind::Pipe)) {
-            throw new Problem($this->current()->position, 'After `fails` a comma stands between two errors. A `|` stands between them where a `type` gives them a name.', 'fails ' . implode(', ', [...array_column($fails, 1), $this->tokens[$this->index + 1]->text]));
-        }
 
         return $fails;
     }
@@ -782,7 +780,7 @@ final class Parser
     /**
      * `<T>` or `<K, V>` behind the name of what is declared.
      *
-     * @return list<array{Position, string}>
+     * @return list<array{Position, string, bool}>
      */
     private function typeParameters(): array
     {
@@ -792,6 +790,12 @@ final class Parser
         $this->take();
         $types = [];
         while (true) {
+            // In the library an `async.Task<T, E>` is a number, which does not show what its `E` is.
+            $isFailures = $this->atWord('fails') && $this->current()->position->isLibrary;
+            if ($this->atWord('fails')) {
+                $fails = $this->take();
+                $isFailures || throw new Problem($fails->position, 'In `< >` stands only the name. It is for failures when it stands after a `fails` further on.', 'fn retry<T, E>(work: fn(): T fails E): T fails E {');
+            }
             $name = $this->newName('a name for a type, such as `T`');
             if (!self::isCapital($name->text)) {
                 throw new Problem($name->position, 'What stands for any type has a name with a capital.', ucfirst($name->text)[0]);
@@ -799,7 +803,7 @@ final class Parser
             if (in_array($name->text, array_column($types, 1), true)) {
                 throw new Problem($name->position, "There is already a `{$name->text}` in this `< >`. Choose another name.");
             }
-            $types[] = [$name->position, $name->text];
+            $types[] = [$name->position, $name->text, $isFailures];
             if ($this->at(TokenKind::Colon)) {
                 throw new Problem($this->current()->position, "`{$name->text}` stands for any type, and there is no way to ask for more. What has to be done with one is a function that is handed in.", "less: fn({$name->text}, {$name->text}): bool");
             }
@@ -1043,10 +1047,10 @@ final class Parser
         $of = [];
         if ($this->at(TokenKind::Less)) {
             $this->take();
-            $of[] = $this->nested($this->type(...));
+            $of[] = $this->nested($this->typeOrFailures(...));
             while ($this->at(TokenKind::Comma)) {
                 $this->take();
-                $of[] = $this->nested($this->type(...));
+                $of[] = $this->nested($this->typeOrFailures(...));
             }
             if ($this->at(TokenKind::ShiftRight)) {
                 // The end of two types at once, as in `list<list<int>>`.
@@ -1064,6 +1068,19 @@ final class Parser
         }
 
         return new TypeName($name->position, self::isCapital($name->text) ? $this->own($name->text) : $name->text, $of, $isMaybe);
+    }
+
+    /** What stands in `< >`: a type, or the errors for an `E`, as in `Work<int, NotFound | Closed>`. */
+    private function typeOrFailures(): TypeName
+    {
+        $type = $this->type();
+        $all = [$type];
+        while ($this->at(TokenKind::Pipe)) {
+            $this->takeOperator();
+            $all[] = $this->type();
+        }
+
+        return count($all) === 1 ? $type : new TypeName($type->position, '|', $all);
     }
 
     /** `fn(int, string): bool fails NotFound`: like a declaration, but without names. */

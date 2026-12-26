@@ -106,6 +106,32 @@ final class RandomMemory
         if old.value.l != [t, ""] || old.problems.len != 3 || old.value.n != 7 || old.value.more[1] != x || read.problems.len != 0 { program.exit(9) }
         if t.len % 2 == 0 { old.value.x } else { read.value.more[0] }
         }
+        struct Held<T, Z> { work: fn(): T fails Z, seen: list<T> = [], t: string = "held" }
+        fn passed<T, Z>(x: T, work: fn(T): T fails Z): T fails Z {
+        var all = [x]
+        all.push(work(all[0])?)
+        all[1]
+        }
+        fn handed<A, B, C, D, T, Z>(a: A, b: B, c: C, d: D, work: fn(A, B, C, D): T fails Z): T fails Z {
+        var mine = [a]
+        let held = Held { work: fn() { work(mine[0], b, c, d)? } }
+        mine = [a, a]
+        defer { mine.push(a) }
+        var kept = held
+        let one = kept.work()?
+        kept = Held { ...held, seen: [one], t: held.t + "!" }
+        kept.seen[0]
+        }
+        fn handedOn<A, B, C, D, T, Z>(a: A, b: B, c: C, d: D, work: fn(A, B, C, D): T fails Z | Bad): T fails Z | Bad {
+        var one = handed(a, b, c, d, work) catch { Bad { t, l, s } -> {
+        var kept = l
+        kept.push("on")
+        fail Bad { t, l: kept.slice(0, l.len), s }
+        } }?
+        let held = Held { work: fn() { one } }
+        one = held.work()
+        one
+        }
         fn changed<A, B>(l: list<A>, f: fn(A): B): list<B> {
         var all: list<B> = []
         for x in l { all.push(f(x)) }
@@ -255,6 +281,27 @@ final class RandomMemory
         mine = async.wait(old.more[0])
         let forgotten = async.start(fn() { turn([mine, y]) })
         if t.len % 3 == 0 { old.by["b"] ?? x } else if t.len % 3 == 1 { mine } else { async.wait(later.one) }
+        }
+        fn sentOut<A, B, C, D, T, Z>(a: A, b: B, c: C, d: D, work: fn(A, B, C, D): T fails Z): T fails Z {
+        var mine = [a, a]
+        let task = async.start(fn() {
+        turn(mine)
+        work(mine[1], b, c, d)?
+        })
+        mine = [a]
+        let next = async.start(fn() { async.wait(task)? })
+        let after = async.start(fn() { turn(mine) })
+        let one = async.wait(next) catch { _ -> return async.wait(task)? }
+        if async.wait(after).len > 1 { async.wait(task)? } else { one }
+        }
+        fn sentAll<A, B, C, D, T, Z>(a: A, b: B, c: C, d: D, work: fn(A, B, C, D): T fails Z): T fails Z {
+        var mine = [1, 2]
+        let all = async.map(mine, fn(n): list<T> {
+        if n == 1 { return [turn(work(a, b, c, d)?)] }
+        turn([])
+        }, 1)?
+        mine = []
+        all[0][0]
         }
         fn asideAll<T>(l: list<T>, n: int): list<T> {
         var kept = l
@@ -526,6 +573,11 @@ final class RandomMemory
         $same = "f{$type}(" . implode(', ', $php) . ')';
         // The arguments come first and outside: a `?` in one of them is not for this `catch`.
         $called = "f{$type}(...), [" . implode(', ', $php) . ']';
+        if (mt_rand(0, 2) === 0) {
+            // Called by another one, which fails with what this one does.
+            $ways = $this->hasPieces ? ['handed', 'handedOn', 'sentOut', 'sentAll'] : ['handed', 'handedOn'];
+            $call = $ways[array_rand($ways)] . '(' . implode(', ', $pep) . ", f{$type})";
+        }
 
         return $this->handled($type, $call, $same, $called, $scope);
     }
@@ -1371,6 +1423,8 @@ final class RandomMemory
             ["either({$a}, {$c}, {$t})", "either({$b}, {$d}, {$u})"],
             ["wayOut(wayOf({$a}, {$t}), {$c})", "wayOut(wayOf({$b}, {$u}), {$d})"],
             ["laidOut({$a})", $b],
+            ["passed({$a}, itself)", $b],
+            ["passed({$a}, fn(x) { [x][0] })", $b],
             ["laidOut({$a}, [{$c}])", "laidOut({$b}, [{$d}])"],
             ["laidOut({$a}, [], {$c})", "laidOut({$b}, [], {$d})"],
         ];
