@@ -130,6 +130,18 @@ same('in the middle of deep calls', ["on\n1500000 true\n", 0, true], told(<<<'PE
     print("{sum} {isRight}")
     PEP, [SIGTERM]));
 
+// A server that takes any port says which one it got, and to the program too, which can ask it from there.
+[$output, $status] = told(<<<'PEP'
+    let name = "it"
+    http.serve("localhost:0", fn(request) { http.text("hello from {request.path}") }, http.Settings { ready: fn(address) {
+        print("{name} is at {address}")
+        async.start(fn() { true })
+        print("on")
+    } })?
+    PEP, [SIGTERM], limit: 3);
+same('the port that it got', [1, 0], [preg_match('~^Listening on (http://localhost:[1-9]\d+)\nit is at \1\non\n$~D', $output), $status ?: ($output === '' ? 1 : 0)]);
+same('a mistake in what is called then', ["Listening on http://127.0.0.1:PORT\n", "test.pep:1:103  Division by zero.\n", 1], array_map(static fn(mixed $one): mixed => is_string($one) ? preg_replace('/:\d{4,5}\n/', ":PORT\n", $one) : $one, program('http.serve("127.0.0.1:0", fn(request) { http.text("") }, http.Settings { ready: fn(address) { print(1 / (address.len / 1000)) } })?')));
+
 // In a handler it is about the server. In a test, a worker as a script beside it.
 $folder = files(['worker.pep' => <<<'PEP'
     print("Waiting")

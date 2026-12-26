@@ -207,6 +207,28 @@ modes('what a function says, where a type may be missing', <<<'PEP'
     print((a ?? "-") + (b ?? "-") + (c ?? "-") + (d ?? "-") + (f ?? "-") + (g ?? "-") + (h[1] ?? "-") + (i[0] ?? "-"))
     print("{e ?? 0} {(j ?? fn(x: int): int { x })(4)}")
     PEP, "abbc-ffghi\n0.5 5\n");
+// Also when it is given to a call that is given in turn.
+modes('what a function says in a call in a call', <<<'PEP'
+    error Bad
+    struct Kept<T, E> { work: fn(): T fails E }
+    fn keep<T, E>(work: fn(): T fails E): Kept<T, E> { Kept { work } }
+    fn run<T, E>(kept: Kept<T, E>): T fails E {
+        let work = kept.work
+        work()?
+    }
+    fn or<T>(all: list<T>, other: T): T { all.first() ?? other }
+    fn listed<T>(f: fn(): T): list<T> { [f()] }
+    let a: string? = run(keep(fn(): string { "a" + "b" }))
+    let b: string? = run(keep(fn() { "b" }))
+    let c: string? = run(keep(fn(): string? { none }))
+    let d: string? = run(keep(fn(): string fails Bad { if a != none { fail Bad }
+        "d" })) catch { Bad -> "bad" }
+    let e: string? = async.wait(async.start(fn(): string { "e" }))
+    let f: string? = run(keep(fn(): string { run(keep(fn(): string { "f" })) }))
+    let g: list<string>? = async.map(async.map([1, 2], fn(n): int { n * 2 }), fn(n): string { "g{n}" })
+    print("{a ?? "-"} {b ?? "-"} {c ?? "-"} {d ?? "-"} {e ?? "-"} {f ?? "-"} {(g ?? []).join("")}")
+    print(or(listed(fn(): string? { none }), none) ?? "none")
+    PEP, "ab b - bad e f g2g4\nnone\n");
 
 // Made from another one with `...`, and failing with a set of errors.
 modes('with sets of errors and other fields', <<<'PEP'

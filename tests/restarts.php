@@ -488,6 +488,22 @@ same('what has started is finished without it too', '200 two 0.5 ', $answer($sle
 usleep(1_000_000);
 same('and then all are gone', [], array_values(array_filter($its, static fn(int $id): bool => is_dir("/proc/{$id}"))));
 
+// On any port: the new version goes on with the one that the first got.
+put('http.serve("127.0.0.1:0", fn(request) { http.text("one") }, http.Settings { ready: fn(address) { print("at {address}") } })?', $file);
+@unlink($log);
+$running[] = $server = proc_open([$file], [1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes);
+for ($try = 0; $try < 500 && preg_match('~^at http://127.0.0.1:(\d+)$~m', (string) @file_get_contents($log), $found) !== 1; $try++) {
+    usleep(10_000);
+}
+$port = (int) $found[1];
+$first = $answer($ask('/'));
+put('http.serve("127.0.0.1:0", fn(request) { http.text("two") }, http.Settings { ready: fn(address) { print("at {address}") } })?', $file);
+proc_terminate($server, SIGUSR2);
+usleep(700_000);
+same('a server on any port, and its new version', ['200 one', '200 two', 2, 2], [$first, $answer($ask('/')), $lines($log, "at http://127.0.0.1:{$port}"), $lines($log, "Listening on http://127.0.0.1:{$port}")]);
+proc_terminate($server);
+same('and it ends', [true, 0], [$ends($server) !== null, proc_get_status($server)['exitcode']]);
+
 // A program that asks whether it should stop: true in its requests, and after `http.serve`. A sleep comes back early.
 $source = <<<'PEP'
     fn handle(request: http.Request): http.Response {

@@ -1755,6 +1755,7 @@ http.serve("127.0.0.1:8080", handle, http.Settings { bodyLimit: 20 * 1048576, lo
 - `bodyLimit` is how many bytes a body may have, up to 100 MB. A larger one is refused with the status 413. All of a body is in memory while its request is answered.
 - `log: true` prints a line for each answer: the time in UTC, the method, the path, the status, the bytes sent and the milliseconds it took, as in `2026-12-25T05:06:07Z GET /todos 200 312 0.42`. The query is left out, as it may have secrets. A request that could not be read has `-` for what is not known.
 - `stopLimit` is how many seconds requests that have started get when the server [stops](#running-it-for-real): 30, or 1 to 3600.
+- `ready` is a function that gets the address, such as `http://127.0.0.1:8080`, once clients can connect. With the port 0, as in `http.serve("127.0.0.1:0", ...)`, Linux takes a free one, and this and the line that is printed say which: `http.Settings { ready: fn(address) { print(address) } }`. The requests are answered when it is over, so it cannot ask the server itself. `http.start` does not call it, as it gives the address.
 - `problem` is a function that gives the answer where the server has to make one itself:
 
 ```pep server

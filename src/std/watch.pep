@@ -217,7 +217,8 @@ fn @http_given(place: int): int {
     // The port comes first there, and then the address.
     var bound = 0
     for i in [4, 5, 6, 7, 2, 3] { bound = bound * 256 + @load_byte(memory + i) }
-    if bound != place { return -1 }
+    // One that takes any port goes on with that.
+    if bound != place && (place % 65536 != 0 || bound / 65536 != place / 65536) { return -1 }
     // fcntl: closed again in programs that this one starts.
     @call(72, listener, 2, 1)
     @call(157, 1, 15, 0)

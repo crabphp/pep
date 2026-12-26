@@ -28,7 +28,8 @@ struct http.Response {
 // `bodyLimit` is the most bytes that a body may have, up to 100 MB. With `log` there is a line for every answer.
 // `problem` gives the answer where the server has to make one itself: it gets the status, which stays as it is, and its
 // name, such as 413 and `Content Too Large`; http.asked and http.mistake say more. `stopLimit` is how many seconds the requests that have started get when it stops.
-struct http.Settings { bodyLimit: int = 1048576, log: bool = false, problem: (fn(int, string): http.Response)? = none, stopLimit: int = 30 }
+// http.serve calls `ready` with its address, such as `http://127.0.0.1:8080`, once clients can connect.
+struct http.Settings { bodyLimit: int = 1048576, log: bool = false, problem: (fn(int, string): http.Response)? = none, stopLimit: int = 30, ready: (fn(string))? = none }
 
 // A file that a form sent: `name` is that of the field and `file` that of the file, without folders. `type` is
 // what the client says that it is. An http.Call sends the same.
@@ -440,7 +441,13 @@ fn @http_serve(address: string, handle: int, settings: http.Settings) fails http
     if listener == -98 { fail http.CannotListen { address: address, problem: "something else uses this port" } }
     if listener == -13 { fail http.CannotListen { address: address, problem: "ports below 1024 need more rights" } }
     if listener < 0 { fail http.CannotListen { address: address, problem: "Linux refused it, with error {-listener}" } }
-    print("Listening on http://{address}")
+    let memory = @scratch(32)
+    @store(memory + 16, 16)
+    // getsockname: for the port 0 Linux has taken a free one.
+    @call(51, listener, memory, memory + 16)
+    let open = "http://" + address.slice(0, address.lastIndexOf(":") ?? 0) + ":{@load_byte(memory + 2) * 256 + @load_byte(memory + 3)}"
+    print("Listening on {open}")
+    if let ready = settings.ready { ready(open) } // ASYNC: @async_finish()
     @http_watch(listener, handle, settings, if given > 0 { @call(110, 0, 0, 0) } else { 0 })
 }
 

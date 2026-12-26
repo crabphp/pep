@@ -708,11 +708,10 @@ final class Generics
                 $wanted = $result->isParameter || $result->inner !== null ? $expected : $expected->inner ?? $expected;
                 if (self::match($result, $wanted, $more)) {
                     $written = $this->written($given);
-                    if (array_any($written, fn(array $one): bool => self::isKnown($one[0], $more) && $this->with($one[0], $more, $position) !== $one[1])) {
+                    $all = $more + $this->anyFailures($name);
+                    if (array_any($written, fn(array $one): bool => self::isKnown($one[0], $all) && $this->with($one[0], $all, $position) !== $one[1])) {
                         // Where a `string?` is wanted a `string` will do, and one of the functions says that it is one.
-                        array_walk($written, static function (array $one) use (&$types): void {
-                            self::match($one[0], $one[1], $types);
-                        });
+                        $types += $this->typesOf($name, $written);
                         self::match($result, $wanted, $types);
                     } else {
                         $types = $more;
@@ -752,7 +751,8 @@ final class Generics
     }
 
     /**
-     * The types that functions without a name say themselves, each behind the one with a `T` that it is for.
+     * The types that functions without a name say themselves, each behind the one with a `T` that it is for. Also those that a
+     * call has from such functions, when it stands in the place of a value: `async.wait(async.start(fn(): string { ... }))`.
      *
      * @param list<array{Expression, Type, string}> $given
      * @return list<array{Type, Type}>
@@ -761,6 +761,11 @@ final class Generics
     {
         $all = [];
         foreach ($given as [$node, $type]) {
+            if ($node instanceof Call) {
+                $gives = $this->writtenIn($node);
+                $all = $gives === null ? $all : [...$all, [$type, $gives]];
+                continue;
+            }
             $wanted = ($type->inner ?? $type)->function;
             if (!$node instanceof FunctionOf || $wanted === null || count($wanted->parameters) !== count($node->parameters)) {
                 continue;
@@ -778,6 +783,52 @@ final class Generics
         return $all;
     }
 
+    /** The type of a call of a function with a `T`, when the functions in it say what that is. */
+    private function writtenIn(Call $node): ?Type
+    {
+        $name = $node->function;
+        if (!isset($this->functions[$name]) || isset($this->broken[$name])) {
+            return null;
+        }
+        $signature = ($this->signature)($this->functions[$name], $this->parameters[$name]);
+        $given = [];
+        foreach (array_slice($node->arguments, 0, count($signature->parameters)) as $index => $argument) {
+            $given[] = [$argument, $signature->parameters[$index], ''];
+        }
+        $types = $this->typesOf($name, $this->written($given)) + $this->anyFailures($name);
+
+        return $signature->result->isOpen() && self::isKnown($signature->result, $types) ? $this->with($signature->result, $types, $node->position) : null;
+    }
+
+    /**
+     * What each `T` is by that, but not what an `E` is.
+     *
+     * @param list<array{Type, Type}> $written
+     * @return array<int, Type>
+     */
+    private function typesOf(string $name, array $written): array
+    {
+        $types = [];
+        foreach ($written as [$type, $one]) {
+            self::match($type, $one, $types);
+        }
+
+        return array_diff_key($types, $this->anyFailures($name));
+    }
+
+    /** @return array<int, Type> Each `E`, of which nothing is known. */
+    private function anyFailures(string $name): array
+    {
+        $all = [];
+        foreach ($this->parameters[$name] as $type) {
+            if ($type->failures !== null) {
+                $all[spl_object_id($type)] = Type::anyFailure();
+            }
+        }
+
+        return $all;
+    }
+
     /**
      * An `async.Task<string?, E>` of which all but the `E` is known, for a value that is one: it says itself what it fails with.
      *
@@ -788,11 +839,7 @@ final class Generics
         if (($type->inner ?? $type)->generic === null) {
             return null;
         }
-        foreach ($this->parameters[$name] as $one) {
-            if ($one->failures !== null) {
-                $types[spl_object_id($one)] ??= Type::anyFailure();
-            }
-        }
+        $types += $this->anyFailures($name);
 
         return self::isKnown($type, $types) ? $this->with($type, $types, $position) : null;
     }
