@@ -219,6 +219,19 @@ Every function lists what it `fails` with. A failure that reaches the top of the
 
 An arm or a `??` can leave with `return`, `break`, `continue`, `fail` or `program.exit(1)`. The last is a call, but the compiler knows that nothing comes after it. What stands after it is let through, as it can only be there for a compiler that did not know. In the script, which gives nothing back, a `return` would be a second way to say `program.exit(0)`, so it is refused. In a test it ends the test.
 
+`defer { ... }` is what has to happen on every way out of a block:
+
+```
+mysql.run("start transaction")
+defer { mysql.run("rollback") }
+```
+
+- It belongs to the block, as in Swift and Zig, and not to the function, as in Go. So in a loop it runs in each round, and nothing has to be kept for later: the compiler puts its code in at each way out. It costs what writing it there would.
+- It has no way out itself. It would be a second one, on the way out, and one of the two would be lost without a word.
+- What the block gives is worked out first, and stays as it is.
+- A mistake, `program.exit` and a signal do not run it, as they stop the program or the request wherever it is. A failure at the top of the script stops the program too. For what must hold even then there is what the system does: MySQL rolls back, and Linux gives locks and memory back.
+- In a test a failed `assert` runs what the test has deferred, since cleaning up is what it is for there. The message is written first. An `assert` in a function that the test calls is a mistake of that function, and stops the test at once.
+
 A mistake in the program is not a failure and is never listed: a list index out of range, an `int` that overflows, a division by zero. It stops the program with a message and the line. When Pep gets servers, it will end only the request it happened in.
 
 ## Files

@@ -138,6 +138,65 @@ fn file.list(path: string): list<string> fails file.Problem {
     names.sorted()
 }
 
+// Waits until no other process has the lock on this file, and has it until file.unlock or the end of the program.
+//
+// It is a lock of Linux on a file beside this one, with `.lock` behind its name, which stays there. So the file itself can be
+// missing, written, replaced by another one and deleted. Word 16 of the runtime is where a table of the locks is that this
+// process has: their count, and for each 24 bytes: the disk, the number of the file there, and that of the open file.
+fn file.lock(path: string) fails file.Problem {
+    let name = path + ".lock"
+    // open: to read, made when it is not there, and closed when another program starts.
+    let opened = @file_call(2, name, 524352, 438)
+    if opened < 0 { fail file.Problem { path: name, problem: @file_problem(opened) } }
+    if @get(16) == 0 { @set(16, @map_memory(1048576)) }
+    let locks = @get(16)
+    let about = @scratch(144)
+    // fstat
+    @syscall(5, opened, about, 0, 0, 0, 0)
+    if @file_lock(about) != 0 {
+        @syscall(3, opened, 0, 0, 0, 0, 0)
+        @stop(@place(@word("")), @word("This program has the lock on `{path}` already, and would wait for itself. Give it back with `file.unlock` first."))
+    }
+    // flock
+    var problem = -4
+    while problem == -4 { problem = @syscall(73, opened, 2, 0, 0, 0, 0) }
+    let count = @load(locks)
+    if problem == 0 && count == 40000 { problem = -24 }
+    if problem < 0 {
+        @syscall(3, opened, 0, 0, 0, 0, 0)
+        fail file.Problem { path: name, problem: @file_problem(problem) }
+    }
+    let lock = locks + 8 + count * 24
+    @copy(lock, about, 16)
+    @store(lock + 16, opened)
+    @store(locks, count + 1)
+}
+
+// Gives the lock back. Nothing happens when this program does not have it.
+fn file.unlock(path: string) {
+    let about = @scratch(144)
+    if @get(16) == 0 || @file_call(4, path + ".lock", about, 0) != 0 { return }
+    let lock = @file_lock(about)
+    if lock == 0 { return }
+    let opened = @load(lock + 16)
+    // Not only closed: a server that was started meanwhile has the same open file.
+    @syscall(73, opened, 8, 0, 0, 0, 0)
+    @syscall(3, opened, 0, 0, 0, 0, 0)
+    // The last one takes its place.
+    let count = @load(@get(16)) - 1
+    @store(@get(16), count)
+    @copy(lock, @get(16) + 8 + count * 24, 24)
+}
+
+// Where the table has the file that stat tells about, or 0.
+fn @file_lock(about: int): int {
+    for i in 0..@load(@get(16)) {
+        let lock = @get(16) + 8 + i * 24
+        if @load(lock) == @load(about) && @load(lock + 8) == @load(about + 8) { return lock }
+    }
+    0
+}
+
 // A system call about a path.
 fn @file_call(number: int, path: string, second: int, third: int): int {
     let place = @file_path(path)

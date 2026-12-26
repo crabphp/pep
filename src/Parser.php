@@ -17,6 +17,7 @@ use Pep\Ast\CatchFailures;
 use Pep\Ast\Compare;
 use Pep\Ast\ConstantDeclaration;
 use Pep\Ast\Decimal;
+use Pep\Ast\Defer;
 use Pep\Ast\Declaration;
 use Pep\Ast\EnumDeclaration;
 use Pep\Ast\Expression;
@@ -263,7 +264,7 @@ final class Parser
     {
         $token = $this->tokens[$index] ?? null;
 
-        return $token?->kind === TokenKind::Keyword && in_array($token->text, ['let', 'var', 'struct', 'enum', 'for', 'while', 'return'], true)
+        return $token?->kind === TokenKind::Keyword && in_array($token->text, ['let', 'var', 'struct', 'enum', 'for', 'while', 'return', 'defer'], true)
             && !in_array($this->tokens[$index + 1]->kind, [TokenKind::Colon, TokenKind::Comma], true);
     }
 
@@ -323,6 +324,8 @@ final class Parser
                     $this->take();
                     $ends = in_array($this->current()->kind, [TokenKind::Newline, TokenKind::End, TokenKind::CloseBlock, TokenKind::Comma, TokenKind::Close], true);
                     return new ReturnResult($token->position, $ends ? null : $this->expression());
+                case 'defer':
+                    return $this->defer();
                 case 'else':
                     throw new Problem($token->position, 'An `else` goes on the line of the `}` before it.', '} else {');
             }
@@ -363,6 +366,19 @@ final class Parser
         $changes = $expression instanceof Name || $expression instanceof Field || $expression instanceof Item || $expression instanceof OrElse;
 
         return $changes && $this->atAssignment() ? $this->assignment($expression) : $expression;
+    }
+
+    /** `defer { file.delete(path) catch { _ -> {} } }`. */
+    private function defer(): Defer
+    {
+        $defer = $this->take();
+        if ($this->at(TokenKind::OpenBlock)) {
+            return new Defer($defer->position, $this->block());
+        }
+        if ($this->atAssignment()) {
+            throw $this->wordOfTheLanguage($defer, true);
+        }
+        throw new Problem($defer->position, 'What a `defer` does stands in `{ }`.', 'defer { ... }');
     }
 
     /** `pub fn ...`: other files may use it. */
@@ -609,7 +625,7 @@ final class Parser
             throw new Problem($this->current()->position, 'The result type of a function comes after `:`.', 'fn add(a: int, b: int): int {');
         }
 
-        return new FunctionDeclaration($name->position, $this->own($name->text), $parameters, $this->result(), $this->fails(), $this->block(), $types);
+        return new FunctionDeclaration($name->position, $this->own($name->text), $parameters, $this->result("fn {$name->text}" . ($types === [] ? '' : '<' . implode(', ', array_column($types, 1)) . '>') . self::writtenParameters($parameters), ' {'), $this->fails(), $this->block(), $types);
     }
 
     /** `fn(a: int): int { a + 1 }`, where the types may be left out. */
@@ -620,7 +636,7 @@ final class Parser
             throw new Problem($this->current()->position, 'A function without a name takes no types in `< >`. It sees those of the function around it.', 'fn first<T>(items: list<T>): T? {');
         }
         $parameters = $this->parameters(false);
-        $result = $this->result();
+        $result = $this->result('fn' . self::writtenParameters($parameters), ' {');
         $fails = $this->fails();
         if ($this->current()->text === 'use') {
             throw new Problem($this->current()->position, 'A function without a name sees the variables around it by itself. Remove the `use (...)`.', 'fn(x) { x + limit }');
@@ -632,8 +648,18 @@ final class Parser
         return new FunctionOf($fn->position, $parameters, $result, $fails, $this->block());
     }
 
-    /** What a function gives, after the `:`. */
-    private function result(): ?TypeName
+    /** @param list<Parameter> $parameters */
+    private static function writtenParameters(array $parameters): string
+    {
+        return '(' . implode(', ', array_map(static fn(Parameter $one): string => $one->name . ($one->type === null ? '' : ": {$one->type->written()}") . ($one->default === null ? '' : ' = ...'), $parameters)) . ')';
+    }
+
+    /**
+     * What a function gives, after the `:`.
+     *
+     * @param string $before What stands before that, for a message, and $after what comes at the end of the line.
+     */
+    private function result(string $before, string $after = ''): ?TypeName
     {
         if (!$this->at(TokenKind::Colon)) {
             return null;
@@ -641,7 +667,7 @@ final class Parser
         $this->take();
         $result = $this->type();
         if ($result->fails !== [] && !$result->isMaybe && $result !== $this->groupedType) {
-            throw new Problem($result->position, 'This `fails` could be of either function. Put the type of the inner one in parentheses.', '(fn(int): int) fails NotFound');
+            throw new Problem($result->position, 'This `fails` could be of either function. Put the type of the one that is given back in parentheses: without the `fails` if this function fails, and with it if that one does.', "{$before}: (" . (new TypeName($result->position, 'fn', $result->of, false, $result->result))->written() . ') fails ' . implode(', ', array_column($result->fails, 1)) . $after);
         }
 
         return $result;
@@ -1067,7 +1093,7 @@ final class Parser
         if ($this->at(TokenKind::Arrow)) {
             throw new Problem($this->current()->position, 'The result type of a function comes after `:`.', 'fn(int): string');
         }
-        $result = $this->nested($this->result(...));
+        $result = $this->nested(fn(): ?TypeName => $this->result('fn(' . implode(', ', array_map(static fn(TypeName $type): string => $type->written(), $of)) . ')'));
         $fails = $this->fails(true);
         if ($this->at(TokenKind::Question)) {
             throw new Problem($this->current()->position, 'For a function that may be missing, its type stands in parentheses.', '(fn(int): string)?');
@@ -1310,6 +1336,7 @@ final class Parser
                     'none' => new Nothing($this->take()->position),
                     // With the variables around it: it cannot see them yet, and will later.
                     'fn' => $this->scoped($this->functionOf(...)),
+                    'defer' => throw $this->tokens[$this->index + 1]->kind !== TokenKind::OpenBlock ? $this->wordOfTheLanguage($token, false) : new Problem($token->position, 'A `defer` gives no value. It stands on a line of its own, before what may leave the block.', 'defer { ... }'),
                     default => throw new Problem($token->position, "Expected a value, found `{$token->text}`."),
                 };
             }

@@ -8,7 +8,7 @@ namespace Pep;
 final class Lexer
 {
     public const array KEYWORDS = [
-        'let', 'var', 'fn', 'struct', 'enum', 'match', 'assert', 'none', 'fail', 'fails', 'catch', 'return', 'if', 'else', 'while', 'for', 'in', 'break', 'continue', 'true', 'false',
+        'let', 'var', 'fn', 'struct', 'enum', 'match', 'assert', 'none', 'fail', 'fails', 'catch', 'return', 'defer', 'if', 'else', 'while', 'for', 'in', 'break', 'continue', 'true', 'false',
     ];
 
     /** @var list<Problem> */
@@ -34,7 +34,7 @@ final class Lexer
     private array $ready = [];
 
     /** The parts of the standard library. `http.serve` is one name. */
-    public const array MODULES = ['crypto', 'file', 'http', 'json', 'math', 'mysql', 'program', 'shared', 'time'];
+    public const array MODULES = ['crypto', 'file', 'http', 'json', 'math', 'mysql', 'program', 'shared', 'test', 'time'];
 
     private const string OVER_LINES = ' over several lines stands between `"""` at the end of a line, and `"""` on a line of its own.';
 

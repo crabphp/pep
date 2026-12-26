@@ -31,7 +31,7 @@ register_shutdown_function(static function () use (&$server, $directory, $pdo): 
     }
     array_map(unlink(...), glob("{$directory}/*") ?: []);
     rmdir($directory);
-    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random, pep_floats, pep_lists, pep_chosen');
+    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random, pep_floats, pep_lists, pep_chosen, pep_accounts');
 });
 
 function same(string $name, mixed $expected, mixed $actual): void
@@ -110,6 +110,51 @@ foreach ([0, 2] as $checking) {
 
         TEXT, 0], [$output, $status]);
 }
+
+// A transaction with a `defer`: rolled back on every way out but the one with the commit.
+$pdo->exec('drop table if exists pep_accounts');
+$pdo->exec('create table pep_accounts (id int primary key, amount int not null) engine=innodb');
+$pdo->exec('insert into pep_accounts values (1, 100), (2, 0)');
+foreach ([0, 2] as $checking) {
+    [$output, $errors, $status] = program(<<<'PEP'
+        error Short
+        fn move(from: int, to: int, amount: int, isTry: bool): bool fails Short, mysql.Duplicate {
+            mysql.run("start transaction")
+            defer { mysql.run("rollback") }
+            let has: int = mysql.one("select amount from pep_accounts where id = ? for update", from) catch { mysql.NoRow -> 0 }
+            mysql.run("update pep_accounts set amount = amount - ? where id = ?", amount, from)?
+            if has < amount { fail Short }
+            mysql.run("update pep_accounts set amount = amount + ? where id = ?", amount, to)?
+            if isTry { return false }
+            if amount == 13 { mysql.run("insert into pep_accounts values (?, 5)", to)? }
+            mysql.run("commit")
+            true
+        }
+        fn show() {
+            let all: list<int> = mysql.query("select amount from pep_accounts order by id")
+            print("{all[0]} {all[1]}")
+        }
+        fn say(from: int, to: int, amount: int, isTry: bool): string {
+            let isMoved = move(from, to, amount, isTry) catch {
+                Short -> return "short"
+                mysql.Duplicate -> return "twice"
+            }
+            if isMoved { "moved" } else { "early" }
+        }
+        print(say(1, 2, 500, false))
+        show()
+        print(say(1, 2, 30, true))
+        show()
+        print(say(1, 2, 13, false))
+        show()
+        print(say(1, 2, 30, false))
+        show()
+        print(say(2, 1, 30, false) + " back")
+        show()
+        PEP, $checking);
+    same("a transaction with a defer ({$checking})", ["short\n100 0\nearly\n100 0\ntwice\n100 0\nmoved\n70 30\nmoved back\n100 0\n", true, 0], [$output, $checking === 0 ? $errors === '' : str_starts_with($errors, '0 '), $status]);
+}
+$pdo->exec('drop table pep_accounts');
 
 // Every type of column at its limits, and what it cannot be.
 $types = [

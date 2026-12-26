@@ -1,0 +1,159 @@
+<?php
+
+declare(strict_types=1);
+
+// program.run, against PHP's proc_open.
+
+require __DIR__ . '/../support.php';
+
+$pep = (string) realpath(__DIR__ . '/../../bin/pep');
+$build = static function (string $source) use ($pep): string {
+    $folder = files(['a.pep' => $source]);
+    same('builds', ['', '', 0], execute([$pep, 'build', "{$folder}/a.pep"]));
+
+    return "{$folder}/a";
+};
+/** The processes that have this word in their arguments, but for those that are over. */
+$with = static fn(string $word): array => array_values(array_filter(glob('/proc/[0-9]*/cmdline') ?: [], static fn(string $file): bool => str_contains((string) @file_get_contents($file), $word)));
+$isGone = static function (string $word) use ($with): bool {
+    for ($tries = 0; $tries < 300 && $with($word) !== []; $tries++) {
+        usleep(10_000);
+    }
+
+    return $with($word) === [];
+};
+
+// Any arguments and any bytes, in both directions.
+$program = $build(<<<'PEP'
+    let args = program.args()
+    let result = program.run(args[0], args.slice(1), program.input()) catch {
+        program.Problem { command, problem } -> {
+            print("{command}: {problem}")
+            program.exit(99)
+        }
+    }
+    program.warn("{result.output.len} {crypto.sha256(result.output)} {result.errors.len} {crypto.sha256(result.errors)}")
+    program.exit(result.status)
+    PEP);
+$bytes = implode(array_map(static fn(): string => chr(mt_rand(0, 255)), range(1, 5000)));
+$large = str_repeat($bytes, 1000);
+$show = 'for a in "$@"; do printf "<%s>" "$a"; done; echo "$#" >&2';
+foreach ([
+    'odd arguments' => [['sh', '-c', $show, 'sh', '', ' ', 'a b', '*', '$HOME', '`id`', '"', "'", "a\nb", '\\', '-n', "\xFF\xFE", 'é', '; exit 5', str_repeat('x', 100_000)], ''],
+    'random arguments' => [['sh', '-c', $show, 'sh', ...array_map(static fn(): string => str_replace("\0", '', substr($bytes, mt_rand(0, 4000), mt_rand(0, 60))), range(1, 50))], ''],
+    'large in both directions' => [['cat'], $large],
+    'much before it reads' => [['sh', '-c', 'head -c 3000000 /dev/zero; head -c 2000000 /dev/zero >&2; cat; cat >&2; exit 4'], $large],
+    'that reads nothing' => [['true'], $large],
+    'that reads a little' => [['head', '-c', '7'], $large],
+    'that closes everything first' => [['sh', '-c', 'exec <&- >&- 2>&-; sleep 0.1; exit 6'], $large],
+    'ended by a signal' => [['sh', '-c', 'echo a; kill -TERM $$'], ''],
+    'with a folder in its name' => [['/bin/sh', '-c', 'exit 200'], ''],
+] as $name => [$command, $input]) {
+    // Files, as PHP would have to do itself what is tested here.
+    file_put_contents("{$directory}/in", $input);
+    $process = proc_open($command, [['file', "{$directory}/in", 'r'], ['file', "{$directory}/out", 'w'], ['file', "{$directory}/err", 'w']], $pipes);
+    while (($about = proc_get_status($process))['running']) {
+        usleep(1000);
+    }
+    $status = $about['signaled'] ? 128 + $about['termsig'] : $about['exitcode'];
+    [$out, $err] = [(string) file_get_contents("{$directory}/out"), (string) file_get_contents("{$directory}/err")];
+    $expected = strlen($out) . ' ' . hash('sha256', $out) . ' ' . strlen($err) . ' ' . hash('sha256', $err) . "\n";
+    same("a program {$name}", ['', $expected, $status], execute(['timeout', '20', $program, ...$command], $input));
+}
+
+// What cannot be started.
+$folder = files(['plain' => 'no program', 'script' => "echo hello\n", 'one/tool' => "#!/bin/sh\necho one", 'two/tool' => "#!/bin/sh\necho two"]);
+chmod("{$folder}/script", 0o700);
+chmod("{$folder}/two/tool", 0o700);
+foreach ([
+    'nothing-of-this-name' => 'there is no such program',
+    '' => 'there is no such program',
+    "{$folder}/none" => 'there is no such program',
+    "{$folder}/plain" => 'this program may not run it',
+    $folder => 'this program may not run it',
+    "{$folder}/script" => 'it is nothing that Linux can run. A script needs a first line such as `#!/bin/sh`',
+] as $command => $problem) {
+    same("run {$command}", ["{$command}: {$problem}\n", '', 99], execute([$program, $command], ""));
+}
+$tool = $build('print(program.run("tool")?.output + (program.env("PATH") ?? "no PATH"))');
+same('the first in PATH that can run', ["two\n{$folder}/one:{$folder}/two", 0], [rtrim(execute(['env', "PATH={$folder}/one:{$folder}/two", $tool])[0]), 0]);
+// Never the folder where it runs, which an empty one in PATH means elsewhere.
+same('not from here', 1, execute(['sh', '-c', 'cd "$0" && PATH=:/nowhere: exec "$1"', "{$folder}/two", $tool])[2]);
+same('without a PATH', 0, execute(['env', '-u', 'PATH', $build('print(program.run("true")?.status)')])[2]);
+
+// The environment, the limit, and what cannot be asked for.
+putenv('PEP_RUN=outside');
+putenv('PEP_OTHER=other');
+same('environment', ["outside other -\ninside other new=1\n", '', 0], program(<<<'PEP'
+    let show = ["-c", 'echo $PEP_RUN $PEP_OTHER ${PEP_NEW--}']
+    print(program.run("sh", show)?.output.trim())
+    print(program.run("sh", show, "", ["PEP_RUN": "inside", "PEP_NEW": "new=1"])?.output.trim())
+    PEP));
+same('limit', ["1000\nit printed more than 999 bytes, and was stopped\nit printed more than 5 bytes, and was stopped\n0\n", '', 0], program(<<<'PEP'
+    fn run(limit: int, command: string): string {
+        "{(program.run("sh", ["-c", command], "", [], limit) catch { program.Problem { problem } -> return problem }).output.len}"
+    }
+    print(run(1000, "head -c 1000 /dev/zero"))
+    print(run(999, "head -c 1000 /dev/zero"))
+    print(run(5, "exec yes >&2"))
+    print(run(0, "true"))
+    PEP));
+foreach ([
+    'program.run("true", [], "", [], -1)?' => 'The limit of `program.run` can be 0 to 1073741824 bytes, which is 1 GB. This one is -1.',
+    'program.run("true", ["a" + [0].fromBytes()])?' => 'program.Problem { command: true, problem: there is a byte 0 in its name or an argument, where Linux would end it }',
+    'program.run("true", [], "", ["a=b": "c"])?' => 'program.Problem { command: true, problem: a variable of `env` has a byte 0 in it, or a name that is empty or has a `=` }',
+] as $source => $message) {
+    [$output, $errors, $status] = program($source);
+    same($source, ['', "  {$message}\n", 1], [$output, preg_replace('/^test\.pep:1:\d+/', '', $errors), $status]);
+}
+
+// Started without 0, 1 and 2, whose numbers its pipes get then.
+same('without standard streams', 7, execute(['sh', '-c', 'exec "$@" <&- >&- 2>&-', 'sh', $build('program.exit(program.run("sh", ["-c", "read a; echo $a; echo e >&2; exit 7"], "in\n")?.status + (program.run("cat", [], "abc")?.output.len - 3))')])[2]);
+
+// Many times: nothing stays open and memory does not grow.
+modes('many', "let before = file.list(\"/proc/self/fd\")?.len\nvar kept = \"\"\nfor i in 0..200 { kept = program.run(\"echo\", [\"{i}\"])?.output }\nlet gone = program.run(\"nothing-of-this-name\") catch { _ -> program.Result { status: 0, output: \"\", errors: \"\" } }\nprint(\"{kept.trim()} {file.list(\"/proc/self/fd\")?.len == before}\")", "199 true\n");
+
+// It ends with the program that started it.
+foreach (['TERM', 'KILL', 'INT'] as $signal) {
+    $word = 'pep' . bin2hex(random_bytes(8));
+    $process = proc_open([$build('program.run("sh", ["-c", "echo > $1; while :; do sleep 0.05; done", program.args()[0], program.args()[1]])?'), $word, "{$directory}/{$word}"], [], $pipes);
+    for ($tries = 0; $tries < 500 && !file_exists("{$directory}/{$word}"); $tries++) {
+        usleep(10_000);
+    }
+    same("runs before {$signal}", 2, count($with($word)));
+    proc_terminate($process, constant("SIG{$signal}"));
+    proc_close($process);
+    same("nothing is left after {$signal}", true, $isGone($word));
+}
+
+// In a server others go on meanwhile: one worker, which would need 10 times as long for one after the other.
+$folder = files(['a.pep' => <<<'PEP'
+    fn handle(request: http.Request): http.Response {
+        if request.path == "/quick" { return http.text("quick") }
+        let result = program.run("sh", ["-c", "sleep 0.5; tr a b"], request.body) catch { program.Problem { problem } -> return http.text(problem) }
+        http.text("{result.status} {result.output == "b".repeat(request.body.len)}")
+    }
+    test "others go on" {
+        let server = http.start(handle, http.Settings { bodyLimit: 5000000 })
+        let start = time.milliseconds()
+        let all = program.run(program.env("PHP") ?? "php", ["-n", program.args()[0], server.address])?
+        assert all.errors == ""
+        assert all.output == "quick" + "0 true".repeat(10)
+        assert time.milliseconds() - start < 4000
+        assert http.get(server.address + "/quick")?.body == "quick"
+    }
+    PEP, 'ask.php' => <<<'PHP'
+    <?php
+    $body = str_repeat('a', 1_000_000);
+    $streams = [];
+    for ($i = 0; $i < 10; $i++) {
+        $streams[$i] = stream_socket_client('tcp://' . substr($argv[1], 7));
+        fwrite($streams[$i], "POST /slow HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 1000000\r\n\r\n{$body}");
+    }
+    echo file_get_contents("{$argv[1]}/quick");
+    foreach ($streams as $stream) {
+        echo explode("\r\n\r\n", stream_get_contents($stream))[1];
+    }
+    PHP]);
+putenv('PHP=' . PHP_BINARY);
+same('in a server', ["ok      others go on\n1 of 1 tests passed\n", '', 0], execute(['timeout', '30', $pep, 'test', "{$folder}/a.pep", "{$folder}/ask.php"]));

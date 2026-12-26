@@ -38,11 +38,14 @@ When the caller stores the result in a `var`, or in something inside one, that p
 
 A scope can end by reaching its end, or by `return`, `?`, `fail`, `break` or `continue`. All of them do the same, in this order:
 
-1. store the value that leaves, if there is one, in its destination;
-2. free each `var` of every scope being left, exactly once, innermost first;
-3. release the scratch of those scopes.
+1. run what was deferred in the scopes being left, the newest first. The value that leaves is worked out by then, and all variables are still there;
+2. store the value that leaves, if there is one, in its destination;
+3. free each `var` of every scope being left, exactly once, innermost first;
+4. release the scratch of those scopes.
 
-A value can also be on its way: in `(m[k] ?? f()?).push(x)` a copy of `x` is ready before `f` runs, and `f` may fail. Until it is stored, such a value belongs to the scope like a `var`, and step 2 frees it.
+What a [`defer`](guide.md#cleaning-up) does is put in at each way out, so for the rules below it is code like any other: when it changes a `var` that the value on its way comes from, that value is a copy. A result that goes into owned memory is stored there before step 1.
+
+A value can also be on its way: in `(m[k] ?? f()?).push(x)` a copy of `x` is ready before `f` runs, and `f` may fail. Until it is stored, such a value belongs to the scope like a `var`, and step 3 frees it.
 
 ## When a value is copied
 

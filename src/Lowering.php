@@ -14,6 +14,7 @@ use Pep\Ast\CatchFailures;
 use Pep\Ast\Compare;
 use Pep\Ast\Decimal;
 use Pep\Ast\Declaration;
+use Pep\Ast\Defer;
 use Pep\Ast\EnumDeclaration;
 use Pep\Ast\Expression;
 use Pep\Ast\Fail;
@@ -82,6 +83,9 @@ final class Lowering
     /** What the names of the tests start with, and then their number. */
     public const string TEST = 'test ';
 
+    /** The script in a program that runs tests, for those that call `test.run`. It ends like a test. */
+    private const string TESTED = self::TEST . 'script';
+
     /**
      * What comes after the name of a function that leaves its result in owned memory, for a `var` or something
      * in one. It is made next to the usual one, or in place of it, when a program calls it that way.
@@ -117,8 +121,14 @@ final class Lowering
     /** @var array<string, int> The checker made sure that names do not hide each other. */
     private array $variables = [];
 
-    /** @var list<int> The variables with owned memory that exist here, in order. */
+    /** @var list<int|Deferred|null> The variables with owned memory that exist here and the `defer`s that were reached, in order. One that runs is null. */
     private array $owned = [];
+
+    /** @var list<Deferred> Those that a test that fails still has to run, and that have no code for that yet. */
+    private array $failing = [];
+
+    /** Where a test that failed ends. */
+    private ?Block $failed = null;
 
     /** Where the result of the function goes. A block that gets it as its place is the last thing the function does. */
     private ?int $result = null;
@@ -177,8 +187,18 @@ final class Lowering
         foreach ($tests as $index => $test) {
             $routines[self::TEST . $index] = $this->routine(self::TEST . $index, $test->body, []);
         }
+        $runs = isset($this->program->functions['test.run']);
+        if ($runs) {
+            $routines[self::TESTED] = $this->routine(self::TESTED, $this->program->script, []);
+        }
         $this->routine = $script;
         $this->start($this->newBlock());
+        if ($runs) {
+            $code = $this->allocate(Type::int());
+            $this->add(new Ir\FunctionAddress($code, self::TESTED));
+            $this->add(new Ir\Call(null, '@test_script', [$code]));
+            $this->called['@test_script'] = true;
+        }
         foreach ($tests as $index => $test) {
             $code = $this->allocate(Type::int());
             $this->add(new Ir\FunctionAddress($code, self::TEST . $index));
@@ -236,7 +256,8 @@ final class Lowering
     private function routine(string $name, Ast\Block $body, array $parameters, ?Position $position = null, ?Type $gives = null, bool $isOwned = false): Routine
     {
         $this->routine = new Routine($isOwned ? $name . self::OWNED : $name, $position ?? $body->position);
-        $this->loops = $this->owned = $this->variables = [];
+        $this->loops = $this->owned = $this->variables = $this->failing = [];
+        $this->failed = null;
         $this->start($this->newBlock());
 
         $signature = $this->program->functions[$name] ?? null;
@@ -270,6 +291,7 @@ final class Lowering
             $this->add(new Ir\Call(null, '@test_passed', []));
         }
         $this->leave($result);
+        $this->failingTest();
 
         return $this->routine;
     }
@@ -294,12 +316,44 @@ final class Lowering
         array_splice($this->owned, $outside);
     }
 
-    /** Frees the variables after the first $outside, the newest first. They still exist for the code after this. */
+    /**
+     * Runs what was deferred after the first $outside, the newest first, while all variables are still there. Each way
+     * out has code of its own for it, as a value may be on its way out, and the memory pass sees what that needs.
+     */
+    private function runDeferred(int $outside): void
+    {
+        $before = [$this->owned, $this->variables];
+        for ($index = count($this->owned) - 1; $index >= $outside; $index--) {
+            $deferred = $this->owned[$index];
+            if (!$deferred instanceof Deferred) {
+                continue;
+            }
+            if ($this->block->ending !== null) {
+                // Nothing comes after a `return`, or after a `program.exit` in the last one.
+                break;
+            }
+            // When a test fails in it, it does not run again.
+            $this->owned[$index] = null;
+            $this->variables = $deferred->variables;
+            $this->block($deferred->body, null);
+        }
+        [$this->owned, $this->variables] = $before;
+    }
+
+    private function hasDeferred(): bool
+    {
+        return array_any($this->owned, static fn(int|Deferred|null $one): bool => $one instanceof Deferred);
+    }
+
+    /** Runs what was deferred, and frees the variables after the first $outside, the newest first. They still exist for the code after this. */
     private function free(int $outside): void
     {
+        $this->runDeferred($outside);
         for ($index = count($this->owned) - 1; $index >= $outside; $index--) {
             $variable = $this->owned[$index];
-            $this->add(new Ir\Call(null, Runtime::free($this->routine->types[$variable]), [$variable], $variable));
+            if (is_int($variable)) {
+                $this->add(new Ir\Call(null, Runtime::free($this->routine->types[$variable]), [$variable], $variable));
+            }
         }
     }
 
@@ -311,6 +365,16 @@ final class Lowering
      */
     private function leave(?int $result, int $error = 0): void
     {
+        $owned = $this->owned;
+        if ($this->hasDeferred()) {
+            if ($result !== null && !$this->routine->types[$result]->isInMemory()) {
+                // A number may be the variable itself, which can still change. What is in memory is the memory pass's work.
+                $this->add(new Copy($value = $this->allocate($this->routine->types[$result]), $result));
+                $result = $value;
+            }
+            $this->runDeferred(0);
+            $this->owned = array_values(array_filter($owned, is_int(...)));
+        }
         $mark = $this->routine->mark;
         if ($mark === null) {
             $this->free(0);
@@ -330,6 +394,7 @@ final class Lowering
             $this->add(new Ir\Call(null, '@set', [$this->constant(Runtime::ERROR), $this->constant($error)]));
         }
         $this->end(new ReturnValue($result));
+        $this->owned = $owned;
     }
 
     private function mark(): int
@@ -397,13 +462,18 @@ final class Lowering
             [$continue, $break, $outside] = $this->loops[count($this->loops) - 1];
             $this->free($outside);
             $this->end(new Jump($node->loop ? $break : $continue));
+        } elseif ($node instanceof Defer) {
+            $this->owned[] = new Deferred($node->body, $this->variables, $this->owned);
         } elseif ($node instanceof Assert) {
             $this->assert($node);
         } elseif ($node instanceof AssertFails) {
             $this->assertFails($node);
         } elseif ($node instanceof ReturnResult) {
             if (str_starts_with($this->routine->name, self::TEST)) {
+                $hasDeferred = $this->hasDeferred();
+                $this->runDeferred(0);
                 $this->add(new Ir\Call(null, '@test_passed', []));
+                $hasDeferred && $this->end(new Over());
             }
             $this->return($node->value);
         } elseif (!$node instanceof FunctionDeclaration && !$node instanceof StructDeclaration && !$node instanceof EnumDeclaration && !$node instanceof TypeDeclaration && !$node instanceof Test) {
@@ -449,7 +519,7 @@ final class Lowering
             $this->condition($value, $right, $wrong);
             $this->start($wrong);
         }
-        $this->end(new Stop($this->joined($texts), $node->position));
+        $this->stop($texts, $node->position);
         $this->start($right);
     }
 
@@ -468,7 +538,7 @@ final class Lowering
             $quote = $type === Type::string() ? '"' : '';
             $texts = [$this->staticText("This did not fail, and gave {$quote}"), self::isWhole($type) ? $this->whole($value, $type, $node->position) : $this->shown($value, $type), $this->staticText($quote)];
         }
-        $this->end(new Stop($this->joined($texts), $node->position));
+        $this->stop($texts, $node->position);
         $this->start($failed);
         $wanted = $node->error?->name;
         $errors = $wanted === null ? [] : array_diff_key($this->failsOf($node->call), [$wanted => true]);
@@ -480,7 +550,7 @@ final class Lowering
             $data = $this->allocate($other->fields === [] ? Type::int() : $other);
             $this->add($other->fields === [] ? new Constant($data, 0) : new Copy($data, $given));
             $texts = [$this->staticText('This failed with '), ...$this->failureTexts($other, $data, $node->position), $this->staticText(' and not with ' . $this->nameOf($wanted ?? '', $node->position))];
-            $this->end(new Stop($this->joined($texts), $node->position));
+            $this->stop($texts, $node->position);
             $this->start($next);
         }
         $this->end(new Jump($right));
@@ -2338,7 +2408,58 @@ final class Lowering
             $this->leave($data, $error->error);
             return;
         }
-        $this->end(new Stop($this->joined($this->failureTexts($error, $data, $position)), $position));
+        $this->stop($this->failureTexts($error, $data, $position), $position);
+    }
+
+    /**
+     * Ends the program with a message. A test first runs what was deferred.
+     *
+     * @param list<int> $texts
+     */
+    private function stop(array $texts, Position $position): void
+    {
+        $text = $this->joined($texts);
+        if (!str_starts_with($this->routine->name, self::TEST) || !$this->hasDeferred()) {
+            $this->end(new Stop($text, $position));
+            return;
+        }
+        // At once, as there may be a mistake in what comes now.
+        $this->called += ['@test_says' => true, '@test_failed' => true];
+        $this->add(new Ir\Call(null, '@test_says', [$this->placeText($position), $text]));
+        $this->end(new Jump($this->failing()));
+    }
+
+    /** Where a test that failed goes on: with what was deferred last and has not run, or with its end. */
+    private function failing(): Block
+    {
+        $next = array_find(array_reverse($this->owned), static fn(int|Deferred|null $one): bool => $one instanceof Deferred);
+        if ($next === null) {
+            return $this->failed ??= $this->newBlock();
+        }
+        if ($next->failing === null) {
+            $next->failing = $this->newBlock();
+            $this->failing[] = $next;
+        }
+
+        return $next->failing;
+    }
+
+    /** The code for that, which all places where the test can fail share. Each part only goes on to one further down: see Registers. */
+    private function failingTest(): void
+    {
+        while ($this->failing !== []) {
+            usort($this->failing, static fn(Deferred $a, Deferred $b): int => count($a->outside) <=> count($b->outside));
+            $deferred = array_pop($this->failing);
+            $this->start($deferred->failing ?? throw new \LogicException());
+            [$this->owned, $this->variables, $this->loops] = [$deferred->outside, $deferred->variables, []];
+            $this->block($deferred->body, null);
+            $this->end(new Jump($this->failing()));
+        }
+        if ($this->failed !== null) {
+            $this->start($this->failed);
+            $this->add(new Ir\Call(null, '@test_failed', []));
+            $this->end(new Over());
+        }
     }
 
     /**

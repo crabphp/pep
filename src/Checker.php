@@ -17,6 +17,7 @@ use Pep\Ast\CatchFailures;
 use Pep\Ast\Compare;
 use Pep\Ast\Decimal;
 use Pep\Ast\Declaration;
+use Pep\Ast\Defer;
 use Pep\Ast\EnumDeclaration;
 use Pep\Ast\Expression;
 use Pep\Ast\Fail;
@@ -160,6 +161,9 @@ class Checker
     private int $depth = 0;
 
     private bool $isTest = false;
+
+    /** Whether this is in a `defer`, which cannot leave. */
+    private bool $isDeferred = false;
 
     /** The text that this is a value in, where a `{` may have been meant as it is. */
     private ?Text $inText = null;
@@ -797,13 +801,13 @@ class Checker
         $result = $node->result !== null ? $this->type($node->result) : $wanted?->result ?? Type::nothing();
         $signature = new Signature($parameters, $result, $node->fails !== [] ? $this->errors($node->fails) : $wanted?->fails ?? []);
 
-        $outside = [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter];
+        $outside = [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isDeferred, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter];
         $this->around = $this->variables + $this->around;
         $this->unfinished += $this->declaring === null ? [] : [$this->declaring => true];
         $this->declaring = null;
         $this->variables = $this->remembered = $this->loops = [];
         $this->function = $signature;
-        $this->isTest = $this->isTarget = $this->isDefault = false;
+        $this->isTest = $this->isDeferred = $this->isTarget = $this->isDefault = false;
         $this->isGivenAway = $wanted !== null && $node->fails === [];
         // It runs later, so what it calls is no part of the default itself.
         $this->ofParameter = null;
@@ -823,7 +827,7 @@ class Checker
             }
         } finally {
             $remembered = $this->remembered;
-            [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter] = $outside;
+            [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isDeferred, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter] = $outside;
         }
         if ($before !== count($this->problems)) {
             throw array_pop($this->problems);
@@ -948,6 +952,9 @@ class Checker
             $this->loop($node->body);
             $this->variables = $outside;
         } elseif ($node instanceof Leave) {
+            if ($this->loops === [] && $this->isDeferred) {
+                throw self::cannotLeave($node->position, $node->loop ? 'break' : 'continue');
+            }
             if ($this->loops === []) {
                 throw new Problem($node->position, '`' . ($node->loop ? 'break' : 'continue') . '` works only in a loop.');
             }
@@ -955,6 +962,8 @@ class Checker
                 $this->loops[count($this->loops) - 1] = true;
             }
             return Type::never();
+        } elseif ($node instanceof Defer) {
+            $this->defer($node);
         } elseif ($node instanceof ReturnResult) {
             $this->return($node);
             return Type::never();
@@ -1017,6 +1026,7 @@ class Checker
                     => new Problem($node->position, 'An error does nothing by itself. To leave with it, write `fail` before it.', 'fail ' . Habits::text($node)),
                 $node instanceof Compare && $node->comparison === Comparison::Equal && $this->canChange($node->left)
                     => new Problem($node->position, 'This only compares, and nothing uses the answer. To give a variable a value write `=`.', Habits::text($node->left) . ' = ...'),
+                $this->isDeferred => new Problem($node->position, 'This value is not used, and a `defer` gives none. Put it in a variable, show it with `print`, or remove it.'),
                 $this->function !== null && $this->function->result === Type::nothing()
                     => new Problem($node->position, 'This value is not used. To give it back, the function needs a result type.', "): {$type->name} {"),
                 $this->function !== null && $this->function->result === $type
@@ -1035,7 +1045,7 @@ class Checker
         }
         if ($node instanceof Call && in_array($node->function, Library::ONLY_GIVE, true)) {
             $call = "{$node->function}(" . implode(', ', array_map(Habits::calculated(...), $node->arguments)) . ')';
-            throw new Problem($node->position, "`{$node->function}` changes nothing, and what it gives is not used.", ($this->function?->result === $type ? 'return ' : 'let other = ') . $call);
+            throw new Problem($node->position, "`{$node->function}` changes nothing, and what it gives is not used.", ($this->function?->result === $type && !$this->isDeferred ? 'return ' : 'let other = ') . $call);
         }
 
         return Type::nothing();
@@ -1248,8 +1258,30 @@ class Checker
         return array_pop($this->loops);
     }
 
+    /** It runs at every way out of the block around it, so it has none itself. */
+    private function defer(Defer $node): void
+    {
+        if ($this->isDeferred) {
+            throw new Problem($node->position, 'A `defer` cannot stand in another one. Put what it does at the end of the one around it, or write the two one after the other.');
+        }
+        $loops = $this->loops;
+        $this->loops = [];
+        $this->isDeferred = true;
+        $this->block($node->body, false);
+        $this->isDeferred = false;
+        $this->loops = $loops;
+    }
+
+    private static function cannotLeave(Position $position, string $word): Problem
+    {
+        return new Problem($position, "A `defer` cannot leave with `{$word}`, as it runs when its block is left already. To do something only sometimes, write an `if`.", 'if ... { ... }');
+    }
+
     private function return(ReturnResult $node): void
     {
+        if ($this->isDeferred) {
+            throw self::cannotLeave($node->position, 'return');
+        }
         if ($this->function === null) {
             if ($this->isTest && $node->value === null) {
                 return;
@@ -1282,6 +1314,9 @@ class Checker
 
     private function fail(Fail $node): Type
     {
+        if ($this->isDeferred) {
+            throw new Problem($node->position, 'A `defer` cannot fail, as it runs when its block is left already. Say what is wrong with `program.warn`, or do this at the end of the block, without `defer`.', 'program.warn("...")');
+        }
         if ($node->error instanceof StructOf) {
             // It says best what is wrong with the name.
             $this->error($node->error->struct, $node->error->position);
@@ -1310,6 +1345,9 @@ class Checker
      */
     private function needListed(array $errors, Position $position): void
     {
+        if ($errors !== [] && $this->isDeferred) {
+            throw new Problem($position, 'A `defer` cannot pass on ' . self::names($errors) . ', as it runs when its block is left already. Handle it here with `catch`.', array_key_first($errors) . ' -> ...');
+        }
         $missing = $this->function === null ? [] : array_diff_key($errors, $this->function->fails);
         if ($missing !== [] && ($this->isDefault || $this->ofParameter !== null)) {
             throw new Problem($position, 'A default cannot fail, and this one can with ' . self::names($missing) . '. Handle it here with `catch`.', array_key_first($missing) . ' -> ...');
@@ -1353,6 +1391,7 @@ class Checker
         $result = $this->function?->result;
 
         return match (true) {
+            $this->isDeferred => '...',
             $result?->inner !== null => 'return none',
             ($this->function->fails ?? []) !== [] => 'fail ' . array_key_first($this->function->fails) . ($this->function->fails[array_key_first($this->function->fails)]->fields === [] ? '' : ' { ... }'),
             default => '...',
@@ -1368,12 +1407,13 @@ class Checker
     {
         $call = Habits::text($node);
         $who = self::nameOf($node) . ' can fail with ' . self::names($fails) . '.';
-        if ($this->function === null || array_diff_key($fails, $this->function->fails) === []) {
+        if (!$this->isDeferred && ($this->function === null || array_diff_key($fails, $this->function->fails) === [])) {
             return new Problem($node->position, "{$who} Pass that on with `?`, or handle it with `catch`.", "{$call}?");
         }
         $write = "{$call} catch { " . implode(', ', array_map(static fn(string $name): string => "{$name} -> ...", array_keys($fails))) . ' }';
 
         return new Problem($node->position, $who . match (true) {
+            $this->isDeferred => ' Handle it with `catch`, as a `defer` cannot pass it on.',
             $this->isDefault, $this->ofParameter !== null => ' Handle it with `catch`, as a default cannot fail.',
             $this->isGivenAway => ' Handle it with `catch`, as nothing does where this function goes.',
             default => ' Handle it with `catch`. To pass it on with `?`, this function has to say `fails ' . implode(', ', array_keys($this->function->fails + $fails)) . '`.',
@@ -1535,10 +1575,10 @@ class Checker
     private function waysOut(): string
     {
         $ways = [
-            ...($this->function !== null || $this->isTest ? ['`return`'] : []),
+            ...(($this->function !== null || $this->isTest) && !$this->isDeferred ? ['`return`'] : []),
             ...($this->loops !== [] ? ['`continue`', '`break`'] : []),
-            ...($this->function === null || $this->function->fails !== [] ? ['`fail`'] : []),
-            ...($this->function === null && !$this->isTest ? ['`program.exit(1)`'] : []),
+            ...(($this->function === null || $this->function->fails !== []) && !$this->isDeferred ? ['`fail`'] : []),
+            ...(($this->function === null && !$this->isTest) || $this->isDeferred ? ['`program.exit(1)`'] : []),
         ];
         $last = array_pop($ways);
 

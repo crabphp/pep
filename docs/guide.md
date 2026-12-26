@@ -20,13 +20,13 @@ print(2 > 1)         // -> true
 - [Structs](#structs), [missing values](#missing-values), [enums](#enums): `...`, `?`, `none`, `if let`
 - [Match](#match), [if](#if), [loops](#loops): `match`, `for`, `while`, `break`, `continue`
 - [Functions](#functions): defaults, [as values](#functions-as-values), [`type`](#names-for-types), [`<T>`](#types-for-any-type), [that remember](#functions-that-remember)
-- [Failures](#failures): `error`, `fail`, `fails`, `catch`, `?`
-- [Tests](#tests): `test`, `assert`, `pep test`
+- [Failures](#failures): `error`, `fail`, `fails`, `catch`, `?`; [cleaning up](#cleaning-up): `defer`
+- [Tests](#tests): `test`, `assert`, `pep test`, `test.run`
 - [More than one file](#more-than-one-file): `use`, `pub`
-- [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`
+- [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; `file.lock`, `file.unlock`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
-- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.input`, `program.warn`, `program.exit`
+- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.input`, `program.line`, `program.warn`, `program.exit`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`
 - [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
@@ -79,6 +79,8 @@ It stands at the top level of a file, before or after what uses it, and is an `i
 Other files see it with a `pub` before it: see [more than one file](#more-than-one-file).
 
 ### Names of variables
+
+The words of the language cannot be names: `let`, `var`, `fn`, `struct`, `enum`, `match`, `assert`, `none`, `fail`, `fails`, `catch`, `return`, `defer`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true` and `false`.
 
 A variable may be called like a part of Pep, such as `file` or `time`. Where it can be seen, `file.name` is about the variable: after `let file = file.read(path)?` there is no `file.write`. So it is with a [file of your own](#more-than-one-file) that is used.
 
@@ -658,10 +660,29 @@ print((byPath[request.path] ?? missing)(request))                   // -> Welcom
 ```
 
 - A function that can [fail](#failures) says so in its type, `fn(int): string fails NotFound`, and is called with `?` or `catch`. One that fails with less can be where one that fails with more is wanted.
-- One that may be missing is `(fn(int): string)?`, in parentheses, as `fn(int): string?` gives a `string?`. They are also needed around the type of a function that another one gives back, when one of them has a `fails`.
+- One that may be missing is `(fn(int): string)?`, in parentheses, as `fn(int): string?` gives a `string?`. They are also needed around the type of a function that another one gives back, when one of them has a `fails`: see below.
 - What comes out of a call or a map is called at once: `make()(1)`, `(routes[path] ?? missing)(request)`. In a field it looks like a method: `route.handle(request)`.
 - `==` says whether two are the same function, and remember the same. A function cannot be printed, be JSON, be stored in a database or be the key of a map.
 - Those of another file are values too, `users.find`, and so are those of Pep, such as `time.iso`. `print`, `json.write` and the like take more than one type, and the methods of a value belong to it: write a function that calls them.
+
+A function that gives a handler and can fail itself has the type of the handler in parentheses, and its own `fails` after them:
+
+```pep
+struct Request { path: string }
+error NoRoute
+
+fn home(request: Request): string { "Welcome to {request.path}" }
+
+fn route(path: string): (fn(Request): string) fails NoRoute {
+    if path != "/" { fail NoRoute }
+    home
+}
+
+let handle = route("/")?
+print(handle(Request { path: "/" }))        // -> Welcome to /
+```
+
+When it is the handler that can fail, the `fails` stands in the parentheses: `fn route(path: string): (fn(Request): string fails NoRoute)`.
 
 ### Names for types
 
@@ -896,6 +917,48 @@ Making one does nothing else: only `fail` leaves the function, which still lists
 
 A function can also fail with the errors of the library: `fail json.Invalid { field: "name", problem: "is taken", problems: [] }` in one that `fails json.Invalid`.
 
+### Cleaning up
+
+`defer { ... }` says what has to happen when the block it stands in is left, however that happens: at its end, with `return`, `fail` or a `?`, and out of a loop with `break` or `continue`.
+
+```pep
+fn count(path: string): int fails file.Problem {
+    file.write(path, "milk\nbread\n")?
+    defer {
+        file.delete(path) catch { _ -> {} }
+        print("cleaned up")
+    }
+    let lines = file.read(path)?.lines()
+    if lines.len > 5 { return 5 }
+    lines.len
+}
+
+print(count("/tmp/pep-guide-defer.txt")?)         // -> cleaned up 2
+print(file.exists("/tmp/pep-guide-defer.txt"))    // -> false
+```
+
+So a transaction is rolled back on every way out but the last:
+
+```pep server
+error Short
+
+fn move(from: int, to: int, amount: int) fails Short, mysql.Duplicate {
+    mysql.run("start transaction")
+    defer { mysql.run("rollback") }          // after a commit this does nothing
+    let has: int = mysql.one("select amount from accounts where id = ? for update", from) catch { mysql.NoRow -> 0 }
+    if has < amount { fail Short }
+    mysql.run("update accounts set amount = amount - ? where id = ?", amount, from)?
+    mysql.run("update accounts set amount = amount + ? where id = ?", amount, to)?
+    mysql.run("commit")
+}
+```
+
+- It belongs to the block it is written in, also to an `if`, a round of a loop or the script, and not to the whole function. Several run in the opposite order. One that was not reached, as there was a `return` before it, does not run.
+- What the block gives is worked out before, and a `defer` cannot change it. It sees the variables above it as they are when it runs, and can change a `var`.
+- It cannot leave: no `return`, `fail` or `?`, no `break` or `continue` for a loop around it, and no other `defer` in it. A call that can fail is handled there with `catch`.
+- In a [test](#tests) it also runs when an `assert` in that test is not so, after the message.
+- It does not run when the program or the request is stopped: by a [mistake](#mistakes-while-running), `program.exit`, a signal, or a failure that nothing in the script handles. A transaction that a request left open is rolled back by the server.
+
 ## Tests
 
 `pep test <file>` runs the tests in a file and not the script, and `pep run` leaves them out.
@@ -932,6 +995,34 @@ test "takes only what is there" {
 There is no `?` after such a call. Without a name any failure will do. When it does not fail, or with another error, the message says what happened instead. What is in a failure is looked at with `catch`. `return` ends a test early, as passed.
 
 An `assert` that is not so ends its test and shows both sides, as in `This is not so: 4 == 3`, also of lists and structs. A failure that a `?` passes on ends it too. Each test is a process of its own, so nothing is left for the next one. A test sees functions, constants and types, but not the variables of the script.
+
+### Testing a command
+
+`test.run(arguments, input, env)` runs the script of the file, in a process of its own as `pep run` would, and gives a `program.Result` with its `status`, `output` and `errors`, as [`program.run`](#other-programs) does. All three can be left out.
+
+```pep
+let name = program.args().first() ?? {
+    program.warn("Usage: greet NAME")
+    program.exit(2)
+}
+print("{program.env("GREETING") ?? "Hello"} {name}")
+
+test "greets" {
+    assert test.run(["Dau"]).output == "Hello Dau\n"
+    assert test.run(["Dau"], "", ["GREETING": "Ciao"]).output == "Ciao Dau\n"
+}
+
+test "wrong use says how" {
+    let result = test.run()
+    assert result.status == 2
+    assert result.output == ""
+    assert result.errors == "Usage: greet NAME\n"
+}
+```
+
+It runs in the same folder as the test, with the same environment and what `env` adds. It works only in a test, and waits until the script is over, so for a server take [`http.start`](#testing-a-handler). When a test ends, everything that it has started is ended too.
+
+### Many files
 
 `pep test` alone runs the tests of every `.pep` file below this folder, and `pep test shop` of those below `shop`. It ends with one line for all of them, and with status 1 when anything failed. The files are compiled at the same time, on all processors, and run one after the other, as tests of two files may use the same table or folder. Where they do not, `pep test --side-by-side` runs them at the same time as well. The output stays in the order of the files, and there what is written to standard error comes with the rest on standard output.
 
@@ -1004,6 +1095,47 @@ These can fail with `file.Problem`, which has the `path` and the `problem`. Only
 
 `file.isFolder(path)` is also true for a link to a folder. Such a link can lead back up, so a program that goes through all folders below one leaves out what `file.isLink(path)` says is a link.
 
+### Line by line
+
+`file.read` has all of a file in memory. A large one is read line by line, which needs only a small part of it at a time:
+
+```pep
+let path = "/tmp/pep-guide-log.txt"
+file.write(path, "GET /\nPOST /todos\r\nGET /todos")?
+let log = file.open(path)?
+var count = 0
+while true {
+    let line = file.line(log) ?? break
+    if line.startsWith("GET ") { count += 1 }
+}
+print(count)                                      // -> 2
+file.delete(path)?
+```
+
+- `file.open(path)` gives a `file.Reader` and can fail with `file.Problem`. `file.line(log)` gives the next line without its end, `\n` or `\r\n`, as `lines()` does, and `none` after the last. Lines can have any length and any bytes.
+- The file is closed after its last line. Who leaves the loop earlier writes `file.close(log)`, or it stays open until the end of the program. A closed one gives no more lines.
+- `program.line()` is the same for standard input: `let line = program.line() ?? break`.
+
+### One at a time
+
+Two runs of a command that read a file, change it and write it can lose what the other one did. With a lock on the file the second one waits:
+
+```pep
+let path = "/tmp/pep-guide-count.txt"
+file.lock(path)?
+let count = if file.exists(path) { file.read(path)?.toInt() ?? 0 } else { 0 }
+file.write(path, "{count + 1}")?
+file.unlock(path)
+print(file.read(path)?)                           // -> 1
+file.delete(path)?
+```
+
+- `file.lock(path)` waits until no other program has this lock. `file.unlock(path)` gives it back, and so does the end of the program, however it ends.
+- It only keeps out those who ask for the lock as well. Lock before you read, not only before you write.
+- The file does not have to be there, and may be replaced or deleted. The lock is on a file beside it with `.lock` behind its name, `count.txt.lock`, which is made and stays there.
+- To lock a file twice without giving it back is a mistake.
+- It is for commands and for short moments. In a [server](#a-web-server) the whole worker waits meanwhile, with all its requests, and a request that ends without `file.unlock` keeps the lock. There use the database or [`shared`](#what-all-workers-share).
+
 ## Time
 
 A moment is an `int`: the seconds since the start of 1970, in UTC. So a difference is a plain `-`, and tomorrow is `+ 86400`.
@@ -1058,9 +1190,35 @@ print((signature.fromHex() ?? "").base64().slice(0, 8)) // -> UVquEztD
 
 - `program.args()` is a list of what stands after the file: `pep run hello.pep Dau`.
 - `program.env("DATABASE_URL")` is a variable of the environment, as a `string?`. Passwords belong there and not in the source.
-- `program.input()` is all that comes in on standard input.
+- `program.input()` is all that comes in on standard input, or what is left of it after [`program.line()`](#line-by-line), which gives the next line.
 - `program.warn(text)` writes a line to standard error, for messages that are not part of the result. `print` writes to standard output.
 - `program.exit(1)` ends the program with this status. Without it the status is 0, and 1 after a mistake. It counts as leaving, so it can stand in an arm of a `catch`, after a `??` and at the end of a function that gives something. In a request of a [server](#a-web-server) it is a mistake: that request gets the status 500 and the server goes on.
+
+### Other programs
+
+`program.run(command, arguments, input)` runs another program, waits until it is over, and gives its `status`, its `output` and its `errors`, which is what it wrote to standard error:
+
+```pep
+let sorted = program.run("sort", ["-r"], "milk\ntea\n")?
+print(sorted.output.trim())                       // -> tea milk
+let result = program.run("sh", ["-c", "echo $GREETING; exit 3"], "", ["GREETING": "hello"])?
+print("{result.status} {result.output.trim()}")   // -> 3 hello
+let missing = program.run("no-such-program") catch {
+    program.Problem { command, problem } -> {
+        print("{command}: {problem}")             // -> no-such-program: there is no such program
+        program.exit(0)
+    }
+}
+```
+
+- It fails with `program.Problem` only when the program cannot be started or prints too much. Any status is a result, so look at it: 0 means that all went well. One that a signal ended has 128 and the number of the signal.
+- There is no shell. Each argument arrives as it is, with its spaces, `*` and `$`, so one that comes from a stranger cannot start anything else. It can still be read as an option when it starts with a `-`.
+- A name without a `/` is looked for in the folders of `PATH`, and never in the current one.
+- The program gets the environment of yours, and the fourth value adds variables to it or replaces them.
+- Without an `input` it finds the end of its standard input at once.
+- Output and errors together can be up to 100 MB. The fifth value is another limit in bytes. What prints more is stopped, and that is a failure.
+- It also waits for what the program has left running with the same output. For a limit in time run it through `timeout`: `program.run("timeout", ["5", "git", "fetch"])`.
+- When your program ends first, the other one gets a TERM signal. In a server the request waits, and others go on.
 
 ## JSON
 
@@ -1504,27 +1662,19 @@ print(show(1).status)
 
 ### Transactions
 
-`mysql.run("start transaction")` begins one and `mysql.run("commit")` keeps what it did. Each way out before that says `rollback`:
+`mysql.run("start transaction")` begins one and `mysql.run("commit")` keeps what it did. A [`defer`](#cleaning-up) with the `rollback` takes care of every other way out, and after the commit it does nothing:
 
 ```pep server
 fn order(product: int, count: int): http.Response {
     mysql.run("start transaction")
+    defer { mysql.run("rollback") }
     let stock: int = mysql.one("select stock from products where id = ? for update", product) catch {
-        mysql.NoRow -> {
-            mysql.run("rollback")
-            return http.Response { status: 404, body: "There is no such product" }
-        }
+        mysql.NoRow -> return http.Response { status: 404, body: "There is no such product" }
     }
-    if stock < count {
-        mysql.run("rollback")
-        return http.Response { status: 409, body: "Only {stock} left" }
-    }
+    if stock < count { return http.Response { status: 409, body: "Only {stock} left" } }
     mysql.run("update products set stock = ? where id = ?", stock - count, product) catch { mysql.Duplicate -> {} }
     mysql.run("insert into orders (product, amount) values (?, ?)", product, count) catch {
-        mysql.Duplicate -> {
-            mysql.run("rollback")
-            return http.Response { status: 409, body: "This order is there already" }
-        }
+        mysql.Duplicate -> return http.Response { status: 409, body: "This order is there already" }
     }
     mysql.run("commit")
     http.Response { status: 201 }
@@ -1617,7 +1767,7 @@ What people reach for who know other languages, and what to write instead:
 - **A condition on an arm** of a `match`, such as `n if n > 3 ->`. Put an `if` behind the `->`.
 - **A pattern for a struct or for what may be missing.** Use the fields, and `if let` or `??`.
 - **Two values from one function.** Give a struct, or a list.
-- **`null`, exceptions, `try` and `throw`.** See [missing values](#missing-values) and [failures](#failures).
+- **`null`, exceptions, `try`, `finally` and `throw`.** See [missing values](#missing-values), [failures](#failures) and [`defer`](#cleaning-up).
 - **`? :`, `++`, `;`, `/* */`, `while let` and `0..=3`.** Write an `if` with a value, `i += 1`, nothing, `//`, `?? break` and `0..4`.
 - **`...` anywhere but in a struct.** Lists are joined with `+` and maps with `merged`. An enum is not made from another one.
 - **`async` and threads.** Each request of a server is on its own, and others go on while it waits.

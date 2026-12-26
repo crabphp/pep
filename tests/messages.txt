@@ -35,7 +35,7 @@ Write: User { ...user, name: "Dau" }
 # What is called almost like that, or like it with more behind it.
 let a = file.readAll("x")
 ----
-1:9 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size` and `list`.
+1:9 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `list`, `lock`, `unlock`, `Reader`, `open`, `line` and `close`.
 Write: file.read
 ====
 fn handle(r: http.Request): http.Response { http.text("") }
@@ -184,7 +184,7 @@ Write: '/users/{id}'
 let time = 5
 print("/{file}")
 ----
-2:10 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size` and `list`. If this `{` is meant as it is, write `\{`, or put the text in `'`.
+2:10 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `list`, `lock`, `unlock`, `Reader`, `open`, `line` and `close`. If this `{` is meant as it is, write `\{`, or put the text in `'`.
 Write: '/{file}'
 ====
 print("{name(1)}")
@@ -2715,3 +2715,203 @@ Write: time.sleep(1)
 Write: json.valid("[1]")
 5:1 `json.valid` changes nothing, and what it gives is not used.
 Write: let other = json.valid("[1]")
+====
+# `defer`: it has no way out, and its words are told where they stand.
+fn f(n: int): int {
+    defer { return }
+    defer { return n }
+    n
+}
+----
+2:13 A `defer` cannot leave with `return`, as it runs when its block is left already. To do something only sometimes, write an `if`.
+Write: if ... { ... }
+3:13 A `defer` cannot leave with `return`, as it runs when its block is left already. To do something only sometimes, write an `if`.
+Write: if ... { ... }
+====
+error Lost
+fn f() fails Lost {
+    defer { fail Lost }
+}
+----
+3:13 A `defer` cannot fail, as it runs when its block is left already. Say what is wrong with `program.warn`, or do this at the end of the block, without `defer`.
+Write: program.warn("...")
+====
+for i in 0..3 {
+    defer { break }
+    defer { if i == 1 { continue } }
+    defer { for j in 0..3 { if j == 1 { break } } }
+}
+----
+2:13 A `defer` cannot leave with `break`, as it runs when its block is left already. To do something only sometimes, write an `if`.
+Write: if ... { ... }
+3:25 A `defer` cannot leave with `continue`, as it runs when its block is left already. To do something only sometimes, write an `if`.
+Write: if ... { ... }
+====
+error Lost
+error Late
+fn find(id: int): int fails Lost, Late { if id == 0 { fail Lost }
+    fail Late }
+fn f(): int fails Lost, Late {
+    defer { let a = find(1)? }
+    defer { find(1) }
+    defer { find(1) catch { Lost -> {} }? }
+    defer { print(find(1) catch { _ -> 0 }) }
+    find(2)?
+}
+----
+6:28 A `defer` cannot pass on `Lost` and `Late`, as it runs when its block is left already. Handle it here with `catch`.
+Write: Lost -> ...
+7:13 `find` can fail with `Lost` and `Late`. Handle it with `catch`, as a `defer` cannot pass it on.
+Write: find(...) catch { Lost -> ..., Late -> ... }
+8:41 A `defer` cannot pass on `Late`, as it runs when its block is left already. Handle it here with `catch`.
+Write: Late -> ...
+====
+defer { mysql.run("insert into a values (1)")? }
+----
+1:46 A `defer` cannot pass on `mysql.Duplicate`, as it runs when its block is left already. Handle it here with `catch`.
+Write: mysql.Duplicate -> ...
+====
+fn f(path: string) {
+    defer {
+        defer { print(path) }
+        print(1)
+    }
+    let show = fn() { defer { print(path) } }
+    show()
+}
+----
+3:9 A `defer` cannot stand in another one. Put what it does at the end of the one around it, or write the two one after the other.
+====
+let n: int? = none
+defer { print(n ?? {}) }
+for i in 0..2 { defer { print(n ?? {}) } }
+defer { print(n ?? return) }
+----
+2:20 This must give an `int` where there is none, or leave with `program.exit(1)`.
+3:36 This must give an `int` where there is none, or leave with `program.exit(1)`.
+4:20 A `defer` cannot leave with `return`, as it runs when its block is left already. To do something only sometimes, write an `if`.
+Write: if ... { ... }
+====
+fn f(): int {
+    defer { 5 }
+    defer { "a".trim() }
+    7
+}
+----
+2:13 This value is not used, and a `defer` gives none. Put it in a variable, show it with `print`, or remove it.
+3:17 `trim` changes nothing, and what it gives is not used.
+Write: let other = "a".trim()
+====
+fn f(): int {
+    defer { print(1) }
+}
+----
+2:5 `f` must give back an `int`, but it can end here without one.
+====
+fn f(): int {
+    return 1
+    defer { print(1) }
+}
+----
+3:5 This is never reached.
+====
+defer { print(later) }
+let later = 1
+----
+1:15 There is nothing called `later`.
+====
+let a = 1
+defer { a = 2 }
+----
+2:9 `a` cannot change. Only a `var` can.
+Write: var a = ...
+====
+defer print("bye")
+----
+1:1 What a `defer` does stands in `{ }`.
+Write: defer { ... }
+====
+defer
+{ print(1) }
+----
+1:1 What a `defer` does stands in `{ }`.
+Write: defer { ... }
+2:1 Expected a value, found `{`.
+====
+let a = defer { print(1) }
+----
+1:9 A `defer` gives no value. It stands on a line of its own, before what may leave the block.
+Write: defer { ... }
+====
+let defer = 1
+print(defer)
+----
+1:5 `defer` is a word of the language. Choose another name.
+====
+defer = 1
+----
+1:1 `defer` is a word of the language. Choose another name.
+====
+fn defer() {}
+----
+1:4 `defer` is a word of the language. Choose another name.
+====
+fn f(defer: int) {}
+struct S { defer: int }
+----
+1:6 `defer` is a word of the language. Choose another name.
+2:12 `defer` is a word of the language. Choose another name.
+====
+print("{defer}")
+----
+1:8 A value in a text does not start with `defer`. For a plain brace write `\{`.
+Write: \{
+====
+# Which of the two functions fails.
+error Lost
+struct Request { path: string }
+fn home(r: Request): string { r.path }
+fn route(path: string, all: list<int>, n: int = 2): fn(Request, list<string>): string? fails Lost { home }
+----
+4:53 This `fails` could be of either function. Put the type of the one that is given back in parentheses: without the `fails` if this function fails, and with it if that one does.
+Write: fn route(path: string, all: list<int>, n: int = ...): (fn(Request, list<string>): string?) fails Lost {
+====
+error Lost
+error Late
+fn pick<T>(x: T): fn(T): T fails Lost, Late { fn(y) { x } }
+----
+3:19 This `fails` could be of either function. Put the type of the one that is given back in parentheses: without the `fails` if this function fails, and with it if that one does.
+Write: fn pick<T>(x: T): (fn(T): T) fails Lost, Late {
+====
+error Lost
+let f = fn(x: int): fn(int): int fails Lost { fn(y) { y } }
+----
+2:21 This `fails` could be of either function. Put the type of the one that is given back in parentheses: without the `fails` if this function fails, and with it if that one does.
+Write: fn(x: int): (fn(int): int) fails Lost {
+====
+error Lost
+struct Route { make: fn(string): fn(int): int fails Lost }
+----
+2:34 This `fails` could be of either function. Put the type of the one that is given back in parentheses: without the `fails` if this function fails, and with it if that one does.
+Write: fn(string): (fn(int): int) fails Lost
+====
+# Running programs and the script.
+let a = program.exec("ls")
+----
+1:9 There is no such thing in `program`. It has `args`, `env`, `input`, `warn`, `exit`, `line`, `Result`, `Problem` and `run`.
+====
+let a = program.run("ls")
+print(a.output)
+----
+1:9 `program.run` can fail with `program.Problem`. Pass that on with `?`, or handle it with `catch`.
+Write: program.run(...)?
+====
+file.lock("notes.json")
+----
+1:1 `file.lock` can fail with `file.Problem`. Pass that on with `?`, or handle it with `catch`.
+Write: file.lock(...)?
+====
+test "a" { assert test.runn().status == 0 }
+----
+1:19 There is no such thing in `test`. It has `run`.
+Write: test.run
