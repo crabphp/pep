@@ -41,7 +41,9 @@ fn program.input(): string {
         let count = @syscall(0, 0, text + 16 + length, 65536, 0, 0, 0)
         if count > 0 { length += count }
         @set(0, text + 16 + length)
-        if count <= 0 && count != -4 { break }
+        // Reading never waits when whoever started this program has said so.
+        if count == -11 { @wait_for(0, 0, 3600) }
+        if count <= 0 && count != -4 && count != -11 { break }
     }
     @store(text, 0)
     @store(text + 8, length)

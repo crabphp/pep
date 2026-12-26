@@ -94,6 +94,19 @@ fclose($pipes[0]);
 same('and then answers', "Hello Bang\n0 \ntrue\n", stream_get_contents($pipes[1]));
 proc_close($process);
 
+// Whoever started the program may have told Linux that reading never waits. That is not the end of what comes in.
+foreach (['program.line() ?? "nothing"', 'program.input()'] as $read) {
+    $streams = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+    stream_set_blocking($streams[0], false);
+    $process = proc_open(['timeout', '10', $build("print({$read})")], [$streams[0], ['pipe', 'w'], ['pipe', 'w']], $pipes);
+    fclose($streams[0]);
+    usleep(100_000);
+    fwrite($streams[1], 'late');
+    // Not only closed, as the program has this end too.
+    stream_socket_shutdown($streams[1], STREAM_SHUT_WR);
+    same("{$read} waits", ["late\n", '', 0], [stream_get_contents($pipes[1]), stream_get_contents($pipes[2]), proc_close($process)]);
+}
+
 // The memory does not grow with the file: 30 MB with room for less than a tenth of that.
 $handle = fopen("{$directory}/large", 'w');
 for ($i = 0; $i < 300; $i++) {
