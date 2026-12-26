@@ -53,6 +53,8 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
         }
     }
     let parent = @call(39, 0, 0, 0)
+    // It may take long, and what was printed is there meanwhile.
+    @flush()
     // fork
     let id = @call(57, 0, 0, 0)
     if id == 0 { @run_child(places, files.len, given, around, pipes, parent) }

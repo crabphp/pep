@@ -113,6 +113,16 @@ same('without standard streams', 7, execute(['sh', '-c', 'exec "$@" <&- >&- 2>&-
 // Many times: nothing stays open and memory does not grow.
 modes('many', "let before = file.list(\"/proc/self/fd\")?.len\nvar kept = \"\"\nfor i in 0..200 { kept = program.run(\"echo\", [\"{i}\"])?.output }\nlet gone = program.run(\"nothing-of-this-name\") catch { _ -> program.Result { status: 0, output: \"\", errors: \"\" } }\nprint(\"{kept.trim()} {file.list(\"/proc/self/fd\")?.len == before}\")", "199 true\n");
 
+// What was printed is there while the program waits, and not only at its end.
+foreach (['time.sleep(5.0)', 'program.run("sleep", ["5"])?'] as $wait) {
+    $process = proc_open([$build("print(\"before\")\n{$wait}")], [1 => ['pipe', 'w']], $pipes);
+    [$read, $none] = [[$pipes[1]], null];
+    same("printed before {$wait}", 1, stream_select($read, $none, $none, 3));
+    same("all of it before {$wait}", "before\n", fgets($pipes[1]));
+    proc_terminate($process);
+    proc_close($process);
+}
+
 // It ends with the program that started it.
 foreach (['TERM', 'KILL', 'INT'] as $signal) {
     $word = 'pep' . bin2hex(random_bytes(8));

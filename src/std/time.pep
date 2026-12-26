@@ -23,6 +23,8 @@ fn time.sleep(seconds: float) {
     @store(time + 16, nanoseconds / 1000000000)
     @store(time + 24, nanoseconds % 1000000000)
     if @get(46) == @get(45) {
+        // What was printed is there meanwhile.
+        @flush()
         // nanosleep, which writes what is left when a signal comes in between.
         while @call(35, time + 16, time + 16, 0) == -4 { }
     } else if nanoseconds == 0 {
