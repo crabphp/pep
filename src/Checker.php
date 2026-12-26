@@ -3142,13 +3142,22 @@ class Checker
                 $this->statement = $outside;
             }
         }
-        $types = array_map(function (Expression $value): Type {
+        $text = $node->function === 'mysql.run' && isset($this->functions['@mysql_rows']) ? Rows::whole($sql) : null;
+        $rows = $text === null ? null : Rows::place($text);
+        $types = array_map(function (Expression $value, int $index) use ($rows): Type {
+            if ($index === $rows) {
+                // The values of a row that is written there can be of several types.
+                $areLists = $value instanceof ListOf && $value->items !== [] && array_all($value->items, static fn(Expression $row): bool => $row instanceof ListOf);
+
+                return $this->value($value, $areLists ? Type::list(Type::list($this->structs['mysql.Value'])) : null);
+            }
             $this->ofStatement = $value;
 
             return $this->value($value);
-        }, array_slice($node->arguments, 1));
+        }, array_slice($node->arguments, 1), array_keys(array_slice($node->arguments, 1)));
+        $isOfRows = fn(int $index): bool => $index === $rows || ($text === null && $node->function === 'mysql.run' && isset($this->functions['@mysql_rows']) && Rows::canBe($types[$index]));
         // Each of these lists has as many values as it happens to have while running.
-        $lists = count(array_filter($types, fn(Type $type): bool => $this->isSqlValue($type->item)));
+        $lists = count(array_filter($types, fn(Type $type, int $index): bool => $index !== $rows && $this->isSqlValue($type->item), ARRAY_FILTER_USE_BOTH));
         $count = count($types) - $lists;
         if ($isWhole) {
             // Not those in quotes or comments.
@@ -3160,22 +3169,39 @@ class Checker
         }
         $parameters = [Type::sql()];
         $areSqlValues = $lists > 0 || array_any($types, $this->isSqlValue(...));
+        if ($text !== null && isset($types[$rows ?? 0])) {
+            $rows === null ? array_map(static fn(Expression $value, Type $type) => Rows::refuseParentheses($text, $value, $type), array_slice($node->arguments, 1), $types) : Rows::check($node, $text, $node->arguments[$rows + 1], $types[$rows], $this->needColumn(...));
+        }
+        if ($rows !== null && $areSqlValues) {
+            throw new Problem($node->position, 'Next to the rows of `values ?` the other values are plain ones, and no `mysql.Value`.');
+        }
         foreach (array_slice($node->arguments, 1) as $index => $value) {
             $type = $types[$index];
+            if ($index === $rows || ($isOfRows($index) && $type->item?->item?->name === 'mysql.Value' && !$areSqlValues)) {
+                $parameters[] = $type;
+                continue;
+            }
             if ($areSqlValues) {
                 // Next to a `mysql.Value` everything is one.
                 $parameters[] = $this->isSqlValue($type->item) ? $type : $this->structs['mysql.Value'];
                 continue;
             }
-            if ($type->generic === 'json.Field') {
-                throw new Problem($value->position, "This is `{$type->name}`, and a statement can leave nothing out. Ask with `json.isThere` whether it is there, and give its value.", 'json.valueOf(' . Habits::text($value) . ')');
-            }
-            // Any other value goes in as text: an enum as its name, and all else as JSON.
-            $this->needJson($type, $value->position);
+            $this->needColumn($type, $value);
             $parameters[] = $type;
         }
 
         return new Signature($parameters, $signature->result, self::isSure($node) === null ? $signature->fails : []);
+    }
+
+    /** What a column can take: numbers and texts, and any other value goes in as text, an enum as its name, and all else as JSON. */
+    private function needColumn(Type $type, Expression $value): void
+    {
+        if ($type->generic === 'json.Field') {
+            throw new Problem($value->position, "This is `{$type->name}`, and a statement can leave nothing out. Ask with `json.isThere` whether it is there, and give its value.", 'json.valueOf(' . Habits::text($value) . ')');
+        }
+        if (!$this->isSqlValue($type)) {
+            $this->needJson($type, $value->position);
+        }
     }
 
     /** The first word of a statement that stores nothing which may be there only once. Null when it may, or when only the running program knows. */

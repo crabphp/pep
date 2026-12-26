@@ -2246,9 +2246,17 @@ final class Lowering
         }
         $kinds = implode('', array_map(fn(Expression $value): string => $letter($this->type($value)), array_slice($node->arguments, 1)));
         $this->sayPlace($node->position);
-        $hasList = false;
+        $hasList = $hasRows = false;
+        $rows = $this->placeOfRows($node);
         foreach (array_slice($node->arguments, 1) as $index => $value) {
             $type = $this->type($value);
+            if ($index === $rows || ($rows === -1 && Rows::canBe($type))) {
+                $this->called['@mysql_rows'] = $this->called['@mysql_spread'] = $hasList = $hasRows = true;
+                $about = $this->aboutRows($type, $letter, $rows === -1 ? null : Rows::columns((string) Rows::whole($node->arguments[0])));
+                $this->add(new Ir\Call($text = $this->allocate(Type::int()), '@mysql_rows', [$given[0], $this->constant($index), $given[$index + 1], $about]));
+                $given[$index + 1] = $text;
+                continue;
+            }
             $item = ($type->inner ?? $type)->item;
             if ($item !== null) {
                 // In `in (?)` it is its items. Only mysql.pep knows whether it is there, as the statement may be made while running.
@@ -2280,7 +2288,57 @@ final class Lowering
             }
         }
 
-        return ['@' . strtr($node->function, '.', '_'), [...$arguments, ...$this->fieldsAndError($node, $letter)]];
+        return [$hasRows ? '@mysql_run_rows' : '@' . strtr($node->function, '.', '_'), [...$arguments, ...$this->fieldsAndError($node, $letter)]];
+    }
+
+    /** Which value of a statement is the rows of `values ?`, null when none is, and -1 when only the running program knows. */
+    private function placeOfRows(Ast\Call $node): ?int
+    {
+        if ($node->function !== 'mysql.run' || !isset($this->program->functions['@mysql_rows'])) {
+            return null;
+        }
+        $text = Rows::whole($node->arguments[0]);
+
+        return $text === null ? -1 : Rows::place($text);
+    }
+
+    /**
+     * What std/rows.pep has to know of a list: what is in a row, the code for each value in it that is a text in a column, and the same three
+     * things that a list has elsewhere.
+     *
+     * @param \Closure(Type): string $letter
+     * @param ?list<string> $columns Those that are filled, when the compiler knows them.
+     */
+    private function aboutRows(Type $type, \Closure $letter, ?array $columns): int
+    {
+        $list = $type->inner ?? $type;
+        $item = $list->item ?? throw new \LogicException();
+        $parts = $item->isStruct ? array_column($item->fields, 'type') : [$item->item ?? $item];
+        $letters = array_map(static fn(Type $part): string => ($part->inner ?? $part)->name === 'mysql.Value' ? 'v' : $letter($part), $parts);
+        $text = $item->isStruct
+            ? implode('', array_map(static fn(string $name, string $one): string => "{$one}{$name}\n", array_keys($item->fields), $letters))
+            : ($item->item === null ? '-' : '=') . $letters[0];
+        $address = function (string $function): int {
+            $this->add(new Ir\FunctionAddress($code = $this->allocate(Type::int()), $function));
+
+            return $code;
+        };
+        $isUsed = $item->isStruct && $columns !== null ? array_map(static fn(string $name): bool => in_array($name, $columns, true), array_keys($item->fields)) : array_fill(0, count($parts), true);
+        $codes = array_map(fn(Type $part, bool $isUsed): int => $isUsed && Runtime::isTextInColumn($part) && self::hasJson($part) ? $address(Runtime::toColumn($part)) : $this->constant(0), $parts, $isUsed);
+        $this->add(new Build($all = $this->allocate(Type::int()), true, $codes));
+        $isPlain = in_array($item, [Type::int(), Type::float(), Type::bool(), Type::string()], true);
+        $this->add(new Build($about = $this->allocate(Type::int()), true, [
+            $this->staticText($text), $all, $this->constant($isPlain ? ord($letter($item)) : ($item->isPlainEnum() ? ord('t') : 0)),
+            self::hasJson($type) ? $address(Runtime::toColumn($type)) : $this->constant(0), $item->isPlainEnum() ? $address(Runtime::nameOf($item)) : $this->constant(0),
+        ]));
+
+        return $about;
+    }
+
+    /** Whether there is code that makes JSON of it. */
+    private static function hasJson(Type $type): bool
+    {
+        return !str_contains($type->name, 'mysql.Value');
     }
 
     /**

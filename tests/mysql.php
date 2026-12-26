@@ -31,7 +31,7 @@ register_shutdown_function(static function () use (&$server, $directory, $pdo): 
     }
     array_map(unlink(...), glob("{$directory}/*") ?: []);
     rmdir($directory);
-    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random, pep_floats, pep_lists, pep_chosen, pep_accounts, pep_stock');
+    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random, pep_floats, pep_lists, pep_chosen, pep_accounts, pep_stock, pep_many');
 });
 
 function same(string $name, mixed $expected, mixed $actual): void
@@ -254,6 +254,7 @@ foreach ($refusals as $source => $expected) {
 
 require __DIR__ . '/lists-in-queries.php';
 require __DIR__ . '/chosen-values.php';
+require __DIR__ . '/many-rows.php';
 
 // Random rows, written by Pep and read by PDO, and the other way around.
 $pdo->exec('drop table if exists pep_random');

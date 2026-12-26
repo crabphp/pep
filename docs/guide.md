@@ -38,7 +38,7 @@ print(2 > 1)         // -> true
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`
 - [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
 - [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`; [when a mistake must not end the rest](#work-that-may-make-a-mistake): `async.attempt`, `async.Outcome`
-- [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [transactions](#transactions): `mysql.transaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
+- [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [many rows](#many-rows): `values ?`, [transactions](#transactions): `mysql.transaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
 - [Processes](#processes), [mistakes while running](#mistakes-while-running), and what [Pep does not have](#pep-does-not-have)
 
 ## Types
@@ -2270,6 +2270,36 @@ print(show(1).status)
 - A wrong statement or a database that is gone is not a failure to handle. It ends the request with the status 500 and says why, with the line. In [`async.attempt`](#work-that-may-make-a-mistake) the `message` has what MySQL said.
 - A field cannot start with a capital, and a column can. Give it another name in the statement: `select Name as name from countries`. What `show ...` gives has names that cannot be changed, so ask `information_schema` for the same.
 - A `?` that goes into a function of MySQL that wants JSON, as in `json_valid(?)`, is made JSON before the function sees it. So a broken text is a mistake of the statement, with the status 500. Write `json_valid(cast(? as char))`, or ask [`json.valid`](#json) without the database.
+
+### Many rows
+
+A list of rows goes in with one statement. Its `?` stands right behind `values`, without parentheses:
+
+```pep server
+struct Customer { id: int = 0, name: string, email: string, tags: list<string> = [] }
+
+fn save(customers: list<Customer>): int fails mysql.Duplicate {
+    let done = mysql.run("insert into customers (name, email, tags) values ?", customers)?
+    done.changed
+}
+
+fn count(words: list<string>, now: int) {
+    mysql.run("""
+        insert into words (word, seen, times) values ? as new
+        on duplicate key update times = words.times + new.times, seen = ?
+        """, words.map(fn(word): list<mysql.Value> { [word, now, 1] }), now) catch { mysql.Duplicate -> {} }
+}
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+print(save([Customer { name: "Ada", email: "ada@example.org" }, Customer { name: "Bob", email: "bob@example.org" }])?)
+```
+
+- With a list of structs each column gets the field with its name. So the columns are written, each needs a field, and a field without a column, as `id` here, is not stored. The compiler says when a column has none.
+- A row can also be a list, with a value for each column in their order: a `list<list<string>>`, a `list<list<mysql.Value>>`, or right there as in `[["Ada", 5], ["Bob", 7]]`. With a single column a `list<string>` will do.
+- `replace into` and `insert ignore` work as well, and so does what stands behind the rows, with values of its own.
+- The list can have any length, and an empty one does nothing. More than 1000 rows, or more than about 1 MB, go in several statements, which are still all or nothing: after a `mysql.Duplicate` none of the rows is there. In a transaction that is open only they are taken back. Without one they get one of their own.
+- `changed` counts all rows as MySQL does, where one that `on duplicate key update` has changed is 2. `id` is the number of the first new row.
+- What a row gets from MySQL itself, as with `now()`, cannot stand in `values ?`. Give the value, or let the column have a default.
 
 ### Transactions
 

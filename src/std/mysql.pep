@@ -808,7 +808,7 @@ fn @mysql_list(sql: int, number: int, list: int, letter: int, json: int, name: i
 }
 
 // Where the `?` with this number is when it stands alone in `in (?)`. -2 when there are others with it, and -1 when it is anywhere
-// else, or not there. Then word 61 has how many there are. Those in quotes and comments do not count.
+// else, or not there. Then word 61 has how many there are. Those in quotes and comments do not count. With rows.pep it is -3 less its place for the one in `values ?`.
 fn @mysql_find_in(sql: int, number: int): int {
     let from = sql + 16
     let length = @load(sql + 8)
@@ -851,12 +851,12 @@ fn @mysql_find_in(sql: int, number: int): int {
             let start = from + at
             while at < length && @mysql_is_letter(@load_byte(from + at)) { at += 1 }
             let size = from + at - start
-            before = if @mysql_is_word(start, size, @word("in")) { 1 } else { 0 }
+            before = if @mysql_is_word(start, size, @word("in")) { 1 } else { 0 } // ROWS: if @mysql_is_word(start, size, @word("values")) || @mysql_is_word(start, size, @word("value")) { before = 4 }
             // A question of its own, which gives the values.
             if @mysql_is_word(start, size, @word("select")) || @mysql_is_word(start, size, @word("with")) { open = open - open % 2 }
         } else {
             let isOfIn = before == 1 || (before > 1 && open % 2 == 1)
-            if byte == 63 {
+            if byte == 63 { // ROWS: if count == number && before == 4 { return -3 - at }
                 if count == number && before > 1 && open % 2 == 1 {
                     found = at
                     isAlone = before == 2

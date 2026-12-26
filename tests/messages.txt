@@ -3422,3 +3422,41 @@ Write: (0..5).len
 let a: list<float> = 0..5
 ----
 1:23 `a` is a `list<float>`, but this is a `list<int>`.
+====
+# Many rows in one statement.
+struct Row { id: int, name: string, mail: string, how: fn(int): int }
+let rows: list<Row> = []
+let row = Row { id: 1, name: "a", mail: "b", how: fn(x) { x } }
+mysql.run("insert into users (name, mail) values ?", rows)?
+mysql.run("insert into users (name, mial) values ?", rows)?
+mysql.run("insert into users values ?", rows)?
+mysql.run("insert into users (name, how) values ?", rows)?
+mysql.run("insert into users (name, mail) values ?", row)?
+mysql.run("insert into users (name, mail) values (?)", rows)?
+mysql.run("insert into users (name, mail) values ?", ["a", "b"])?
+mysql.run("insert into users (name, mail) values ?", [["a", 1], ["b"]])?
+mysql.run("insert into users (name, mail) values ?", ["a": 1])?
+mysql.run("insert into users (name, mail) values ?", rows, 5)?
+let v: mysql.Value = 5
+mysql.run("insert into users (name, mail) values ? on duplicate key update id = ?", rows, v)?
+let one: list<mysql.Value> = ["a", 5]
+mysql.run("insert into users (name, mail) values ?", one)?
+mysql.run("insert into users (name, mail) values ?", rows)
+----
+5:1 This statement has a column `mial`, and `Row` has no field with that name. It has `mail`.
+6:1 Which field goes into which column is said by their names, so write the columns.
+Write: (id, name, mail, how) values ?
+7:53 The field `how` of `Row` cannot go into a column. This is a function, which is code and nothing to write down. Call it.
+8:54 `values ?` takes a list of rows, each a struct or a list of values, and this is `Row`.
+Write: [row]
+9:56 For a list of rows, each with a value for every column, the `?` stands without parentheses.
+Write: values ?
+10:54 This statement has 2 columns, and each row here is one value, a `string`. Give a list of structs or of lists.
+11:65 This statement has 2 columns, and this row has values for 1.
+12:54 `values ?` takes a list of rows, each a struct or a list of values, and this is a `map<string, int>`.
+13:1 This statement has 1 `?`, and gets 2 values.
+15:1 Next to the rows of `values ?` the other values are plain ones, and no `mysql.Value`.
+17:54 `values ?` takes a list of rows, each a struct or a list of values, and this is a `list<mysql.Value>`.
+Write: [one]
+18:1 `mysql.run` can fail with `mysql.Duplicate`. Pass that on with `?`, or handle it with `catch`.
+Write: mysql.run(...)?
