@@ -196,6 +196,8 @@ file_put_contents("{$directory}/secret", SECRET);
 $source = <<<'PEP'
     struct Shop { a: string?, b: string = "", n: int?, f: float?, on: bool = false, all: list<string> = [] }
 
+    struct Part { c: json.Raw?, b: json.Raw?, n: int = 0 }
+
     fn told(name: string, value: string): string { "{name} {value.hex()}\n" }
 
     // Everything of the library that reads what a stranger wrote.
@@ -222,6 +224,9 @@ $source = <<<'PEP'
             all += "json {json.valid(text)}\n"
             let shop: json.Read<Shop> = json.readAll(text) catch { _ -> json.Read { value: Shop { a: none, n: none, f: none } } }
             all += told("shop", shop.value.b)
+            let part: json.Read<Part> = json.readAll(text, json.Mode.Strict) catch { _ -> json.Read { value: Part { c: none, b: none } } }
+            all += told("raw", json.write(part.value))
+            for problem in part.problems { all += told("problem", problem.field) }
             for field in csv.fields(text) catch { _ -> [] } { all += told("field", field) }
             all += told("url", url.text(url.parse("http://x/?" + text) catch { _ -> url.Parts { host: "none" } }))
             all += told("parsed", url.text(url.parse(text) catch { _ -> url.Parts { host: "none" } }))

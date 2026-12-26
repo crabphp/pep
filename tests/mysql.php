@@ -34,7 +34,6 @@ register_shutdown_function(static function () use (&$server, $directory, $pdo): 
     $pdo->exec('drop table if exists pep_types, pep_rows, pep_random, pep_floats, pep_lists, pep_chosen, pep_accounts, pep_stock, pep_many, pep_each');
 });
 
-
 function same(string $name, mixed $expected, mixed $actual): void
 {
     global $checks, $failed, $seed;
