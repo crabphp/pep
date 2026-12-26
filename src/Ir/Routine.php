@@ -27,6 +27,9 @@ final class Routine
     /** @var list<array{int, int, int}> For each loop its mark, its first block and the block after its last. */
     public array $loops = [];
 
+    /** Whether it uses what only the library can: words that become addresses. Nobody knows then where a value is. */
+    public bool $isRaw = false;
+
     /** The mark of the whole function; null for the script, which ends with everything. */
     public ?int $mark = null;
 

@@ -221,6 +221,74 @@ modes('what somebody else holds is copied', <<<'PEP'
 
     TEXT);
 
+// Results that stay where they were made, and parts of what a function was given.
+modes('a result through several functions', <<<'PEP'
+    struct R { name: string, tags: list<string> = [], of: map<string, string> = [], n: int = 0 }
+    error No { why: string, r: R }
+    fn one(r: R): R fails No { if r.n > 2 { fail No { why: "too many {r.n}", r } }
+        R { ...r, n: r.n + 1 } }
+    fn two(r: R): R fails No { one(r)? }
+    fn three(r: R): R { two(R { ...r, of: ["k{r.n}": r.name] }) catch { No { why, r: was } -> R { name: why, tags: was.tags } } }
+    fn tags(r: R): list<string> { r.tags }
+    fn pushed(r: R, tag: string): R { var tags = r.tags
+        tags.push(tag)
+        R { ...r, tags } }
+    fn arms(r: R, n: int): R { match n { 0 -> r, 1 -> three(r), 2 -> { var x = r
+        x.name += "x"
+        x }, 3 -> pushed(r, "p{n}"), _ -> { let big = "{n}".repeat(1000)
+        R { name: big.slice(0, 3) } } } }
+    fn at(all: list<R>, name: string): R? { for r in all { if r.name == name { return r } }
+        none }
+    fn late(r: R): string { var name = r.name
+        defer { name = "changed{(1)}" }
+        let was = name
+        was }
+    var r = R { name: "a{(1)}", tags: ["t{(1)}"] }
+    let first = tags(r)
+    let same = arms(r, 0)
+    r.tags[0] = "new{(1)}"
+    r.name = "b{(1)}"
+    print(first[0] + same.name + same.tags[0] + r.name)
+    for i in 0..5 {
+        let was = r
+        r = arms(r, i)
+        r = three(r)
+        print("{r.name} {r.tags.join(",")} {r.n} {json.write(r.of)} {was.n}")
+    }
+    let found = at([same, r], r.name)
+    r = R { name: "gone" }
+    print((found ?? r).name + late(same))
+    var seen: list<string> = []
+    for i in 0..3 { let t = tags(R { name: "n", tags: ["{i}", late(same)] })
+        seen.push(t[0] + t[1]) }
+    print(seen.join(" "))
+    PEP, <<<'TEXT'
+    t1a1t1b1
+    b1 new1 1 {"k0":"b1"} 0
+    b1 new1 3 {"k2":"b1"} 1
+    too many 3 new1 0 {} 3
+    too many 3 new1,p3 1 {"k0":"too many 3"} 0
+    444  1 {"k0":"444"} 1
+    444a1
+    0a1 1a1 2a1
+
+    TEXT);
+// One function more around a result copies nothing: 32,000 bytes go into the text, and once into the variable.
+modes('a result is not copied on its way', <<<'PEP'
+    struct R { body: string, n: int = 0 }
+    error No { n: int }
+    fn one(n: int): R fails No { if n == 0 { fail No { n } }
+        R { body: "x{n}".repeat(16000) } }
+    fn two(n: int): R fails No { one(n)? }
+    fn three(n: int): R { two(n) catch { No { n: was } -> R { body: "", n: was } } }
+    fn four(n: int): R { R { ...three(n), n } }
+    fn five(n: int): R { let made = four(n)
+        if made.n > 5 { return made }
+        R { ...made, n: made.n + 1 } }
+    let r = five(3)
+    print("{r.body.len} {r.n} {five(0).n}")
+    PEP, "32000 4 1\n", 33_000);
+
 // Mistakes while running.
 foreach ([
     $errors . "print(1)\nprint(f(1)?)" => ["1\n", "test.pep:7:11  B { n: 7, t: x1, l: ... }\n", 1],
@@ -272,7 +340,29 @@ $lists = (new Compiler(<<<'PEP'
     }
     print(total)
     PEP, 'test.pep'))->compile();
-foreach (['' => $program, ' with lists' => $lists] as $which => $program) {
+// And for functions that give back little of what they made, called for each item of a list.
+$little = (new Compiler(<<<'PEP'
+    struct Page { title: string, body: string }
+    error No { page: Page }
+    enum Found { Here { page: Page }, Two { first: string, second: string } }
+    fn page(n: int): Page { Page { title: "t{n}", body: "body".repeat(5000) } }
+    fn title(n: int): string { page(n).title }
+    fn found(n: int): Found { let one = page(n)
+        if n % 2 == 0 { Found.Here { page: one } } else { Found.Two { first: one.title, second: one.body } } }
+    fn first(n: int): string { match found(n) { Here { page: one } -> one.title, Two { first } -> first } }
+    fn failing(n: int): string fails No { if n % 3 > 0 { fail No { page: page(n) } }
+        title(n) }
+    fn told(n: int): string { failing(n) catch { No { page: one } -> one.title } }
+    fn deep(n: int): string { if n == 0 { "end" } else { deep(n - 1) + "" } }
+    var total = 0
+    for i in 0..20 {
+        let all = (0..500).map(fn(n) { title(n) + first(n) + told(n) })
+        for one in all { total += one.len }
+        total += deep(5000).len
+    }
+    print(total)
+    PEP, 'test.pep'))->compile();
+foreach (['' => $program, ' with lists' => $lists, ' with little of much' => $little] as $which => $program) {
     file_put_contents("{$directory}/steady", $program);
     chmod("{$directory}/steady", 0o700);
     $process = proc_open(["{$directory}/steady"], [1 => ['pipe', 'w']], $pipes);
@@ -287,7 +377,7 @@ foreach (['' => $program, ' with lists' => $lists] as $which => $program) {
     }
     stream_get_contents($pipes[1]);
     proc_close($process);
-    same('memory stays flat' . $which, true, $most > 0 && $most < ($which === '' ? 256 : 512));
+    same('memory stays flat' . $which, true, $most > 0 && $most < ['' => 256, ' with lists' => 512, ' with little of much' => 1536][$which]);
 }
 
 // A failure in the middle of every kind of expression, after other parts of it are made.

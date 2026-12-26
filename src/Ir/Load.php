@@ -11,6 +11,8 @@ final readonly class Load extends Step
         public int $result,
         public int $address,
         public int $offset,
+        /** Of an enum, the variant that it is known to be. */
+        public ?string $variant = null,
     ) {}
 
     public function reads(): array

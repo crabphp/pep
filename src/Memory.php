@@ -72,6 +72,7 @@ final class Memory
         if (!$copyAll) {
             $pass->findSources();
             $pass->avoidCopies();
+            Leaving::manage($routine, $pass->sources);
         }
         $pass->removeMarks();
     }
@@ -435,7 +436,7 @@ final class Memory
                 $unused[$mark] = true;
             }
         }
-        if ($this->routine->mark !== null && !$this->usesScratch($this->routine->blocks)) {
+        if ($this->routine->mark !== null && (!$this->usesScratch($this->routine->blocks) || !$this->isRead($this->routine->mark))) {
             $unused[$this->routine->mark] = true;
         }
         foreach ($this->routine->blocks as $block) {
@@ -443,6 +444,11 @@ final class Memory
                 ($step instanceof Mark && isset($unused[$step->result])) || ($step instanceof Release && isset($unused[$step->mark]))
             )));
         }
+    }
+
+    private function isRead(int $value): bool
+    {
+        return array_any($this->routine->blocks, static fn(Block $block): bool => array_any($block->steps, static fn(Step $step): bool => in_array($value, $step->reads(), true)));
     }
 
     /** @param list<Block> $blocks */

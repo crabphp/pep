@@ -32,6 +32,23 @@ The two never mix. A scratch value never holds owned memory that it would have t
 
 The caller says where a result goes, and that place is outside the function's own scratch. A failure's data goes there too, and is stored like a result: `fail problem` does with a variable what `return problem` does. An error that is a value is a struct in all of this. A result is stored there first, and only then is the function's memory released. That is one copy, and the same one whether a function ends in `return all`, in `all`, or in an `if` or `match` with `all` in an arm.
 
+Most results need not even that, and one more function around a call costs only the call. A result stays where it is, and the function gives back no scratch memory, when two things are known for all ways to this end of the function:
+
+- Nothing in the result is in a `var` of the function. Then it is in what the function was given, a part of the program, or new. What the function was given belongs to a caller, who sees the result as coming from there: see [below](#when-a-value-is-copied). A part that is read from a `var` only for this result, as `headers` in `http.Response { ...response, headers }`, is copied where it is read, and the rest stays.
+- What the function has made in scratch memory is the result, but for at most 128 bytes, such as a struct that was only an argument. So `fn title(n: int): string { page(n).title }` still copies the title: the page would stay until the caller ends. Memory of a loop is given back by each round, so it does not count.
+
+Where several ways meet at the end, as after the arms of a `catch`, each is looked at by itself. `Leaving.php` does this after the copies of the next section are decided, and leaves out all functions of the library that make addresses out of numbers.
+
+Measured on 2026-12-27 on an i5-9400F, for each call that makes an `http.Response` out of a text it was given, or a struct with a new map of two texts:
+
+| | Copied | Stays |
+| --- | --- | --- |
+| the response | 30 ns | 5 ns |
+| through one more function | 56 ns | 6 ns |
+| through three more | 111 ns | 8 ns |
+| the struct with a map | 135 ns | 56 ns |
+| through two more | 295 ns | 57 ns |
+
 When the caller stores the result in a `var`, or in something inside one, that place is owned memory: `var l = make()`, `l = make()?`, `all.push(make())`. The compiler then makes a second form of the function, whose result is owned from the start, or only that one when nobody calls the other. If the function ends in a `var` of its own, the memory changes hands and nothing is copied. A failure's data goes into scratch memory as always.
 
 ## Every way out
@@ -128,7 +145,7 @@ A [piece](guide.md#work-that-runs-at-once) has a stack, owned memory and scratch
 - **Out:** the result, or what is known about the failure, is copied into the owned memory of the starter, whoever that is: word 1 of the runtime, which says where owned memory is, is that of the starter for this one copy. Nobody else uses it at that moment, as tasks only change where one waits, and the starter is there, as it waits for all of its pieces before it ends.
 - **To whoever waits:** `async.wait` copies it once more, like any function that gives back something from a `var`. `async.map` makes its list of the results themselves, or takes the first failure, copies that to the caller and frees all that the pieces have given.
 
-The piece of an `async.attempt` has a stack and owned memory of its own, and goes on in the scratch memory of the caller, which does nothing but wait. So its result is where that of any function would be, and is copied once, when `async.attempt` gives it back. After a mistake the end of the scratch memory goes back to where it was before, and all else that the piece had is gone with its task. It gets at most the 256 MB that any task has, also from a script, which has more, and in a request what that has not used.
+The piece of an `async.attempt` has a stack and owned memory of its own, and goes on in the scratch memory of the caller, which does nothing but wait. So its result is where that of any function would be, and stays there: `async.attempt` gives back no scratch memory, and what it has to know about the attempt is in owned memory of the caller. After a mistake the end of the scratch memory goes back to where it was before, and all else that the piece had is gone with its task. It gets at most the 256 MB that any task has, also from a script, which has more, and in a request what that has not used.
 
 What `async.start` has kept is not freed one by one. It goes with all memory of the starter, so for a script it stays until the end.
 
