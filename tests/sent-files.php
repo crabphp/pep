@@ -142,6 +142,13 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     file_put_contents("{$directory}/sent/short", 'longer');
     same("{$how}: a small one that became shorter", [500, "Something went wrong here.\n"], [($r = $one('/short?short'))[0], $r[2]]);
 
+    if ($isSlow) {
+        fwrite($socket = connect($port, 40), $get('/large'));
+        sleep(33);
+        same("{$how}: who reads nothing for 30 seconds is left", $before, $files());
+        fclose($socket);
+    }
+
     // Stopping finishes what is on its way.
     fwrite($socket = connect($port), $get('/large'));
     fread($socket, 1000);

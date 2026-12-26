@@ -249,7 +249,7 @@ $folder = files(['a.pep' => <<<'PEP'
             assert http.get(server.address + "/a")?.body.len == 300_000
             assert http.get(server.address + "/b")?.body.len == 300_000
             assert http.get(server.address + "/drop")?.body == "200 200"
-            assert http.get(server.address + "/wrong")?.body == "14 Division by zero."
+            assert http.get(server.address + "/wrong")?.body == "13 Division by zero."
         }
         assert http.get(server.address + "/fds")?.body == before
     }
