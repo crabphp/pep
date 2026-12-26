@@ -1533,7 +1533,8 @@ $pause = static function (bool $isLast) use (
     if (($left = glob("{$directory}/files/*")) !== []) {
         $say(count($left) . ' files were left behind: ' . implode(' ', array_map(basename(...), array_slice($left, 0, 5))));
     }
-    $inTransaction = $pdo->query("select count(*) from information_schema.innodb_trx join information_schema.processlist on id = trx_mysql_thread_id where db = database() and id <> connection_id()")->fetchColumn();
+    // Those that look for work begin one again and again, and none of them is old.
+    $inTransaction = $pdo->query("select count(*) from information_schema.innodb_trx join information_schema.processlist on id = trx_mysql_thread_id where db = database() and id <> connection_id() and trx_started < now() - interval 3 second")->fetchColumn();
     if ((int) $inTransaction !== 0) {
         $say("{$inTransaction} transactions are still open");
     }
