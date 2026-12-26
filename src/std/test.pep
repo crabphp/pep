@@ -3,7 +3,7 @@
 // Each test is a process of its own, one after the other. A mistake in one, even
 // one that breaks its memory, is not there for the next.
 //
-// Words of the runtime: 10 how many tests there were, 11 how many passed, 29 a page that all processes of a test share.
+// Words of the runtime: 10 how many tests there were, 11 how many passed, 26 the scripts that this test has started, or 0, 29 a page that all processes of a test share.
 // That has 0 whether http.setClient set who asks, 8 the port, 16 the length and 24 the bytes of the address, 64 one more than
 // the number of the file with what the servers printed, or 0, 72 how many processes those have and from 80 on which,
 // 4088 how many seconds test.setTime and test.forward have moved the clock.
@@ -117,17 +117,49 @@ fn @end_now(id: int) {
 fn @test_servers() {
     let page = @get(29)
     for i in 0..@load(page + 72) { @end_process(@load(page + 80 + i * 8)) }
-    if @load(page + 64) < 1 { return }
+    if @load(page + 64) > 0 { @test_shows(@load(page + 64) - 1, "The server printed:\n") }
+}
+
+// A script that test.start has started, with the numbers of the files that have its output and its errors. The memory has how many
+// there are, and 256 bytes for each: the two numbers, and what it is called.
+fn @test_started(output: int, errors: int, name: string) {
+    if @get(26) == 0 { @set(26, @map_memory(1048576)) }
+    let count = @load(@get(26))
+    if count == 4000 { return }
+    let place = @get(26) + 256 + count * 256
+    let text = if name.len > 200 { name.slice(0, 200) + "..." } else { name }
+    @store(place, output)
+    @store(place + 8, errors)
+    @copy(place + 16, @word(text), 16 + text.len)
+    @store(@get(26), count + 1)
+}
+
+// Shows what they have printed, when the test failed.
+fn @test_scripts() {
+    if @get(26) == 0 { return }
+    for i in 0..@load(@get(26)) {
+        let place = @get(26) + 256 + i * 256
+        let name: string = @value(place + 16)
+        @test_shows(@load(place), "{name} printed:\n")
+        @test_shows(@load(place + 8), "{name} wrote to standard error:\n")
+    }
+}
+
+// All that is in a file in memory, below a line that says what it is, if there is anything.
+fn @test_shows(file: int, title: string) {
     let room = @scratch(65536)
     var from = 0
+    var last = 10
     while true {
         // pread64
-        let count = @syscall(17, @load(page + 64) - 1, room, 65536, from, 0, 0)
-        if count < 1 { return }
-        if from == 0 { @syscall(1, 2, @word("The server printed:\n") + 16, 20, 0, 0, 0) }
+        let count = @syscall(17, file, room, 65536, from, 0, 0)
+        if count < 1 { break }
+        if from == 0 { @syscall(1, 2, @word(title) + 16, title.len, 0, 0, 0) }
         @syscall(1, 2, room, count, 0, 0, 0)
+        last = @load_byte(room + count - 1)
         from += count
     }
+    if last != 10 { @syscall(1, 2, @word("\n") + 16, 1, 0, 0, 0) }
 }
 
 // What went wrong, for a test that still has something deferred to run.
@@ -143,6 +175,7 @@ fn @test_says(place: int, text: string) {
 fn @test_failed() {
     @flush()
     @test_servers()
+    @test_scripts()
     @syscall(231, 1, 0, 0, 0, 0, 0)
 }
 

@@ -1143,6 +1143,7 @@ test "a worker that is stopped" {
 - `test.stop(process)` sends a TERM signal and `test.kill(process)` a KILL signal, which ends it in the middle of whatever it does. `test.wait(process)` waits until it ends by itself. All three wait for its end and give its `program.Result`, also a second time. After a signal the status is 128 and its number: 143 for TERM, 137 for KILL.
 - What does not end within 10 seconds lets the test fail. `test.wait(process, 60)` and `test.stop(process, 60)` wait longer.
 - What still runs when the test ends, however it ends, is killed.
+- When the test fails, what each of these scripts has printed stands below the line that says why, as does what a server from [`http.start`](#testing-a-handler) has printed.
 
 ### The time in a test
 

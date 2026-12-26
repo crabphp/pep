@@ -112,6 +112,18 @@ foreach ([
     }
     same("a test that {$name}", [$status, true, []], [$got, str_contains($output, "ok      next\n"), $with($word)]);
 }
+// What they have printed is shown, but only when the test fails, and for a script that a piece has started too.
+$shown = static function (string $last) use ($folder, $ready, $pep): array {
+    file_put_contents("{$folder}/tests/ends.pep", $ready . "test \"t\" {\nlet one = test.start(\"worker.pep\", [\"--once\", \"b c\"])\nasync.wait(async.start(fn() { test.wait(test.start(\"worker.pep\", [\"--mistake\"])).status }))\ntest.wait(one)\ntest.wait(test.start(\"\"))\n{$last}\n}\ntest \"next\" { assert 1 == 2 }\nprogram.exit(0)");
+
+    return execute(['timeout', '60', $pep, 'test', "{$folder}/tests/ends.pep"]);
+};
+[$output, $errors, $status] = $shown('assert one.id == 0');
+same('what the scripts of a failed test printed', [1, "FAILED  t\nFAILED  next\n0 of 2 tests passed\n", 1], [
+    preg_match('~^\S+ends\.pep:7:\d+  This is not so: \d+ == 0\n\S+/worker\.pep --once b c printed:\nready --once b c\n\S+/worker\.pep --once b c wrote to standard error:\nto standard error\n\S+/worker\.pep --mistake printed:\nready --mistake\n\S+/worker\.pep --mistake wrote to standard error:\nto standard error\n\S+/worker\.pep:5:41  Division by zero\.\n\S+ends\.pep:9:\d+  This is not so: 1 == 2\n$~D', $errors) ?: $errors, $output, $status,
+]);
+[$output, $errors] = $shown('');
+same('and not of one that passed', ["ok      t\nFAILED  next\n1 of 2 tests passed\n", 1], [$output, substr_count($errors, "\n")]);
 $word = 'pep' . bin2hex(random_bytes(8));
 file_put_contents("{$folder}/tests/ends.pep", "{$ready}test \"t\" {\nready(test.start(\"worker.pep\", [\"{$word}\"]))\nprogram.warn(\"runs\")\nwhile true { }\n}");
 foreach (['TERM', 'KILL'] as $signal) {

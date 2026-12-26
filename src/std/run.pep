@@ -75,6 +75,7 @@ fn test.start(script: string, arguments: list<string> = [], env: map<string, str
     problem = if id < 0 { id } else { @run_said(@run_file(pipes, 6)) }
     @call(3, @run_file(pipes, 6), 0, 0)
     if problem < 0 { @stop(@place(@word("")), @word("The script did not run: {@run_problem(problem)}.")) }
+    @test_started(files[0], files[1], ([if script == "" { "The script of this file" } else { @test_name(script) }] + arguments).join(" "))
     test.Process { id, files }
 }
 
