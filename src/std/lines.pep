@@ -11,7 +11,13 @@ struct file.Reader { id: int }
 // A file to read line by line, with file.line.
 fn file.open(path: string): file.Reader fails file.Problem {
     // open: to read, and closed when another program starts.
-    let opened = @file_call(2, path, 524288, 0)
+    var opened = @file_call(2, path, 524288, 0)
+    if opened == 0 {
+        // This program was started without standard input. That number stays free, as it means a reader that is closed. fcntl:
+        // the next one from 3 on.
+        opened = @syscall(72, 0, 1030, 3, 0, 0, 0)
+        @syscall(3, 0, 0, 0, 0, 0, 0)
+    }
     if opened == -24 || opened >= 1048576 { fail file.Problem { path: path, problem: "too many files are open. Close each with `file.close`" } }
     if opened < 0 { fail file.Problem { path: path, problem: @file_problem(opened) } }
     let table = @lines_table()

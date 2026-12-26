@@ -80,6 +80,7 @@ modes('readers', strtr(<<<'PEP'
         program.exit(0) } }).id)
     PEP, ['DIR' => $directory]), "a b a closed a b none such none such\nc\nit is a directory\n");
 same('no such file', ['', "test.pep:1:29  file.Problem { path: nothing, problem: there is no such file }\n", 1], program('let a = file.open("nothing")?'));
+same('without standard input', ["a\nb\nc\n", '', 0], execute(['sh', '-c', 'exec "$0" <&-', $build("let r = file.open(\"{$directory}/abc\")?\nwhile true { print(file.line(r) ?? break) }")]));
 same('too many', ["too many files are open. Close each with `file.close`\n", '', 0], execute(['sh', '-c', 'ulimit -n 20; exec "$0"', $build("for i in 0..50 { let r = file.open(\"/dev/null\") catch { file.Problem { problem } -> { print(problem)\n program.exit(0) } } }")]));
 
 // The rest of standard input after some lines, and a question that is there before the answer.
