@@ -44,6 +44,8 @@ fn take(): Job? fails Unwanted {
         change("update pep_soak_shared set amount = amount - ? where id = ?", [job.amount, job.source])
         let luck = luck()
         if luck < 10 { time.sleep(0.005) }
+        // In the middle and at the end: nothing of it may stay.
+        if luck < 15 { fail Unwanted { problem: "half " + job.note } }
         change("update pep_soak_shared set amount = amount + ? where id = ?", [job.amount, job.target])
         if luck < 20 { fail Unwanted { problem: "whole " + job.note } }
         if luck < 30 { print("never {[luck][luck + 1]}") }

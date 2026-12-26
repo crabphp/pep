@@ -1,5 +1,6 @@
 // What tests/soak.php asks for hours: a bit of everything that a real application does.
-// Started with its address, that of the database, a directory for files, and the address of the second server that it calls.
+// Started with its address, that of the database, a directory for files, and the address of the second server that
+// it calls. With one more it says what it begins.
 const version = "one"
 
 enum Size { Small = "small", Middle = "middle", Large = "large" }
@@ -400,12 +401,23 @@ fn answer(request: http.Request): http.Response fails Refused, mysql.Duplicate, 
         "GET /count" -> http.text(count(values["name"] ?? "", values["how"] == "mistake")?)
         "POST /transfer" -> http.text(transfer(request)?)
         "POST /jobs" -> addJob(request)?
+        "GET /patient" -> {
+            // Until a new version comes, or for a moment.
+            var rounds = 0
+            while !program.stopping() && rounds < 20 {
+                time.sleep(0.005)
+                rounds += 1
+            }
+            http.text("patient")
+        }
         "GET /probe" -> http.text(probe()?)
         _ -> fail Refused { status: 404, problem: "there is no {request.path}" }
     }
 }
 
 fn handle(request: http.Request): http.Response {
+    // The server that is replaced says which requests it has begun, as each of these has to have an answer.
+    if program.args().len > 4 { print("begun {http.header(request, "X-Id") ?? "one without a number"}") }
     answer(request) catch {
         Refused { status, problem } -> http.Response { status: status, type: "application/json", body: json.write(Wrong { problem: problem }) }
         mysql.Duplicate -> http.Response { status: 409, body: "there already" }
