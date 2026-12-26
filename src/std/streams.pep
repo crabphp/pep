@@ -10,7 +10,7 @@
 // Outside of a server, as in a test that calls the handler, http.stream calls the function at once, and all of it is the body.
 //
 // What follows STREAM in a comment of a library file is a line of its own in a program with this file, and a comment with STREAM MYSQL,
-// STREAM LINES or STREAM FILE only when it has that part as well: see Library.php.
+// STREAM ASYNC or STREAM WRITING only when it has that part as well: see Library.php.
 //
 // Words of the runtime: 35 is 1 in a worker of a server, 37 how many streams were ever made here, 38 the last stream that was made
 // outside of a server.
@@ -21,7 +21,7 @@
 // 0 whether it is one of a server (1) or is only collected (2), 8 the worker, 16 the socket, 24 whether the client is gone, 32 the first
 // task that waits in a `send`, 40 whether one is in the middle of one, 48 the response, 56 whether its head is sent, 64 how the client
 // sees the end: 0 when the connection closes, 1 by chunks, 2 by the length in the head, 72 how many bytes were given so far, 80 how
-// many there have to be, 88 the task of the request, 96 what it has open, 112 how many bytes went out since others had a turn, 168 the answer from open.pep of which it waits for a piece, or 0, 144 how long its head was. When it is
+// many there have to be, 88 the task of the request, 112 how many bytes went out since others had a turn, 168 the answer from open.pep of which it waits for a piece, or 0, 144 how long its head was. When it is
 // only collected: 120 the text so far and 128 for each piece its length and its time, 136 when it began, 152 whose owned memory that is in. A task that waits in a
 // `send` has the next one at 456.
 //
@@ -202,7 +202,6 @@ fn @stream_answer(s: int, response: http.Response): int {
     @set(60, 0)
     @task_settle() // ASYNC: if !@async_settle(isRight) { isRight = false }
     @store(task + 448, 0)
-    if @load(r + 24) == 1 || !isRight { @stream_let_go(r) }
     // HOLDS: @http_held_over(task, @load(r + 24) == 0 && isRight)
     if @load(r + 24) == 0 && !isRight && @load(r + 56) == 0 {
         if @load(r + 64) == 0 { @stream_linger(r, 0) }
@@ -477,50 +476,4 @@ fn @stream_lend() {
     if @get(35) == 0 || @stream_running() == 0 { return }
     // STREAM MYSQL: let c = @load(@get(46) + 168)
     // STREAM MYSQL: if c != 0 && @load(c + 8) == 0 && @load(c + 24) % 2 == 0 { @mysql_end(c) }
-}
-
-// What a stream has open, for when its client leaves or a mistake ends it: in the owned memory of its request, 0 the next one, 8 the
-// number of a file.Reader or 0, 16 the open file of a lock, and 24 and 32 which file that is.
-fn @stream_holds(reader: int, lock: int) {
-    let r = @stream_running()
-    if r == 0 || @load(r) == 2 { return }
-    // Those that were closed since then. One that opens a file in each round would else have a long row.
-    while @load(r + 96) != 0 && !@stream_has_open(@load(r + 96)) { @store(r + 96, @load(@load(r + 96))) }
-    let own = @get(1)
-    @set(1, @load(r + 88) + 512)
-    let count = @load(@get(1) + 8)
-    let one = @own(40)
-    @store(@get(1) + 8, count)
-    @set(1, own)
-    @store(one, @load(r + 96))
-    @store(one + 8, reader)
-    if lock != 0 {
-        @store(one + 16, @load(lock + 16))
-        @copy(one + 24, lock, 16)
-    }
-    @store(r + 96, one)
-}
-
-fn @stream_has_open(one: int): bool {
-    // STREAM LINES: if @load(one + 8) != 0 { return @lines_file(@load(one + 8)) != 0 }
-    // STREAM FILE: let lock = @stream_lock(one)
-    // STREAM FILE: if lock != 0 { return true }
-    false
-}
-
-fn @stream_let_go(r: int) {
-    var one = @load(r + 96)
-    while one != 0 {
-        // STREAM LINES: if @load(one + 8) != 0 && @lines_file(@load(one + 8)) != 0 { @lines_close(@lines_file(@load(one + 8))) }
-        // STREAM FILE: if @stream_lock(one) != 0 { @file_unlock(@stream_lock(one)) }
-        one = @load(one)
-    }
-}
-
-// Where the table of the locks has this one, or 0.
-fn @stream_lock(one: int): int {
-    if @load(one + 8) != 0 || @get(16) == 0 { return 0 }
-    // STREAM FILE: let lock = @file_lock(one + 24)
-    // STREAM FILE: if lock != 0 && @load(lock + 16) == @load(one + 16) { return lock }
-    0
 }

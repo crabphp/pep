@@ -120,6 +120,7 @@ fn @writes_close(place: int): int {
 
 // The end of a request, or with the number of its task that of the script: what nobody has finished is written and closed.
 fn @writes_over(task: int) {
+    // STREAM WRITING: if @load(task + 504) == 1 { return }
     var place = @load(@get(39) + 40)
     while place != 0 {
         let next = @load(place + 40)

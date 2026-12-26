@@ -1306,7 +1306,7 @@ file.delete(path)?
 ```
 
 - `file.open(path)` gives a `file.Reader` and can fail with `file.Problem`. `file.line(log)` gives the next line without its end, `\n` or `\r\n`, as `lines()` does, and `none` after the last. Lines can have any length and any bytes.
-- The file is closed after its last line. Who leaves the loop earlier writes `file.close(log)`, or it stays open until the end of the program. In a server it is also closed when its request ends by a mistake. A closed one gives no more lines.
+- The file is closed after its last line. Who leaves the loop earlier writes `file.close(log)`, or it stays open until the end of the program, or in a server until its [request is over](#a-web-server). A closed one gives no more lines.
 - `program.line()` is the same for standard input: `let line = program.line() ?? break`.
 
 ### Piece by piece
@@ -1346,7 +1346,7 @@ file.delete(path)?
 - It only keeps out those who ask for the lock as well. Lock before you read, not only before you write.
 - The file does not have to be there, and may be replaced or deleted. The lock is on a file beside it with `.lock` behind its name, `count.txt.lock`, which is made and stays there.
 - To lock a file twice without giving it back is a mistake.
-- It is for commands and for short moments. In a [server](#a-web-server) the whole worker waits meanwhile, with all its requests, and a request that ends without `file.unlock` keeps the lock, but for one that ends by a [mistake](#mistakes-while-running). There use the database or [`shared`](#what-all-workers-share).
+- It is for commands and for short moments. In a [server](#a-web-server) the whole worker waits meanwhile, with all its requests, until `file.unlock` or the [end of the request](#a-web-server) that has the lock. There use the database or [`shared`](#what-all-workers-share).
 
 ## CSV
 
@@ -1752,7 +1752,9 @@ fn handle(request: http.Request): http.Response {
 http.serve("127.0.0.1:8080", handle)?
 ```
 
-`http.serve` calls the function for each request, until Ctrl+C or a TERM signal, and then [finishes](#running-it-for-real) what has started. It fails with `http.CannotListen`, which has the `address` and the `problem`, when it cannot start, such as when something else uses the port. A function around it lists that: `fn start() fails http.CannotListen`. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500. What the request had is given back then: its memory, its connection to the database, its files from `file.open` and its locks from `file.lock`.
+`http.serve` calls the function for each request, until Ctrl+C or a TERM signal, and then [finishes](#running-it-for-real) what has started. It fails with `http.CannotListen`, which has the `address` and the `problem`, when it cannot start, such as when something else uses the port. A function around it lists that: `fn start() fails http.CannotListen`. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
+
+**What a request had is given back when its answer is done**, however it ended: its memory, its connection to the database, what it has opened with `file.open` or `file.create`, and its locks from `file.lock`. An answer that is [sent later](#answers-piece-by-piece) is done when the function of its `http.stream` is over, and one from [`http.file`](#files) when the file is sent or the client has left.
 
 - `http.Request` has `method`, `path`, `query` (what comes after the `?`), `head` (all headers, as they were sent) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, the first one with that name. `http.headers(request)` is a `list<http.Header>` of all, in their order, and `http.cookie(request, "session")` a cookie.
 - `http.client()` says who sent the request that is being answered: an `http.Client` with `address`, such as `192.0.2.5`, and `port`. Behind a proxy that is the proxy. What a proxy says about the client is in a header such as `X-Forwarded-For`, which anybody can send, so read it only when the address is that of your own proxy. In the script it is `127.0.0.1` with the port 0, and in a test as well until [http.setClient](#testing-a-handler) says otherwise.
@@ -2076,7 +2078,7 @@ http.serve("127.0.0.1:8080", fn(_) { history() })?
 - **`send` waits while the client is slow**, and other requests go on meanwhile. A text can have any length and any bytes. Many small ones leave together: when 64 KB are there, or when the function waits for something. `http.asked()` and `http.client()` work as in the handler.
 - **The head leaves with the first `send`**, and `send("")` sends only that. A mistake before it, such as a wrong statement, is a 500 as always.
 - **After a mistake or a failure later on**, the connection ends without the end of the answer, and the log has the line. Browsers, `curl` and `http.get` see that it is not whole. The function can fail with anything, with a `?`.
-- **When the client goes away**, one of the next `send`s does not come back, and nothing is written to the log. It can take one or two until Linux knows. After that and after a mistake all is given back as after a request: its memory, its connection to the database with what is open there rolled back, and also files from `file.open` and locks from `file.lock`. A `defer` does not run. What has to happen in any case stands behind an [`async.attempt`](#work-that-may-make-a-mistake) in the function, which has the `send`s in it.
+- **When the client goes away**, one of the next `send`s does not come back, and nothing is written to the log. It can take one or two until Linux knows. All is given back then as after any [request](#a-web-server), and what is open in the database is rolled back. A `defer` does not run. What has to happen in any case stands behind an [`async.attempt`](#work-that-may-make-a-mistake) in the function, which has the `send`s in it.
 - Between two `send`s or in `time.sleep` it does not keep its connection to the database, as only 10 streams could run otherwise. In a transaction it does.
 - [Pieces of work](#work-that-runs-at-once) that it starts can `send` too. What one gives to `send` is never mixed with that of another.
 - A client that takes nothing for 30 seconds is left, and so is a stream that sends nothing for an hour.

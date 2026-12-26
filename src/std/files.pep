@@ -8,7 +8,8 @@
 //
 // Words of the runtime: 35 is 1 in a worker of a server, 36 how many files were ever opened here. The table of open files,
 // word 41, has for each of these: 0 a 3, 8 the number that `file` of the response has, which is never used twice, 16 how
-// long it was when it was opened, 24 the place of the next one of this request. A task has at 400 the place of its first
+// long it was when it was opened, 24 the place of the next one of this request. While it is sent, 64 is how many files and locks its request has left to it, as
+// @http_held_by counts them. A task has at 400 the place of its first
 // one, and at 408 that of the one that is its answer, if it is large. A connection has that from 96 on.
 
 // This file, with the type that its name says. `headers` can have another `Content-Type`.
@@ -264,12 +265,24 @@ fn @files_over(s: int, task: int) {
             @store(c + 96, opened + 1)
             @store(c + 104, 0)
             @store(c + 112, @load(place + 16))
+            @fill(place, 0, 128)
+            // What the request has locked and not given back may be about this file.
+            if @load(task + 496) != 0 { @http_held_by(task, place + 64 - 496) }
         } else {
             @call(3, opened, 0, 0)
+            @fill(place, 0, 128)
         }
-        @fill(place, 0, 128)
         place = next
     }
+    // Nothing of it is sent, as the client has left.
+    @http_held_over(task, true)
+}
+
+// Closes one that was an answer, and what its request had open.
+fn @files_close(opened: int) {
+    let place = @get(41) + opened * 128
+    if @load(place + 64) != 0 { @http_held_by(place + 64 - 496, 0) }
+    @call(3, opened, 0, 0)
 }
 
 // Sends the first piece. As @http_send: 1 when that was all, 0 when the rest has to wait, -1 when it cannot go on.
@@ -306,7 +319,7 @@ fn @files_send(s: int, c: int, socket: int): int {
     if count <= 0 { return -1 }
     @store(c + 48, @load(s + 72) + 30)
     if count < left { return 0 }
-    @call(3, @load(c + 96) - 1, 0, 0)
+    @files_close(@load(c + 96) - 1)
     @store(c + 96, 0)
     1
 }

@@ -162,7 +162,7 @@ final class Library
      */
     private static function marksOfStreams(array $modules): array
     {
-        $parts = array_filter(['async', 'mysql', 'file', 'lines'], static fn(string $part): bool => isset($modules[$part]));
+        $parts = array_filter(['async', 'mysql', 'writing'], static fn(string $part): bool => isset($modules[$part]));
 
         return isset($modules['streams']) ? ['// STREAM: ', ...array_map(static fn(string $part): string => '// STREAM ' . strtoupper($part) . ': ', array_values($parts))] : [];
     }

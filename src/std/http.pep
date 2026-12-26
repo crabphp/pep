@@ -597,7 +597,7 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
 // that stays, 152 the minor version, 200 how long its body is, 208 whether it has
 // waited, 216 the address of the client once that has left, or 0, 224 the status with which
 // a request is refused that cannot be read, 232 the request for http.asked, 240 the time for http.askedAt, 416 a text for http.mistake or 0, 496 how many files and locks
-// it has that are open: see @http_held_over. What is in between is for mysql.pep.
+// it has that are open: see @http_held_over, 504 whether what it writes to stays open for its stream. What is in between is for mysql.pep.
 //
 // A connection has 128 bytes, at the number of its file: 0 whether it is open, 8
 // what was read of an incomplete request and 16 how much, 24 what is left to
@@ -871,7 +871,7 @@ fn @http_close(s: int, socket: int) {
     @http_forget_output(c)
     // A task that still works for this client may ask who it was.
     if @load(c + 64) != 0 { @store(@load(c + 64) + 216, @load(c + 88)) } // STREAM: if @load(c + 64) != 0 { @stream_left(@load(c + 64)) } // BODIES: @bodies_left(s, socket)
-    // FILES: if @load(c + 96) != 0 { @call(3, @load(c + 96) - 1, 0, 0) }
+    // FILES: if @load(c + 96) != 0 { @files_close(@load(c + 96) - 1) }
     @fill(c, 0, 128)
     // This takes it out of epoll as well.
     @call(3, socket, 0, 0)
@@ -1640,14 +1640,16 @@ fn @http_answer(s: int) {
     // MISTAKE: if address == 0 { @said_keep(kept) }
     // What goes wrong from here on is no mistake of the last line that called the library.
     @set(60, 0)
-    @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 } // STREAM: if address != 0 && !isHead && @stream_is_wanted(@value(address)) { // STREAM: let sent = @stream_answer(s, @value(address)) // STREAM: if sent >= 0 { // STREAM: if @load(s + 120) != 0 { @stream_log(s, @value(address), request, sent, started) } // STREAM: return // STREAM: } // STREAM: address = 0 // STREAM: }
+    // STREAM: let isStream = address != 0 && !isHead && @stream_is_wanted(@value(address))
+    // What the handler still writes to may be for the function of its stream.
+    // STREAM WRITING: @store(task + 504, if isStream { 1 } else { 0 })
+    @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 } // STREAM WRITING: @store(task + 504, 0) // STREAM: if address != 0 && isStream { // STREAM: let sent = @stream_answer(s, @value(address)) // STREAM: if sent >= 0 { // STREAM: if @load(s + 120) != 0 { @stream_log(s, @value(address), request, sent, started) } // STREAM: return // STREAM: } // STREAM: address = 0 // STREAM: }
     if address == 0 || !@http_can_send(s, @value(address)) {
         // MISTAKE: if @load(kept + 8) == 0 { @said_keep(kept) }
         // HOLDS: @http_held_over(task, false)
         address = @http_ask_program(s, 500)
         @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 }
     }
-    // HOLDS: @http_held_over(task, address != 0)
     // Nothing waits any more. From here on the answer is in a place that all requests share.
     @store(s + 240, @load(task + 144))
     @store(s + 256, @load(task + 152))
@@ -1655,6 +1657,8 @@ fn @http_answer(s: int) {
     if address == 0 || !@http_respond(s, @value(address), isHead) {
         @http_respond(s, http.Response { status: 500, body: "Something went wrong here.\n" }, isHead)
     }
+    // With a large file it is over when that is sent: see @files_over.
+    // HOLDS: if @load(task + 408) == 0 { @http_held_over(task, address != 0) }
     if @load(s + 120) != 0 {
         // Nothing is sent when the client left while this waited.
         let isGone = @load(task + 208) == 1 && @load(@http_connection(s, @load(task + 136)) + 64) != task
@@ -1668,9 +1672,10 @@ fn @http_answer(s: int) {
 
 // What a request has open
 //
-// The files from file.open and the locks from file.lock belong to the request, also those that a piece of its work has opened. After a
-// mistake nobody is left who could close them, and the worker goes on: so that is done here. When the handler has come to its end, they
-// stay as it left them. What follows HOLDS in a comment of a library file is for a program with a server and any of these.
+// The files from file.open and the locks from file.lock belong to the request, also those that a piece of its work has opened. Nobody is left who
+// could close them when its answer is done, and the worker goes on: so that is done here, however it has ended. An answer that is a large file is
+// done when all of it is sent, long after the task, so until then they belong to that file: see @files_over. What follows HOLDS in a comment of a
+// library file is for a program with a server and any of these.
 
 // Writes down whose it is, at `place` in the table of those.
 fn @http_holds(place: int) {
@@ -1687,17 +1692,28 @@ fn @http_lets_go(place: int) {
 }
 
 fn @http_held_over(task: int, isRight: bool) {
-    // And the one that the library itself had open for a moment.
+    // After a mistake also the one that the library itself had open for a moment.
     if !isRight && @load(task + 360) != 0 {
         @unwatch(@load(task + 360))
         @call(3, @load(task + 360), 0, 0)
         @store(task + 360, 0)
     }
-    if @load(task + 496) == 0 { return }
+    if @load(task + 496) != 0 { @http_held_by(task, 0) }
+}
+
+// Closes all that this one has, or gives it to another one. Whoever has something has the count of it at 496.
+fn @http_held_by(owner: int, next: int) {
     // The locks first: the table of the files is large, and is only gone through while there is something left.
-    // HOLDS FILE: @file_held_over(task, isRight)
-    // HOLDS LINES: @lines_held_over(task, isRight)
-    @store(task + 496, 0)
+    // HOLDS FILE: @file_held_by(owner, next)
+    // HOLDS LINES: @lines_held_by(owner, next)
+    @store(owner + 496, 0)
+}
+
+// From one to another, or to nobody, who has to close it then.
+fn @http_hands_on(place: int, next: int) {
+    @store(@load(place) + 496, @load(@load(place) + 496) - 1)
+    @store(place, next)
+    @store(next + 496, @load(next + 496) + 1)
 }
 
 // A request that cannot be read, or for which there is no task. The program may have something to say about it, and that may
@@ -1750,13 +1766,13 @@ fn @http_answer_refused(s: int, status: int, isTask: bool) {
         address = @http_ask_program(s, status)
     }
     if isTask { @task_settle() } // ASYNC: if isTask && !@async_settle(address != 0) { address = 0 }
-    // HOLDS: if isTask { @http_held_over(task, address != 0) }
     @store(s + 240, 0)
     @store(s + 256, 1)
     let before = @load(s + 48)
     if address == 0 || !@http_respond(s, @value(address), false) {
         @http_respond(s, http.Response { status: status, body: "{@http_reason(status)}\n" }, false)
     }
+    // HOLDS: if isTask && @load(task + 408) == 0 { @http_held_over(task, address != 0) }
     if @load(s + 120) != 0 {
         let isGone = isTask && @load(task + 208) == 1 && @load(@http_connection(s, @load(task + 136)) + 64) != task
         var sent = if isGone { 0 } else { @load(s + 48) - before }

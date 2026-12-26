@@ -246,7 +246,7 @@ fn file.lock(path: string) fails file.Problem {
     @copy(lock, about, 16)
     @store(lock + 16, opened)
     @store(locks, count + 1)
-    // ATTEMPT: @async_holds(lock + 24) // STREAM: @stream_holds(0, lock) // HOLDS: @http_holds(lock + 32)
+    // ATTEMPT: @async_holds(lock + 24) // HOLDS: @http_holds(lock + 32)
 }
 
 // Gives the lock back. Nothing happens when this program does not have it.
@@ -285,14 +285,14 @@ fn @file_give_back(attempt: int, isRight: bool) {
     }
 }
 
-// The locks of a request that is over: given back after a mistake.
-fn @file_held_over(task: int, isRight: bool) {
+// The locks of a request that is over, or of what it has left them to: given back, or left to `next`.
+fn @file_held_by(owner: int, next: int) {
     if @get(16) == 0 { return }
     var i = @load(@get(16)) - 1
     while i >= 0 {
         let lock = @get(16) + 8 + i * 40
-        if @load(lock + 32) == task {
-            if !isRight { @file_unlock(lock) } // HOLDS: if isRight { @http_lets_go(lock + 32) }
+        if @load(lock + 32) == owner {
+            if next == 0 { @file_unlock(lock) } // HOLDS: if next != 0 { @http_hands_on(lock + 32, next) }
         }
         i -= 1
     }
