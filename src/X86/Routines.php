@@ -7,10 +7,13 @@ namespace Pep\X86;
 /** The few routines that are written as machine code by hand: printing, stopping, and copying bytes. */
 final class Routines
 {
-    /** @param bool $keeps Whether the program asks for what a mistake said. */
-    public static function write(Assembler $a, bool $keeps): void
+    /**
+     * @param bool $keeps Whether the program asks for what a mistake said.
+     * @param bool $hides Whether it has async.attempt, whose caller gets that in place of standard error.
+     */
+    public static function write(Assembler $a, bool $keeps, bool $hides): void
     {
-        self::stop($a, $keeps);
+        self::stop($a, $keeps, $hides);
         self::print($a);
         self::flush($a);
         self::copy($a);
@@ -23,14 +26,16 @@ final class Routines
     }
 
     /** Ends the program with the message at rbx, of r14 bytes. What was printed before the mistake comes out first. */
-    private static function stop(Assembler $a, bool $keeps): void
+    private static function stop(Assembler $a, bool $keeps, bool $hides): void
     {
         $a->label('stop');
         $a->jump('E8', 'flush');                            // call flush
+        self::unlessHidden($a, $hides, 'stop.hidden');
         $a->emit('48 89 DE');                               // mov rsi, rbx
         $a->emit('4C 89 F2');                               // mov rdx, r14
         $a->emit('BF 02 00 00 00');                         // mov edi, 2
         $a->jump('E8', 'write');                            // call write
+        $a->label('stop.hidden');
         if ($keeps) {
             $a->emit('41 56 53');                           // push r14, rbx: one piece
             $a->emit('48 89 E6');                           // mov rsi, rsp
@@ -55,6 +60,7 @@ final class Routines
         $a->emit('BF 02 00 00 00');                         // mov edi, 2
         $a->emit('48 89 E6');                               // mov rsi, rsp
         $a->emit('BA 03 00 00 00');                         // mov edx, 3
+        self::unlessHidden($a, $hides, 'stop.said');
         $a->emit('B8 14 00 00 00');                         // mov eax, 20 (writev)
         $a->emit('0F 05');                                  // syscall
         $a->label('stop.said');
@@ -71,6 +77,16 @@ final class Routines
         $a->emit('0F 05');                                  // syscall
         if ($keeps) {
             self::keep($a);
+        }
+    }
+
+    /** Goes on at the label when the task that runs is in an async.attempt: see async.pep. Changes only rax. */
+    private static function unlessHidden(Assembler $a, bool $hides, string $label): void
+    {
+        if ($hides) {
+            $a->absolute('8B', Registers::RAX, Layout::TASK); // mov rax, [task]
+            $a->emit('48 83 B8 60 01 00 00 00');            // cmp qword [rax + 352], 0
+            $a->jump('0F 85', $label);                      // jne
         }
     }
 
@@ -103,7 +119,7 @@ final class Routines
     }
 
     /** The same for a place that is not in a list, which is on the stack below the length of that. */
-    public static function stopPlace(Assembler $a): void
+    public static function stopPlace(Assembler $a, bool $hides): void
     {
         $push = static function (string $text) use ($a): void {
             $a->emit('6A ' . bin2hex(chr(strlen($text))));  // push length
@@ -133,6 +149,7 @@ final class Routines
         $a->emit('BF 02 00 00 00');                         // mov edi, 2
         $a->emit('48 89 E6');                               // mov rsi, rsp
         $a->emit('BA 06 00 00 00');                         // mov edx, 6
+        self::unlessHidden($a, $hides, 'stop.said');
         $a->emit('B8 14 00 00 00');                         // mov eax, 20 (writev)
         $a->emit('0F 05');                                  // syscall
         $a->jump('E9', 'stop.said');                        // jmp stop.said

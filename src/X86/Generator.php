@@ -150,12 +150,14 @@ final class Generator
             $this->assembler->int32(strlen($text));
             $this->assembler->jump('E9', 'stop');           // jmp stop
         }
-        $this->stopAtPlaces();
+        // Whoever calls async.attempt gets what a mistake says.
+        $hides = in_array('@async_attempt', $names, true);
+        $this->stopAtPlaces($hides);
         $this->stopInLibrary();
         if (in_array('@release', $names, true)) {
             $this->slowRelease();
         }
-        Routines::write($this->assembler, array_intersect(['http.mistake', '@async_attempt'], $names) !== []);
+        Routines::write($this->assembler, $hides || in_array('http.mistake', $names, true), $hides);
         if (in_array('@stopping_start', $names, true)) {
             Routines::signalEnd($this->assembler);
         }
@@ -1362,7 +1364,7 @@ final class Generator
     }
 
     /** With the place that was asked for and the length of the list. Nothing of it runs before there is a mistake. */
-    private function stopAtPlaces(): void
+    private function stopAtPlaces(bool $hides): void
     {
         $a = $this->assembler;
         foreach ($this->placeStops as [$label, $list, $index, $place]) {
@@ -1375,7 +1377,7 @@ final class Generator
             $a->jump('E9', 'stop.place');                   // jmp stop.place
         }
         if ($this->placeStops !== []) {
-            Routines::stopPlace($a);
+            Routines::stopPlace($a, $hides);
         }
     }
 

@@ -345,8 +345,6 @@ foreach ($examples[2] as $index => $example) {
     }
     preg_match_all('~// -> (.*)~', $example, $shown);
     [$output, $errors, $status] = program($example, files($others) . '/guide.pep');
-    // What async.attempt has caught is told there too.
-    $errors = $status === 0 && str_contains($example, 'async.attempt') ? '' : $errors;
     same('guide: ' . (string) strtok($example, "\n"), [implode(' ', $shown[1]), ...str_contains($example, 'Usage: greet') ? ["Usage: greet NAME\n", 2] : ['', 0]], [strtr(trim($output), "\n", ' '), $errors, $status]);
     if (str_contains($example, 'test "')) {
         [$output, , $status] = execute([(string) realpath(__DIR__ . '/../../bin/pep'), 'test', files(['guide.pep' => $example] + $others) . '/guide.pep']);

@@ -26,7 +26,8 @@
 //
 // What a task knows from 256 on: the first place for a result of its pieces, 264 how many of them run, 272 whether it waits
 // until one of them is over, 280 whether one made a mistake, 304, only for a request and the script, how many run below
-// it at any depth, 312 the next task that waits for the same result, 352 the async.attempt that all of it is in, or 0, 360 a file
+// it at any depth, 312 the next task that waits for the same result, 352 the async.attempt that all of it is in, whose mistakes
+// are not written to standard error, or 0, 360 a file
 // that the library has open for a moment, or 0. And only a piece: 288 its place for the result, 296 its
 // starter, 320 its work, 328 what that gets, 336 where async.map counts those that run, or 0, 344 the request or script it is part of.
 
@@ -83,7 +84,8 @@ fn async.map<T, R, E>(items: list<T>, work: fn(T): R fails E, limit: int = 10): 
 // What came of async.attempt. `file` and `line` are where the mistake was, or "" and 0 when that is not known.
 enum async.Outcome<T> { Done { value: T }, Mistake { message: string, file: string, line: int } }
 
-// Runs `work` as a piece and waits for it. A mistake ends only that, and is a value here. It fails with what `work` fails with.
+// Runs `work` as a piece and waits for it. A mistake ends only that, and is a value here, in place of a line on standard error. It
+// fails with what `work` fails with.
 fn async.attempt<T, E>(work: fn(): T fails E): async.Outcome<T> fails E {
     let attempt = @async_attempt(@word(fn(_: int) {
         let call: fn(): int = @value(@word(work))

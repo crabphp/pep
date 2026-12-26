@@ -127,10 +127,6 @@ function modes(string $name, string $source, string $expected, int $copiedAtMost
         file_put_contents("{$directory}/program", $program);
         chmod("{$directory}/program", 0o700);
         [$output, $errors, $status] = execute(['timeout', '10', "{$directory}/program"]);
-        if ($status === 0) {
-            // It went on after these, so an async.attempt had them.
-            $errors = (string) preg_replace('/^\S+\.pep:\d+:\d+  .*\n/m', '', $errors);
-        }
         if ($checking !== 0) {
             // Owned blocks that nobody freed, and bytes copied. A program without memory reports nothing.
             [$left, $copied] = explode(' ', trim($errors) . ' ');

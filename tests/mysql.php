@@ -881,7 +881,7 @@ foreach ([0, 2] as $checking) {
         true
         x
 
-        TEXT, 0], [$output, $status]);
+        TEXT, '', 0], [$output, $checking === 0 ? $errors : '', $status]);
 }
 
 // mysql.transaction: with real deadlocks, and locks that are not free in time.

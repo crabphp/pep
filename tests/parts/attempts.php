@@ -145,12 +145,14 @@ $told = [
     'main.pep:11 A piece of work cannot be a server. Call `http.serve` in the script.',
     'main.pep:12 There is no place 9 in this list, whose `len` is 1.',
 ];
-same('what a mistake says', [implode("\n", ['before', ...$told, 'after']) . "\n", 0], [$output === '' ? $errors : $output, $status]);
-same('and standard error has the same', array_map(static fn(string $line): string => (string) preg_replace('/^(\S+?):(0|\d+) /', '', $line), $told), array_map(static fn(string $line): string => explode('  ', $line, 2)[1] ?? '', explode("\n", trim($errors))));
+same('what a mistake says, and not on standard error', [implode("\n", ['before', ...$told, 'after']) . "\n", '', 0], [$output, $errors, $status]);
 
 // A mistake of the caller stays one of the caller.
 foreach ([
-    'after an attempt' => ["let zero = [0][0]\nasync.attempt(fn() { 1 / zero })\nprint(\"on\")\nprint(1 / zero)", ["on\n", "test.pep:2:24  Division by zero.\ntest.pep:4:9  Division by zero.\n", 1]],
+    'after an attempt' => ["let zero = [0][0]\nasync.attempt(fn() { 1 / zero })\nprint(\"on\")\nprint(1 / zero)", ["on\n", "test.pep:4:9  Division by zero.\n", 1]],
+    'of each kind, after an attempt' => ["let zero = [0][0]\nasync.attempt(fn() { [1][3 + zero] })\nprint([1][4 + zero])", ['', "test.pep:3:10  There is no place 4 in this list, whose `len` is 1.\n", 1]],
+    'in the library, after an attempt' => ["async.attempt(fn() { time.sleep(-1) })\ntime.sleep(-2)", ['', "test.pep:2:1  time.sleep takes 0 to 86400 seconds, which is a day. This was -2.0.\n", 1]],
+    'what a program that wants a log writes' => ["let outcome = async.attempt(fn() { 1 / [0][0] })\nmatch outcome { Done -> {}, Mistake { message, file, line } -> program.warn(\"{file}:{line}  {message}\") }", ['', "test.pep:1  Division by zero.\n", 0]],
     'in a piece beside it' => ["let zero = [0][0]\nasync.start(fn() { time.sleep(0)\n1 / zero })\nasync.attempt(fn() { time.sleep(0.02)\n5 })\nprint(\"never\")", ['', "test.pep:3:3  Division by zero.\n", 1]],
     'a failure at the top' => ["async.attempt(fn() { file.read(\"/there/is/none\")? })?\nprint(\"never\")", ['', "test.pep:1:53  file.Problem { path: /there/is/none, problem: there is no such file }\n", 1]],
 ] as $name => [$source, $expected]) {
