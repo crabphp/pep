@@ -301,7 +301,7 @@ function framed(array $packets, int &$number, bool $isDamaged): array
         $what === 11 => $packet = pick([refusal(), ok(), "\xFE", "\xFE\0\0\2\0", "\xFF", "\xFF\1", "\0", "\1\4", "\1\3", "\1"]),
         $what === 12 => array_splice($packets, $which, 0, [pick([refusal(), ok(), "\xFE", "\xFE\0\0\2\0", '', "\1\4", $packet])]),
         $what === 13 => array_splice($packets, $which, mt_rand(1, 3)),
-        $what === 14 => $packets = array_fill(0, pick([10, 1000, 70_000]), pick([$packet, "\1\4", "\1", "\xFEmysql_native_password\0abc"])),
+        $what === 14 => $packets = array_fill(0, pick([10, 1000, 70_000]), pick([strlen($packet) < 100 ? $packet : "\1", "\1\4", "\1", "\xFEmysql_native_password\0abc"])),
         // Columns: how many there are, in the first packet of a statement and in that of a result.
         $what === 15 => $packets[0] = strlen($packets[0]) > 9 ? substr_replace($packets[0], pick(["\xFF\xFF", "\0\0", pack('v', mt_rand(0, 65535))]), pick([5, 7]), 2) : nasty(),
         $what === 16 => shuffle($packets),
@@ -365,9 +365,17 @@ $play = static function (int $number) use ($seed, $listener, $directory, $proces
         $isShown && print($who . ' ' . strlen($bytes) . ': ' . chunk_split(bin2hex(substr($bytes, 0, 400)), 8, ' ') . (strlen($bytes) > 400 ? '...' : '') . "\n");
     };
     $isEnded = false;
-    $send = static function (int $key, ?array $packets) use (&$sockets, &$servers, &$numbers, &$answers, &$isEndless, $damaged, $isSlow, $say): void {
+    // At once, as one that copies without an end soon has all memory of the machine.
+    $isTooMuch = static function () use ($id, &$memory): bool {
+        if (preg_match('/^VmHWM:\s+(\d+)/m', (string) @file_get_contents("/proc/{$id}/status"), $found) === 1) {
+            $memory = max($memory, (int) $found[1]);
+        }
+
+        return $memory > LIMIT;
+    };
+    $send = static function (int $key, ?array $packets) use ($isTooMuch, &$sockets, &$servers, &$numbers, &$answers, &$isEndless, $damaged, $isSlow, $say): void {
         $isLast = false;
-        if ($isEndless && count($packets ?? []) > 4 && strlen($packets[count($packets) - 2]) < 40) {
+        if ($isEndless && count($packets ?? []) > 4 && strlen($packets[count($packets) - 2]) < 40 && strlen($packets[count($packets) - 2]) > 9) {
             // Then it hangs up.
             $isEndless = false;
             $row = $packets[count($packets) - 2];
@@ -383,8 +391,8 @@ $play = static function (int $number) use ($seed, $listener, $directory, $proces
         $size = $isSlow && strlen($bytes) < 3000 ? mt_rand(1, 20) : 1 << 20;
         for ($at = 0; $at < strlen($bytes); $at += $count) {
             $count = @fwrite($sockets[$key], substr($bytes, $at, $size));
-            if ($count === false || $count === 0) {
-                // It has gone, or takes nothing for a second.
+            if ($count === false || $count === 0 || ($at % (1 << 20) === 0 && $at > 0 && $isTooMuch())) {
+                // It has gone, takes nothing for a second, or has had more than enough.
                 $isLast = true;
                 break;
             }
@@ -400,11 +408,7 @@ $play = static function (int $number) use ($seed, $listener, $directory, $proces
         $none = null;
         $count = stream_select($ready, $none, $none, 0, 2000);
         $now = microtime(true);
-        if (preg_match('/^VmHWM:\s+(\d+)/m', (string) @file_get_contents("/proc/{$id}/status"), $found) === 1) {
-            $memory = max($memory, (int) $found[1]);
-        }
-        // At once, as one that copies without an end soon has all memory of the machine.
-        if ($now - $from > 10 || $memory > LIMIT) {
+        if ($isTooMuch() || $now - $from > 10) {
             $isEnded = $memory <= LIMIT;
             proc_terminate($process, SIGKILL);
             break;

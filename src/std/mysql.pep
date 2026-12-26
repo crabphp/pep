@@ -1322,7 +1322,10 @@ fn @mysql_single(bits: int, places: int): int {
     let power = @get(31)
     let count = @load(digits + 8)
     let wanted = if places > 30 { 6 } else { power + 1 + places }
-    if wanted < 0 { return sign }
+    if wanted < 0 {
+        @set(0, mark)
+        return sign
+    }
     let kept = if wanted < count { wanted } else { count }
     // A zero before them, for when all are 9 and it is rounded up; and the exponent after them.
     let text = @scratch(kept + 32)
@@ -1394,11 +1397,13 @@ fn @mysql_duration(at: int, length: int, digits: int): int {
     let isNegative = length > 0 && @load_byte(at) == 1
     let days = if length == 0 { 0 } else { @load(at + 1) % 4294967296 }
     let hours = days * 24 + if length == 0 { 0 } else { @load_byte(at + 5) }
-    let start = @join(@word(if isNegative { "-" } else { "" }), @join(@word(if hours < 10 { "0" } else { "" }), @int_text(hours)))
     let text = @scratch(56)
+    let mark = @get(0)
+    let start = @join(@word(if isNegative { "-" } else { "" }), @join(@word(if hours < 10 { "0" } else { "" }), @int_text(hours)))
     @store(text, 0)
     @store(text + 8, @load(start + 8) + 6)
     @copy(text + 16, start + 16, @load(start + 8))
+    @set(0, mark)
     let to = text + 16 + @load(start + 8)
     @store_byte(to, 58)
     @mysql_two(to + 1, if length == 0 { 0 } else { @load_byte(at + 6) })
