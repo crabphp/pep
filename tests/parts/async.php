@@ -259,7 +259,8 @@ same('what a script does goes on while pieces wait, and the other way round', ["
         async.map(numbers, fn(i) { if i % 3 == 0 { time.sleep(0) }
         "text {i}".repeat(50).len }, 50).sum()
     }
-    fn files(): int { (program.run("sh", ["-c", "ls /proc/$PPID/fd"]) catch { _ -> program.exit(1) }).output.lines().len }
+    // Counted here and not by another program: one that looks from outside may see the ends of its own pipes, which close a moment later.
+    fn files(): int { (file.list("/proc/self/fd") catch { _ -> program.exit(1) }).len }
     async.wait(async.start(fn() { round(0) }))
     let open = files()
     let before = status("VmRSS:")
