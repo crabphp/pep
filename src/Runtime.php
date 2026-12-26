@@ -61,6 +61,8 @@ final class Runtime
         '@syscall' => [7, true],
         '@no_memory' => [0, false],
         '@stop' => [2, false],
+        // Ends what @guarded is around, or the program, as a mistake that was told already.
+        '@leave' => [0, false],
     ];
 
     /** The word that says which error a function failed with, or 0. */
@@ -73,7 +75,7 @@ final class Runtime
     public const array CALL_BACK = ['@mapped' => true, '@filtered' => true, '@first_that' => true, '@sorted_by' => true];
 
     /** Those that are no functions, but something for the lowering to do. */
-    private const array NO_CALLS = ['@word', '@value', '@code', '@invoke', '@invoke_both', '@invoke_code'];
+    private const array NO_CALLS = ['@word', '@value', '@kept', '@freed', '@code', '@invoke', '@invoke_both', '@invoke_code'];
 
     /** Those that may get one more argument, a fixed number to add to the address, and with how many they come. */
     public const array WITH_OFFSET = ['@load' => 1, '@store' => 2, '@load_byte' => 1, '@store_byte' => 2];
@@ -146,6 +148,9 @@ final class Runtime
         // The word that stands for a value, and back.
         $signatures['@word'] = new Signature([Type::anything()], Type::int());
         $signatures['@value'] = new Signature([Type::int()], Type::anything());
+        // The word that stands for a copy in owned memory, and the end of such a one.
+        $signatures['@kept'] = new Signature([Type::anything()], Type::int());
+        $signatures['@freed'] = new Signature([Type::anything()], Type::nothing());
 
         // Calls the function at an address with one value or two.
         $signatures['@invoke'] = new Signature([Type::int(), Type::int()], Type::int());

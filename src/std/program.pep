@@ -41,7 +41,7 @@ fn program.input(): string {
         let count = @syscall(0, 0, text + 16 + length, 65536, 0, 0, 0)
         if count > 0 { length += count }
         @set(0, text + 16 + length)
-        // Reading never waits when whoever started this program has said so.
+        // Reading never waits when whoever started this program has said so. // ASYNC: if count == -11 { @async_watch(0) }
         if count == -11 { @wait_for(0, 0, 3600) }
         if count <= 0 && count != -4 && count != -11 { break }
     }
@@ -65,7 +65,7 @@ fn program.warn(text: string) {
 
 // Ends the program. 0 says that all went well. A request of a server is a task of its own in a process that has others,
 // so there it is a mistake like any other, and ends only that request.
-fn program.exit(status: int) {
+fn program.exit(status: int) { // ASYNC: @async_exit(status)
     if @get(46) != @get(45) {
         @stop(@place(@word("")), @word("`program.exit` inside a request would end those of others too. Give a response with a status such as 500. A server is stopped from outside, with Ctrl+C or a TERM signal."))
     }

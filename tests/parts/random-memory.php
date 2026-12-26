@@ -272,9 +272,59 @@ final class RandomMemory
 
         PEP;
 
+    /**
+     * Work that runs at once, in pieces that take turns, wait for each other and change what they were made from. All give back what
+     * they get. Only some programs have it, as a script has another loop then.
+     */
+    private const string PIECES = <<<'PEP'
+        struct Later<T> { one: async.Task<T>, more: list<async.Task<T>>, by: map<string, T> }
+        fn turn<T>(x: T): T {
+        time.sleep(0)
+        x
+        }
+        fn aside<T>(x: T, y: T, t: string): T {
+        var mine = x
+        var all = [y, x]
+        let first = async.start(fn() { turn(mine) })
+        var later = Later { one: first, more: [first], by: ["a": x] }
+        mine = all[0]
+        let second = async.start(fn() { async.wait(first) })
+        later.more.push(async.start(fn() {
+        var inner = async.start(fn() { turn(all) })
+        let old = inner
+        inner = async.start(fn() { [mine] })
+        async.wait(old)[1]
+        }))
+        all = []
+        later.by["b"] = async.wait(later.more[1])
+        later.one = second
+        let old = later
+        later = Later { ...later, more: [], by: [] }
+        mine = async.wait(old.one)
+        mine = async.wait(old.more[0])
+        let forgotten = async.start(fn() { turn([mine, y]) })
+        if t.len % 3 == 0 { old.by["b"] ?? x } else if t.len % 3 == 1 { mine } else { async.wait(later.one) }
+        }
+        fn asideAll<T>(l: list<T>, n: int): list<T> {
+        var kept = l
+        let both = async.map(l, fn(x) {
+        var own = [turn(x)]
+        own.push(turn(own[0]))
+        own
+        }, n)
+        kept = []
+        var out: list<T> = []
+        for pair in both { out.push(pair[1]) }
+        out + kept
+        }
+
+        PEP;
+
     private bool $hasValues = false;
 
     private bool $hasTexts = false;
+
+    private bool $hasPieces = false;
 
     private bool $hasForms = false;
 
@@ -305,6 +355,8 @@ final class RandomMemory
         $pep .= $this->hasForms ? self::FORMS : '';
         $this->hasTexts = mt_rand(0, 2) === 0;
         $pep .= $this->hasTexts ? self::TEXTS : '';
+        $this->hasPieces = mt_rand(0, 2) === 0;
+        $pep .= $this->hasPieces ? self::PIECES : '';
         // Names for types, fields that are only named, and ways that end the program, which nothing takes.
         $pep .= "type TT = string\ntype TL = list<TT>\ntype TS = S\ntype TM = list<TS>\ntype TO = TT?\ntype TE = E\ntype TD = map<string, TT>\ntype TU = fn(TT): string\ntype TY = TU?\ntype TV = list<TU>\ntype TB = fn(TS): S fails XQ\ntype XP = Plain | Bad\ntype XQ = XP\n"
             . "fn makeS(t: TT, l: TL, n: int): S { TS { t, n, l } }\nfn makeE(t: string, l: list<string>): TE { if t.len % 2 == 0 { E.Two { t, l } } else { TE.Two { l\n t } } }\n"
@@ -1069,6 +1121,9 @@ final class RandomMemory
         if ($depth > 0 && mt_rand(0, 14) === 0) {
             return $this->throughAny($type, $scope, $depth - 1, $functions);
         }
+        if ($depth > 0 && $this->hasPieces && mt_rand(0, 14) === 0) {
+            return $this->throughPieces($type, $scope, $depth - 1, $functions);
+        }
         if (isset($this->constants[$type]) && $type !== 'B' && mt_rand(0, 6) === 0) {
             return $this->constant($type);
         }
@@ -1386,6 +1441,39 @@ final class RandomMemory
         }
 
         return $ways[array_rand($ways)];
+    }
+
+    /** A value that comes out of a piece of work. What prints something in one runs alone, or the lines would take turns too. */
+    private function throughPieces(string $type, array $scope, int $depth, int $functions): array
+    {
+        $kind = mt_rand(0, 3);
+        if ($kind === 0 && $type === 'L') {
+            [$a, $b] = $this->value('L', $scope, $depth, $functions);
+            [$f, $g] = $this->value('U', $scope, 0, $functions);
+            return ["async.map({$a}, {$f}, 1)", "mapped({$b}, {$g})"];
+        }
+        if ($kind === 0 && ($type === 'M' || $type === 'V')) {
+            [$a, $b] = $this->value($type, $scope, $depth, $functions);
+            return ["asideAll({$a}, " . mt_rand(1, 4) . ')', $b];
+        }
+        if ($kind < 3) {
+            // It cannot fail or leave the function around it.
+            $outside = [$this->mayFail, $this->result, $this->inLoop];
+            [$this->mayFail, $this->result, $this->inLoop] = [false, null, false];
+            [$a, $b] = $this->value($type, array_map(static fn(array $variable): array => [$variable[0], $variable[1], false, true], $scope), $depth, $functions);
+            [$this->mayFail, $this->result, $this->inLoop] = $outside;
+            [$c, $d] = $this->value($type, $scope, 0, $functions);
+            $id = 'v' . $this->names++;
+            // One that gives a function gets its type from the variable.
+            $gives = str_contains('BUY', $type) || mt_rand(0, 1) ? '' : ": {$this->type($type)}";
+            return ["if 1 == 1 {\nlet {$id}: {$this->type($type)} = async.wait(async.start(fn(){$gives} { {$a} }))\n{$id}\n} else { {$c} }", "(1 === 1 ? {$b} : {$d})"];
+        }
+        [$a, $b] = $this->value($type, $scope, $depth, $functions);
+        [$c, $d] = $this->value($type, $scope, $depth, $functions);
+        [$t] = $this->value('T', $scope, 0, $functions);
+
+        // Both are worked out before, as they may print something.
+        return ["aside({$a}, {$c}, {$t})", "either({$b}, {$d}, '')"];
     }
 
     /** A text without values, in each way to write one. */

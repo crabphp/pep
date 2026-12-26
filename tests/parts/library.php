@@ -361,7 +361,7 @@ same('it says how to use it', ['', "Usage: notes add TEXT\n       notes list\n  
 same('its tests', true, str_contains($output, '2 of 2 tests passed') ?: $output);
 
 preg_match_all('/```pep server\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);
-same('the servers in the guide', [array_fill(0, 13, []), []], [array_map(static fn(string $example): array => (new Compiler($example, 'guide.pep'))->check(), $examples[1]), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
+same('the servers in the guide', [array_fill(0, 14, []), []], [array_map(static fn(string $example): array => (new Compiler($example, 'guide.pep'))->check(), $examples[1]), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
 
 // Its index has every section and all names of the library, and leads nowhere else.
 $guide = (string) preg_replace('/^```.*?^```$/ms', '', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'));

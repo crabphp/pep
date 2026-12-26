@@ -3110,3 +3110,45 @@ test "b" { test.advance(5) }
 ----
 1:25 `test.setTime` needs an `int`, and this is a `string`.
 2:12 There is no such thing in `test`. It has `run`, `setTime` and `forward`.
+====
+# Work that runs at once: what an agent writes that knows it from other languages.
+fn weather(): string fails file.Problem { file.read("weather")? }
+let a = async.start(fn() { weather() })
+let b = async.start(fn() { weather()? })
+let c = async.start(weather)
+let d = async.start(weather())
+let e = async.start(fn() { print("only this") })
+let f = async.map(["a"], file.read)
+let g = async.map(["a"], fn(name) { file.read(name)? })
+----
+2:28 `weather` can fail with `file.Problem`. A piece of work that runs beside others cannot fail. Give what stands in for the value, such as `none`.
+Write: weather() catch { file.Problem -> none }
+3:37 A piece of work that runs beside others cannot fail. Handle `file.Problem` here, and give what stands in for the value, such as `none`.
+Write: catch { file.Problem -> none }
+4:21 A piece of work that runs beside others cannot fail. This function can, with `file.Problem`. Write one that calls it, and gives what stands in for the value, such as `none`.
+Write: fn() { weather() catch { _ -> none } }
+5:21 `weather` can fail with `file.Problem`. Pass that on with `?`, or handle it with `catch`.
+Write: weather()?
+6:21 A piece of work has to give something, as that is what is waited for, and this one can end without. Give `true` at its end when it only does something.
+7:26 A piece of work that runs beside others cannot fail. This function can, with `file.Problem`. Write one that calls it, and gives what stands in for the value, such as `none`.
+Write: fn(x) { file.read(x) catch { _ -> none } }
+8:52 A piece of work that runs beside others cannot fail. Handle `file.Problem` here, and give what stands in for the value, such as `none`.
+Write: catch { file.Problem -> none }
+====
+let a: async.Task<int> = async.Task { id: 4 }
+let b = async.start(fn() { 4 })
+print(json.write(b))
+let c: async.Task<string> = json.read("4") catch { _ -> program.exit(1) }
+let d = await(b)
+print(b)
+----
+1:26 Only `async.start` makes an `async.Task`.
+Write: async.start(fn() { ... })
+3:18 This is a piece of work, which means nothing outside of this program. `async.wait` gives its result.
+Write: async.wait(...)
+4:29 This is a piece of work, which means nothing outside of this program. `async.wait` gives its result.
+Write: async.wait(...)
+5:9 There is no function `await`.
+Write: async.wait(b)
+6:7 `print` can show `string`, `int`, `float`, `bool` and an enum without data, and this is `async.Task<int>`.
+Write: async.wait(b)

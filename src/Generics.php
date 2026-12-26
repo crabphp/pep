@@ -172,7 +172,8 @@ final class Generics
             if ($isType($this->program?->own($name, $position) ?? $name)) {
                 throw new Problem($position, "There is already a type `{$name}`, and here it is to stand for any type. Choose another name.", $name === 'T' ? 'U' : 'T');
             }
-            if (!isset($used[$name])) {
+            // An `async.Task<T>` is a number, of which only the checker knows what it stands for.
+            if (!isset($used[$name]) && !$position->isLibrary) {
                 throw new Problem($position, $node instanceof FunctionDeclaration
                     ? "No parameter of `{$node->name}` has `{$name}` in its type, and its result has not, so nothing could say what it is. Remove it."
                     : "Nothing in `{$node->name}` is of the type `{$name}`. Remove it.");

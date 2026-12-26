@@ -99,6 +99,16 @@ Each request that runs next to others has memory of its own. What it had is free
 
 A worker looks for this once a second, and gives back one place in each round of its loop, so that nobody waits for more than one. Measured with one worker and 200 requests at the same time that each hold 1.9 MB of text: 204 KB before, 583 MB at the peak, 980 KB 7 seconds later. What stays is one page for each place, up to 4096 of them.
 
+## Pieces of work
+
+A [piece](guide.md#work-that-runs-at-once) has a stack, owned memory and scratch memory of its own, like a request. Between two of them only copies go:
+
+- **In:** the function that it runs is copied into its scratch memory, with all that it remembers, before `async.start` comes back. From then on the starter may change or lose what it had. The functions of `async.map` are not copied, as the call that has them waits until all are over.
+- **Out:** the result is copied into the owned memory of the starter, whoever that is: word 1 of the runtime, which says where owned memory is, is that of the starter for this one copy. Nobody else uses it at that moment, as tasks only change where one waits, and the starter is there, as it waits for all of its pieces before it ends.
+- **To whoever waits:** `async.wait` copies it once more, like any function that gives back something from a `var`. `async.map` makes its list of the results themselves, copies that to the caller and frees it.
+
+What `async.start` has kept is not freed one by one. It goes with all memory of the starter, so for a script it stays until the end.
+
 ## What workers share
 
 [`shared`](guide.md#what-all-workers-share) is the one memory that is not of a single process. It is one region of a fixed size, 16 MB if the program does not say another, and never grows. Nothing in it comes from scratch or owned memory or goes back there: `put` copies a text in, and `text` copies it out into the scratch memory of the call. No address into it leaves `src/std/shared.pep`.
