@@ -2,7 +2,8 @@
 //
 // Word 15 of the runtime is a table with 64 bytes for each number that Linux gives to an open file: 0 which file.Reader it is
 // or 0, 8 its room, 16 how large that is, 24 and 32 from where to where in there is what was read and not given yet, 40
-// whether that is the end of the file, 48 the async.attempt that opened it, or 0. The first is standard input. It has no reader, and at 56 how many readers there were.
+// whether that is the end of the file, 48 the async.attempt that opened it, or 0, 56 the request in a server that did, or 0. The first is standard input. It has no reader, and at 56 how many
+// readers there were.
 //
 // A program can make a file.Reader itself. One that is not in the table is one that was closed.
 
@@ -25,7 +26,7 @@ fn file.open(path: string): file.Reader fails file.Problem {
     @store(table + 56, count)
     let reader = file.Reader { id: count * 1048576 + opened }
     @lines_begin(table + opened * 64, reader.id)
-    // ATTEMPT: @async_holds(table + opened * 64 + 48) // STREAM: @stream_holds(reader.id, 0)
+    // ATTEMPT: @async_holds(table + opened * 64 + 48) // STREAM: @stream_holds(reader.id, 0) // HOLDS: @http_holds(table + opened * 64 + 56)
     // Linux opens some things that cannot be read, such as a folder, and says so only here.
     let problem = @lines_more(opened)
     if problem < 0 {
@@ -54,6 +55,7 @@ fn file.close(reader: file.Reader) {
 fn @lines_close(opened: int) {
     let place = @get(15) + opened * 64
     // ATTEMPT: @async_let_go(place + 48)
+    // HOLDS: @http_lets_go(place + 56)
     // munmap
     @syscall(11, @load(place + 8), @load(place + 16), 0, 0, 0, 0)
     @store(place, 0)
@@ -67,6 +69,19 @@ fn @lines_give_back(attempt: int, isRight: bool) {
         let place = @get(15) + opened * 64
         if @load(place) != 0 && @load(place + 48) == attempt {
             // ATTEMPT: if isRight { @async_hand_on(place + 48) }
+            if !isRight { @lines_close(opened) }
+        }
+        opened += 1
+    }
+}
+
+// The files of a request that is over: closed after a mistake.
+fn @lines_held_over(task: int, isRight: bool) {
+    var opened = 1
+    while @load(task + 496) > 0 && @get(15) != 0 && opened < 1048576 {
+        let place = @get(15) + opened * 64
+        if @load(place) != 0 && @load(place + 56) == task {
+            // HOLDS: @http_lets_go(place + 56)
             if !isRight { @lines_close(opened) }
         }
         opened += 1

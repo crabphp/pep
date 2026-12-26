@@ -234,7 +234,7 @@ fn @open_follow(call: http.Call, tries: int): http.Response fails http.Failed {
         @store(o + 208, request)
         @store(o + 216, if method == "HEAD" { 1 } else { 0 })
         @open_inside(o, @code(@open_talk))
-        // ATTEMPT: @store(@get(46) + 360, 0)
+        // MOMENT: @store(@get(46) + 360, 0)
         if @load(c + 24) != 0 {
             let problem: string = @value(@copy_plain(@client_said(c, call)))
             let reason = @client_reason(@load(c + 32))
@@ -369,7 +369,7 @@ fn @open_next(o: int): int {
     @store(o + 32, 3)
     @open_inside(o, @code(@open_piece))
     @store(o + 184, 0)
-    // ATTEMPT: @store(@get(46) + 360, 0)
+    // MOMENT: @store(@get(46) + 360, 0)
     @load(o + 32)
 }
 

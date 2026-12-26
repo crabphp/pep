@@ -536,7 +536,7 @@ fn @link_open(c: int, kind: int, ip: int, port: int): int {
         return -24
     }
     @store(c, socket + 1)
-    // ATTEMPT: @store(@get(46) + 360, socket)
+    // MOMENT: @store(@get(46) + 360, socket)
     let address = @scratch(32)
     @fill(address, 0, 32)
     @store_byte(address, family)
@@ -552,7 +552,7 @@ fn @link_close(c: int) {
     if @load(c) == 0 { return }
     @unwatch(@load(c) - 1)
     @call(3, @load(c) - 1, 0, 0)
-    // ATTEMPT: @store(@get(46) + 360, 0)
+    // MOMENT: @store(@get(46) + 360, 0)
     @store(c, 0)
 }
 

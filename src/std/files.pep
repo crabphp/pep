@@ -202,7 +202,7 @@ fn @files_answer(opened: int, size: int, type: string, headers: list<http.Header
 
 // All of it, or what is there when it became shorter. Closes it.
 fn @files_text(opened: int, size: int): int {
-    // ATTEMPT: @store(@get(46) + 360, opened)
+    // MOMENT: @store(@get(46) + 360, opened)
     if size + 1048576 > @get(48) - @get(0) { @no_memory() }
     let text = @scratch(16 + size)
     var length = 0
@@ -213,7 +213,7 @@ fn @files_text(opened: int, size: int): int {
         length += count
     }
     @call(3, opened, 0, 0)
-    // ATTEMPT: @store(@get(46) + 360, 0)
+    // MOMENT: @store(@get(46) + 360, 0)
     @store(text, 0)
     @store(text + 8, length)
     text

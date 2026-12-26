@@ -13,7 +13,8 @@
 // What follows ASYNC in a comment of a library file is a line of its own in a program with this file, and a comment
 // with ASYNC MYSQL only when it has the database as well: see Library.php.
 //
-// What follows ALONE is for a program with async.attempt or mysql.transaction, and ATTEMPT for one with the first of them.
+// What follows ALONE is for a program with async.attempt or mysql.transaction, ATTEMPT for one with the first of them, and MOMENT for one
+// with that or with a server that may have files open: see @http_held_over.
 //
 // Words of the runtime: 17 the places for results, 18 the first free one, 19 how many were ever used, 20 how many pieces
 // run in this process, 21 whether a script or a test has a loop now, 22 the last number that a place got.
@@ -155,7 +156,7 @@ fn @async_begin(place: int, work: int, given: int, group: int): bool {
     @store(task + 336, group)
     @store(task + 344, root)
     // ATTEMPT: @store(task + 352, if place == group + 48 && @load(group + 16) == 1 { group } else { @load(starter + 352) })
-    // ATTEMPT: @store(task + 360, 0)
+    // MOMENT: @store(task + 360, 0)
     // STOPPING: @store(task + 368, 0) // STREAM: @store(task + 448, 0) // OPEN: @store(task + 472, 0)
     @store(starter + 264, @load(starter + 264) + 1)
     @store(root + 304, @load(root + 304) + 1)
@@ -180,6 +181,7 @@ fn @async_piece(place: int) {
     // After a mistake it may be that of the starter.
     @set(1, task + 512)
     let group = @load(task + 336)
+    // MOMENT: if @load(place + 8) == 1 { @async_drop_open(task) }
     // ATTEMPT: if @load(place + 8) == 1 { @async_mistake(task) }
     // Its connection to the database first, as its own pieces may wait for one.
     @task_settle()
@@ -299,14 +301,18 @@ fn @async_attempt(work: int): int {
     attempt
 }
 
+// What the library had open for a moment when a mistake ended the piece.
+fn @async_drop_open(task: int) {
+    if @load(task + 360) == 0 { return }
+    @unwatch(@load(task + 360))
+    @call(3, @load(task + 360), 0, 0)
+    @store(task + 360, 0)
+}
+
 // A piece somewhere in an async.attempt has just made a mistake, and nobody else has run since. The first one is what is told.
 fn @async_mistake(task: int) {
     // Not when it is only to begin again.
     // AGAIN: if @load(task + 336) != 0 && @load(task + 288) == @load(task + 336) + 48 && @load(@load(task + 336) + 24) == 1 { return }
-    if @load(task + 360) != 0 {
-        @unwatch(@load(task + 360))
-        @call(3, @load(task + 360), 0, 0)
-    }
     let attempt = @load(task + 352)
     if attempt == 0 { return }
     // What it has set there, and its locks, are no business of who gets the connection next.

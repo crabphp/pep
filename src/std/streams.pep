@@ -203,6 +203,7 @@ fn @stream_answer(s: int, response: http.Response): int {
     @task_settle() // ASYNC: if !@async_settle(isRight) { isRight = false }
     @store(task + 448, 0)
     if @load(r + 24) == 1 || !isRight { @stream_let_go(r) }
+    // HOLDS: @http_held_over(task, @load(r + 24) == 0 && isRight)
     if @load(r + 24) == 0 && !isRight && @load(r + 56) == 0 {
         if @load(r + 64) == 0 { @stream_linger(r, 0) }
         return -1

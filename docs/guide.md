@@ -1285,7 +1285,7 @@ file.delete(path)?
 ```
 
 - `file.open(path)` gives a `file.Reader` and can fail with `file.Problem`. `file.line(log)` gives the next line without its end, `\n` or `\r\n`, as `lines()` does, and `none` after the last. Lines can have any length and any bytes.
-- The file is closed after its last line. Who leaves the loop earlier writes `file.close(log)`, or it stays open until the end of the program. A closed one gives no more lines.
+- The file is closed after its last line. Who leaves the loop earlier writes `file.close(log)`, or it stays open until the end of the program. In a server it is also closed when its request ends by a mistake. A closed one gives no more lines.
 - `program.line()` is the same for standard input: `let line = program.line() ?? break`.
 
 ### One at a time
@@ -1306,7 +1306,7 @@ file.delete(path)?
 - It only keeps out those who ask for the lock as well. Lock before you read, not only before you write.
 - The file does not have to be there, and may be replaced or deleted. The lock is on a file beside it with `.lock` behind its name, `count.txt.lock`, which is made and stays there.
 - To lock a file twice without giving it back is a mistake.
-- It is for commands and for short moments. In a [server](#a-web-server) the whole worker waits meanwhile, with all its requests, and a request that ends without `file.unlock` keeps the lock. There use the database or [`shared`](#what-all-workers-share).
+- It is for commands and for short moments. In a [server](#a-web-server) the whole worker waits meanwhile, with all its requests, and a request that ends without `file.unlock` keeps the lock, but for one that ends by a [mistake](#mistakes-while-running). There use the database or [`shared`](#what-all-workers-share).
 
 ## CSV
 
@@ -1652,7 +1652,7 @@ fn handle(request: http.Request): http.Response {
 http.serve("127.0.0.1:8080", handle)?
 ```
 
-`http.serve` calls the function for each request, until Ctrl+C or a TERM signal, and then [finishes](#running-it-for-real) what has started. It fails with `http.CannotListen`, which has the `address` and the `problem`, when it cannot start, such as when something else uses the port. A function around it lists that: `fn start() fails http.CannotListen`. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
+`http.serve` calls the function for each request, until Ctrl+C or a TERM signal, and then [finishes](#running-it-for-real) what has started. It fails with `http.CannotListen`, which has the `address` and the `problem`, when it cannot start, such as when something else uses the port. A function around it lists that: `fn start() fails http.CannotListen`. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500. What the request had is given back then: its memory, its connection to the database, its files from `file.open` and its locks from `file.lock`.
 
 - `http.Request` has `method`, `path`, `query` (what comes after the `?`), `head` (all headers, as they were sent) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, the first one with that name. `http.headers(request)` is a `list<http.Header>` of all, in their order, and `http.cookie(request, "session")` a cookie.
 - `http.client()` says who sent the request that is being answered: an `http.Client` with `address`, such as `192.0.2.5`, and `port`. Behind a proxy that is the proxy. What a proxy says about the client is in a header such as `X-Forwarded-For`, which anybody can send, so read it only when the address is that of your own proxy. In the script it is `127.0.0.1` with the port 0, and in a test as well until [http.setClient](#testing-a-handler) says otherwise.

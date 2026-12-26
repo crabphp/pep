@@ -596,7 +596,8 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
 // What the task of a request knows: 136 the file of its connection, 144 whether
 // that stays, 152 the minor version, 200 how long its body is, 208 whether it has
 // waited, 216 the address of the client once that has left, or 0, 224 the status with which
-// a request is refused that cannot be read, 232 the request for http.asked, 240 the time for http.askedAt, 416 a text for http.mistake or 0. What is in between is for mysql.pep.
+// a request is refused that cannot be read, 232 the request for http.asked, 240 the time for http.askedAt, 416 a text for http.mistake or 0, 496 how many files and locks
+// it has that are open: see @http_held_over. What is in between is for mysql.pep.
 //
 // A connection has 128 bytes, at the number of its file: 0 whether it is open, 8
 // what was read of an incomplete request and 16 how much, 24 what is left to
@@ -1641,9 +1642,11 @@ fn @http_answer(s: int) {
     @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 } // STREAM: if address != 0 && !isHead && @stream_is_wanted(@value(address)) { // STREAM: let sent = @stream_answer(s, @value(address)) // STREAM: if sent >= 0 { // STREAM: if @load(s + 120) != 0 { @stream_log(s, @value(address), request, sent, started) } // STREAM: return // STREAM: } // STREAM: address = 0 // STREAM: }
     if address == 0 || !@http_can_send(s, @value(address)) {
         // MISTAKE: if @load(kept + 8) == 0 { @said_keep(kept) }
+        // HOLDS: @http_held_over(task, false)
         address = @http_ask_program(s, 500)
         @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 }
     }
+    // HOLDS: @http_held_over(task, address != 0)
     // Nothing waits any more. From here on the answer is in a place that all requests share.
     @store(s + 240, @load(task + 144))
     @store(s + 256, @load(task + 152))
@@ -1660,6 +1663,39 @@ fn @http_answer(s: int) {
         // FILES: if !isGone { sent += @files_chosen(task) }
         @http_log(s, @word(request.method) + 16, request.method.len, @word(request.path) + 16, request.path.len, sent, ended - started)
     }
+}
+
+// What a request has open
+//
+// The files from file.open and the locks from file.lock belong to the request, also those that a piece of its work has opened. After a
+// mistake nobody is left who could close them, and the worker goes on: so that is done here. When the handler has come to its end, they
+// stay as it left them. What follows HOLDS in a comment of a library file is for a program with a server and any of these.
+
+// Writes down whose it is, at `place` in the table of those.
+fn @http_holds(place: int) {
+    var task = @get(46)
+    if task == @get(45) { task = 0 } // ASYNC: if @get(21) == 1 { task = 0 } else if @async_is_in_request() { task = @async_request() }
+    @store(place, task)
+    if task != 0 { @store(task + 496, @load(task + 496) + 1) }
+}
+
+fn @http_lets_go(place: int) {
+    let task = @load(place)
+    if task != 0 { @store(task + 496, @load(task + 496) - 1) }
+    @store(place, 0)
+}
+
+fn @http_held_over(task: int, isRight: bool) {
+    // And the one that the library itself had open for a moment.
+    if !isRight && @load(task + 360) != 0 {
+        @unwatch(@load(task + 360))
+        @call(3, @load(task + 360), 0, 0)
+        @store(task + 360, 0)
+    }
+    if @load(task + 496) == 0 { return }
+    // HOLDS LINES: @lines_held_over(task, isRight)
+    // HOLDS FILE: @file_held_over(task, isRight)
+    @store(task + 496, 0)
 }
 
 // A request that cannot be read, or for which there is no task. The program may have something to say about it, and that may
@@ -1712,6 +1748,7 @@ fn @http_answer_refused(s: int, status: int, isTask: bool) {
         address = @http_ask_program(s, status)
     }
     if isTask { @task_settle() } // ASYNC: if isTask && !@async_settle(address != 0) { address = 0 }
+    // HOLDS: if isTask { @http_held_over(task, address != 0) }
     @store(s + 240, 0)
     @store(s + 256, 1)
     let before = @load(s + 48)
