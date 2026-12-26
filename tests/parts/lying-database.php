@@ -18,6 +18,13 @@ $compiler = new Compiler(str_replace('ADDRESS', (string) stream_socket_get_name(
             print("{done.changed} {done.id}")
         }
         "each" -> print(mysql.each("select 1", fn(row: Row) { print("{row.id} {row.at} {row.name ?? "none"}") }))
+        "call" -> print((mysql.run("call other(1)") catch { mysql.Duplicate -> mysql.Done { changed: -1, id: 0 } }).changed)
+        "floats" -> {
+            let all: list<float> = mysql.query("select 1")
+            let status = file.read("/proc/self/status") catch { _ -> "" }
+            let used = (status.split("\n").find(fn(line) { line.startsWith("VmHWM:") }) ?? "").slice(6).replace("kB", "").trim().toInt() ?? 0
+            print("{all.len} {all[0] == 0.0} {if used < 30000 { "little" } else { "{used} KB" }}")
+        }
         _ -> {
             let rows: list<Row> = mysql.query("select 1")
             for row in rows { print("{row.id} {row.at} {row.name ?? "none"}") }
@@ -107,6 +114,32 @@ foreach ([
 ] as $name => [$answers, $expected]) {
     same($name, $expected, $told($answers, 'run'));
 }
+// A deadlock, or a lock that was not free in time, takes back all of a statement that stands alone, which is then sent again. Not one of a transaction, and
+// not a procedure.
+$busy = "\xFF" . pack('v', 1213) . '#40001Deadlock found';
+$late = "\xFF" . pack('v', 1205) . '#HY000Lock wait timeout exceeded';
+$start = [[$hello], [$ok], [$prepared]];
+$done = ["\0\4\0\2\0\0\0"];
+$all = [...$columns, $right, $end];
+$five = "5 2026-12-27 00:00:00 crab\n";
+foreach ([
+    'a deadlock' => [[[$busy], $done], 'run', ["4 0\n", '', 0, true]],
+    'a deadlock and a lock' => [[[$busy], [$late], $done], 'run', ["4 0\n", '', 0, true]],
+    'three deadlocks' => [[[$busy], [$busy], [$busy], $done], 'run', ['', "MySQL: Deadlock found\n", 1, true]],
+    'three locks' => [[[$late], [$late], [$late], $done], 'run', ['', "MySQL: Lock wait timeout exceeded\n", 1, true]],
+    'a deadlock in a procedure' => [[[$busy], $done], 'call', ['', "MySQL: Deadlock found\n", 1, true]],
+    'a deadlock of a query' => [[[$busy], $all], 'query', [$five, '', 0, true]],
+    'a deadlock after a row' => [[[...$columns, $right, $busy], $all], 'query', [$five, '', 0, true]],
+    'three deadlocks after a row' => [[[...$columns, $right, $busy], [$busy], [...$columns, $busy], $all], 'query', ['', "MySQL: Deadlock found\n", 1, true]],
+    'a deadlock before the rows' => [[[$busy], $all], 'each', ["{$five}1\n", '', 0, true]],
+    'a deadlock before the first row' => [[[...$columns, $busy], $all], 'each', ["{$five}1\n", '', 0, true]],
+    'a deadlock when the function has had a row' => [[[...$columns, $right, $busy], $all], 'each', [$five, "MySQL: Deadlock found\n", 1, true]],
+] as $name => [$answers, $way, $expected]) {
+    same($name, $expected, $told([...$start, ...$answers], $way));
+}
+// What is calculated for a FLOAT that is shown as 0 is gone after each.
+$small = ["\1", substr_replace($column($text('f'), 4), "\2", -3, 1), ...array_fill(0, 100_000, "\0\0" . pack('g', 1e-40)), $end];
+same('many small numbers', ["100000 true little\n", '', 0, true], $told([...$start, $small], 'floats'));
 // The same name where a message has it.
 $answers = [[$hello], [$ok], [$prepared], ["\3", $column($text('id'), 8), $column($text('at'), 8), $column($text('name'), 253), "\0\0{$id}{$id}" . $text('crab'), $end]];
 same('a column of another type', ['', "The column `at` is a number, and the field is a text.\n", 1, true], $told($answers));

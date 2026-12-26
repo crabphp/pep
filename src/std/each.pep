@@ -6,12 +6,15 @@
 
 // Calls `work` with each row, and gives how many there were. `convert` is the code that makes enums, lists and so on of the texts in a row, or 0. When
 // `mayFail` is 1 and the function has failed, it leaves the number of the error in word 6 and gives what the function gave.
-fn @mysql_each(sql: int, kinds: int, values: int, fields: int, convert: int, work: int, mayFail: int): int {
+fn @mysql_each(sql: int, kinds: int, values: int, fields: int, convert: int, work: int, mayFail: int): int { @mysql_each_try(sql, kinds, values, fields, convert, work, mayFail, 1) }
+
+fn @mysql_each_try(sql: int, kinds: int, values: int, fields: int, convert: int, work: int, mayFail: int, tries: int): int {
     let c = @mysql_connection()
     let packet = @mysql_ask(c, sql, kinds, values)
     if @load_byte(packet) == 255 {
         // AGAIN: @mysql_again(c, packet)
         @store(c + 8, 0)
+        if @mysql_stands_alone(c, packet, sql, tries) { return @mysql_each_try(sql, kinds, values, fields, convert, work, mayFail, tries + 1) }
         @mysql_stop(@join(@word("MySQL: "), @mysql_said(c, packet)))
     }
     if @load_byte(packet) == 0 {
@@ -36,8 +39,10 @@ fn @mysql_each(sql: int, kinds: int, values: int, fields: int, convert: int, wor
     let isOpen = @load(c + 24) % 2 == 1
     var count = 0
     while true {
-        let row = @mysql_next(c)
+        // Not again when the function has had a row.
+        let row = @mysql_next(c, sql, if count == 0 { tries } else { 0 })
         if row == 0 { break }
+        if row == 1 { return @mysql_each_try(sql, kinds, values, fields, convert, work, mayFail, tries + 1) }
         let mark = @get(0)
         var value = @mysql_row(c, row, map, columns, size, isPlain)
         if convert != 0 { value = @invoke_code(convert, value, 0, 0) }
@@ -69,8 +74,8 @@ fn @mysql_each(sql: int, kinds: int, values: int, fields: int, convert: int, wor
     count
 }
 
-// The next row, or 0 after the last one. What was read before it is gone then.
-fn @mysql_next(c: int): int {
+// The next row, 0 after the last one, or 1 when the statement is to be sent again: see @mysql_stands_alone. What was read before it is gone then.
+fn @mysql_next(c: int, sql: int, tries: int): int {
     let used = @load(c + 40)
     let left = @load(c + 48) - used
     if left == 0 || used > 1048576 {
@@ -83,6 +88,7 @@ fn @mysql_next(c: int): int {
     if mark == 255 {
         @store(c + 8, 0)
         // AGAIN: @mysql_again(c, row)
+        if @mysql_stands_alone(c, row, sql, tries) { return 1 }
         @mysql_stop(@join(@word("MySQL: "), @mysql_said(c, row)))
     }
     if mark != 254 || @load(c + 80) >= 16777215 { return row }
@@ -95,7 +101,7 @@ fn @mysql_next(c: int): int {
 fn @mysql_leave_rows(c: int, isNeeded: bool) {
     var rest = 0
     while isNeeded || rest < 4194304 {
-        if @mysql_next(c) == 0 { return }
+        if @mysql_next(c, 0, 0) == 0 { return }
         rest += @load(c + 80)
     }
     @mysql_close(c)

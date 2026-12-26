@@ -22,7 +22,7 @@ fn @mysql_rows(sql: int, number: int, list: int, about: int): int {
 }
 
 // Like @mysql_run, with rows among the values. They go in statements of up to 1000 rows or about 1 MB. More than one of them is still all
-// or nothing: in a transaction with a savepoint, and otherwise in one of their own.
+// or nothing: in a transaction with a savepoint, and otherwise in one of their own, which begins again after a deadlock like mysql.transaction.
 fn @mysql_run_rows(sql: int, kinds: int, values: int, duplicate: int): int {
     let given = @load(kinds + 8)
     var which = 0
@@ -51,6 +51,7 @@ fn @mysql_run_rows(sql: int, kinds: int, values: int, duplicate: int): int {
     let full = if count > most { @mysql_with_rows(sql, place, width, most) } else { 0 }
     var way = 0
     var from = 0
+    var tries = 1
     while from < count {
         let mark = @get(0)
         let room = given - 1 + most * width
@@ -80,7 +81,16 @@ fn @mysql_run_rows(sql: int, kinds: int, values: int, duplicate: int): int {
         @store(newValues + 8, to)
         if from == 0 && rows < count { way = @mysql_begin_rows() }
         let text = if rows == most && full != 0 { full } else { @mysql_with_rows(sql, place, width, rows) }
-        let one = @mysql_run(text, newKinds, newValues, duplicate)
+        let one = @mysql_try(text, newKinds, newValues, duplicate, if way == 1 && tries < 3 { 0 } else { 1 })
+        if one == 0 {
+            // All that came before went with it, or goes now.
+            @mysql_end_rows(@word("rollback"))
+            @fill(done, 0, 16)
+            from = 0
+            tries += 1
+            @release(mark)
+            continue
+        }
         let problem = @get(6)
         // Every other number of rows is another statement, and few of them come again.
         if rows > 16 && text != full { @mysql_drop(text) }

@@ -31,7 +31,7 @@ register_shutdown_function(static function () use (&$server, $directory, $pdo): 
     }
     array_map(unlink(...), glob("{$directory}/*") ?: []);
     rmdir($directory);
-    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random, pep_floats, pep_lists, pep_chosen, pep_accounts, pep_stock, pep_many, pep_each');
+    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random, pep_floats, pep_lists, pep_chosen, pep_accounts, pep_stock, pep_many, pep_each, pep_alone');
 });
 
 function same(string $name, mixed $expected, mixed $actual): void
@@ -1084,6 +1084,7 @@ foreach ([0, 2] as $checking) {
 }
 
 require __DIR__ . '/joined-transactions.php';
+require __DIR__ . '/statements-alone.php';
 
 // In requests: two take two rows in opposite order, with a function and as it was before there was one.
 $pdo->exec('delete from pep_stock');

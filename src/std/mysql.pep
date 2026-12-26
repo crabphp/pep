@@ -1059,13 +1059,18 @@ fn @mysql_nan(c: int) {
     @mysql_stop(@word("A database has no `nan` and no `inf`. Use a `float?` that is `none` for them."))
 }
 
-fn @mysql_run(sql: int, kinds: int, values: int, duplicate: int): int {
+fn @mysql_run(sql: int, kinds: int, values: int, duplicate: int): int { @mysql_try(sql, kinds, values, duplicate, 1) }
+
+// `tries` is which one this is. With a 0 it is the caller who begins again: then this gives 0 when that is what helps.
+fn @mysql_try(sql: int, kinds: int, values: int, duplicate: int, tries: int): int {
     let c = @mysql_connection()
     let packet = @mysql_ask(c, sql, kinds, values)
     let first = @load_byte(packet)
     if first == 255 {
         @store(c + 8, 0)
         // AGAIN: @mysql_again(c, packet)
+        if tries == 0 && @mysql_was_in_the_way(packet) { return 0 }
+        if @mysql_stands_alone(c, packet, sql, tries) { return @mysql_try(sql, kinds, values, duplicate, tries + 1) }
         let said = @mysql_said(c, packet)
         if @mysql_code(packet) == 1062 {
             let problem = @scratch(8)
@@ -1083,6 +1088,21 @@ fn @mysql_run(sql: int, kinds: int, values: int, duplicate: int): int {
     done
 }
 
+// A deadlock, or a lock that was not free in time.
+fn @mysql_was_in_the_way(packet: int): bool { @mysql_code(packet) == 1213 || @mysql_code(packet) == 1205 }
+
+// Whether MySQL has refused this statement because of others, and it is sent again, at most three times in all as by mysql.transaction. MySQL has taken all of it
+// back then. Not in a transaction, where more than this statement may be gone, and not a procedure, whose first half may have been kept. It is sent
+// at once: what was in its way has all that it wanted, and MySQL lets this one wait until that is over.
+fn @mysql_stands_alone(c: int, packet: int, sql: int, tries: int): bool {
+    if tries < 1 || tries > 2 || !@mysql_was_in_the_way(packet) || @load(c + 24) % 2 == 1 { return false }
+    let end = sql + 16 + @load(sql + 8)
+    var from = sql + 16
+    while from < end && @is_blank(@load_byte(from)) { from += 1 }
+    // Behind a comment may be anything.
+    end - from > 4 && (@mysql_is_letter(@load_byte(from)) || @load_byte(from) == 40) && !@mysql_is_word(from, 4, @word("call"))
+}
+
 fn @mysql_one(sql: int, kinds: int, values: int, fields: int, noRow: int): int {
     let rows = @mysql_query(sql, kinds, values, fields)
     if @load(rows + 8) == 0 {
@@ -1095,13 +1115,16 @@ fn @mysql_one(sql: int, kinds: int, values: int, fields: int, noRow: int): int {
 
 // `fields` has a line for each field of the struct: a letter for its type and
 // its name. For a list of numbers or texts it is only `=` and the letter.
-fn @mysql_query(sql: int, kinds: int, values: int, fields: int): int {
+fn @mysql_query(sql: int, kinds: int, values: int, fields: int): int { @mysql_read(sql, kinds, values, fields, 1) }
+
+fn @mysql_read(sql: int, kinds: int, values: int, fields: int, tries: int): int {
     let c = @mysql_connection()
     let packet = @mysql_ask(c, sql, kinds, values)
     let first = @load_byte(packet)
     if first == 255 {
         // AGAIN: @mysql_again(c, packet)
         @store(c + 8, 0)
+        if @mysql_stands_alone(c, packet, sql, tries) { return @mysql_read(sql, kinds, values, fields, tries + 1) }
         @mysql_stop(@join(@word("MySQL: "), @mysql_said(c, packet)))
     }
     if first == 0 {
@@ -1130,6 +1153,7 @@ fn @mysql_query(sql: int, kinds: int, values: int, fields: int): int {
         if mark == 255 {
             // AGAIN: @mysql_again(c, row)
             @store(c + 8, 0)
+            if @mysql_stands_alone(c, row, sql, tries) { return @mysql_read(sql, kinds, values, fields, tries + 1) }
             @mysql_stop(@join(@word("MySQL: "), @mysql_said(c, row)))
         }
         if count == room {
