@@ -1109,7 +1109,8 @@ fn @http_process(s: int, c: int, socket: int, data: int, length: int) {
         }
         @http_give(s, task)
         if @load(s + 240) == 0 || @load(s + 96) == 1 {
-            @store(c + 56, 1)
+            // A client that has sent more already may still be doing so. Linux would throw away the end of this answer for it.
+            @store(c + 56, if at < total { 2 } else { 1 })
             at = total
         }
         // FILES: if @load(c + 96) != 0 { sent = @http_send(s, c, socket) } // STREAM: if @load(c + 24) != 0 { sent = @http_send(s, c, socket) }
@@ -1191,7 +1192,7 @@ fn @http_resume(s: int, task: int, reason: int) {
     }
     @store(c + 64, 0)
     // After a refusal it is known already what comes next.
-    if @load(c + 56) == 0 && (stays == 0 || @load(s + 96) == 1) { @store(c + 56, 1) }
+    if @load(c + 56) == 0 && (stays == 0 || @load(s + 96) == 1) { @store(c + 56, if @load(c + 8) == 0 { 1 } else { 2 }) }
     let sent = @http_send(s, c, socket)
     if sent < 0 {
         @http_close(s, socket)

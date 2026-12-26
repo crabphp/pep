@@ -454,6 +454,7 @@ require __DIR__ . '/streams.php';
 require __DIR__ . '/folders.php';
 require __DIR__ . '/gateway.php';
 require __DIR__ . '/held.php';
+require __DIR__ . '/endings.php';
 require __DIR__ . '/shared.php';
 
 if ($isSlow) {
