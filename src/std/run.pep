@@ -313,7 +313,10 @@ fn @run_talk(to: int, from: int, other: int, input: string, output: int, errors:
     var isAll = true
     if input == "" { @run_close(files, asked, 0) }
     while isAll && @load(files) + @load(files + 8) + @load(files + 16) != -3 {
-        if @get(46) == @get(45) { @call(7, asked, 3, -1) } else if @call(7, asked, 3, 0) == 0 {
+        if @get(46) == @get(45) {
+            // A signal came in between, and it says nothing about them.
+            if @call(7, asked, 3, -1) < 0 { continue }
+        } else if @call(7, asked, 3, 0) == 0 {
             @run_wait(files)
             continue
         }

@@ -16,11 +16,11 @@ fn time.milliseconds(): int { @time_of(1) }
 // The same in thousandths of that, for what is over in less.
 fn time.microseconds(): int { @time_nanoseconds(1) / 1000 }
 
-// Goes on after so many seconds, never before. In a server the other requests go on meanwhile.
+// Goes on after so many seconds, never before, but for a program that hears that it should stop: see stopping.pep. In a server the other requests go on meanwhile.
 fn time.sleep(seconds: float) {
     // `nan` is not in between either.
     if !(seconds >= 0 && seconds <= 86400) { @stop(@place(@word("")), @word("time.sleep takes 0 to 86400 seconds, which is a day. This was {seconds}.")) }
-    let nanoseconds = (seconds * 1000000000).toInt()
+    let nanoseconds = (seconds * 1000000000).toInt() // STOPPING: if @stopping_is_new() { return }
     let mark = @get(0)
     let time = @scratch(32)
     @fill(time, 0, 16)
@@ -28,7 +28,7 @@ fn time.sleep(seconds: float) {
     @store(time + 24, nanoseconds % 1000000000)
     if @get(46) == @get(45) {
         // What was printed is there meanwhile.
-        @flush()
+        @flush() // STOPPING: if @stopping_sleep(time + 16) { @fill(time + 16, 0, 16) }
         // nanosleep, which writes what is left when a signal comes in between.
         while @call(35, time + 16, time + 16, 0) == -4 { }
     } else if nanoseconds == 0 {
@@ -54,7 +54,12 @@ fn @time_wait(time: int, nanoseconds: int) {
     @watch(timer)
     // timerfd_settime, and then read. That works only when it is over, and not when something woke this task for nothing.
     @syscall(286, timer, 0, time, 0, 0, 0)
-    while @call(0, timer, time, 8) != 8 { @wait_for(timer, 0, 86400) }
+    // STOPPING: let wasTold = @get(23)
+    // STOPPING: @store(@get(46) + 376, 1)
+    while @call(0, timer, time, 8) != 8 { // STOPPING: if wasTold == 0 && @stopping_is_new() { break }
+        @wait_for(timer, 0, 86400)
+    }
+    // STOPPING: @store(@get(46) + 376, 0)
     @unwatch(timer)
     @call(3, timer, 0, 0)
 }

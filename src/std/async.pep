@@ -149,6 +149,7 @@ fn @async_begin(place: int, work: int, given: int, group: int): bool {
     @store(task + 344, root)
     // ATTEMPT: @store(task + 352, if place == group + 48 && @load(group + 16) == 1 { group } else { @load(starter + 352) })
     // ATTEMPT: @store(task + 360, 0)
+    // STOPPING: @store(task + 368, 0)
     @store(starter + 264, @load(starter + 264) + 1)
     @store(root + 304, @load(root + 304) + 1)
     @set(20, @get(20) + 1)
@@ -199,6 +200,8 @@ fn @async_piece(place: int) {
         @task_ready(waiting)
     }
     @fill(task + 256, 0, 96)
+    // A request may have this task next.
+    // ATTEMPT: @store(task + 352, 0)
 }
 
 fn @async_work(task: int) {
@@ -443,6 +446,7 @@ fn @async_open() {
     @store(loop + 88, 1)
     @set(45, loop)
     @set(21, 1)
+    // STOPPING: @watch(@get(24))
     // ASYNC MYSQL: @mysql_watch()
 }
 
@@ -498,7 +502,7 @@ fn @async_loop(loop: int) {
         let count = @syscall(232, @get(40), room, 256, if isReady { 0 } else { 1000 }, 0, 0)
         @async_clock()
         for i in 0..count {
-            let file = @get(41) + @load(room + i * 12 + 4) * 128
+            let file = @get(41) + @load(room + i * 12 + 4) * 128 // STOPPING: if @load(room + i * 12 + 4) == @get(24) { @async_wake() }
             if @load(file) != 2 { continue }
             if @load(file + 8) == 0 { @store(file + 16, 1) } else { @async_resume(@load(file + 8), 1) }
         }
@@ -537,4 +541,13 @@ fn @async_late(task: int) {
     let before = @get(56)
     @async_clock()
     @store(task + 96, @load(task + 96) + @get(56) - before)
+}
+
+// In a program with program.stopping, once: goes on with all who sleep.
+fn @async_wake() {
+    if @load(17592186044416 + 376) == 1 { @async_resume(17592186044416, 1) }
+    for i in 0..@get(43) {
+        let task = @load(@get(42) + i * 8)
+        if @load(task + 376) == 1 { @async_resume(task, 1) }
+    }
 }

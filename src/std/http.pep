@@ -662,7 +662,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
                 // connections would wait for long.
                 @http_accept(s, 1 + count / 16)
             } else if socket == signals {
-                @http_stop(s)
+                @http_stop(s) // STOPPING: if @load(s + 96) == 1 && @get(23) == 0 { @http_wake(s) }
             } else if @load(@http_connection(s, socket)) == 2 {
                 @http_waited(s, socket)
             } else {
@@ -1151,6 +1151,15 @@ fn @http_waited(s: int, socket: int) {
     if task == 0 { @store(place + 16, 1) } else { @http_resume(s, task, 1) }
 }
 
+// The server stops: goes on with all requests that are in time.sleep. For a program with program.stopping, once.
+fn @http_wake(s: int) {
+    @set(23, 1)
+    for i in 0..@get(43) {
+        let task = @load(@get(42) + i * 8)
+        if @load(task + 376) == 1 { @http_resume(s, task, 1) }
+    }
+}
+
 fn @http_resume(s: int, task: int, reason: int) {
     // It may have been made ready twice, by what it waited for and by its time.
     if @load(task + 88) != 2 { return }
@@ -1609,6 +1618,7 @@ fn @http_answer(s: int) {
     if @load(s + 232) > 4194304 { @forget(data + @load(s + 224), @load(s + 232)) }
     @store(task + 232, @word(request))
     let isHead = request.method == "HEAD"
+    // STOPPING: @store(task + 368, 0)
     // MISTAKE: let kept = @scratch(4112)
     // MISTAKE: @fill(kept, 0, 16)
     // MISTAKE: @store(task + 416, kept)

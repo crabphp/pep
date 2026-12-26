@@ -424,6 +424,14 @@ final class Routines
         $a->jump('E9', 'guard.end');                        // jmp
     }
 
+    /** Linux put all registers on the stack before it called the function for a signal, and takes them from there. */
+    public static function signalEnd(Assembler $a): void
+    {
+        $a->label('signal.end');
+        $a->emit('B8 0F 00 00 00');                         // mov eax, 15 (rt_sigreturn)
+        $a->emit('0F 05');                                  // syscall
+    }
+
     /** Leaves this task where it is and goes on with the one at rdi, where that was. A new one gets itself as argument. */
     private static function switch(Assembler $a): void
     {

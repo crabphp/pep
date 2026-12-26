@@ -140,7 +140,7 @@ fn @http_end_all(listener: int, memory: int, limit: int, signal: int) {
         for i in count..count + 64 { if @load(memory + 1024 + i * 8) != 0 { @call(62, @load(memory + 1024 + i * 8), 12, 0) } }
         return
     }
-    @store(memory + 528, 1)
+    @store(memory + 528, 1) // STOPPING: @set(23, 1)
     if signal == 10 { @store(memory + 544, 1) }
     @http_tell_workers(memory, signal)
     if @load(memory + 512) != 0 { @call(62, @load(memory + 512), 12, 0) }

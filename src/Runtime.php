@@ -63,6 +63,8 @@ final class Runtime
         '@stop' => [2, false],
         // Ends what @guarded is around, or the program, as a mistake that was told already.
         '@leave' => [0, false],
+        // Where a function that Linux has called for a signal goes back to.
+        '@signal_end' => [0, true],
     ];
 
     /** The word that says which error a function failed with, or 0. */

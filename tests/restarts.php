@@ -488,5 +488,35 @@ same('what has started is finished without it too', '200 two 0.5 ', $answer($sle
 usleep(1_000_000);
 same('and then all are gone', [], array_values(array_filter($its, static fn(int $id): bool => is_dir("/proc/{$id}"))));
 
+// A program that asks whether it should stop: true in its requests, and after `http.serve`. A sleep comes back early.
+$source = <<<'PEP'
+    fn handle(request: http.Request): http.Response {
+        while request.path == "/until" && !program.stopping() { time.sleep(20) }
+        if request.path == "/long" { time.sleep(request.query.toFloat() ?? 0.0) }
+        http.text("VERSION {program.stopping()}")
+    }
+    http.serve("127.0.0.1:PORT", handle)?
+    print("after {program.stopping()}")
+    PEP;
+foreach ([SIGTERM, SIGINT, SIGUSR2] as $signal) {
+    $port = free_port();
+    $of = static fn(string $version): string => strtr($source, ['PORT' => (string) $port, 'VERSION' => $version]);
+    @unlink($log);
+    put($of('one'), $file);
+    $server = $start($file, $log);
+    same("nobody has told it to stop ({$signal})", '200 one false', $answer($ask('/')));
+    $waiting = [$ask('/until'), $ask('/long?20'), $ask('/until')];
+    usleep(100_000);
+    put($of('two'), $file);
+    $from = microtime(true);
+    proc_terminate($server, $signal);
+    same("requests hear it ({$signal})", [array_fill(0, 3, '200 one true'), true], [array_map($answer, $waiting), microtime(true) - $from < 3]);
+    if ($signal === SIGUSR2) {
+        same('and not the new version', '200 two false', $answer($ask('/')));
+        proc_terminate($server);
+    }
+    same("and the script behind it ({$signal})", [true, 0, 1], [$ends($server) !== null, proc_get_status($server)['exitcode'], $lines($log, 'after true')]);
+}
+
 echo $failed === 0 ? "{$checks} checks passed" : "{$failed} of {$checks} checks failed", " (seed {$seed})\n";
 exit($failed === 0 ? 0 : 1);

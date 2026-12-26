@@ -27,7 +27,7 @@ print(2 > 1)         // -> true
 - [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.Invalid`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
-- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.input`, `program.line`, `program.warn`, `program.exit`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`
+- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.input`, `program.line`, `program.warn`, `program.exit`; [stopping](#a-script-that-runs-until-it-is-told-to-stop): `program.stopping`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`
 - [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
@@ -1365,7 +1365,7 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 ```
 
 - `time.now()` is this moment. `time.milliseconds()` and `time.microseconds()` are only for how long something took.
-- `time.sleep(0.2)` goes on after so many seconds, 0 to 86400, and never too early. What was printed before is shown first. A request of a server sleeps alone: others go on meanwhile. If it has asked MySQL before, it keeps its connection until it is over, or waits for [pieces of work](#work-that-runs-at-once), and a worker has 10. For an `int` write `time.sleep(pause.toFloat())`.
+- `time.sleep(0.2)` goes on after so many seconds, 0 to 86400, and never too early, but when the program [is told to stop](#a-script-that-runs-until-it-is-told-to-stop) and asks for that. What was printed before is shown first. A request of a server sleeps alone: others go on meanwhile. If it has asked MySQL before, it keeps its connection until it is over, or waits for [pieces of work](#work-that-runs-at-once), and a worker has 10. For an `int` write `time.sleep(pause.toFloat())`.
 - `time.read` takes what `time.text` and `time.iso` give, also without a time of day or with a zone, and gives an `int?`.
 - `weekday` is 1 for Monday to 7 for Sunday.
 - To show the time of a zone, add its seconds: `time.text(time.now() + 7 * 3600)`.
@@ -1406,6 +1406,44 @@ print((signature.fromHex() ?? "").base64().slice(0, 8)) // -> UVquEztD
 - `program.input()` is all that comes in on standard input, or what is left of it after [`program.line()`](#line-by-line), which gives the next line.
 - `program.warn(text)` writes a line to standard error, for messages that are not part of the result. `print` writes to standard output.
 - `program.exit(1)` ends the program with this status. Without it the status is 0, and 1 after a mistake. It counts as leaving, so it can stand in an arm of a `catch`, after a `??` and at the end of a function that gives something. In a request of a [server](#a-web-server) it is a mistake: that request gets the status 500 and the server goes on.
+
+### A script that runs until it is told to stop
+
+Ctrl+C, a closed terminal and `systemctl stop` send a signal, which ends a script in the middle of whatever it does. One that asks `program.stopping()` finishes that first:
+
+```pep server
+struct Mail { id: int, address: string }
+
+fn take(): Mail? {
+    mysql.one("select id, address from mails where sent = 0 order by id limit 1") catch { mysql.NoRow -> none }
+}
+
+fn send(mail: Mail) {
+    print("to {mail.address}")
+    mysql.run("update mails set sent = 1 where id = ?", mail.id) catch { mysql.Duplicate -> {} }
+}
+
+fn next(): bool {
+    let mail = take() ?? return false
+    send(mail)
+    true
+}
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+while !program.stopping() {
+    let outcome = async.attempt(fn() { next() })              // a mistake ends only this one
+    let isDone = match outcome { Done { value } -> value, Mistake -> false }
+    if !isDone { time.sleep(1) }
+}
+print("Bye")
+```
+
+- `program.stopping()` is false until the program gets a TERM, INT or HUP signal, and true from then on. In a program that has this name somewhere the first signal ends nothing. The second one ends the program at once. A program without the name ends at the first, as always.
+- `time.sleep` comes back early at that moment, in every [piece of work](#work-that-runs-at-once) that is in one, so the loop above ends right away. Only once: a sleep that begins later takes its time. When the signal comes between `program.stopping()` and the next `time.sleep` of the same piece, it is that one that comes back early. So for a pause that has to be whole look at `time.milliseconds()`.
+- Nothing else is broken off: a query, a call to another service, another program, or reading a line, which waits for the next one. The programs that `program.run` has started get a Ctrl+C too, as they belong to the same terminal, but not a TERM.
+- All pieces see the same. For some jobs at once write `async.map([1, 2, 3], fn(_) { lane() })`, with the loop in `lane`.
+- In a request it is true once the server stops or a new version takes over, for a handler that waits for something to happen. The server finishes requests by itself, so all others need not ask. After `http.serve` it is true as well.
+- A HUP or INT that whoever started the program has switched off, as `nohup` does, stays off.
 
 ### Options of a command
 
@@ -2328,7 +2366,7 @@ What people reach for who know other languages, and what to write instead:
 - **`? :`, `++`, `;`, `/* */`, `while let` and `0..=3`.** Write an `if` with a value, `i += 1`, nothing, `//`, `?? break` and `0..4`.
 - **`...` anywhere but in a struct.** Lists are joined with `+` and maps with `merged`. An enum is not made from another one.
 - **`async` and `await` before a function or a call, and threads.** Any function can wait, and other requests go on meanwhile. For two things at once in one request there is [`async.start`](#work-that-runs-at-once). It has no way to stop a piece, to take the first of several or to give one a time limit.
-- **Timers and work after the answer.** `time.sleep` waits in the middle of a request. What has to happen every minute or later is another program, started by cron or with a loop and `time.sleep` in it, that finds in the database what there is to do.
+- **Timers and work after the answer.** `time.sleep` waits in the middle of a request. What has to happen every minute or later is another program, started by cron or with a [loop](#a-script-that-runs-until-it-is-told-to-stop) and `time.sleep` in it, that finds in the database what there is to do.
 - **JSON without a type.** `json.valid` says whether a text is any. To look into it, write a struct with the fields that you need, or a `map`.
 - **Pictures**, such as their size. Pep has only their bytes: `byteAt` and `slice`.
 - **Regular expressions.** Use `split`, `indexOf`, `slice` and `match` on a list.

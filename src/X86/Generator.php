@@ -156,6 +156,9 @@ final class Generator
             $this->slowRelease();
         }
         Routines::write($this->assembler, array_intersect(['http.mistake', '@async_attempt'], $names) !== []);
+        if (in_array('@stopping_start', $names, true)) {
+            Routines::signalEnd($this->assembler);
+        }
 
         return $this->assembler;
     }
@@ -1069,6 +1072,10 @@ final class Generator
                 $this->move(self::RCX, $arguments[1]);
                 $this->move(self::RAX, $arguments[0]);
                 $a->emit('48 D3 E8');                       // shr rax, cl
+                $this->finish($step->result ?? throw new \LogicException(), self::RAX);
+                break;
+            case '@signal_end':
+                $a->jump('48 8D 05', 'signal.end');         // lea rax, signal.end
                 $this->finish($step->result ?? throw new \LogicException(), self::RAX);
                 break;
             case '@log2':

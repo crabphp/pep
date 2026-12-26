@@ -345,6 +345,8 @@ foreach ($examples[2] as $index => $example) {
     }
     preg_match_all('~// -> (.*)~', $example, $shown);
     [$output, $errors, $status] = program($example, files($others) . '/guide.pep');
+    // What async.attempt has caught is told there too.
+    $errors = $status === 0 && str_contains($example, 'async.attempt') ? '' : $errors;
     same('guide: ' . (string) strtok($example, "\n"), [implode(' ', $shown[1]), ...str_contains($example, 'Usage: greet') ? ["Usage: greet NAME\n", 2] : ['', 0]], [strtr(trim($output), "\n", ' '), $errors, $status]);
     if (str_contains($example, 'test "')) {
         [$output, , $status] = execute([(string) realpath(__DIR__ . '/../../bin/pep'), 'test', files(['guide.pep' => $example] + $others) . '/guide.pep']);
@@ -361,7 +363,7 @@ same('it says how to use it', ['', "Usage: notes add TEXT\n       notes list\n  
 same('its tests', true, str_contains($output, '2 of 2 tests passed') ?: $output);
 
 preg_match_all('/```pep server\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);
-same('the servers in the guide', [array_fill(0, 14, []), []], [array_map(static fn(string $example): array => (new Compiler($example, 'guide.pep'))->check(), $examples[1]), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
+same('the servers in the guide', [array_fill(0, 15, []), []], [array_map(static fn(string $example): array => (new Compiler($example, 'guide.pep'))->check(), $examples[1]), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
 
 // Its index has every section and all names of the library, and leads nowhere else.
 $guide = (string) preg_replace('/^```.*?^```$/ms', '', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'));
