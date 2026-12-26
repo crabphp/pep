@@ -107,10 +107,11 @@ fn full(): string {
 fn probe() fails file.Problem {
     let asked = "{program.args()[2]}/probe-{name()}"
     if !file.exists(asked) { return }
+    let isFull = file.read(asked)? == "full"
     let ids = async.map(0..10, fn(_): int { mysql.one("select connection_id() + sleep(0.3)") catch { mysql.NoRow -> 0 } })
     var different: map<string, bool> = []
     for id in ids { different["{id}"] = true }
-    file.replace(asked + ".answer", "{different.len} {full()}")?
+    file.replace(asked + ".answer", "{different.len} {if isFull { full() } else { "full" }}")?
     file.delete(asked)?
 }
 

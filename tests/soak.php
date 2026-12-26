@@ -17,7 +17,8 @@ declare(strict_types=1);
 // to be right: the tables say what the clients think, no job is lost, no transaction is open, each process can use all of its 10
 // connections, and memory, files and connections of the steady ones are what they were after the first of these pauses. Then
 // it prints one line. It ends at the first thing that is wrong. With `strict` freed memory is filled with junk and used again at once, which is
-// slower and says nothing about memory.
+// slower and says nothing about memory, with one client, fewer requests at once and smaller ones.
+// Such a run ends after about a minute, as that memory never goes back to Linux.
 //
 // It uses at most 600 MB for all of its processes and files, and ends when that is not enough.
 
@@ -78,7 +79,7 @@ final class Client
     private readonly array $large;
 
     /** @param array{string, string} $addresses Of the steady server, and of the one that is replaced. */
-    public function __construct(private readonly int $number, private readonly array $addresses, private readonly string $folder)
+    public function __construct(private readonly int $number, private readonly array $addresses, private readonly string $folder, private readonly bool $isStrict)
     {
         $this->nextRow = $number * 1_000_000_000;
         for ($i = 1; $i <= self::ACCOUNTS; $i++) {
@@ -276,7 +277,7 @@ final class Client
     private function severalAtOnce(?Closure $request = null): void
     {
         $requests = [];
-        for ($i = mt_rand(3, 40); $i > 0; $i--) {
+        for ($i = $this->isStrict ? mt_rand(2, 3) : mt_rand(3, 40); $i > 0; $i--) {
             // Two at once about the same row could come in any order.
             $requests[$i] = $request === null ? $this->request(false, true) : $request();
             $this->send($i, $requests[$i][1]);
@@ -482,7 +483,7 @@ final class Client
 
     private function lanes(): array
     {
-        [$count, $limit, $bad, $how] = [mt_rand(0, 40), mt_rand(1, 12), mt_rand(0, 160), ['fail', 'mistake'][mt_rand(0, 1)]];
+        [$count, $limit, $bad, $how] = [mt_rand(0, 40), mt_rand(1, $this->isStrict ? 3 : 12), mt_rand(0, 160), ['fail', 'mistake'][mt_rand(0, 1)]];
 
         return ['lanes', self::get("/lanes?count={$count}&limit={$limit}&bad={$bad}&how={$how}"), match (true) {
             $bad >= $count => [200, (string) intdiv(($count - 1) * $count * (2 * $count - 1), 6)],
@@ -593,6 +594,8 @@ final class Client
      */
     private function request(bool $isSmall = false, bool $isAtOnce = false): array
     {
+        // With junk in it, freed memory is never given back to Linux, and all of it would be too much.
+        $isSmall = $isSmall || $this->isStrict;
         if (mt_rand(0, 9) < 4) {
             return $this->newer();
         }
@@ -990,7 +993,7 @@ final class Programs
     /** @return list<int> */
     private function below(int $id): array
     {
-        $this->known[$id] ??= self::began($id);
+        $this->known[$id] = self::began($id);
         $all = [$id];
         foreach (self::children($id) as $child) {
             array_push($all, ...$this->below($child));
@@ -1130,9 +1133,9 @@ final class Log
 }
 
 if (($argv[1] ?? '') === 'client') {
-    [, , $number, $seed, $steady, $replaced, $directory] = $argv;
+    [, , $number, $seed, $steady, $replaced, $directory, $strict] = $argv;
     mt_srand((int) $seed * 100 + (int) $number);
-    $client = new Client((int) $number, [$steady, $replaced], $directory);
+    $client = new Client((int) $number, [$steady, $replaced], $directory, $strict === 'strict');
     try {
         $client->run();
     } catch (Throwable $error) {
@@ -1181,6 +1184,9 @@ $seconds = (int) ($argv[1] ?? 60);
 $seed = (int) ($argv[2] ?? random_int(1, 1_000_000));
 $clients = min(2, max(1, (int) ($argv[3] ?? 2)));
 $isStrict = ($argv[4] ?? '') === 'strict';
+if ($isStrict) {
+    $clients = 1;
+}
 mt_srand($seed);
 echo "seed {$seed}, {$seconds} seconds, {$clients} clients", $isStrict ? ', strict' : '', "\n";
 
@@ -1307,7 +1313,7 @@ do {
     usleep(300_000);
 } while ($workers !== Programs::children($programs->id('steady')));
 for ($i = 1; $i <= $clients; $i++) {
-    $programs->start("client {$i}", [PHP_BINARY, __FILE__, 'client', (string) $i, (string) $seed, $steady, $replaced, $directory], null);
+    $programs->start("client {$i}", [PHP_BINARY, __FILE__, 'client', (string) $i, (string) $seed, $steady, $replaced, $directory, $strict], null);
 }
 
 $wrong = [];
@@ -1366,10 +1372,10 @@ $replace = static function () use (&$version, &$versions, $directory, $programs,
     }
 };
 /** Whether every worker of a server can still use all of its connections to the database at once, and all memory of a piece. */
-$probe = static function (string $address, array $workers) use ($ask, $say): void {
+$probe = static function (string $address, array $workers) use ($ask, $say, $isStrict): void {
     $found = [];
     for ($try = 0; $try < 60 && array_diff($workers, array_keys($found)) !== []; $try++) {
-        [$id, $count, $memory] = explode(' ', $ask($address, '/probe') ?? '0 0 -', 3);
+        [$id, $count, $memory] = explode(' ', $ask($address, $isStrict ? '/probe' : '/probe?full') ?? '0 0 -', 3);
         $found[(int) $id] = true;
         if ([$count, $memory] !== ['10', 'full']) {
             $say("process {$id} can use {$count} of its 10 connections to the database at once, and of the memory for a piece: {$memory}");
@@ -1454,7 +1460,8 @@ $pause = static function (bool $isLast) use (
     }
     $probe($replaced, array_slice($family, $versions === 0 ? 1 : 2));
     foreach (['steady', $changed] as $name) {
-        touch("{$directory}/jobs/probe-{$name}");
+        file_put_contents("{$directory}/jobs/probe.new", $isStrict ? '' : 'full');
+        rename("{$directory}/jobs/probe.new", "{$directory}/jobs/probe-{$name}");
         $answer = "{$directory}/jobs/probe-{$name}.answer";
         if (!$wait(static fn(): bool => file_exists($answer), 20)) {
             $say("worker {$name} does not look for work any more");
@@ -1645,6 +1652,10 @@ while ($wrong === [] && $passed() < $seconds) {
     if ($now >= $next['memory']) {
         $files = (int) exec('du -sk ' . escapeshellarg($directory));
         $most = max($most, $memory = $programs->memory() + $files);
+        if ($isStrict && $memory > 480 * 1024) {
+            printf("%5d s: the memory with junk in it has come to %d MB, so a strict run ends here\n", $now, $memory >> 10);
+            break;
+        }
         if ($files > 200 * 1024 || $memory > 600 * 1024) {
             $say(sprintf('the soak stops itself, as it uses %d MB of memory, %d MB of them for files, and may have 600 and 200', $memory >> 10, $files >> 10));
         }
@@ -1738,7 +1749,7 @@ if ($part >= 3) {
     }
 }
 
-if ($wrong === []) {
+if ($wrong === [] && !$isStrict) {
     // After a peak a worker gives back what it does not need.
     $sockets = [];
     for ($i = 0; $i < 60; $i++) {
@@ -1757,10 +1768,11 @@ if ($wrong === []) {
     $sockets = [];
     sleep(8);
     echo "after a peak of {$peak} KB in the workers of the steady server, and 8 quiet seconds: ", implode(' ', $kb()), " KB\n";
-    if (!$isStrict && max($kb()) > 2_000) {
+    if (max($kb()) > 2_000) {
         $say('a worker keeps ' . max($kb()) . ' KB after the peak');
     }
-
+}
+if ($wrong === []) {
     // All of them stop when they are told to.
     foreach (['steady', 'replaced', 'worker steady', "worker {$changed}", 'service'] as $name) {
         $programs->family($name);

@@ -323,11 +323,11 @@ fn full(): string {
 }
 
 // The number of this process, whether a piece has all of its memory, and how many connections to the database it can still use at once, which are 10.
-fn probe(): string fails file.Problem {
+fn probe(isFull: bool): string fails file.Problem {
     let ids = async.map(0..10, fn(_): int { mysql.one("select connection_id() + sleep(0.3)") catch { mysql.NoRow -> 0 } })
     var different: map<string, bool> = []
     for id in ids { different["{id}"] = true }
-    "{file.read("/proc/self/stat")?.split(" ")[0]} {different.len} {full()}"
+    "{file.read("/proc/self/stat")?.split(" ")[0]} {different.len} {if isFull { full() } else { "full" }}"
 }
 
 fn answer(request: http.Request): http.Response fails Refused, mysql.Duplicate, file.Problem {
@@ -410,7 +410,7 @@ fn answer(request: http.Request): http.Response fails Refused, mysql.Duplicate, 
             }
             http.text("patient")
         }
-        "GET /probe" -> http.text(probe()?)
+        "GET /probe" -> http.text(probe(request.query == "full")?)
         _ -> fail Refused { status: 404, problem: "there is no {request.path}" }
     }
 }
