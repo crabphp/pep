@@ -72,7 +72,7 @@ $source = <<<'PEP'
                     time.sleep(0.01)
                     opened()
                 }))
-                async.attempt(fn() { opened() })
+                let _ = async.attempt(fn() { opened() })
             }
             "/forget-stream" -> {
                 locked()
