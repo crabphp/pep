@@ -504,7 +504,8 @@ same('a server on any port, and its new version', ['200 one', '200 two', 2, 2], 
 proc_terminate($server);
 same('and it ends', [true, 0], [$ends($server) !== null, proc_get_status($server)['exitcode']]);
 
-// A program that asks whether it should stop: true in its requests, and after `http.serve`. A sleep comes back early.
+// A program that asks whether it should stop: true in its requests, and after `http.serve`. The sleep of one that has asked comes back early, and
+// one that has not sleeps to its end.
 $source = <<<'PEP'
     fn handle(request: http.Request): http.Response {
         while request.path == "/until" && !program.stopping() { time.sleep(20) }
@@ -521,12 +522,15 @@ foreach ([SIGTERM, SIGINT, SIGUSR2] as $signal) {
     put($of('one'), $file);
     $server = $start($file, $log);
     same("nobody has told it to stop ({$signal})", '200 one false', $answer($ask('/')));
-    $waiting = [$ask('/until'), $ask('/long?20'), $ask('/until')];
+    $asked = microtime(true);
+    $waiting = [$ask('/until'), $ask('/long?2'), $ask('/until')];
     usleep(100_000);
     put($of('two'), $file);
     $from = microtime(true);
     proc_terminate($server, $signal);
-    same("requests hear it ({$signal})", [array_fill(0, 3, '200 one true'), true], [array_map($answer, $waiting), microtime(true) - $from < 3]);
+    same("requests hear it ({$signal})", ['200 one true', true, '200 one true', '200 one true', true, true], [
+        $answer($waiting[0]), microtime(true) - $from < 0.5, $answer($waiting[1]), $answer($waiting[2]), microtime(true) - $asked >= 2, microtime(true) - $from < 3,
+    ]);
     if ($signal === SIGUSR2) {
         same('and not the new version', '200 two false', $answer($ask('/')));
         proc_terminate($server);
