@@ -94,7 +94,7 @@ A call puts the address of the block into `rcx`, which no parameter uses, and th
 Each request that runs next to others has memory of its own. What it had is free at its end, all at once, and the next request uses the same pages again, as asking Linux for new ones costs time. More than 4 MB of one kind goes back to Linux at once. The rest goes back when nobody has used it for 3 seconds:
 
 - the stack, owned memory and scratch memory of each place for a request. The place that was free last is used first, so under a steady load the same few stay in use and keep their pages, and those that only a peak needed come to rest;
-- the room that a worker reads into and writes answers to, when more than 256 KB of it was used;
+- the room that a worker reads into and writes answers to, when more than 256 KB of it was used, or any of it for a body that goes to a file;
 - what a connection to the database has sent and received.
 
 A worker looks for this once a second, and gives back one place in each round of its loop, so that nobody waits for more than one. Measured with one worker and 200 requests at the same time that each hold 1.9 MB of text: 204 KB before, 583 MB at the peak, 980 KB 7 seconds later. What stays is one page for each place, up to 4096 of them, or 32,768 in a program with `http.stream`.

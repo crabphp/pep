@@ -1022,7 +1022,7 @@ fn @http_ready(s: int, socket: int, events: int) {
     @http_read(s, c, socket)
 }
 
-fn @http_read(s: int, c: int, socket: int) { // BODIES: if @bodies_of(socket) != 0 { @bodies_read(s, c, socket, @bodies_of(socket)) // BODIES: return } 
+fn @http_read(s: int, c: int, socket: int) { // BODIES: if @load(s + 2400) != 0 && @bodies_of(socket) != 0 { @bodies_read(s, c, socket, @bodies_of(socket)) // BODIES: return } 
     let before = @load(c + 16)
     let kept = @load(c + 8)
     // An incomplete request has room for the largest that is accepted, so this is never full. Not more
@@ -1055,7 +1055,7 @@ fn @http_read(s: int, c: int, socket: int) { // BODIES: if @bodies_of(socket) !=
             return
         }
     }
-    @http_process(s, c, socket, data, total) // BODIES: @bodies_go_on(s, c, socket)
+    @http_process(s, c, socket, data, total) // BODIES: if @load(s + 2400) != 0 { @bodies_go_on(s, c, socket) }
 }
 
 // Whether an empty line came with what is new. Also one that ends wrong, so that it is refused now and not later.
@@ -1105,7 +1105,7 @@ fn @http_process(s: int, c: int, socket: int, data: int, length: int) {
         @store(task + 152, @load(s + 256))
         @store(s + 288, data + at)
         at += size
-        @store(task + 200, @load(s + 232)) // BODIES: @store(task + 440, @load(s + 2456)) // BODIES: @store(task + 464, s) // BODIES: @store(s + 2456, 0)
+        @store(task + 200, @load(s + 232)) // BODIES: if @load(s + 2456) != 0 { // BODIES: @store(task + 440, @load(s + 2456)) // BODIES: @store(task + 464, s) // BODIES: @store(s + 2456, 0) // BODIES: }
         @store(task + 208, 0)
         @store(task + 216, 0)
         if @task_begin(task, @code(@http_answer), s) == 2 {
@@ -1209,7 +1209,7 @@ fn @http_resume(s: int, task: int, reason: int) {
 }
 
 // The task is over. It would keep up to 4 MB for the next one, and with large bodies every task would soon do so.
-fn @http_give(s: int, task: int) { // OPEN: @opens_over(task) // BODIES: @bodies_drop(s, @load(task + 440)) // BODIES: @store(task + 440, 0)
+fn @http_give(s: int, task: int) { // OPEN: @opens_over(task) // BODIES: if @load(task + 440) != 0 { // BODIES: @bodies_drop(s, @load(task + 440)) // BODIES: @store(task + 440, 0) // BODIES: }
     // FILES: @files_over(s, task)
     if @load(task + 200) > 1048576 {
         @forget(@load(task + 48), 16777216)
@@ -1231,7 +1231,7 @@ fn @http_go_on(s: int, c: int, socket: int) {
         @http_process(s, c, socket, @load(c + 8) + 64, @load(c + 16))
     } else {
         @store(c + 48, @load(s + 72) + 60)
-    } // BODIES: @bodies_go_on(s, c, socket)
+    } // BODIES: if @load(s + 2400) != 0 { @bodies_go_on(s, c, socket) }
     // It may be closed by now, or wait again.
     if @load(c + 72) == 1 && @load(c + 64) == 0 && @load(c + 24) == 0 {
         @store(c + 72, 0)
@@ -1376,7 +1376,7 @@ fn @http_parse(s: int, data: int, total: int): int {
     if at > 65536 { return -431 }
     if minor == 1 && @load(s + 264) != 1 { return -400 }
     if !@is_utf8(data, at) { return -400 }
-    @store(s + 224, at) // BODIES: if @load(s + 2448) != 0 { // BODIES: @store(s + 232, @load(s + 2448) - 1) // BODIES: @store(s + 2448, 0) // BODIES: return at + @load(s + 232) } // BODIES: if @bodies_takes(s, data, at) { // BODIES: @store(s + 2440, 1) // BODIES: return 0 }
+    @store(s + 224, at) // BODIES: if @load(s + 2400) != 0 { // BODIES: if @load(s + 2448) != 0 { // BODIES: @store(s + 232, @load(s + 2448) - 1) // BODIES: @store(s + 2448, 0) // BODIES: return at + @load(s + 232) } // BODIES: if @bodies_takes(s, data, at) { // BODIES: @store(s + 2440, 1) // BODIES: return 0 } // BODIES: }
     var end = at + @load(s + 232)
     var all = end
     if @load(s + 360) == 1 {
@@ -1633,7 +1633,7 @@ fn @http_answer(s: int) {
         path: @value(@copied_text(target, path)),
         query: @value(if path == size { @word("") } else { @copied_text(target + path + 1, size - path - 1) }),
         head: @value(@copied_text(headers, data + @load(s + 224) - 2 - headers)),
-        body: @value(if @load(s + 232) == 0 { @word("") } else { @copied_text(data + @load(s + 224), @load(s + 232)) }), // BODIES: file: @bodies_file(s),
+        body: @value(if @load(s + 232) == 0 { @word("") } else { @copied_text(data + @load(s + 224), @load(s + 232)) }), // BODIES: file: if @load(task + 440) == 0 { "" } else { @bodies_file(s) },
     }
     // It has the body now. While it works, nobody needs a large one twice.
     if @load(s + 232) > 4194304 { @forget(data + @load(s + 224), @load(s + 232)) }
@@ -1665,7 +1665,7 @@ fn @http_answer(s: int) {
         @http_respond(s, http.Response { status: 500, body: "Something went wrong here.\n" }, isHead)
     }
     // With a large file it is over when that is sent: see @files_over.
-    // HOLDS: if @load(task + 408) == 0 { @http_held_over(task, address != 0) }
+    // HOLDS: if (@load(task + 496) != 0 || address == 0) && @load(task + 408) == 0 { @http_held_over(task, address != 0) }
     if @load(s + 120) != 0 {
         // Nothing is sent when the client left while this waited.
         let isGone = @load(task + 208) == 1 && @load(@http_connection(s, @load(task + 136)) + 64) != task

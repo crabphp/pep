@@ -127,6 +127,24 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     };
     $head = static fn(string $path, string $more, ?int $length): string => "POST {$path} HTTP/1.1\r\nHost: x\r\n{$more}" . ($length === null ? "Transfer-Encoding: chunked\r\n" : "Content-Length: {$length}\r\n") . "\r\n";
 
+    if ($checking === 0) {
+        // What pieces of a body have touched goes back to Linux, also when none was larger than 256 KB.
+        $memory = static fn(): int => preg_match('/VmRSS:\s+(\d+)/', (string) file_get_contents("/proc/{$worker}/status"), $found) === 1 ? (int) $found[1] : 0;
+        ask($head('/put?length', '', 2000) . $some(2000), $port);
+        $atFirst = $memory();
+        fwrite($socket = connect($port), $head('/put?length', '', 10 * 240_000));
+        for ($i = 0; $i < 10; $i++) {
+            usleep(5_000);
+            fwrite($socket, substr($random, 0, 240_000));
+        }
+        same("{$how}: pieces of 240 KB", 'file 2400000', response($socket)[2]);
+        $touched = $memory();
+        usleep(5_500_000);
+        same("{$how}: their memory", [true, true], [$touched - $atFirst > 150 ?: $touched - $atFirst, $memory() - $atFirst < 80 ?: $memory() - $atFirst]);
+        $socket = null;
+        usleep(20_000);
+    }
+
     // A plain body, around the size from which it is a file, whole and in chunks.
     foreach ([0, 1, 999, 1000, 1001, 5000, 65_535, 1_000_000, 1_114_112, 3_000_000] as $size) {
         $body = $some($size);
