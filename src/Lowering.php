@@ -2358,7 +2358,7 @@ final class Lowering
         $arguments = null;
         if (isset($this->program->callees[$node])) {
             $this->callValue($node, $given);
-        } elseif (str_starts_with($function, 'mysql.') && $function !== 'mysql.use') {
+        } elseif (in_array($function, ['mysql.query', 'mysql.one', 'mysql.run'], true)) {
             [$function, $arguments] = $this->statementCall($node);
         } elseif ($function === 'json.read' || $function === '@json_read_all') {
             $function = $function === 'json.read' ? Runtime::readJson($this->program->types[$node]) : Runtime::readAllJson($this->program->types[$node]);

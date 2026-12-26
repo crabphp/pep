@@ -672,6 +672,7 @@ fn @mysql_statement(c: int, sql: int): int {
         @store(c + 8, 0)
         // Some commands cannot be prepared, such as `start transaction`.
         if @mysql_code(packet) == 1295 { return 0 }
+        // AGAIN: @mysql_again(c, packet)
         @mysql_stop(@join(@word("MySQL: "), @mysql_said(c, packet)))
     }
     let columns = @load_byte(packet + 5) + @load_byte(packet + 6) * 256
@@ -718,6 +719,7 @@ fn @mysql_forget_statements(c: int) {
 // Asks, and gives the first packet of the answer. `kinds` has one letter for each value: i, f, t or b,
 // or I, F, T or B when it may be missing, as in a `string?`. In memory that is 0 or where it is.
 fn @mysql_ask(c: int, sql: int, kinds: int, values: int): int {
+    // AGAIN: @transaction_allows(sql)
     let statement = @mysql_statement(c, sql)
     let count = @load(kinds + 8)
     if statement == 0 {
@@ -1002,6 +1004,7 @@ fn @mysql_run(sql: int, kinds: int, values: int, duplicate: int): int {
     let first = @load_byte(packet)
     if first == 255 {
         @store(c + 8, 0)
+        // AGAIN: @mysql_again(c, packet)
         let said = @mysql_said(c, packet)
         if @mysql_code(packet) == 1062 {
             let problem = @scratch(8)
@@ -1017,6 +1020,7 @@ fn @mysql_run(sql: int, kinds: int, values: int, duplicate: int): int {
     let state = @get(61)
     @store(c + 24, @load_byte(state) + @load_byte(state + 1) * 256)
     @store(c + 8, 0)
+    // AGAIN: @transaction_still(c, sql)
     let done = @scratch(16)
     @store(done, changed)
     @store(done + 8, id)
@@ -1041,6 +1045,7 @@ fn @mysql_query(sql: int, kinds: int, values: int, fields: int): int {
     let packet = @mysql_ask(c, sql, kinds, values)
     let first = @load_byte(packet)
     if first == 255 {
+        // AGAIN: @mysql_again(c, packet)
         @store(c + 8, 0)
         @mysql_stop(@join(@word("MySQL: "), @mysql_said(c, packet)))
     }
@@ -1075,6 +1080,7 @@ fn @mysql_query(sql: int, kinds: int, values: int, fields: int): int {
             break
         }
         if mark == 255 {
+            // AGAIN: @mysql_again(c, row)
             @store(c + 8, 0)
             @mysql_stop(@join(@word("MySQL: "), @mysql_said(c, row)))
         }

@@ -1605,7 +1605,8 @@ class Checker
     private function catch(CatchFailures $node, bool $wants, ?Type $expected, bool $mayGiveNothing = false): Type
     {
         $type = $this->anyCall($node->call, true, $this->wantedOf($node->call, $expected));
-        $wants = $wants && ($type->hasValue() || !$mayGiveNothing);
+        // As in `mysql.run(...) catch { mysql.Duplicate -> {} }` at the end.
+        $wants = $wants && (!$mayGiveNothing || ($type->hasValue() && !array_any($node->arms, static fn(CatchArm $arm): bool => $arm->body->statements === [])));
         $name = self::nameOf($node->call);
         if ($wants && $expected === null && $type->hasValue() && $type->inner === null && array_any($node->arms, static fn(CatchArm $arm): bool => count($arm->body->statements) === 1 && $arm->body->statements[0] instanceof Nothing)) {
             // Nothing else says so, but then all of it is what may be missing.

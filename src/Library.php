@@ -12,10 +12,10 @@ use Pep\Ast\Node;
 final class Library
 {
     /** What a part needs from others. Those that are not in Lexer::MODULES are only for them. */
-    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'http' => ['watch', 'said'], 'async' => ['said'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash', 'time'], 'lines' => ['file'], 'files' => ['http', 'file'], 'form' => ['http', 'json', 'fields'], 'run' => ['file', 'program', 'test'], 'options' => ['program', 'json', 'fields'], 'csv' => ['json', 'fields'], 'clock' => ['time', 'test']];
+    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'http' => ['watch', 'said'], 'async' => ['said'], 'transaction' => ['async', 'said', 'time'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash', 'time'], 'lines' => ['file'], 'files' => ['http', 'file'], 'form' => ['http', 'json', 'fields'], 'run' => ['file', 'program', 'test'], 'options' => ['program', 'json', 'fields'], 'csv' => ['json', 'fields'], 'clock' => ['time', 'test']];
 
     /** Other files of a part, as most programs with a server ask nobody else anything: the names in one bring it along. */
-    private const array MORE = ['file' => ['lines'], 'http' => ['files', 'client', 'beside', 'form'], 'json' => ['fields'], 'mysql' => ['values'], 'program' => ['lines', 'run', 'options', 'stopping'], 'test' => ['run', 'clock']];
+    private const array MORE = ['file' => ['lines'], 'http' => ['files', 'client', 'beside', 'form'], 'json' => ['fields'], 'mysql' => ['values', 'transaction'], 'program' => ['lines', 'run', 'options', 'stopping'], 'test' => ['run', 'clock']];
 
     /** What the compiler makes itself: see Checker and Runtime. */
     private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run', 'Sql']];
@@ -151,7 +151,7 @@ final class Library
     }
 
     /**
-     * What is only for a program with `async.attempt`.
+     * What is only for a program with `async.attempt` or `mysql.transaction`.
      *
      * @param array<string, true> $modules
      * @param array<string, list<string>> $names
@@ -159,11 +159,12 @@ final class Library
      */
     private static function marksOfAttempts(array $modules, array $names): array
     {
+        $isAgain = isset($modules['transaction']);
         if (!in_array('attempt', $names['async'] ?? [], true)) {
-            return [];
+            return $isAgain ? ['// ALONE: ', '// AGAIN: '] : [];
         }
 
-        return ['// ALONE: ', '// ATTEMPT: ', ...isset($modules['file']) ? ['// ATTEMPT FILE: '] : [], ...isset($modules['lines']) ? ['// ATTEMPT LINES: '] : []];
+        return ['// ALONE: ', '// ATTEMPT: ', ...$isAgain ? ['// AGAIN: '] : [], ...isset($modules['file']) ? ['// ATTEMPT FILE: '] : [], ...isset($modules['lines']) ? ['// ATTEMPT LINES: '] : []];
     }
 
     /**

@@ -2891,7 +2891,7 @@ Write: fn(string): (fn(int): int) fails Lost
 # Running programs and the script.
 let a = program.exec("ls")
 ----
-1:9 There is no such thing in `program`. It has `args`, `env`, `input`, `warn`, `exit`, `wrongUse`, `line`, `Result`, `Problem`, `run`, `Options`, `options` and `readOptions`.
+1:9 There is no such thing in `program`. It has `args`, `env`, `input`, `warn`, `exit`, `wrongUse`, `line`, `Result`, `Problem`, `run`, `Options`, `options`, `readOptions` and `stopping`.
 ====
 let a = program.run("ls")
 print(a.output)

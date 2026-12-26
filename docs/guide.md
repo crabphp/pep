@@ -38,7 +38,7 @@ print(2 > 1)         // -> true
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`
 - [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
 - [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`; [when a mistake must not end the rest](#work-that-may-make-a-mistake): `async.attempt`, `async.Outcome`
-- [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [transactions](#transactions), [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
+- [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [transactions](#transactions): `mysql.transaction`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
 - [Processes](#processes), [mistakes while running](#mistakes-while-running), and what [Pep does not have](#pep-does-not-have)
 
 ## Types
@@ -1026,7 +1026,7 @@ print(count("/tmp/pep-guide-defer.txt")?)         // -> cleaned up 2
 print(file.exists("/tmp/pep-guide-defer.txt"))    // -> false
 ```
 
-So a transaction is rolled back on every way out but the last:
+So a transaction without [`mysql.transaction`](#transactions) is rolled back on every way out but the last:
 
 ```pep server
 error Short
@@ -2253,35 +2253,47 @@ print(show(1).status)
 - Whole numbers become `int`, or `float` when the field is one. `FLOAT` and `DOUBLE` become `float`, and a `DECIMAL` a `float` or, with every digit, a `string`. Dates are a `string`: see `time.read`. So is a `BLOB`, with its bytes as they are. A column that can be null needs a type like `string?`, and `none` as a value is written as null.
 - A value inside the text of a statement, `"... where id = {id}"`, is refused. That is how strangers get to write statements of their own.
 - A statement is a [`mysql.Sql`](#statements-in-parts) and no `string`, also in a variable or as the parameter of a function. When it is put together while running, the number of `?` is only checked then.
-- A wrong statement or a database that is gone is not a failure to handle. It ends the request with the status 500 and says why, with the line.
+- A wrong statement or a database that is gone is not a failure to handle. It ends the request with the status 500 and says why, with the line. In [`async.attempt`](#work-that-may-make-a-mistake) the `message` has what MySQL said.
+- A field cannot start with a capital, and a column can. Give it another name in the statement: `select Name as name from countries`. What `show ...` gives has names that cannot be changed, so ask `information_schema` for the same.
 - A `?` that goes into a function of MySQL that wants JSON, as in `json_valid(?)`, is made JSON before the function sees it. So a broken text is a mistake of the statement, with the status 500. Write `json_valid(cast(? as char))`, or ask [`json.valid`](#json) without the database.
 
 ### Transactions
 
-`mysql.run("start transaction")` begins one and `mysql.run("commit")` keeps what it did. A [`defer`](#cleaning-up) with the `rollback` takes care of every other way out, and after the commit it does nothing:
+What is done in `mysql.transaction` happens as a whole or not at all. When its function comes to its end, that is kept. When it fails, all is taken back, and the failure goes on to whoever called:
 
 ```pep server
-fn order(product: int, count: int): http.Response {
-    mysql.run("start transaction")
-    defer { mysql.run("rollback") }
-    let stock: int = mysql.one("select stock from products where id = ? for update", product) catch {
+error OutOfStock { left: int }
+
+fn order(product: int, count: int): int fails OutOfStock, mysql.NoRow, mysql.Duplicate {
+    mysql.transaction(fn() {
+        let stock: int = mysql.one("select stock from products where id = ? for update", product)?
+        if stock < count { fail OutOfStock { left: stock } }
+        mysql.run("update products set stock = stock - ? where id = ?", count, product)?
+        mysql.run("insert into orders (product, amount) values (?, ?)", product, count)?.id
+    })?
+}
+
+fn answer(product: int, count: int): http.Response {
+    let id = order(product, count) catch {
+        OutOfStock { left } -> return http.Response { status: 409, body: "Only {left} left" }
         mysql.NoRow -> return http.Response { status: 404, body: "There is no such product" }
-    }
-    if stock < count { return http.Response { status: 409, body: "Only {stock} left" } }
-    mysql.run("update products set stock = ? where id = ?", stock - count, product) catch { mysql.Duplicate -> {} }
-    mysql.run("insert into orders (product, amount) values (?, ?)", product, count) catch {
         mysql.Duplicate -> return http.Response { status: 409, body: "This order is there already" }
     }
-    mysql.run("commit")
-    http.Response { status: 201 }
+    http.Response { status: 201, body: "{id}" }
 }
 
 mysql.use("mysql://user:password@127.0.0.1:3306/shop")
-print(order(5, 2).status)
+print(answer(5, 2).status)
 ```
 
-- What a request does not end is rolled back when it is over, also after a mistake. A script and a test have one connection for all they do, so there a forgotten `rollback` takes what comes next into the same transaction.
 - `for update` makes other requests wait for this row until the end, so that no two of them sell the last one.
+- **After a deadlock it begins again.** When two transactions wait for each other, MySQL ends one of them. Then all of that one is taken back and the function runs once more, from its first line, after a few milliseconds. So it does when a row was not free in time (`innodb_lock_wait_timeout`, 50 seconds if you have not set it). It is begun three times at most, or as often as the second value says: `mysql.transaction(fn() { ... }, 10)`. After the last one it is a mistake: the status 500, with the line of the statement.
+- **So everything in the function can happen more than once**, and only what it does in this database is taken back. Do nothing else in there: no mail, no call to a service, no file, no `shared.add`. Give back what is needed for that, and do it after the transaction.
+- It gives what the function gives, or `true` when that is nothing. A mistake in the function takes all back, and is one of the request as always.
+- The function is a [piece of work](#work-that-runs-at-once), on the connection of the caller: what was set there before counts in it too. It has copies of its variables, so what it finds out is what it gives back. Pieces that it starts itself, and an `async.attempt` in it, have connections of their own and are not in the transaction.
+- One inside another is a mistake, as MySQL has only one at a time: let the inner function do its work without, and begin it further out. So are `commit`, `rollback` and `start transaction` in it, and statements with which MySQL ends a transaction, such as `create table`. `savepoint` works.
+
+Without the function, `mysql.run("start transaction")` begins one and `mysql.run("commit")` keeps what it did, with a [`defer`](#cleaning-up) for all other ways out. A deadlock is a mistake there. What a request does not end is rolled back when it is over, also after a mistake. A script and a test have one connection for all they do, so there a forgotten `rollback` takes what comes next into the same transaction.
 
 ### Statements in parts
 
@@ -2370,5 +2382,5 @@ What people reach for who know other languages, and what to write instead:
 - **JSON without a type.** `json.valid` says whether a text is any. To look into it, write a struct with the fields that you need, or a `map`.
 - **Pictures**, such as their size. Pep has only their bytes: `byteAt` and `slice`.
 - **Regular expressions.** Use `split`, `indexOf`, `slice` and `match` on a list.
-- **[Transactions](#transactions) as a block, an ORM and migrations.** Write the SQL.
-- **Catching a lost database or a deadlock.** Both end the request with the status 500, so whoever asks has to ask again.
+- **An ORM and migrations.** Write the SQL.
+- **A `catch` for a lost database.** It ends the request with the status 500, so whoever asks has to ask again. A script goes on with [`async.attempt`](#work-that-may-make-a-mistake). After a deadlock [`mysql.transaction`](#transactions) begins again.

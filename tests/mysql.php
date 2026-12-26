@@ -31,7 +31,7 @@ register_shutdown_function(static function () use (&$server, $directory, $pdo): 
     }
     array_map(unlink(...), glob("{$directory}/*") ?: []);
     rmdir($directory);
-    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random, pep_floats, pep_lists, pep_chosen, pep_accounts');
+    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random, pep_floats, pep_lists, pep_chosen, pep_accounts, pep_stock');
 });
 
 function same(string $name, mixed $expected, mixed $actual): void
@@ -883,6 +883,205 @@ foreach ([0, 2] as $checking) {
 
         TEXT, 0], [$output, $status]);
 }
+
+// mysql.transaction: with real deadlocks, and locks that are not free in time.
+$pdo->exec('drop table if exists pep_stock');
+$pdo->exec('create table pep_stock (id int primary key, amount int not null) engine=innodb');
+$functions = <<<'PEP'
+    error Short { id: int, left: list<int> }
+    fn many(sql: mysql.Sql): list<int> { mysql.query(sql) }
+    fn all(): string { many("select amount from pep_stock order by id").map(fn(n) { "{n}" }).join(" ") }
+    fn lock(id: int): int { mysql.one("select amount from pep_stock where id = ? for update", id) catch { mysql.NoRow -> -1 } }
+    fn add(id: int, amount: int) { mysql.run("update pep_stock set amount = amount + ? where id = ?", amount, id) catch { mysql.Duplicate -> {} } }
+    fn told<T>(outcome: async.Outcome<T>): string { match outcome { Done -> "done", Mistake { message, line } -> "{line} {message}" } }
+    // Its other half takes the rows in the other order and has changed more, so MySQL always ends this one.
+    fn always(name: string, tries: int): string {
+        told(async.attempt(fn() { mysql.transaction(fn() {
+            print("{name} begins")
+            add(3, 1)
+            lock(1)
+            async.start(fn() {
+                mysql.run("start transaction")
+                for i in 0..30 { add(2, 1) }
+                mysql.run("insert into pep_stock values (10, 1), (11, 1), (12, 1), (13, 1), (14, 1)") catch { mysql.Duplicate -> {} }
+                lock(1)
+                mysql.run("rollback")
+                true
+            })
+            time.sleep(0.05)
+            lock(2)
+        }, tries) }))
+    }
+
+    PEP;
+foreach ([0, 2] as $checking) {
+    $pdo->exec('delete from pep_stock');
+    $pdo->exec('insert into pep_stock values (1, 100), (2, 100), (3, 0)');
+    [$output, $errors, $status] = program($functions . <<<'PEP'
+        let zero = [0][0]
+        fn move(from: int, to: int, amount: int): list<int> fails Short {
+            mysql.transaction(fn() {
+                let has = lock(from)
+                add(to, amount)
+                add(from, -amount)
+                if has < amount { fail Short { id: from, left: [has, amount] } }
+                [has - amount, amount]
+            })?
+        }
+        print("{json.write(move(1, 2, 30)?)} {all()}")
+        print("{move(1, 2, 80) catch { Short { id, left } -> [id] + left }.map(fn(n) { "{n}" }).join(" ")} {all()}")
+        // Its connection is that of the caller, before and after, with all that is there.
+        mysql.run("create temporary table pep_mine (id int)")
+        mysql.transaction(fn() { mysql.run("insert into pep_mine values (5)") catch { mysql.Duplicate -> {} } })
+        print("{many("select id from pep_mine").len} {many("select count(*) from pep_mine")[0]}")
+        print(told(async.attempt(fn() { mysql.transaction(fn() { add(1, 5)
+            1 / zero }) })) + " " + all())
+        print(told(async.attempt(fn() { mysql.transaction(fn() { add(1, 5)
+            many("select nope from pep_stock").len }) })) + " " + all())
+        print(told(async.attempt(fn() { mysql.transaction(fn() { add(1, 5)
+            async.start(fn() { time.sleep(0.02)
+                1 / zero })
+            true }) })) + " " + all())
+        // What is not for it.
+        print(told(async.attempt(fn() { mysql.transaction(fn() { add(1, 5)
+            mysql.transaction(fn() { add(1, 5) }) }) })))
+        for sql in ["start transaction", "  BEGIN", "commit", "Rollback"] { print(told(async.attempt(fn() { mysql.transaction(fn() { add(1, 5)
+            mysql.run(mysql.raw(sql)) catch { mysql.Duplicate -> {} } }) }))) }
+        print(told(async.attempt(fn() { mysql.run("start transaction")
+            mysql.transaction(fn() { add(1, 5) }) })))
+        print(told(async.attempt(fn() { mysql.transaction(fn() { true }, 0) })))
+        mysql.transaction(fn() { mysql.run("savepoint a")
+            add(1, 5)
+            mysql.run("rollback to savepoint a") })
+        print(all())
+        print(told(async.attempt(fn() { mysql.transaction(fn() { mysql.run("create table if not exists pep_none (id int)") }) })))
+        mysql.run("drop table if exists pep_none")
+        // Deadlocks that come each time.
+        print(always("three", 3))
+        print(always("one", 1))
+        print(all())
+        // A lock that is not free in time, and then is.
+        let other = async.start(fn() {
+            mysql.run("start transaction")
+            lock(2)
+            time.sleep(1.5)
+            mysql.run("rollback")
+            true
+        })
+        mysql.run("set session innodb_lock_wait_timeout = 1")
+        var began = shared.add("began", 0, 60)
+        mysql.transaction(fn() {
+            shared.add("began", 1, 60)
+            add(1, 1)
+            add(2, 1)
+        })
+        print("{async.wait(other)} {shared.count("began")} {all()}")
+        // Four that take rows in any order.
+        let sums = async.map([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], fn(i) {
+            mysql.transaction(fn() {
+                let from = lock(i % 2 + 1)
+                time.sleep(0.004)
+                add((i + 1) % 2 + 1, 1)
+                add(i % 2 + 1, -1)
+                "text {from}".repeat(3)
+            }, 40).len
+        }, 4)
+        print("{sums.len} {all()}")
+        PEP, $checking);
+    same("transactions ({$checking})", [<<<'TEXT'
+        [70,30] 70 130 0
+        1 70 80 70 130 0
+        1 1
+        43 Division by zero. 70 130 0
+        3 MySQL: Unknown column 'nope' in 'field list' 70 130 0
+        48 Division by zero. 70 130 0
+        52 This is inside of another `mysql.transaction` already, and MySQL has only one at a time. Let this function do its work without one, and begin it where it is called.
+        54 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: start transaction
+        54 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out:   BEGIN
+        54 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: commit
+        54 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: Rollback
+        56 A transaction has begun already, with `start transaction`. Use `mysql.transaction` there too, or do this without it.
+        57 The `tries` of `mysql.transaction` can be 1 to 100. This is 0.
+        70 130 0
+        62 This statement has ended the transaction and kept what it did so far, as MySQL does for some. Do it outside of `mysql.transaction`: create table if not exists pep_none (id int)
+        three begins
+        three begins
+        three begins
+        5 MySQL: Deadlock found when trying to get lock; try restarting transaction
+        one begins
+        5 MySQL: Deadlock found when trying to get lock; try restarting transaction
+        70 130 0
+        true 2 71 131 0
+        12 71 131 0
+
+        TEXT, 0], [$output, $status]);
+}
+
+// In requests: two take two rows in opposite order, with a function and as it was before there was one.
+$pdo->exec('delete from pep_stock');
+$pdo->exec('insert into pep_stock values (1, 0), (2, 0)');
+$program = build($functions . strtr(<<<'PEP'
+    fn both(first: int, second: int, pause: float): int {
+        lock(first)
+        time.sleep(pause)
+        lock(second)
+        add(first, 1)
+        add(second, 1)
+        first
+    }
+    fn answer(request: http.Request): string {
+        let first = request.query.toInt() ?? 1
+        if request.path == "/old" {
+            mysql.run("start transaction")
+            defer { mysql.run("rollback") }
+            both(first, 3 - first, 0.1)
+            mysql.run("commit")
+            return "old {first}"
+        }
+        if request.path == "/fails" {
+            return mysql.transaction(fn() { both(first, 3 - first, 0)
+                fail Short { id: first, left: [first] } }) catch { Short { left } -> "short {left[0]}" }
+        }
+        "new {mysql.transaction(fn() { both(first, 3 - first, if request.path == "/quick" { 0.001 } else { 0.1 }) }, if request.path == "/quick" { 100 } else { 3 })}"
+    }
+    mysql.use("ADDRESS")
+    http.serve("SERVER", fn(request) { http.text(answer(request)) })?
+    PEP, ['ADDRESS' => $address, 'SERVER' => '127.0.0.1:' . PORT]), 2);
+$server = proc_open(['taskset', '-c', '0-1', $program], [1 => ['file', "{$directory}/transactions", 'a'], 2 => ['file', "{$directory}/transactions", 'a']], $pipes);
+for ($try = 0; $try < 200 && !@fsockopen('127.0.0.1', PORT); $try++) {
+    usleep(20_000);
+}
+$amounts = static fn(): string => implode(' ', $pdo->query('select amount from pep_stock order by id')->fetchAll(PDO::FETCH_COLUMN));
+$twice = static function (string $path): array {
+    $sockets = [connect(), connect()];
+    foreach ($sockets as $i => $socket) {
+        fwrite($socket, request($path . ($i + 1)));
+    }
+    $answers = array_map(answer(...), $sockets);
+    sort($answers);
+
+    return $answers;
+};
+same('two transactions in each other\'s way', [['200 new 1', '200 new 2'], '2 2'], [$twice('/new?'), $amounts()]);
+$old = $twice('/old?');
+same('and the old way', [true, "500 Something went wrong here.\n", '3 3'], [str_starts_with($old[0], '200 old '), $old[1], $amounts()]);
+$sockets = array_map(static fn(): mixed => connect(), range(1, 30));
+$wrong = $count = 0;
+for ($round = 0; $round < 10; $round++) {
+    foreach ($sockets as $i => $socket) {
+        fwrite($socket, request(($i % 5 === 4 ? '/fails?' : '/quick?') . ($i % 2 + 1)));
+        $count += $i % 5 === 4 ? 0 : 1;
+    }
+    foreach ($sockets as $i => $socket) {
+        $wrong += answer($socket) === '200 ' . ($i % 5 === 4 ? 'short ' : 'new ') . ($i % 2 + 1) ? 0 : 1;
+    }
+}
+same('300 of 30 clients, each once', [0, ($count + 3) . ' ' . ($count + 3)], [$wrong, $amounts()]);
+proc_terminate($server);
+for ($try = 0; $try < 1000 && proc_get_status($server)['running']; $try++) {
+    usleep(10_000);
+}
+same('and nothing is left', [0, false], [$open(), str_contains((string) file_get_contents("{$directory}/transactions"), 'left owned memory')]);
 
 echo $failed === 0 ? "{$checks} checks passed (seed {$seed})\n" : "{$failed} of {$checks} checks failed (seed {$seed})\n";
 exit($failed === 0 ? 0 : 1);

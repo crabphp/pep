@@ -32,7 +32,7 @@
 
 // Whoever calls async.attempt or mysql.transaction waits for one piece, with this in the scratch memory of the call: 0 whether it
 // runs, 8 whether it has failed, as for async.map, 16 which of the two it is (1 or 2), 24 whether a transaction has to begin
-// again, 32 how many files and locks it has that are open, 40 the async.attempt around it, or 0, 48 the place for the result, and
+// again, 32 how many files and locks it has that are open, or how many tries are left, 40 the async.attempt around it, or 0, 48 the place for the result, and
 // from 72 on, only for async.attempt, a text with what the mistake said.
 
 // `id` means something only here, and the checker lets nobody else make one.
@@ -172,15 +172,17 @@ fn @async_piece(place: int) {
     @guarded(@code(@async_work), task)
     // After a mistake it may be that of the starter.
     @set(1, task + 512)
+    let group = @load(task + 336)
     // ATTEMPT: if @load(place + 8) == 1 { @async_mistake(task) }
     // Its connection to the database first, as its own pieces may wait for one.
     @task_settle()
-    let isRight = @async_settle() && @load(place + 8) != 1 // ATTEMPT: @async_give_back(task, isRight)
+    let isWhole = @async_settle()
+    // AGAIN: if !isWhole && place == group + 48 { @store(group + 24, 0) }
+    let isRight = isWhole && @load(place + 8) != 1 // ATTEMPT: @async_give_back(task, isRight)
     // Nothing waits from here on.
     if !isRight { @store(place + 8, 3) }
     let starter = @load(task + 296)
-    let root = @load(task + 344)
-    let group = @load(task + 336) // ALONE: let wasWrong = @load(starter + 280)
+    let root = @load(task + 344) // ALONE: let wasWrong = @load(starter + 280)
     @store(starter + 264, @load(starter + 264) - 1)
     @store(root + 304, @load(root + 304) - 1)
     @set(20, @get(20) - 1)
@@ -289,7 +291,8 @@ fn @async_attempt(work: int): int {
 
 // A piece somewhere in an async.attempt has just made a mistake, and nobody else has run since. The first one is what is told.
 fn @async_mistake(task: int) {
-    // ALONE MYSQL: if @load(task + 336) != 0 && @load(task + 288) == @load(task + 336) + 48 && @load(@load(task + 336) + 24) == 1 { return }
+    // Not when it is only to begin again.
+    // AGAIN: if @load(task + 336) != 0 && @load(task + 288) == @load(task + 336) + 48 && @load(@load(task + 336) + 24) == 1 { return }
     if @load(task + 360) != 0 {
         @unwatch(@load(task + 360))
         @call(3, @load(task + 360), 0, 0)
