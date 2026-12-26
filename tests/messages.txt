@@ -3293,3 +3293,8 @@ print(file.read("a") catch { file.Problem { path } if path == "a" -> "1", _ -> "
 ----
 1:52 Only an arm of a `match` has a condition. In a `catch` put the `if` behind the `->`, with an `else` for the rest.
 Write: file.Problem { path } -> if ... { ... } else { ... }
+====
+fn once(work: fn(): int fails E): int fails E { work()? }
+----
+1:31 There is no error `E`. When it is to stand for whatever another function fails with, it has to be in the `< >` behind the name of this one.
+Write: fn retry<E>(...) fails E {

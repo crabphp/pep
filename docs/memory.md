@@ -104,8 +104,8 @@ A worker looks for this once a second, and gives back one place in each round of
 A [piece](guide.md#work-that-runs-at-once) has a stack, owned memory and scratch memory of its own, like a request. Between two of them only copies go:
 
 - **In:** the function that it runs is copied into its scratch memory, with all that it remembers, before `async.start` comes back. From then on the starter may change or lose what it had. The functions of `async.map` are not copied, as the call that has them waits until all are over.
-- **Out:** the result is copied into the owned memory of the starter, whoever that is: word 1 of the runtime, which says where owned memory is, is that of the starter for this one copy. Nobody else uses it at that moment, as tasks only change where one waits, and the starter is there, as it waits for all of its pieces before it ends.
-- **To whoever waits:** `async.wait` copies it once more, like any function that gives back something from a `var`. `async.map` makes its list of the results themselves, copies that to the caller and frees it.
+- **Out:** the result, or what is known about the failure, is copied into the owned memory of the starter, whoever that is: word 1 of the runtime, which says where owned memory is, is that of the starter for this one copy. Nobody else uses it at that moment, as tasks only change where one waits, and the starter is there, as it waits for all of its pieces before it ends.
+- **To whoever waits:** `async.wait` copies it once more, like any function that gives back something from a `var`. `async.map` makes its list of the results themselves, or takes the first failure, copies that to the caller and frees all that the pieces have given.
 
 What `async.start` has kept is not freed one by one. It goes with all memory of the starter, so for a script it stays until the end.
 

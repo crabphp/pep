@@ -584,6 +584,9 @@ class Checker
                 throw new Problem($position, "`{$name}` is listed twice.");
             }
             $listed[$name] = true;
+            if (strlen($name) === 1 && $this->failuresOf($name) === null && !isset($this->structs[$name]) && !isset($this->given[$name]) && $this->program?->elsewhere($name, $position) === null) {
+                throw new Problem($position, "There is no error `{$name}`. When it is to stand for whatever another function fails with, it has to be in the `< >` behind the name of this one.", "fn retry<{$name}>(...) fails {$name} {");
+            }
             // Two sets may have an error in common.
             $fails += $this->failuresOf($name)?->errors() ?? ($this->isSet($name) ? $this->errorsOf($name) : [$name => $this->error($name, $position)]);
         }
