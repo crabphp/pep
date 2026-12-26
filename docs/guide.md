@@ -32,7 +32,7 @@ print(2 > 1)         // -> true
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
-- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`
+- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`
@@ -1763,7 +1763,7 @@ fn handle(request: http.Request): http.Response { http.text("{request.body.len}"
 http.serve("127.0.0.1:8080", handle, http.Settings { bodyLimit: 20 * 1048576, log: true })?
 ```
 
-- `bodyLimit` is how many bytes a body may have, up to 100 MB. A larger one is refused with the status 413. All of a body is in memory while its request is answered.
+- `bodyLimit` is how many bytes a body may have, up to 100 MB. A larger one is refused with the status 413. All of a body is in memory while its request is answered. With a `folder`, [large ones go there](#large-bodies) and can have up to 1 TB.
 - `log: true` prints a line for each answer: the time in UTC, the method, the path, the status, the bytes sent and the milliseconds it took, as in `2026-12-25T05:06:07Z GET /todos 200 312 0.42`. The query is left out, as it may have secrets. A request that could not be read has `-` for what is not known.
 - `stopLimit` is how many seconds requests that have started get when the server [stops](#running-it-for-real): 30, or 1 to 3600.
 - `ready` is a function that gets the address, such as `http://127.0.0.1:8080`, once clients can connect. With the port 0, as in `http.serve("127.0.0.1:0", ...)`, Linux takes a free one, and this and the line that is printed say which: `http.Settings { ready: fn(address) { print(address) } }`. The requests are answered when it is over, so it cannot ask the server itself. `http.start` does not call it, as it gives the address.
@@ -1783,7 +1783,7 @@ fn handle(request: http.Request): http.Response { http.text("Hello") }
 http.serve("127.0.0.1:8080", handle, http.Settings { problem: wrong })?
 ```
 
-It gets the status and its name, such as 413 and `Content Too Large`. That is the case after a mistake in the handler (500), for a request that cannot be read or is too large (400, 413, 414, 417, 431, 501, 505), and when a worker has no room for one more (503). The status stays what it was, whatever the response says. `http.client()` works in it, and `http.asked()` gives the request, as far as it is known, for example to look up the `Origin` in its `head`. After a mistake in the handler (500) that is all of it. Else `body` is always `""`, and so are `method`, `path` and `query` when the first line was wrong. `head` has the lines that came whole and right, up to the first that did not or that is too much: so also after too many cookies (431) the `Origin` is there when it came before them. In a test all of it is `""`. It may ask a database. After a mistake in it the client gets the plain text that it would have got without it.
+It gets the status and its name, such as 413 and `Content Too Large`. That is the case after a mistake in the handler (500), for a request that cannot be read or is too large (400, 413, 414, 417, 431, 501, 505, 507), and when a worker has no room for one more (503). The status stays what it was, whatever the response says. `http.client()` works in it, and `http.asked()` gives the request, as far as it is known, for example to look up the `Origin` in its `head`. After a mistake in the handler (500) that is all of it. Else `body` is always `""`, and so are `method`, `path` and `query` when the first line was wrong. `head` has the lines that came whole and right, up to the first that did not or that is too much: so also after too many cookies (431) the `Origin` is there when it came before them. In a test all of it is `""`. It may ask a database. After a mistake in it the client gets the plain text that it would have got without it.
 
 After a mistake in the handler `http.mistake()` says which one, for a report or an answer while you develop:
 
@@ -1845,6 +1845,61 @@ http.serve("127.0.0.1:8080", handle)?
 - Do not use `file` as the name to store it under: a stranger chose it.
 - The `body` of a file may be no text, and neither may what else a form or a query has in it. `isUtf8()` says so, before JSON stops the request.
 - A part of a form that is broken or cut off is left out.
+
+### Large bodies
+
+With a folder in the settings of the server, large bodies go into files there while they come in. An upload of several GB then needs a few hundred KB of memory:
+
+```pep server
+fn handle(request: http.Request): http.Response {
+    if request.method == "PUT" {
+        // Any other body, such as from `curl -T film.mp4 http://127.0.0.1:8080/films`.
+        http.saveBody(request, "films/" + crypto.token()) catch {
+            file.Problem { problem } -> return http.Response { status: 500, body: problem }
+        }
+    }
+    for upload in http.uploads(request) {
+        if upload.type != "video/mp4" { return http.Response { status: 422, body: "Only films" } }
+        http.saveUpload(upload, "films/" + crypto.token()) catch {
+            file.Problem { problem } -> return http.Response { status: 500, body: problem }
+        }
+    }
+    http.text("Thank you, {http.fields(request)["name"] ?? "stranger"}")
+}
+
+let folder = http.Folder { path: "incoming", fileLimit: 2 * 1073741824 }
+http.serve("127.0.0.1:8080", handle, http.Settings { bodyLimit: 5 * 1073741824, folder })?
+```
+
+- **Every file of a form** is then in a file. `path` of the `http.Upload` says where, and its `body` is always `""`. The text fields stay in memory, up to 1 MB of them, and a form can have 100 files.
+- **Any other body** is in a file when it has more than `from` bytes, or 1 MB without it. `file` of the request says where, and its `body` is `""` then. A smaller one is in `body` as always, and `file` is `""`.
+- `http.saveUpload(upload, path)` and `http.saveBody(request, path)` put it in its place, wherever it is now, so they also work without a folder and in a test. To look into a file first there is [`file.open`](#line-by-line), or `program.run`.
+- **What the handler does not take is deleted** when its request is over, also after a mistake. Nothing is left of a client that goes away in the middle. When the server itself was killed, it deletes what is left there at its next start.
+- The folder has to exist, and to be on the same disk as the place where the files go. Nobody else can read what is in it. Do not put it into a folder that `http.static` shows.
+- **The limits count while the bytes come in**, and the answer does not wait for the rest: 413 for more than the `bodyLimit` in all or the `fileLimit` in one file, and 507 when less than `free` bytes, or 100 MB without it, would stay free on the disk.
+- The handler starts when all has come. It can take as long as it needs, but for 30 seconds without a byte.
+
+In a test, `http.makeRequest` gives a request with everything in memory. With the folder it needs a server:
+
+```pep
+fn handle(request: http.Request): http.Response {
+    let upload = http.uploads(request).first() ?? return http.Response { status: 422 }
+    http.saveUpload(upload, "/tmp/pep-guide-in/film") catch { file.Problem { problem } -> return http.text(problem) }
+    http.text("{upload.file} {upload.path != ""}")
+}
+
+test "an upload goes to a file" {
+    file.makeFolder("/tmp/pep-guide-in")?
+    defer { file.deleteFolder("/tmp/pep-guide-in") catch { _ -> {} } }
+    let call = http.Call { url: "/", method: "POST", uploads: [http.Upload { name: "film", file: "a.mp4", body: "not really" }] }
+    assert handle(http.makeRequest(call)).body == "a.mp4 false"
+    let folder = http.Folder { path: "/tmp/pep-guide-in", fileLimit: 1000 }
+    let server = http.start(handle, http.Settings { bodyLimit: 2000, folder })
+    assert http.send(http.Call { ...call, url: server.address })?.body == "a.mp4 true"
+    assert file.read("/tmp/pep-guide-in/film")? == "not really"
+    assert file.list("/tmp/pep-guide-in")? == ["film"]
+}
+```
 
 ### Files
 
