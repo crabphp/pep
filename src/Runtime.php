@@ -615,7 +615,8 @@ final class Runtime
             $write = self::writeJson($type->item);
             $readItem = self::name('read_json', $type->item);
             $this->source .= 'fn ' . self::writeJson($type) . "(at: int, list: int): int {\n@store_byte(at, 91)\nvar to = at + 1\n"
-                . "for i in 0..@load(list + 8) {\nif i != 0 {\n@store_byte(to, 44)\nto += 1\n}\nto = {$write}(to, @item(list, i))\n}\n@store_byte(to, 93)\nto + 1\n}\n"
+                // Only a text looks whether there is room for it. So much is always left behind the limit that one item without any fits.
+                . "for i in 0..@load(list + 8) {\nif to > @get(48) { @no_memory() }\nif i != 0 {\n@store_byte(to, 44)\nto += 1\n}\nto = {$write}(to, @item(list, i))\n}\n@store_byte(to, 93)\nto + 1\n}\n"
                 // How many there will be is not known, so the list doubles when it is full.
                 . "fn {$read}(): int {\nif @json_open(91, @word(\"needs a list\")) == 0 { return 0 }\nvar room = 8\nvar list = @scratch(80)\nvar count = 0\nvar more = @json_first(93)\n"
                 . "while more == 1 {\nlet value = {$readItem}()\nif @get(52) != 0 { @json_item(count) }\n"
@@ -633,7 +634,7 @@ final class Runtime
             $isText = $type->key === Type::string();
             $kind = $isText ? 1 : 0;
             $this->source .= 'fn ' . self::writeJson($type) . "(at: int, map: int): int {\n@store_byte(at, 123)\nvar to = at + 1\n"
-                . "for i in 0..@load(map + 16) {\nlet entry = map + 32 + i * 32\nif @load(entry) >= 0 {\nif to != at + 1 {\n@store_byte(to, 44)\nto += 1\n}\n"
+                . "for i in 0..@load(map + 16) {\nif to > @get(48) { @no_memory() }\nlet entry = map + 32 + i * 32\nif @load(entry) >= 0 {\nif to != at + 1 {\n@store_byte(to, 44)\nto += 1\n}\n"
                 // The name of a field is always a text.
                 . ($isText ? 'to = @write_json_text(to, @load(entry + 8))' : "@store_byte(to, 34)\nto = @write_json_int(to + 1, @load(entry + 8))\n@store_byte(to, 34)\nto += 1")
                 . "\n@store_byte(to, 58)\nto = " . self::writeJson($type->value) . "(to + 1, @load(entry + 16))\n}\n}\n@store_byte(to, 125)\nto + 1\n}\n"

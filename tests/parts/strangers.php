@@ -21,3 +21,25 @@ $form = <<<'PEP'
     shown("Content-Disposition:")
     PEP;
 modes('lines without a colon in a form', $form, str_repeat("[f] [a] [application/octet-stream] [x]\n", 7));
+
+// A list of many small things becomes a text that is larger than the memory of a request. Only texts looked whether there is room, so it
+// went on into the memory of the next one. The name is long so that this needs few of them.
+$name = str_repeat('a', 2000);
+[$output, , $status] = program(<<<PEP
+    struct Row { {$name}: int }
+    let other = async.start(fn() {
+        time.sleep(0.5)
+        "still here"
+    })
+    fn written(count: int): string {
+        let outcome = async.attempt(fn() { json.write((0..count).map(fn(i) { Row { {$name}: i } })).len })
+        match outcome {
+            Done { value } -> "{value}"
+            Mistake { message } -> message
+        }
+    }
+    print(written(10))
+    print(written(140000))
+    print(async.wait(other))
+    PEP);
+same('JSON that is larger than memory', ["20071\nThere is not enough memory.\nstill here\n", 0], [$output, $status]);
