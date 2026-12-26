@@ -175,7 +175,7 @@ final class Type
         return self::$simple['nothing'] ??= new self('nothing');
     }
 
-    /** The code after it does not run, as with `return`. */
+    /** The code after it does not run, as with `return`. As the result of a function: one that does not come back. */
     public static function never(): self
     {
         return self::$simple['never'] ??= new self('never');
@@ -212,7 +212,7 @@ final class Type
         // In brackets where a `fails` could be of either of two functions.
         $inside = static fn(self $type, bool $isClear): string => $type->function === null || ($isClear && $type->function->fails === []) ? $type->name : "({$type->name})";
         $name = 'fn(' . implode(', ', array_map(static fn(self $type): string => $inside($type, true), $signature->parameters)) . ')'
-            . ($signature->result->hasValue() ? ": {$inside($signature->result, $fails === [])}" : '')
+            . ($signature->result === self::nothing() ? '' : ": {$inside($signature->result, $fails === [])}")
             . ($fails === [] ? '' : ' fails ' . implode(', ', array_keys($fails)));
 
         return $signature->result->functions[$key] = new self($name, function: new Signature($signature->parameters, $signature->result, $fails));

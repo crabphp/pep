@@ -19,7 +19,7 @@ print(2 > 1)         // -> true
 - [Lists](#lists) and [maps](#maps): `push`, `get`, `sorted`, `map`, `filter`, `find`, `has`, `merged`, `keys`
 - [Structs](#structs), [missing values](#missing-values), [enums](#enums): `...`, `?`, `none`, `if let`
 - [Match](#match), [if](#if), [loops](#loops): `match`, `for`, `while`, `break`, `continue`
-- [Functions](#functions): defaults, [as values](#functions-as-values), [`type`](#names-for-types), [`<T>`](#types-for-any-type), [that remember](#functions-that-remember)
+- [Functions](#functions): defaults, [as values](#functions-as-values), [`type`](#names-for-types), [`<T>`](#types-for-any-type), [that remember](#functions-that-remember), [`never`](#functions-that-do-not-come-back)
 - [Failures](#failures): `error`, `fail`, `fails`, `catch`, `?`; [passed on](#passing-on-the-failures-of-a-function) with `fails E`; [cleaning up](#cleaning-up): `defer`
 - [Tests](#tests): `test`, `assert`, `pep test`, `test.run`
 - [More than one file](#more-than-one-file): `use`, `pub`
@@ -802,6 +802,35 @@ let handle = auth(home, "secret")
 print(handle(Request { path: "/", token: "secret" }).body) // -> Welcome to /
 print(handle(Request { path: "/", token: "guess" }).status) // -> 401
 ```
+
+### Functions that do not come back
+
+A function that ends the program says `never` in the place of its result. It can stand wherever a value is wanted, as nothing goes on after it:
+
+```pep
+fn usage(problem: string): never {
+    program.warn("{problem}\nUsage: resize FILE [small|large]")
+    program.exit(2)
+}
+
+fn width(size: string): int {
+    match size {
+        "small" -> 200
+        "large" -> 1200
+        _ -> usage("There is no size {size}")
+    }
+}
+
+let file = program.args().get(0) ?? "a.jpg"
+let size = program.args().get(1) ?? "small"
+if program.args().len > 2 { usage("Too much") }
+print("{file}: {width(size)}")                 // -> a.jpg: 200
+```
+
+- So it can be behind a `??`, `let name = program.args().first() ?? usage("Which file?")`, an arm of a `match` or of a `catch`, one side of an `if`, and the end of a function with a result.
+- Its own last line does not come back either: it is `program.exit`, another function that is `never`, or a `while true` without a `break`. An `if` or a `match` there needs that on every side. It has no `return`.
+- It cannot fail, as a failure does come back. A function that makes an error gives it, and `fail` stands where it is called: `?? fail notFound(id)`.
+- No variable, field or parameter is a `never`, but a function in one can be: `stop: fn(string): never`.
 
 ## Failures
 

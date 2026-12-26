@@ -631,6 +631,9 @@ final class Generics
 
             return true;
         }
+        if ($type->isParameter && $actual === Type::never()) {
+            return false;
+        }
         if ($type->isParameter) {
             $types[spl_object_id($type)] ??= $actual;
 

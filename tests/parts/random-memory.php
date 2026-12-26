@@ -354,8 +354,8 @@ final class RandomMemory
         // Names for types, fields that are only named, and ways that end the program, which nothing takes.
         $pep .= "type TT = string\ntype TL = list<TT>\ntype TS = S\ntype TM = list<TS>\ntype TO = TT?\ntype TE = E\ntype TD = map<string, TT>\ntype TU = fn(TT): string\ntype TY = TU?\ntype TV = list<TU>\ntype TB = fn(TS): S fails XQ\ntype XP = Plain | Bad\ntype XQ = XP\n"
             . "fn makeS(t: TT, l: TL, n: int): S { TS { t, n, l } }\nfn makeE(t: string, l: list<string>): TE { if t.len % 2 == 0 { E.Two { t, l } } else { TE.Two { l\n t } } }\n"
-            . "fn sure(o: TO, t: string): string { o ?? if t.len < 0 { program.exit(9) } else { t } }\nfn longer(l: TL): TL {\nvar m = l\nm.push(\"z\")\nif m.len > 0 { return m }\nprogram.exit(9)\n}\n"
-            . "fn never(t: string, l: list<string>, s: S): S fails Plain, Bad {\nvar kept = l\nkept.push(t)\nif t.len % 2 == 0 { fail Plain }\nfail Bad { t, l: kept, s }\n}\ntype XB = Bad\nfn onlyBad(t: TT, l: TL, s: TS): string fails XB { fail Bad { t, s, l } }\n";
+            . "fn over(n: int): never {\nlet text = \"over {n}\"\nif text.len > 99 { program.exit(n) }\nwhile true { if text.len > 0 { program.exit(n) } }\n}\nfn sure(o: TO, t: string): string { o ?? if t.len < 0 { over(9) } else { t } }\nfn longer(l: TL): TL {\nvar m = l\nm.push(\"z\")\nif m.len > 0 { return m }\nprogram.exit(9)\n}\n"
+            . "fn always(t: string, l: list<string>, s: S): S fails Plain, Bad {\nvar kept = l\nkept.push(t)\nif t.len % 2 == 0 { fail Plain }\nfail Bad { t, l: kept, s }\n}\ntype XB = Bad\nfn onlyBad(t: TT, l: TL, s: TS): string fails XB { fail Bad { t, s, l } }\n";
         $php .= "function makeS(\$t, \$l, \$n) { return ['t' => \$t, 'l' => \$l, 'n' => \$n, 'o' => null, 'f' => 1.0]; }\nfunction makeE(\$t, \$l) { return [1, \$t, \$l]; }\nfunction sure(\$o, \$t) { return \$o ?? \$t; }\nfunction longer(\$l) { \$l[] = 'z'; return \$l; }\nfunction nothing(...\$given) {}\n";
         $this->result = 'T';
         for ($i = 0; $i < 3; $i++) {
@@ -710,7 +710,7 @@ final class RandomMemory
                 [$s, $o] = $this->value('S', $scope, 1, $functions);
                 // One in a function in this one would see the other.
                 $unused = $this->names++;
-                $pep .= ["assert never({$t}, {$l}, {$s}) fails\n", "assert onlyBad({$t}, {$l}, {$s}) fails Bad\n", "if ({$t}).len < 0 {\nvar gone{$unused} = {$l}\ngone{$unused}.push(({$s}).t)\nprogram.exit(9)\n}\n"][$which = mt_rand(0, 2)];
+                $pep .= ["assert always({$t}, {$l}, {$s}) fails\n", "assert onlyBad({$t}, {$l}, {$s}) fails Bad\n", "if ({$t}).len < 0 {\nvar gone{$unused} = {$l}\ngone{$unused}.push(({$s}).t)\nprogram.exit(9)\n}\n"][$which = mt_rand(0, 2)];
                 $php .= $which === 2 ? "nothing({$u});\n" : "nothing({$u}, {$m}, {$o});\n";
             }
             $type = 'TLSMOXIETLSMDGDGPQRRFFHJUUUVVWWYZBAAksuolwyzCCc'[mt_rand(0, 46)];
@@ -1166,7 +1166,12 @@ final class RandomMemory
                 // The other side ends the program, so it gives nothing.
                 [$t, $u] = $this->value('T', $scope, 0, $functions);
                 [$a, $b] = $this->value($type, $scope, $depth - 1, $functions);
-                return [mt_rand(0, 1) ? "if ({$t}).len < 0 { program.exit(9) } else { {$a} }" : "if ({$t}).len >= 0 { {$a} } else { print(\"never\")\nprogram.exit(9) }", "(strlen({$u}) < 0 ? null : {$b})"];
+                $over = ['program.exit(9)', 'over(9)', '[over][0](9)'][mt_rand(0, 2)];
+                return [[
+                    "if ({$t}).len < 0 { {$over} } else { {$a} }",
+                    "if ({$t}).len >= 0 { {$a} } else { print(\"never\")\n{$over} }",
+                    "(match ({$t}).len { -1 -> {$over}, _ -> { {$a} } })",
+                ][mt_rand(0, 2)], "(strlen({$u}) < 0 ? null : {$b})"];
             }
             $structs = array_values(array_filter($scope, static fn(array $v): bool => $v[1] === 'S'));
             if ($kind === 2 && $structs !== [] && ($type === 'T' || $type === 'L')) {

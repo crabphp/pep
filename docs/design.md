@@ -232,7 +232,7 @@ An error is a value as well, and then the same as a struct with its fields, in m
 
 Every function lists what it `fails` with. A failure that reaches the top of the script is printed, and the program ends with status 1.
 
-An arm or a `??` can leave with `return`, `break`, `continue`, `fail` or `program.exit(1)`. The last is a call, but the compiler knows that nothing comes after it. What stands after it is let through, as it can only be there for a compiler that did not know. In the script, which gives nothing back, a `return` would be a second way to say `program.exit(0)`, so it is refused. In a test it ends the test.
+An arm or a `??` can leave with `return`, `break`, `continue`, `fail` or `program.exit(1)`. The last is a call, but the compiler knows that nothing comes after it. A function of your own says the same with `never` as its result, and the compiler checks it: such a function must end in what does not come back, and has no `return` and no `fails`. `never` with a failure would be a second way to write `fail notFound(id)`. What stands after such a call is let through, as it can only be there for a compiler that did not know. In the script, which gives nothing back, a `return` would be a second way to say `program.exit(0)`, so it is refused. In a test it ends the test.
 
 `defer { ... }` is what has to happen on every way out of a block:
 

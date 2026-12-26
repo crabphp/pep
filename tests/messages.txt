@@ -3180,3 +3180,75 @@ Write: file.Problem -> ...
 Write: file.read(...) catch { file.Problem -> ... }
 5:12 This function can fail with `file.Problem`, and here it may not fail. Handle it in the function with `catch`.
 Write: file.Problem -> ...
+====
+# Functions that do not come back.
+fn usage(): never { program.warn("x") }
+fn a(): never { if 1 == 1 { program.exit(1) } }
+fn b(): never { while true { break } }
+fn c(): never { return }
+fn d(): never { file.read("a")? }
+fn e(): never { file.read("a")
+program.exit(1) }
+fn f(): never {}
+----
+1:21 `usage` is `never`, but it can come to its end here. Its last line has to be one that does not come back either: `program.exit`, another function that is `never`, or a `while true` without a `break`.
+Write: program.exit(1)
+2:17 `a` is `never`, but it can come to its end here. Its last line has to be one that does not come back either: `program.exit`, another function that is `never`, or a `while true` without a `break`.
+Write: program.exit(1)
+3:17 `b` is `never`, but it can come to its end here. Its last line has to be one that does not come back either: `program.exit`, another function that is `never`, or a `while true` without a `break`.
+Write: program.exit(1)
+4:17 This function is `never`, so it does not come back, and has no `return`. It ends the program.
+Write: program.exit(0)
+5:31 This function is `never`, so it does not come back, also not with `file.Problem`. Handle that here with `catch`, or let the function give the error, and write `fail` where it is called.
+Write: file.Problem -> ...
+6:17 `file.read` can fail with `file.Problem`. Handle it with `catch`, as a function that is `never` does not come back, also not with a failure.
+Write: file.read(...) catch { file.Problem -> ... }
+8:4 `f` is `never`, but it can come to its end here. Its last line has to be one that does not come back either: `program.exit`, another function that is `never`, or a `while true` without a `break`.
+Write: program.exit(1)
+====
+error Bad
+fn a(): never { fail Bad }
+fn b(): never fails Bad { fail Bad }
+let c: fn(): never fails Bad = b
+----
+2:17 This function is `never`, so it does not come back, also not with `Bad`. Handle that here with `catch`, or let the function give the error, and write `fail` where it is called.
+Write: Bad -> ...
+3:21 A function that is `never` does not come back, also not with a failure. Let it give the error, and write `fail` where it is called.
+Write: ): Bad {
+4:26 A function that is `never` does not come back, also not with a failure. Let it give the error, and write `fail` where it is called.
+Write: ): Bad {
+====
+let a: never = 1
+fn f(x: never) {}
+struct S { a: never? }
+fn g(): list<never> { [] }
+fn h(): noreturn { program.exit(1) }
+----
+1:8 No value is a `never`. It is only the result of a function that does not come back, as it ends the program.
+Write: fn usage(): never {
+2:9 No value is a `never`. It is only the result of a function that does not come back, as it ends the program.
+Write: fn usage(): never {
+3:15 No value is a `never`. It is only the result of a function that does not come back, as it ends the program.
+Write: fn usage(): never {
+4:14 No value is a `never`. It is only the result of a function that does not come back, as it ends the program.
+Write: fn usage(): never {
+5:9 No value is a `never`. It is only the result of a function that does not come back, as it ends the program.
+Write: fn usage(): never {
+====
+fn usage(): never { program.exit(1) }
+let x = usage()
+print(usage())
+let f = usage
+let y = f()
+let z = async.start(usage)
+let k = async.start(fn() { usage() })
+while true {}
+print("after")
+----
+2:9 `usage` does not come back, so this never gets a value. Write the call on a line of its own.
+3:7 `usage` does not come back, so this never gets a value. Write the call on a line of its own.
+5:9 `f` does not come back, so this never gets a value. Write the call on a line of its own.
+6:21 `async.start` needs a `fn(): T fails E`, and this is a `fn(): never`.
+Write: fn usage(): T fails E {
+7:21 A piece of work has to give something, as that is what is waited for, and this one can end without. Give `true` at its end when it only does something.
+9:1 This is never reached.

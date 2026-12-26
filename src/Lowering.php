@@ -2076,7 +2076,7 @@ final class Lowering
         $arguments = $this->arguments($node);
         $this->sayCaller($node);
         $this->add(new Ir\Call($result, $function, $arguments));
-        if ($function === 'program.exit') {
+        if ($function === 'program.exit' || ($this->program->functions[$function] ?? null)?->result === Type::never()) {
             $this->end(new Over());
         }
     }
@@ -2136,6 +2136,9 @@ final class Lowering
         $given = $this->operands([$callee, ...$node->arguments]);
         $this->sayCallerOf($this->program->types[$callee], $node->position);
         $this->add(new Ir\CallValue($result, $given[0], array_slice($given, 1), Type::$canRemember));
+        if ($this->program->types[$callee]->function?->result === Type::never()) {
+            $this->end(new Over());
+        }
     }
 
     /** @return array<string, Type> What a call can fail with. */

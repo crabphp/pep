@@ -496,9 +496,24 @@ class Checker
         foreach ($declaration->parameters as $parameter) {
             $parameters[] = $this->type($parameter->type);
         }
-        $result = $declaration->result === null ? Type::nothing() : $this->type($declaration->result);
+        return new Signature($parameters, $this->resultOf($declaration->result, $declaration->fails), $this->errors($declaration->fails), array_filter(array_column($declaration->parameters, 'default')) === [] ? [] : self::defaultsOf($declaration));
+    }
 
-        return new Signature($parameters, $result, $this->errors($declaration->fails), array_filter(array_column($declaration->parameters, 'default')) === [] ? [] : self::defaultsOf($declaration));
+    /**
+     * What a function gives. Only here can a `never` stand.
+     *
+     * @param list<array{Position, string}> $fails
+     */
+    private function resultOf(?TypeName $name, array $fails): Type
+    {
+        if ($name?->name !== 'never' || $name->of !== [] || $name->isMaybe) {
+            return $name === null ? Type::nothing() : $this->type($name);
+        }
+        if ($fails !== []) {
+            throw new Problem($fails[0][0], 'A function that is `never` does not come back, also not with a failure. Let it give the error, and write `fail` where it is called.', "): {$fails[0][1]} {");
+        }
+
+        return Type::never();
     }
 
     /** @return array<int, Expression> By the number of the parameter. */
@@ -633,7 +648,7 @@ class Checker
             return $type->inner === null ? Type::maybe($type) : throw new Problem($name->position, "`{$name->name}` is {$type->described()}, which may be missing already. Remove the `?`.", $name->name);
         }
         if ($name->name === 'fn') {
-            $type = Type::function(new Signature(array_map($this->type(...), $name->of), $name->result === null ? Type::nothing() : $this->type($name->result), $this->errors($name->fails)));
+            $type = Type::function(new Signature(array_map($this->type(...), $name->of), $this->resultOf($name->result, $name->fails), $this->errors($name->fails)));
             $fails = array_column($name->fails, 1);
             if (array_any($fails, fn(string $error): bool => $this->isSet($error))) {
                 Type::$failing += [$type->name => implode(', ', $fails)];
@@ -684,11 +699,13 @@ class Checker
             'list', 'array', 'vec' => 'list<int>',
             'dict', 'hash', 'object', 'hashmap' => 'map<string, int>',
             'function', 'func', 'callable', 'closure' => 'fn(int): string',
+            'never', 'noreturn' => 'fn usage(): never {',
             default => $this->program?->elsewhere($name->name, $name->position),
         };
         $message = match (strtolower($name->name)) {
             'list' => 'A list needs the type of its items.',
             'void' => 'A function that gives nothing back has no result type.',
+            'never', 'noreturn' => 'No value is a `never`. It is only the result of a function that does not come back, as it ends the program.',
             'function', 'func', 'callable', 'closure' => 'The type of a function says what it takes and gives.',
             default => "There is no type `{$name->name}`.",
         };
@@ -792,6 +809,9 @@ class Checker
         $before = count($this->problems);
         $wants = $result->hasValue();
         $type = $this->block($body, $wants, $result);
+        if ($result === Type::never() && $type !== null && $type !== $result && $before === count($this->problems)) {
+            throw new Problem($body->statements[count($body->statements) - 1]->position ?? $position, "{$who} is `never`, but it can come to its end here. Its last line has to be one that does not come back either: `program.exit`, another function that is `never`, or a `while true` without a `break`.", 'program.exit(1)');
+        }
         if ($wants && $type !== null && $type !== Type::never() && $type !== $result && $before === count($this->problems)) {
             $last = $body->statements[count($body->statements) - 1] ?? null;
             throw new Problem(
@@ -824,7 +844,7 @@ class Checker
             $parameters[] = $parameter->type !== null ? $this->type($parameter->type) : $wanted->parameters[$index]
                 ?? throw new Problem($parameter->position, "Nothing here says what `{$parameter->name}` is, so it needs a type.", "{$parameter->name}: int");
         }
-        $result = $node->result !== null ? $this->type($node->result) : $wanted?->result ?? Type::nothing();
+        $result = $node->result !== null ? $this->resultOf($node->result, $node->fails) : $wanted?->result ?? Type::nothing();
         $isFound = $node->fails === [] && $expected?->takesAnyFailure() === true;
         $signature = new Signature($parameters, $result, $node->fails !== [] ? $this->errors($node->fails) : ($isFound ? [] : $wanted?->fails ?? []));
 
@@ -905,7 +925,7 @@ class Checker
             try {
                 $given = $this->statement($statement, $wants && $index === $last, $expected);
                 $type = $type !== Type::never() || ($runs && !$isOver) ? $given : $type;
-                $isOver = $isOver || ($given === Type::never() && self::endsProgram($statement));
+                $isOver = $isOver || ($given === Type::never() && $this->endsProgram($statement));
             } catch (Problem $problem) {
                 $this->problems[] = $problem;
                 $type = null;
@@ -917,13 +937,13 @@ class Checker
         return $type;
     }
 
-    /** Whether one of the ways through this ends with `program.exit`. */
-    private static function endsProgram(?Node $node): bool
+    /** Whether one of the ways through this ends with `program.exit`, or with a function that is `never`. */
+    private function endsProgram(?Node $node): bool
     {
-        $last = static fn(?Block $block): bool => $block !== null && $block->statements !== [] && self::endsProgram($block->statements[count($block->statements) - 1]);
+        $last = fn(?Block $block): bool => $block !== null && $block->statements !== [] && $this->endsProgram($block->statements[count($block->statements) - 1]);
 
         return match (true) {
-            $node instanceof Call => $node->function === 'program.exit',
+            $node instanceof Call, $node instanceof CallValue, $node instanceof MethodCall => ($this->types[$node] ?? null) === Type::never(),
             $node instanceof IfElse, $node instanceof IfLet => $last($node->then) || $last($node->else),
             $node instanceof MatchOn, $node instanceof CatchFailures => array_any($node->arms, static fn(MatchArm|CatchArm $arm): bool => $last($arm->body)),
             default => false,
@@ -1331,6 +1351,9 @@ class Checker
             throw new Problem($node->position, 'A default gives a value, and has nothing to return from.');
         }
         $result = $this->function->result;
+        if ($result === Type::never()) {
+            throw new Problem($node->position, 'This function is `never`, so it does not come back, and has no `return`. It ends the program.', 'program.exit(' . ($node->value instanceof Integer ? $node->value->value : 0) . ')');
+        }
         if ($result === Type::anything()) {
             throw new Problem($node->position, 'With a `return` in it, this function has to say what it gives.', 'fn(x): int {');
         }
@@ -1393,6 +1416,9 @@ class Checker
         $missing = $this->function === null ? [] : array_diff_key($errors, $this->function->fails);
         if ($missing !== [] && ($this->isDefault || $this->ofParameter !== null)) {
             throw new Problem($position, 'A default cannot fail, and this one can with ' . self::names($missing) . '. Handle it here with `catch`.', self::armFor($missing) . ' -> ...');
+        }
+        if ($missing !== [] && $this->function->result === Type::never()) {
+            throw new Problem($position, 'This function is `never`, so it does not come back, also not with ' . self::names($missing) . '. Handle that here with `catch`, or let the function give the error, and write `fail` where it is called.', self::armFor($missing) . ' -> ...');
         }
         if ($missing !== [] && $this->isGivenAway) {
             throw new Problem($position, 'Where this function goes, nothing handles ' . self::names($missing) . '. Handle it here with `catch`.', self::armFor($missing) . ' -> ...');
@@ -1474,6 +1500,7 @@ class Checker
         return new Problem($node->position, $who . match (true) {
             $this->isDeferred => ' Handle it with `catch`, as a `defer` cannot pass it on.',
             $this->isDefault, $this->ofParameter !== null => ' Handle it with `catch`, as a default cannot fail.',
+            $this->function->result === Type::never() => ' Handle it with `catch`, as a function that is `never` does not come back, also not with a failure.',
             $this->isGivenAway => ' Handle it with `catch`, as nothing does where this function goes.',
             default => ' Handle it with `catch`. To pass it on with `?`, this function has to say `fails ' . implode(', ', array_keys($this->function->fails + $fails)) . '`.',
         }, $write);
@@ -2131,7 +2158,8 @@ class Checker
         }
         if (!$type->hasValue()) {
             throw new Problem($node->position, match (true) {
-                $type === Type::never() && $node instanceof Call => 'The program ends here, so this never gets a value.',
+                $type === Type::never() && $node instanceof Call && $node->function === 'program.exit' => 'The program ends here, so this never gets a value.',
+                $type === Type::never() && ($node instanceof Call || $node instanceof CallValue || $node instanceof MethodCall) => self::nameOf($node) . ' does not come back, so this never gets a value. Write the call on a line of its own.',
                 $node instanceof Call, $node instanceof CallValue, $node instanceof MethodCall => self::nameOf($node) . ' gives no value back.',
                 $node instanceof Propagate, $node instanceof CatchFailures => self::nameOf($node->call) . ' gives no value back.',
                 $node instanceof Fail => 'A `fail` leaves here, so this never gets a value.',
