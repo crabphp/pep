@@ -2304,7 +2304,7 @@ test "a request and its answer go through" {
 
 - `http.passOn(headers)` leaves out what is about one connection only: `Connection` and all that it names, `Keep-Alive`, `Proxy-Connection`, `Proxy-Authenticate`, `Proxy-Authorization`, `TE`, `Trailer`, `Transfer-Encoding` and `Upgrade`. Also `Host`, `Content-Length` and `Expect`, which Pep writes itself. All others stay in their order, also those that are there twice. The `headers` of an answer have been through it already.
 - What was a `Content-Length` stays one, and anything else goes on in chunks. When the other server breaks off in the middle, the client sees that too, and the log says so.
-- When the client leaves, the call is closed at once, also when it waits.
+- When the client leaves, the call is closed at once, also when it waits. A client that closes only its own side and still listens counts as one that has left.
 - After the head, `seconds` is how long the other server may be silent. For [events](#answers-piece-by-piece) give it more, such as 3600.
 - The body of the request is there as a whole before the handler starts. With an [`http.Folder`](#large-bodies) in the settings a large one is in a file: add `file: request.file` to the call, and it goes on from there.
 - WebSockets do not go through.

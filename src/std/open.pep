@@ -441,8 +441,13 @@ fn @open_pass(o: int) {
     let r = @load(@get(46) + 448)
     @stream_send_bytes(r, 0, 0)
     while true {
-        // When the client leaves, nobody has to wait for the next piece.
+        // When the client leaves, nobody has to wait for the next piece. What it has said since is for the loop, but that can be its end.
         @store(r + 168, o)
+        if @open_is_left(@load(r + 8), @get(46), @load(r + 16)) {
+            @store(r + 168, 0)
+            @stream_lost(r)
+            @stream_leave()
+        }
         let got = @open_next(o)
         @store(r + 168, 0)
         if @load(r + 24) == 1 { @stream_leave() }
@@ -450,6 +455,14 @@ fn @open_pass(o: int) {
         if got == 3 { @stop(@place(@word("")), @join(@word("The answer that is passed on here broke off: "), @open_said(o))) }
         @stream_send_bytes(r, @load(o + 120), @load(o + 128))
     }
+}
+
+// Whether the client of an answer that is passed on has closed its side. It could still be listening, but a browser that has left looks the same, and
+// the other server may have nothing to say for hours. So it counts as gone, as with most gateways.
+fn @open_is_left(s: int, task: int, socket: int): bool {
+    let r = @load(task + 448)
+    // recvfrom: looks without taking, and without waiting.
+    r != 0 && @load(r + 168) != 0 && @syscall(45, socket, s + 1024, 1, 66, 0, 0) == 0
 }
 
 // The client of a stream has left while that waits for a piece. It goes on at once, and finds that its time is over.

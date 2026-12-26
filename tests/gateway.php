@@ -200,6 +200,18 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     socket_set_option(@socket_import_stream($client), SOL_SOCKET, SO_LINGER, ['l_onoff' => 1, 'l_linger' => 0]);
     fclose($client);
     same("{$how}: who leaves is not waited for", ['', true], [(string) fread($socket, 1), microtime(true) - $start < 0.3 ?: microtime(true) - $start]);
+    // The usual end of a connection, while nothing comes, and before the first piece.
+    foreach (["HTTP/1.1 200 OK\r\n\r\ndata: 1\n\n", "HTTP/1.1 200 OK\r\n\r\n"] as $bytes) {
+        [$client, $socket] = $through($get('/x'));
+        fwrite($socket, $bytes);
+        response($client, true);
+        str_ends_with($bytes, "\n\n") && !str_ends_with($bytes, "\r\n") && fread($client, 20);
+        usleep(20_000);
+        $start = microtime(true);
+        stream_socket_shutdown($client, STREAM_SHUT_RDWR);
+        fclose($client);
+        same("{$how}: nor who only says goodbye", ['', true], [(string) fread($socket, 1), microtime(true) - $start < 0.3 ?: microtime(true) - $start]);
+    }
 
     // A slow client holds up the other side, and nothing piles up in between.
     $atFirst = $most();

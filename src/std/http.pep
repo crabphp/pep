@@ -994,7 +994,7 @@ fn @http_ready(s: int, socket: int, events: int) {
         return
     }
     // FILES: if @load(c + 96) != 0 { @http_send_rest(s, c, socket) }
-    // FILES: if @load(c) == 0 || @load(c + 96) != 0 { return }
+    // FILES: if @load(c) == 0 || @load(c + 96) != 0 { return } // OPEN: if @load(c + 64) != 0 && @open_is_left(s, @load(c + 64), socket) { // OPEN: @http_close(s, socket) // OPEN: return }
     if @load(c + 64) != 0 {
         // Its request is not answered yet. When the client is gone, nobody wants the answer any more;
         // else there is the next request already, and Linux would say so again and again.
