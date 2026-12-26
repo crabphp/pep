@@ -87,7 +87,7 @@ $lines = explode("\n", rtrim($output, "\n"));
 same('random addresses', [count($all), '', 0], [count($lines), $errors, $status]);
 $read = preg_grep('/^(?:has|does) /', $lines, PREG_GREP_INVERT) ?: [];
 same('some can be read', true, count($read) > 50 && count($read) < 1_400 ?: count($read));
-same('and are the same again', [], array_values(array_filter($read, static fn(string $line): bool => preg_match('~^[a-z][^| ]*\|[^ ]*\|(?:[a-z0-9._-]+|\[[0-9a-f:]+\])\|\d+\|/[!-\x7e]* [a-z]+://\S+ [a-z]+://[!-\x7e]+$~D', $line) !== 1)));
+same('and are the same again', [], array_values(array_filter($read, static fn(string $line): bool => preg_match('~^[a-z][^| ]*\|[^ ]*\|(?:[a-z0-9._-]+|\[[0-9a-f:]+\])\|\d+\|/[!-\x7e]* [a-z][a-z0-9+.-]*://\S+ [a-z][a-z0-9+.-]*://[!-\x7e]+$~D', $line) !== 1)));
 
 same('made and compared', [<<<'TEXT'
     https://example.com/a%20b%3Fc?q=red%20crab&n=1%262#top
