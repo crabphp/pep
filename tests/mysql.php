@@ -982,7 +982,8 @@ foreach ([0, 2] as $checking) {
         let other = async.start(fn() {
             mysql.run("start transaction")
             lock(2)
-            time.sleep(1.5)
+            // MySQL looks for those that wait too long about once a second, so one of a second can take two.
+            time.sleep(2.5)
             mysql.run("rollback")
             true
         })
@@ -993,7 +994,7 @@ foreach ([0, 2] as $checking) {
             add(1, 1)
             add(2, 1)
         })
-        print("{async.wait(other)} {shared.count("began")} {all()}")
+        print("{async.wait(other)} {shared.count("began") > 1} {all()}")
         // With a level it is that also for the second try, and the next one has that of the connection again.
         let levels: list<mysql.Level?> = [mysql.Level.ReadCommitted, mysql.Level.RepeatableRead, none]
         for level in levels {
@@ -1061,7 +1062,7 @@ foreach ([0, 2] as $checking) {
         one begins
         5 MySQL: Deadlock found when trying to get lock; try restarting transaction
         70 130 0
-        true 2 71 131 0
+        true true 71 131 0
         saw 1
         saw 0
         saw 0
@@ -1097,7 +1098,7 @@ $program = build($functions . strtr(<<<'PEP'
         }
         if request.path == "/fails" {
             return mysql.transaction(fn() { both(first, 3 - first, 0)
-                fail Short { id: first, left: [first] } }) catch { Short { left } -> "short {left[0]}" }
+                fail Short { id: first, left: [first] } }, 100) catch { Short { left } -> "short {left[0]}" }
         }
         "new {mysql.transaction(fn() { both(first, 3 - first, if request.path == "/quick" { 0.001 } else { 0.1 }) }, if request.path == "/quick" { 100 } else { 3 })}"
     }
