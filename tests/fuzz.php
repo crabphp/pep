@@ -162,6 +162,25 @@ function requests(string $bytes): array
     return $all;
 }
 
+/** The same answers with a length in place of chunks, as those are cut in another way each time. One that is broken stays as it is. */
+function whole(string $answers): string
+{
+    $mark = "\r\nTransfer-Encoding: chunked";
+    for ($from = 0; ($at = strpos($answers, $mark, $from)) !== false; $from = $at + 1) {
+        $start = strpos($answers, "\r\n\r\n", $at) + 4;
+        $body = '';
+        for ($next = $start; preg_match('/\G([0-9A-F]+)\r\n/', $answers, $size, 0, $next) === 1 && $size[1] !== '0'; $next += strlen($size[0]) + strlen($part) + 2) {
+            $part = substr($answers, $next + strlen($size[0]), (int) hexdec($size[1]));
+            $body .= $part;
+        }
+        if (substr($answers, $next, 5) === "0\r\n\r\n") {
+            $answers = substr($answers, 0, $at) . "\r\nContent-Length: " . strlen($body) . substr($answers, $at + strlen($mark), $start - $at - strlen($mark)) . $body . substr($answers, $next + 5);
+        }
+    }
+
+    return $answers;
+}
+
 if (($argv[3] ?? '') === 'show') {
     echo (new Damage((int) $argv[1]))->make((int) $argv[2]);
     exit;
@@ -182,6 +201,8 @@ $source = <<<'PEP'
     // Everything of the library that reads what a stranger wrote.
     fn handle(request: http.Request): http.Response {
         if request.path == "/hello" { return http.text("Hello") }
+        // Some wait, so that what comes behind them has to wait too.
+        if request.path.contains("b") { time.sleep(0.0) }
         if request.path.startsWith("/static") {
             if let file = http.static(http.Request { ...request, path: request.path.slice(7) }, "DIRECTORY/public") { return file }
         }
@@ -212,7 +233,12 @@ $source = <<<'PEP'
             let sent = SENT
             all += told("upload", upload.name + "|" + upload.file + "|" + upload.type + "|" + sent)
         }
-        http.text(all)
+        if request.path != "/" || request.method == "HEAD" { return http.text(all) }
+        http.stream([], fn(send) {
+            send(all.slice(0, 100))
+            time.sleep(0.0)
+            send(all.slice(100))
+        })
     }
 
     http.serve("127.0.0.1:0", handle, http.Settings { FOLDERbodyLimit: 60000 })?
@@ -276,13 +302,14 @@ $ask = static function (string $name, string $bytes, int $size) use ($ports): ?s
         }
     }
 
-    return str_replace("HTTP/1.1 100 Continue\r\n\r\n", '', (string) preg_replace('/^Date: .*\r\n/m', '', $all));
+    return whole(str_replace("HTTP/1.1 100 Continue\r\n\r\n", '', (string) preg_replace('/^Date: .*\r\n/m', '', $all)));
 };
 /** @return list<array{int, string}> The status and the body of each answer. */
 $answers = static function (string $all): array {
     $found = [];
     while (preg_match('/^HTTP\/1\.1 (\d+) [^\r]*\r\n(.*?)\r\n\r\n/s', $all, $head) === 1) {
-        $length = preg_match('/^Content-Length: (\d+)/m', $head[2], $size) === 1 ? (int) $size[1] : 0;
+        // A stream for HTTP/1.0 ends with the connection.
+        $length = preg_match('/^Content-Length: (\d+)/m', $head[2], $size) === 1 ? (int) $size[1] : ($head[1] === '200' ? strlen($all) : 0);
         $body = substr($all, strlen($head[0]), $length);
         // An answer to HEAD has none.
         $isHead = str_starts_with($body, 'HTTP/1.1 ') || $body === '';

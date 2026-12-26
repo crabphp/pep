@@ -1842,7 +1842,7 @@ http.serve("127.0.0.1:8080", handle)?
 
 - `http.fields(request)` is a `map<string, string>` of the text fields of a form, whichever way it was sent. Of a name that is there twice the last counts.
 - `http.uploads(request)` is a `list<http.Upload>` of the files in a form with `enctype="multipart/form-data"`. `name` is the field, `file` the name of the file without folders, `type` what the client says it is, and `body` its bytes, exactly as they were sent. A field in which nobody chose a file is not there.
-- Do not use `file` as the name to store it under: a stranger chose it.
+- Do not use `file` as the name to store it under: a stranger chose it. It has no `/` and no `\` in it and is not `..`, but it can be `.htaccess`, have a new line or a zero byte in it, or be the name of another file.
 - The `body` of a file may be no text, and neither may what else a form or a query has in it. `isUtf8()` says so, before JSON stops the request.
 - A part of a form that is broken or cut off is left out.
 
@@ -1873,7 +1873,7 @@ http.serve("127.0.0.1:8080", handle, http.Settings { bodyLimit: 5 * 1073741824, 
 
 - **Every file of a form** is then in a file. `path` of the `http.Upload` says where, and its `body` is always `""`. The text fields stay in memory, up to 1 MB of them, and a form can have 100 files.
 - **Any other body** is in a file when it has more than `from` bytes, or 1 MB without it. `file` of the request says where, and its `body` is `""` then. A smaller one is in `body` as always, and `file` is `""`.
-- `http.saveUpload(upload, path)` and `http.saveBody(request, path)` put it in its place, wherever it is now, so they also work without a folder and in a test. To look into a file first there is [`file.open`](#line-by-line), or `program.run`.
+- `http.saveUpload(upload, path)` and `http.saveBody(request, path)` put it in its place in one step, wherever it is now, so they also work without a folder and in a test. To look into a file first there is [`file.open`](#line-by-line), or `program.run`.
 - **What the handler does not take is deleted** when its request is over, also after a mistake. Nothing is left of a client that goes away in the middle. When the server itself was killed, it deletes what is left there at its next start.
 - The folder has to exist, and to be on the same disk as the place where the files go. Nobody else can read what is in it. Do not put it into a folder that `http.static` shows.
 - **The limits count while the bytes come in**, and the answer does not wait for the rest: 413 for more than the `bodyLimit` in all or the `fileLimit` in one file, and 507 when less than `free` bytes, or 100 MB without it, would stay free on the disk.
@@ -2128,6 +2128,17 @@ WantedBy=multi-user.target
 
 **In front.** The server has no HTTPS. Let it listen on `127.0.0.1` and put a proxy such as Caddy there, which has the certificate and closes slow clients. `http.client()` is then the proxy.
 
+**What strangers can hold on to.** The server refuses what it cannot read or what two programs could read differently, such as a request with a length and chunks. These limits are generous, so make them smaller where you can, mostly in the proxy:
+
+- A connection has 30 seconds to send a request, from its first byte on, and up to the `bodyLimit` of memory meanwhile. A thousand clients that each send 1 MB slowly need 1 GB. So keep the `bodyLimit` small, limit in the proxy how many connections one address can have, and let it collect a body before it passes it on, as nginx does.
+- With an [`http.Folder`](#large-bodies) there is no limit for all of a body, only for 30 seconds in which nothing comes. Who sends a byte now and then keeps a connection and its files for days: a proxy with a limit for the whole request ends that. All that is on its way at one moment has to fit on the disk, of which `free` bytes are never used.
+- Each connection is an open file, and so is each file of a form that comes into a folder, up to 100 of them. `LimitNOFILE=100000` in the unit is enough for most. When none are left, new clients wait, and what the handler opens fails.
+- A client that takes its answer slowly keeps all of it in memory until then, but for files and [streams](#answers-piece-by-piece). It is left when it takes nothing for 30 seconds.
+- Nothing ends a handler that works for long. One that counts for a second, without waiting for anything, holds up all other requests of its worker for as long.
+- Headers such as `X-Forwarded-For` come from whoever sends them. Let the proxy replace them, and not add to them.
+- A client that sends more behind a request with `Connection: close`, or behind one in HTTP/1.0, can lose the end of the answer.
+- With `retries` a call can take `seconds` and up to `pauseLimit` again for each try, as the other server likes, and the request waits as long.
+
 ## Calling other services
 
 ```pep client
@@ -2257,7 +2268,7 @@ while true {
 ```
 
 - A piece is what has arrived by then, up to 192 KB. The network cuts and joins as it likes, so look for the ends of lines yourself.
-- `seconds` is the time until the head is there, and then again for each piece. There is no limit for all of it.
+- `seconds` is the time until the head is there, and then again for each piece. There is no limit for all of it, neither in time nor in bytes, so stop with `http.close(answer)` when a server that you do not know sends too much. `http.download` has a limit for the bytes, and none for the time.
 - `http.read` fails with `http.Failed` when the answer breaks off, so one that ends with `none` is whole.
 - The connection is closed after the last piece, by `http.close(answer)`, and at the end of the request. A script that opens many and does not read them to their end closes them itself. Only one piece of work can read an answer at a time.
 
