@@ -392,13 +392,11 @@ foreach (['2026-02-28 23:59:59', '2024-02-29 00:00:00', '1970-01-01 00:00:00', '
 same('dates that are none', array_fill(0, 6, 200), array_map($since, ['', 'yesterday', 'Sat, 99 Feb 2099 00:00:00 GMT', 'Sat, 28 Fex 2099 00:00:00 GMT', 'Sat, 28 Feb 2099 00:00:00 ABC', 'Sat, 28 Feb 2099 25:00:00 GMT']));
 $r = $file('/none', 'If-Modified-Since: ' . $date($time) . "\r\n");
 same('304 has the date and no body', [true, false, ''], [isset($r[1]['last-modified']), isset($r[1]['content-length']), $r[2]]);
-ftruncate($handle = fopen("{$public}/giant", 'w'), 104857600);
-$r = $file('/giant');
-same('the largest file', [200, 104857600, ''], [$r[0], strlen($r[2]), trim($r[2], "\0")]);
-unset($r);
-ftruncate($handle, 104857601);
+ftruncate($handle = fopen("{$public}/giant", 'w'), 104857601);
 fclose($handle);
-same('a file that is too large', 500, $file('/giant')[0]);
+$r = $file('/giant');
+same('a file of more than 100 MB', [200, 104857601, ''], [$r[0], strlen($r[2]), trim($r[2], "\0")]);
+unset($r);
 unlink("{$public}/giant");
 same('a folder that is not there', 500, ask($get('/nowhere'), $port)[0]);
 $watcher = proc_get_status($process)['pid'];
@@ -418,7 +416,6 @@ $isLine = static fn(string $line): bool => preg_match('~^\d{4}-\d\d-\d\dT\d\d:\d
 $others = array_values(array_unique(array_filter($lines, static fn(string $line): bool => !$isLine($line))));
 same('what is in the log beside its lines', [
     "Listening on http://127.0.0.1:{$port}",
-    'server.pep:35:16  The file for /giant is too large for http.static: 104857601 bytes, and it reads all of it at once.',
     "server.pep:40:44  There is no folder `{$directory}/nothing` for http.static. A name without a / at its start counts from where the program was started.",
 ], $others);
 same('a path is written so that a terminal takes it as text', true, str_contains($log, ' GET /%C3%A9.css 200 '));

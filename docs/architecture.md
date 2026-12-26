@@ -88,7 +88,9 @@ TLS is version 1.3 with X25519 or P-256, and ChaCha20-Poly1305 or AES-GCM. ChaCh
 
 A certificate has to lead to a root of this machine through any of those that the server sent, in any order, as real servers send too many or in the wrong one. The [guide](guide.md#calling-other-services) says what TLS does not protect against. `tests/client.php` has servers that break the rules, one by one and at random, and `tests/online.php` compares with curl on real ones. Programs that never call anybody are the same to the byte as before. One that does is 126 KB and takes 0.5 seconds to compile.
 
-`http.static` leaves the question whether a file is inside of the folder to Linux, with `openat2`, so it needs Linux 5.6. Reading and writing files does not wait like a query: the worker stands still until the disk has answered.
+**Files as answers** are in `files.pep`. In a server such a response has no body but the number of an open file. The head goes out as always, and then `sendfile` moves the file from Linux to the socket, half a megabyte in each round of the loop, so others have their turn. The connection knows only which file it is and how far it got. Up to 64 KB is read right behind the head instead, which saves a packet. A task has a row of the files that it opened, and at its end all are closed but the one that is its answer. While 20 clients took a file of 500 MB at the same time, the worker had at most 148 KB of memory and used 0.53 seconds of its processor for the 10.5 GB. Another request waited 1.2 ms in the middle, and 9 at most.
+
+`http.static` leaves the question whether a file is inside of the folder to Linux, with `openat2`, so it needs Linux 5.6. Reading and writing files, also for an answer, does not wait like a query: the worker stands still until the disk has answered.
 
 ## Machine code
 

@@ -51,6 +51,16 @@ $folder = files(['a.pep' => $handle . <<<'PEP'
         assert http.send(http.Call { url: server.address, headers: [long] })?.status == 431
         assert http.get(server.address)?.status == 200
     }
+    test "a file" {
+        file.write(program.args()[0], "0123456789".repeat(100_000))?
+        let send = fn(request: http.Request): http.Response { http.file(program.args()[0]) catch { _ -> http.Response { status: 404 } } }
+        assert send(http.Request {}).body.len == 1_000_000
+        let server = http.start(send)
+        let answer = http.get(server.address)?
+        assert answer.body == send(http.Request {}).body
+        file.delete(program.args()[0])?
+        assert http.get(server.address)?.status == 404
+    }
     test "two, and one that is stopped" {
         let one = http.start(handle)
         let two = http.start(fn(request) { http.text("two") }, http.Settings {})
@@ -78,7 +88,7 @@ $folder = files(['a.pep' => $handle . <<<'PEP'
         assert seen.len > 1
     }
     PEP]);
-same('a server in a test, whose words nobody needs', ["ok      what it answers itself\nok      two, and one that is stopped\nok      what is shared\nok      many workers\n4 of 4 tests passed\n", '', 0], execute([$pep, 'test', "{$folder}/a.pep"]));
+same('a server in a test, whose words nobody needs', ["ok      what it answers itself\nok      a file\nok      two, and one that is stopped\nok      what is shared\nok      many workers\n5 of 5 tests passed\n", '', 0], execute([$pep, 'test', "{$folder}/a.pep", "{$folder}/sent"]));
 
 // Nothing is left, however the test ends.
 

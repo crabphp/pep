@@ -1,0 +1,162 @@
+<?php
+
+declare(strict_types=1);
+
+// A part of http.php: answers that are files, large and small, to clients that are slow or leave, with one worker. Once as
+// users get it, and once with freed memory filled with junk and used again.
+
+$source = <<<'PEP'
+    fn open(path: string, headers: map<string, string> = []): http.Response {
+        http.file("DIRECTORY/sent/" + path, headers) catch { file.Problem { path: at, problem } -> http.Response { status: 404, body: "{at.slice(-5)}: {problem}" } }
+    }
+
+    // Middleware: it changes a response as any other.
+    fn marked(next: fn(http.Request): http.Response): fn(http.Request): http.Response {
+        fn(request) {
+            var response = next(request)
+            response.headers.push(http.Header { name: "X-Marked", value: "{response.body.len}" })
+            if request.query == "copy" { response = http.Response { ...response, status: 203 } }
+            if request.query == "other" { response = http.Response { ...response, body: "other" } }
+            if request.query == "late" { time.sleep(0.05) }
+            if request.query == "short" { file.write("DIRECTORY/sent/short", "a") catch { _ -> {} } }
+            response
+        }
+    }
+
+    fn handle(request: http.Request): http.Response {
+        let path = request.path.slice(1)
+        if path == "hello" { return http.text("Hello") }
+        if path == "export" { return open("large", ["content-type": "text/csv", "Content-Disposition": "attachment; filename=\"orders.csv\""]) }
+        if path == "many" {
+            var all: list<http.Response> = []
+            for i in 0..20 { all.push(open(if i % 2 == 0 { "large" } else { "small.html" })) }
+            return all[request.query.toInt() ?? 0]
+        }
+        if path == "mistake" {
+            open("large")
+            return http.text("{1 / request.body.len}")
+        }
+        if path == "made" { return http.Response { file: request.query.toInt() ?? 0 } }
+        if path == "own" { return open("large", ["Content-Length": "5"]) }
+        if path == "nothing" { return http.Response { ...open("large"), status: 204 } }
+        open(path)
+    }
+
+    fn wrong(status: int, reason: string): http.Response { open("small.html") }
+
+    http.serve("ADDRESS", marked(handle), http.Settings { log: true, problem: wrong, stopLimit: 5 })?
+    PEP;
+mkdir("{$directory}/sent");
+mkdir("{$directory}/sent/folder");
+posix_mkfifo("{$directory}/sent/pipe", 0o600);
+$random = random_bytes(1 << 20);
+file_put_contents("{$directory}/sent/large", $large = str_repeat($random, 24) . 'the end');
+file_put_contents("{$directory}/sent/small.html", '<b>small</b>');
+file_put_contents("{$directory}/sent/empty", '');
+file_put_contents("{$directory}/sent/65536", $edge = substr($random, 0, 65536));
+file_put_contents("{$directory}/sent/65537", "{$edge}a");
+file_put_contents("{$directory}/sent/locked", 'a');
+chmod("{$directory}/sent/locked", 0);
+
+foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
+    $port = free_port();
+    $file = "{$directory}/sender-{$port}";
+    file_put_contents($file, (new Pep\Compiler(strtr($source, ['ADDRESS' => "127.0.0.1:{$port}", 'DIRECTORY' => $directory]), 'sent.pep'))->with($checking, false)->compile());
+    chmod($file, 0o700);
+    $sender = proc_open(['taskset', '-c', '0', $file], [1 => ['file', "{$file}.log", 'a'], 2 => ['file', "{$file}.log", 'a']], $pipes);
+    for ($try = 0; $try < 100 && !@fsockopen('127.0.0.1', $port); $try++) {
+        usleep(20_000);
+    }
+    $worker = (int) file_get_contents('/proc/' . ($pid = proc_get_status($sender)['pid']) . "/task/{$pid}/children");
+    $files = static fn(): int => count(scandir("/proc/{$worker}/fd") ?: []);
+    $memory = static fn(): int => preg_match('/VmRSS:\s+(\d+)/', (string) file_get_contents("/proc/{$worker}/status"), $found) === 1 ? (int) $found[1] : 0;
+    $one = static fn(string $target, string $more = ''): ?array => ask($get($target, $more), $port);
+    usleep(50_000);
+    $before = $files();
+
+    foreach (['large' => [$large, 'application/octet-stream'], 'small.html' => ['<b>small</b>', 'text/html; charset=utf-8'], 'empty' => ['', 'application/octet-stream'], '65536' => [$edge, 'application/octet-stream'], '65537' => ["{$edge}a", 'application/octet-stream']] as $name => [$text, $type]) {
+        $r = $one("/{$name}");
+        same("{$how}: the file {$name}", [200, $type, (string) strlen($text), '0', true], [$r[0], $r[1]['content-type'], $r[1]['content-length'], $r[1]['x-marked'], $r[2] === $text]);
+    }
+    $r = $one('/export');
+    same("{$how}: headers of its own", [200, 'text/csv', 'attachment; filename="orders.csv"', true], [$r[0], $r[1]['content-type'], $r[1]['content-disposition'], $r[2] === $large]);
+    same("{$how}: a copy, and one after waiting", [203, true, 200, true], [($r = $one('/large?copy'))[0], $r[2] === $large, ($r = $one('/large?late'))[0], $r[2] === $large]);
+    same("{$how}: a body in the place of the file", [200, 'other', '5'], [($r = $one('/large?other'))[0], $r[2], $r[1]['content-length']]);
+    foreach (['none1' => 'there is no such file', 'folder' => 'it is a directory', 'pipe' => 'it is no file with an end, but a device or a pipe', ...posix_getuid() === 0 ? [] : ['locked' => 'this program may not do that']] as $name => $problem) {
+        same("{$how}: no file {$name}", [404, substr("/{$name}", -5) . ": {$problem}"], [($r = $one("/{$name}"))[0], $r[2]]);
+    }
+    foreach (['/mistake', '/made?5', '/made?-5', '/made?65541', '/made?9223372036854775807', '/own'] as $target) {
+        same("{$how}: {$target} is a mistake, whose answer can be a file", [500, '<b>small</b>'], [($r = $one($target))[0], $r[2]]);
+    }
+    same("{$how}: so can that to a request that is refused", [400, '<b>small</b>', 'close'], [($r = ask("GET / HTTP/1.1\r\n\r\n", $port))[0], $r[2], $r[1]['connection']]);
+    same("{$how}: many files, and one of them", [true, '<b>small</b>'], [$one('/many?4')[2] === $large, $one('/many?5')[2]]);
+
+    // In the order of the requests, also when the client reads only later.
+    $socket = connect($port);
+    fwrite($socket, $get('/hello') . $get('/large') . $get('/small.html') . "HEAD /large HTTP/1.1\r\nHost: x\r\n\r\n" . $get('/nothing') . $get('/large?late') . $get('/65537') . $get('/hello', "Connection: close\r\n"));
+    usleep(100_000);
+    $all = [response($socket)[2], response($socket)[2] === $large, response($socket)[2], ($r = response($socket, true))[1]['content-length'], ($r = response($socket))[0], $r[2], response($socket)[2] === $large, strlen(response($socket)[2]), response($socket)[2], response($socket)];
+    same("{$how}: several at once", ['Hello', true, '<b>small</b>', (string) strlen($large), 204, '', true, 65537, 'Hello', null], $all);
+    same("{$how}: HTTP/1.0 closes after it", true, (static function () use ($port, $large): bool { fwrite($s = connect($port), "GET /large HTTP/1.0\r\n\r\n"); return str_ends_with((string) stream_get_contents($s), "\r\n\r\n{$large}"); })());
+
+    // Clients that read slowly are in nobody's way, and those that leave take nothing with them.
+    $slow = [];
+    for ($i = 0; $i < 20; $i++) {
+        fwrite($slow[] = connect($port), $get($i % 2 === 0 ? '/large' : '/large?late'));
+    }
+    usleep(100_000);
+    $start = microtime(true);
+    same("{$how}: others are served", 'Hello', $one('/hello')[2]);
+    same("{$how}: and at once", true, microtime(true) - $start < 0.2);
+    same("{$how}: with little memory", true, $memory() < 12_000 ?: $memory());
+    for ($i = 0; $i < 10; $i++) {
+        fread($slow[$i], 100_000);
+        fclose($slow[$i]);
+    }
+    $right = 0;
+    for ($i = 10; $i < 20; $i++) {
+        $right += response($slow[$i])[2] === $large ? 1 : 0;
+    }
+    same("{$how}: each gets all of it", 10, $right);
+    for ($i = 0; $i < 50; $i++) {
+        fwrite($socket = connect($port), $get(['/large', '/large?late', '/many?2', '/mistake'][$i % 4]));
+        usleep(mt_rand(0, 3000));
+        fclose($socket);
+    }
+    $slow = [];
+    usleep(200_000);
+    same("{$how}: no file stays open", $before, $files());
+
+    // A file that changes meanwhile. The head has said how long it is.
+    file_put_contents("{$directory}/sent/shrinks", $large);
+    fwrite($socket = connect($port), $get('/shrinks') . $get('/hello'));
+    fread($socket, 1000);
+    ftruncate($handle = fopen("{$directory}/sent/shrinks", 'r+'), 100);
+    $rest = (string) stream_get_contents($socket);
+    same("{$how}: one that shrinks ends the connection", [true, false], [strlen($rest) < strlen($large), str_contains($rest, 'Hello')]);
+    file_put_contents("{$directory}/sent/goes", $large);
+    fwrite($socket = connect($port), $get('/goes', "Connection: close\r\n"));
+    $first = fread($socket, 1000);
+    unlink("{$directory}/sent/goes");
+    same("{$how}: one that is deleted is sent to its end", true, str_ends_with($first . stream_get_contents($socket), "\r\n\r\n{$large}"));
+    file_put_contents("{$directory}/sent/short", 'longer');
+    same("{$how}: a small one that became shorter", [500, "Something went wrong here.\n"], [($r = $one('/short?short'))[0], $r[2]]);
+
+    // Stopping finishes what is on its way.
+    fwrite($socket = connect($port), $get('/large'));
+    fread($socket, 1000);
+    proc_terminate($sender);
+    usleep(1_000_000);
+    same("{$how}: stopping lets it finish", true, str_ends_with((string) stream_get_contents($socket), 'the end'));
+    for ($try = 0; $try < 200 && ($now = proc_get_status($sender))['running']; $try++) {
+        usleep(10_000);
+    }
+    same("{$how}: and then it ends", [false, 0], [$now['running'], $now['exitcode']]);
+    $log = (string) file_get_contents("{$file}.log");
+    same("{$how}: the log has its length", true, preg_match_all('~ GET /large 200 251659\d\d ~', $log) > 5);
+    same("{$how}: and what went wrong", [true, 4, true, false], [
+        str_contains($log, 'A file became shorter while it was sent, so its answer was broken off.'), substr_count($log, 'The file of this response is closed, as it was opened for another request. Call `http.file` or `http.static` for each answer.'),
+        str_contains($log, 'The server writes the header `Content-Length` itself.'), str_contains($log, 'left owned memory'),
+    ]);
+}
+chmod("{$directory}/sent/locked", 0o600);

@@ -318,7 +318,7 @@ foreach ([
     "fn h(r: http.Request): string { \"\" }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[2, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is a `fn(http.Request): string`.', 'fn h(request: http.Request): http.Response {']],
     "error A\nfn h(r: http.Request): http.Response fails A { fail A }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[3, 27, 'This function can fail with `A`, and here it may not fail. Handle it in the function with `catch`.', 'A -> ...']],
     'http.serve("127.0.0.1:1", 5)?' => [[1, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is an `int`.', 'fn(request) { ... }']],
-    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `Client`, `CannotListen`, `text`, `json`, `redirect`, `makeHead`, `client`, `asked`, `askedAt`, `header`, `cookie`, `setCookie`, `values`, `allValues`, `fields`, `uploads`, `static`, `serve`, `Call`, `Reason`, `Failed`, `get`, `post`, `postForm`, `isOk`, `headerOf`, `send`, `makeRequest`, `Server`, `start`, `stop`, `setClient` and `readValues`.', null]],
+    'http.nothing()' => [[1, 1, 'There is no such thing in `http`. It has `Request`, `Header`, `Response`, `Settings`, `Upload`, `Client`, `CannotListen`, `text`, `json`, `redirect`, `makeHead`, `client`, `asked`, `askedAt`, `header`, `cookie`, `setCookie`, `values`, `allValues`, `fields`, `uploads`, `serve`, `file`, `static`, `Call`, `Reason`, `Failed`, `get`, `post`, `postForm`, `isOk`, `headerOf`, `send`, `makeRequest`, `Server`, `start`, `stop`, `setClient` and `readValues`.', null]],
     'let x = @word("a")' => [[1, 9, 'Pep does not know `@`.', null]],
 ] as $source => $expected) {
     same("refuse {$source}", $expected, array_map(
@@ -435,6 +435,16 @@ modes('forms and files', str_replace('DIR', $directory, <<<'PEP'
     for path in ["/a.css", "/", "/b", "/../a.css"] { print(ask(path, "")) }
     print(ask("/a.css", "If-Modified-Since: Sun, 06 Nov 1994 08:49:37 GMT\r\n"))
     print(ask("/a.css", "If-Modified-Since: Sun, 06 Nov 1994 08:49:36 GMT\r\n"))
+    fn send(path: string, headers: map<string, string>): string {
+        var answer = http.file(path, headers) catch { file.Problem { problem } -> return problem }
+        answer.headers.push(http.Header { name: "X-Last", value: "1" })
+        "{answer.status} {answer.type} {answer.body} {answer.headers.map(fn(header) { header.name + "=" + header.value }).join(" ")}"
+    }
+    print(send("DIR/public/a.css", []))
+    print(send("DIR/public/a.css", ["content-TYPE": "text/csv", "X-A": "b c", "X-B": ""]))
+    print(send("DIR/public", []))
+    print(send("DIR/public/none", []))
+    print(send("/dev/null", []))
     PEP), <<<'TEXT'
     {"n0":"value 28","n1":"value 29","n2":"value 23","n3":"value 24","n4":"value 25","n5":"value 26","n6":"value 27"}
     30 {"name":"f29","file":"29.txt","type":"text/plain","body":"file 29"} file 0
@@ -445,6 +455,11 @@ modes('forms and files', str_replace('DIR', $directory, <<<'PEP'
     none
     304 text/plain; charset=utf-8  Last-Modified 1
     200 text/css; charset=utf-8 p Last-Modified 1
+    200 text/css; charset=utf-8 p X-Last=1
+    200 text/csv p X-A=b c X-B= X-Last=1
+    it is a directory
+    there is no such file
+    it is no file with an end, but a device or a pipe
 
     TEXT);
 array_map(unlink(...), glob("{$directory}/public/*") ?: []);

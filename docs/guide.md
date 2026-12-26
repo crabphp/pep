@@ -31,7 +31,7 @@ print(2 > 1)         // -> true
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`
-- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [files](#files) for browsers: `http.static`
+- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [files](#files) for browsers: `http.file`, `http.static`
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`
@@ -1493,6 +1493,36 @@ http.serve("127.0.0.1:8080", handle)?
 
 ### Files
 
+`http.file(path, headers)` is an answer that is a file, for a download that the handler has to allow first:
+
+```pep
+fn export(request: http.Request): http.Response {
+    if http.cookie(request, "session") != "secret" { return http.Response { status: 403 } }
+    let headers = ["Content-Type": "text/csv", "Content-Disposition": "attachment; filename=\"orders.csv\""]
+    http.file("/tmp/pep-guide-export.csv", headers) catch {
+        file.Problem { problem } -> http.Response { status: 404, body: problem }
+    }
+}
+
+test "only who may gets the export" {
+    file.write("/tmp/pep-guide-export.csv", "id,price\n7,5\n")?
+    defer { file.delete("/tmp/pep-guide-export.csv") catch { _ -> {} } }
+    assert export(http.Request {}).status == 403
+    let response = export(http.Request { head: http.makeHead(["Cookie": "session=secret"]) })
+    assert response.type == "text/csv"
+    assert response.body == "id,price\n7,5\n"
+}
+```
+
+- The server sends it in pieces and never has all of it in memory, however large it is. Others are answered meanwhile.
+- It fails with `file.Problem` before anything is sent: when there is no such file, or this program may not read it. The path is taken as it is, so put nothing into it that a stranger wrote: for that there is `http.static`.
+- Without a `Content-Type` in `headers` the type comes from the end of the name.
+- It is an `http.Response` like any other, so a function around the handler can change its status and add headers. In a server its `body` is `""`, and a text that is put there is sent in place of the file. In a test that calls the handler, `body` has all of the file.
+- A file that is replaced or deleted meanwhile is sent as it was, so write a new one beside it and use `file.rename`. When it becomes shorter, the connection is closed before the end, and the client sees that something is missing.
+- Parts of a file, for which a client asks with `Range`, are not there: it always gets all of it.
+
+`http.static` is for a whole folder:
+
 ```pep server
 fn handle(request: http.Request): http.Response {
     if request.path == "/hello" { return http.text("Hello") }
@@ -1502,7 +1532,7 @@ fn handle(request: http.Request): http.Response {
 http.serve("127.0.0.1:8080", handle)?
 ```
 
-`http.static(request, folder)` answers a GET or HEAD with the file that the path asks for: `/css/a.css` is `public/css/a.css`, and a path that ends with `/` asks for the `index.html` there. It gives `none` when there is no such file, so the program can go on. Nothing outside of the folder can be reached, also not through a link, and names that start with a dot are never given. The type comes from the end of the name. A browser that has the file already gets a 304. A file can have up to 100 MB, and all of it is read for each answer.
+`http.static(request, folder)` answers a GET or HEAD with the file that the path asks for: `/css/a.css` is `public/css/a.css`, and a path that ends with `/` asks for the `index.html` there. It gives `none` when there is no such file, so the program can go on. Nothing outside of the folder can be reached, also not through a link, and names that start with a dot are never given. The type comes from the end of the name. A browser that has the file already gets a 304. Files are sent as with `http.file`, so they can have any size.
 
 [examples/pictures.pep](../examples/pictures.pep) puts these together.
 
