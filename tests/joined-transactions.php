@@ -135,10 +135,10 @@ foreach ([0, 2] as $checking) {
         a a!
         false
         false
-        49 Division by zero. 100 100 0
-        52 Division by zero. 100 100 0
-        54 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: commit
-        56 This statement has ended the transaction and kept what it did so far, as MySQL does for some. Do it outside of `mysql.transaction`: create table if not exists pep_none (id int)
+        55 Division by zero. 100 100 0
+        58 Division by zero. 100 100 0
+        60 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: commit
+        62 This statement has ended the transaction and kept what it did so far, as MySQL does for some. Do it outside of `mysql.transaction`: create table if not exists pep_none (id int)
         twice
         -3 -2 -1
 
