@@ -904,13 +904,19 @@ $functions = <<<'PEP'
                 mysql.run("start transaction")
                 for i in 0..30 { add(2, 1) }
                 mysql.run("insert into pep_stock values (10, 1), (11, 1), (12, 1), (13, 1), (14, 1)") catch { mysql.Duplicate -> {} }
+                shared.add("held", 1, 60)
                 lock(1)
                 mysql.run("rollback")
                 true
             })
-            time.sleep(0.05)
+            held()
             lock(2)
         }, tries) }))
+    }
+    // Until the other one has its rows. A connection that it opens first can take longer than any time that is written here.
+    fn held() {
+        while shared.count("held") == 0 { time.sleep(0.002) }
+        shared.forget("held")
     }
 
     PEP;
@@ -968,10 +974,12 @@ foreach ([0, 2] as $checking) {
         let other = async.start(fn() {
             mysql.run("start transaction")
             lock(2)
+            shared.add("held", 1, 60)
             time.sleep(1.5)
             mysql.run("rollback")
             true
         })
+        held()
         mysql.run("set session innodb_lock_wait_timeout = 1")
         var began = shared.add("began", 0, 60)
         mysql.transaction(fn() {
@@ -986,10 +994,12 @@ foreach ([0, 2] as $checking) {
             let holds = async.start(fn() {
                 mysql.run("start transaction")
                 lock(2)
+                shared.add("held", 1, 60)
                 time.sleep(1.5)
                 mysql.run("rollback")
                 true
             })
+            held()
             let seen = mysql.transaction(fn() {
                 let before = many("select amount from pep_stock where id = 1")[0]
                 lock(2)
@@ -1027,19 +1037,19 @@ foreach ([0, 2] as $checking) {
         [70,30] 70 130 0
         1 70 80 70 130 0
         1 1
-        43 Division by zero. 70 130 0
+        49 Division by zero. 70 130 0
         3 MySQL: Unknown column 'nope' in 'field list' 70 130 0
-        48 Division by zero. 70 130 0
-        52 This work has failed, and nobody has waited for it: mysql.NoRow. Take its result with `async.wait`, and a `?` or a `catch`. 70 130 0
-        56 This is inside of another `mysql.transaction` already, and MySQL has only one at a time. Let this function do its work without one, and begin it where it is called.
-        58 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: start transaction
-        58 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out:   BEGIN
-        58 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: commit
-        58 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: Rollback
-        60 A transaction has begun already, with `start transaction`. Use `mysql.transaction` there too, or do this without it.
-        61 The `tries` of `mysql.transaction` can be 1 to 100. This is 0.
+        54 Division by zero. 70 130 0
+        58 This work has failed, and nobody has waited for it: mysql.NoRow. Take its result with `async.wait`, and a `?` or a `catch`. 70 130 0
+        62 This is inside of another `mysql.transaction` already, and MySQL has only one at a time. Let this function do its work without one, and begin it where it is called.
+        64 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: start transaction
+        64 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out:   BEGIN
+        64 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: commit
+        64 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: Rollback
+        66 A transaction has begun already, with `start transaction`. Use `mysql.transaction` there too, or do this without it.
+        67 The `tries` of `mysql.transaction` can be 1 to 100. This is 0.
         70 130 0
-        66 This statement has ended the transaction and kept what it did so far, as MySQL does for some. Do it outside of `mysql.transaction`: create table if not exists pep_none (id int)
+        72 This statement has ended the transaction and kept what it did so far, as MySQL does for some. Do it outside of `mysql.transaction`: create table if not exists pep_none (id int)
         three begins
         three begins
         three begins
