@@ -1111,6 +1111,15 @@ $program = build($functions . strtr(<<<'PEP'
             return mysql.transaction(fn() { both(first, 3 - first, 0)
                 fail Short { id: first, left: [first] } }, 100) catch { Short { left } -> "short {left[0]}" }
         }
+        if request.path == "/tried" || request.path == "/broken" {
+            // As with a framework that has an attempt around each handler, and a transaction around that.
+            return mysql.transaction(fn() {
+                match async.attempt(fn() { first / (both(first, 3 - first, 0.001) - if request.path == "/tried" { 0 } else { first }) }) {
+                    Done -> "tried {first}"
+                    Mistake { message } -> message
+                }
+            }, 100)
+        }
         "new {mysql.transaction(fn() { both(first, 3 - first, if request.path == "/quick" { 0.001 } else { 0.1 }) }, if request.path == "/quick" { 100 } else { 3 })}"
     }
     mysql.use("ADDRESS")
@@ -1138,11 +1147,12 @@ $sockets = array_map(static fn(): mixed => connect(), range(1, 30));
 $wrong = $count = 0;
 for ($round = 0; $round < 10; $round++) {
     foreach ($sockets as $i => $socket) {
-        fwrite($socket, request(($i % 5 === 4 ? '/fails?' : '/quick?') . ($i % 2 + 1)));
-        $count += $i % 5 === 4 ? 0 : 1;
+        fwrite($socket, request(['/quick?', '/quick?', '/broken?', '/tried?', '/fails?'][$i % 5] . ($i % 2 + 1)));
+        $count += in_array($i % 5, [2, 4], true) ? 0 : 1;
     }
     foreach ($sockets as $i => $socket) {
-        $wrong += answer($socket) === '200 ' . ($i % 5 === 4 ? 'short ' : 'new ') . ($i % 2 + 1) ? 0 : 1;
+        $number = $i % 2 + 1;
+        $wrong += answer($socket) === '200 ' . ["new {$number}", "new {$number}", 'Division by zero.', "tried {$number}", "short {$number}"][$i % 5] ? 0 : 1;
     }
 }
 same('300 of 30 clients, each once', [0, ($count + 3) . ' ' . ($count + 3)], [$wrong, $amounts()]);

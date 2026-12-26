@@ -2589,8 +2589,9 @@ print(attempted(3, 1))                           // -> there is no job 3
 - Nothing is written to standard error, as the `Mistake` says it all. So an `async.attempt` alone on a line is refused: take the outcome, and look at it with `match`. Who really wants nothing of it says so with `let _ = async.attempt(...)`. A program that wants the line in its log writes it, as others have it there: `Mistake { message, file, line, column } -> program.warn("{file}:{line}:{column}  {message}")`. When several pieces of the same attempt make a mistake, the first one is told.
 - Any mistake is meant: a place that is not in a list, a wrong statement, a database that is gone, calls that go too deep, `program.exit` where it is not allowed. Also using up the memory: the function can have 256 MB for its `var`s, and as much for its values, together with those of the request around it.
 - The function is a [piece of work](#work-that-runs-at-once) and all that is said there holds: it has copies of its variables, and pieces that it has started are waited for, also after a mistake. When one of those makes a mistake it is one of the whole attempt.
+- **In the function of a [`mysql.transaction`](#transactions) it is a part of that**, on the same connection: it sees what was changed there, and without a mistake its own changes are kept or taken back with all others. After a mistake only what it did itself is taken back, and the transaction goes on. Anywhere else, also after a `start transaction` alone, it has a connection of its own, which is not in the transaction of the caller.
 
-**What is given back after a mistake**, however often that happens: all of its memory; its connection to the database, which is rolled back and closed, so nothing that was set there is left, no temporary table and no `get_lock`; the files that it has opened with `file.open` and the locks from `file.lock`. What it has done elsewhere stays: rows that were committed, files that were written, [`shared`](#what-all-workers-share), a request that was sent. A [`defer`](#cleaning-up) in it does not run, as after any mistake: it could count on values that were never finished, or need the memory that is not there. So what has to happen after a mistake stands behind the `async.attempt`.
+**What is given back after a mistake**, however often that happens: all of its memory; its connection to the database, which is rolled back and closed, so nothing that was set there is left, no temporary table and no `get_lock` (in a `mysql.transaction` it is rolled back to where the attempt began, and closed when the request is over); the files that it has opened with `file.open` and the locks from `file.lock`. What it has done elsewhere stays: rows that were committed, files that were written, [`shared`](#what-all-workers-share), a request that was sent. A [`defer`](#cleaning-up) in it does not run, as after any mistake: it could count on values that were never finished, or need the memory that is not there. So what has to happen after a mistake stands behind the `async.attempt`.
 
 When the function comes to its end or fails, nothing is closed for it: a `file.Reader` can be its result, and a file that it has forgotten stays open.
 
@@ -2768,7 +2769,7 @@ print(answer(5, 2).status)
 - The third value is how much it sees of what others do meanwhile, for each time that it is begun: `mysql.transaction(fn() { ... }, 3, mysql.Level.ReadCommitted)`. There are `ReadUncommitted`, `ReadCommitted`, `RepeatableRead` and `Serializable`. Without it counts what the connection has, which is `RepeatableRead` unless somebody has changed that. A `set transaction isolation level ...` before it is only for the first time.
 - **So everything in the function can happen more than once**, and only what it does in this database is taken back. Do nothing else in there: no mail, no call to a service, no file, no `shared.add`. Give back what is needed for that, and do it after the transaction.
 - It gives what the function gives, or `true` when that is nothing. A `return` in it leaves only the function, and what was done so far is kept. A mistake in the function takes all back, and is one of the request as always.
-- The function is a [piece of work](#work-that-runs-at-once), on the connection of the caller: what was set there before counts in it too. It has copies of its variables, so what it finds out is what it gives back. Pieces that it starts itself, and an `async.attempt` in it, have connections of their own and are not in the transaction.
+- The function is a [piece of work](#work-that-runs-at-once), on the connection of the caller: what was set there before counts in it too. It has copies of its variables, so what it finds out is what it gives back. Pieces that it starts itself, with `async.start` or `async.map`, have connections of their own and are not in the transaction.
 - `commit`, `rollback` and `start transaction` in it are mistakes, and so are statements with which MySQL ends a transaction, such as `create table`. `savepoint` works.
 
 **One inside another is a part of it.** So a function that has to store two things together says so with `mysql.transaction`, and does not have to know whether whoever calls it has begun one:
@@ -2806,6 +2807,24 @@ print(bookBoth("Ada")?)
 - Nothing is kept for good before the end of the outer one.
 - After a deadlock the outer one begins again, from its first line. The `tries` of an inner one mean nothing, and another level than that of the outer one is a mistake.
 - After a `start transaction` it is a part of that in the same way. There a deadlock is a mistake, as nobody can begin it again.
+- An [`async.attempt`](#work-that-may-make-a-mistake) in it is a part of it too, and a mistake takes back what the attempt did, as a failure does with an inner `mysql.transaction`:
+
+  ```pep server
+  fn count(day: string) { mysql.run("insert into days (day, visits) values (?, 1) on duplicate key update visits = visits + 1", day) catch { _ -> {} } }
+
+  mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+  mysql.transaction(fn() {
+      count("2026-12-27")
+      let outcome = async.attempt(fn() {
+          count("all")
+          print(1 / [0][0])
+      })
+      match outcome { Done -> {}, Mistake { message } -> count("wrong") }
+  })
+  // "2026-12-27" and "wrong" are counted, and "all" is not.
+  ```
+
+  A failure that comes out of the attempt takes back nothing by itself, as that of any other function. Who wants that puts a `mysql.transaction` in it. After a deadlock in the attempt all begins again, from the first line of the outer one. When the attempt has ended the transaction, as with `create table` or a lost connection, that is a mistake of the outer one as well, which cannot go on.
 - `mysql.inTransaction()` says whether one is open. In a piece of `async.start` it is `false`, as that has a connection of its own.
 
 Without the function, `mysql.run("start transaction")` begins one and `mysql.run("commit")` keeps what it did, with a [`defer`](#cleaning-up) for all other ways out. A deadlock is a mistake there. What a request does not end is rolled back when it is over, also after a mistake. A script and a test have one connection for all they do, so there a forgotten `rollback` takes what comes next into the same transaction.
