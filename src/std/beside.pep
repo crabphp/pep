@@ -9,7 +9,7 @@
 struct http.Server { address: string, processes: list<int> }
 
 // Serves with one worker on a free port of this machine, until http.stop or the end of the program or the test.
-fn http.start(handle: fn(http.Request): http.Response, settings: http.Settings = http.Settings {}, workers: int = 1): http.Server {
+fn http.start(handle: fn(http.Request): http.Response, settings: http.Settings = http.Settings {}, workers: int = 1): http.Server { // ASYNC: @async_finish()
     if @get(46) != @get(45) { @stop(@place(@word("")), @word("A request cannot start a server. Start it in the script or in the test.")) }
     if workers < 1 || workers > 64 { @stop(@place(@word("")), @word("A server beside a program can have 1 to 64 workers. This one has {workers}.")) }
     if settings.bodyLimit < 0 || settings.bodyLimit > 104857600 {

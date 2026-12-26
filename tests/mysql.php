@@ -718,5 +718,117 @@ for ($round = 0; $round < 20; $round++) {
 same('with junk in free memory', 0, $wrong);
 same('no task leaves memory behind', false, str_contains((string) file_get_contents("{$directory}/log"), 'left owned memory'));
 
+proc_terminate($server);
+proc_close($server);
+$server = null;
+
+// Pieces of work: each has a connection of its own, also when there are more of them than connections.
+$pdo->exec('delete from pep_rows where id > 1000');
+foreach ([0, 2] as $checking) {
+    [$output, $errors, $status] = program(<<<'PEP'
+        struct Row { id: int, text: string }
+        fn row(id: int): Row? { mysql.one("select id, text from pep_rows where id = ?", id) catch { mysql.NoRow -> none } }
+        fn sleep(seconds: float): int { mysql.one("select sleep(?)", seconds) catch { mysql.NoRow -> 0 } }
+        // The script has a connection before it has pieces, and goes on with it.
+        print((row(1) ?? Row { id: 0, text: "none" }).text)
+        var ids: list<int> = []
+        for i in 1..61 { ids.push(i) }
+        print(async.map(ids, fn(id) { (row(id) ?? Row { id: 0, text: "none" }).text }, 60).join(" ").len)
+        mysql.run("start transaction")
+        mysql.run("insert into pep_rows (id, text) values (3001, 'open')") catch { mysql.Duplicate -> {} }
+        let seen = async.wait(async.start(fn() { row(3001) }))
+        print("{seen == none} {row(3001) != none}")
+        mysql.run("rollback")
+        let left = async.start(fn() {
+            mysql.run("start transaction")
+            mysql.run("insert into pep_rows (id, text) values (3002, 'open')") catch { mysql.Duplicate -> {} }
+            row(3002) != none
+        })
+        print("{async.wait(left)} {row(3002) == none}")
+        print(async.map([0.2, 0.2, 0.2], sleep).sum())
+        PEP, $checking);
+    same("pieces of a script ({$checking})", ["text 1\n" . strlen(implode(' ', array_map(static fn(int $id): string => "text {$id}", range(1, 60)))) . "\ntrue true\ntrue true\n0\n", 0], [$output, $status]);
+
+    $program = build(strtr(<<<'PEP'
+        struct Row { id: int, text: string }
+        fn text(id: int): string {
+            let row: Row = mysql.one("select id, text from pep_rows where id = ?", id) catch { mysql.NoRow -> return "none" }
+            row.text
+        }
+        fn sleep(seconds: float): int { mysql.one("select sleep(?)", seconds) catch { mysql.NoRow -> 9 } }
+        fn insert(id: int) { mysql.run("insert into pep_rows (id, text) values (?, 'open')", id) catch { mysql.Duplicate -> {} } }
+        fn work(request: http.Request): string {
+            let n = request.query.toInt() ?? 0
+            let zero = [0][0]
+            match request.path {
+                "/many" -> {
+                    var ids: list<int> = []
+                    for i in 0..n { ids.push(i + 1) }
+                    async.map(ids, text, 40).join(",")
+                }
+                "/before" -> {
+                    // It has a connection itself, and waits for pieces that need some.
+                    let first = text(n)
+                    async.map([n + 1, n + 2, n + 3], fn(id) { sleep(0.01)
+                    text(id) }).join(",") + first + text(n)
+                }
+                "/around" -> {
+                    mysql.run("start transaction")
+                    insert(n)
+                    let inside = async.wait(async.start(fn() { text(n) }))
+                    let own = text(n)
+                    if request.method == "PUT" { mysql.run("commit") }
+                    "{inside} {own}"
+                }
+                "/left" -> {
+                    async.start(fn() {
+                        mysql.run("start transaction")
+                        insert(n)
+                        if n % 2 == 0 { 1 / zero } else { 1 }
+                    })
+                    "left"
+                }
+                "/leave" -> { async.map([1, 2, 3], fn(i) { sleep(0.2) })
+                "gone" }
+                _ -> text(n)
+            }
+        }
+        mysql.use("ADDRESS")
+        http.serve("SERVER", fn(request) { http.text(work(request)) })?
+        PEP, ['ADDRESS' => $address, 'SERVER' => '127.0.0.1:' . PORT]), $checking);
+    // One worker, so with 10 connections.
+    $server = proc_open(['taskset', '-c', '0', $program], [1 => ['file', "{$directory}/pieces{$checking}", 'a'], 2 => ['file', "{$directory}/pieces{$checking}", 'a']], $pipes);
+    for ($try = 0; $try < 200 && !@fsockopen('127.0.0.1', PORT); $try++) {
+        usleep(20_000);
+    }
+    $texts = static fn(int ...$ids): string => implode(',', array_map(static fn(int $id): string => "text {$id}", $ids));
+    same("more pieces than connections ({$checking})", '200 ' . $texts(...range(1, 200)), ask('/many?200'));
+    $sockets = array_map(static fn(): mixed => connect(), range(1, 40));
+    foreach ($sockets as $n => $socket) {
+        fwrite($socket, request('/before?' . $n + 1));
+    }
+    // All of them have asked something before they wait, so without giving that back none could go on.
+    same("40 requests that wait for pieces ({$checking})", array_map(static fn(int $n): string => '200 ' . $texts($n + 2, $n + 3, $n + 4) . 'text ' . $n + 1 . 'text ' . $n + 1, range(0, 39)), array_map(answer(...), $sockets));
+    same("a piece is not in the transaction around it ({$checking})", ['200 none open', '200 none'], [ask('/around?4001'), ask('/?4001')]);
+    $put = connect();
+    fwrite($put, str_replace('POST', 'PUT', request('/around?4002')));
+    same("which stays one ({$checking})", ['200 none open', '200 open'], [answer($put), ask('/?4002')]);
+    $pdo->exec('delete from pep_rows where id = 4002');
+    same("a transaction that a piece leaves is over with it ({$checking})", ['200 left', "500 Something went wrong here.\n", '200 none', '200 none'], [ask('/left?4003'), ask('/left?4004'), ask('/?4003'), ask('/?4004')]);
+    foreach (range(1, 20) as $_) {
+        $socket = connect();
+        fwrite($socket, request('/leave'));
+        fclose($socket);
+    }
+    usleep(50_000);
+    proc_terminate($server);
+    for ($try = 0; $try < 1000 && proc_get_status($server)['running']; $try++) {
+        usleep(10_000);
+    }
+    same("the server stops when those of clients that left are over ({$checking})", [false, 0], [proc_get_status($server)['running'], proc_get_status($server)['exitcode']]);
+    same("nothing is left open ({$checking})", 0, $open());
+    same("no task leaves memory behind ({$checking})", false, str_contains((string) file_get_contents("{$directory}/pieces{$checking}"), 'left owned memory'));
+}
+
 echo $failed === 0 ? "{$checks} checks passed (seed {$seed})\n" : "{$failed} of {$checks} checks failed (seed {$seed})\n";
 exit($failed === 0 ? 0 : 1);

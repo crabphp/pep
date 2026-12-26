@@ -65,6 +65,8 @@ class Checker
     /** Who takes what a struct of a type with a `T` has its other fields from. */
     protected const string BEHIND = 'What stands behind `...`';
 
+    private const string NO_FAILURE = 'A piece of work that runs beside others cannot fail.';
+
     /** Of a struct, and the variants of an enum. With more, compiling takes minutes and all memory. */
     private const int MAX_FIELDS = 5000;
 
@@ -112,6 +114,12 @@ class Checker
 
     /** Whether this function has to live with what the place it is for allows it to fail with. */
     private bool $isGivenAway = false;
+
+    /** @var list<Expression> What `async.start` and `async.map` got to run beside the rest, for what is wrong with it. */
+    protected array $pieces = [];
+
+    /** Whether this is in one of those, and not in a function further inside. */
+    private bool $isPiece = false;
 
     /** Whether this is what a field is when it is left out. */
     protected bool $isDefault = false;
@@ -803,7 +811,7 @@ class Checker
         $result = $node->result !== null ? $this->type($node->result) : $wanted?->result ?? Type::nothing();
         $signature = new Signature($parameters, $result, $node->fails !== [] ? $this->errors($node->fails) : $wanted?->fails ?? []);
 
-        $outside = [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isDeferred, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter];
+        $outside = [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isDeferred, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter, $this->isPiece];
         $this->around = $this->variables + $this->around;
         $this->unfinished += $this->declaring === null ? [] : [$this->declaring => true];
         $this->declaring = null;
@@ -811,6 +819,7 @@ class Checker
         $this->function = $signature;
         $this->isTest = $this->isDeferred = $this->isTarget = $this->isDefault = false;
         $this->isGivenAway = $wanted !== null && $node->fails === [];
+        $this->isPiece = in_array($node, $this->pieces, true);
         // It runs later, so what it calls is no part of the default itself.
         $this->ofParameter = null;
         $before = count($this->problems);
@@ -821,7 +830,9 @@ class Checker
             if ($result === Type::anything()) {
                 $given = $this->block($node->body, true);
                 if ($before === count($this->problems)) {
-                    $result = $given?->hasValue() === true ? $given : throw new Problem($node->position, 'This function has to give a value, and can end without one.');
+                    $result = $given?->hasValue() === true ? $given : throw new Problem($node->position, $this->isPiece
+                        ? 'A piece of work has to give something, as that is what is waited for, and this one can end without. Give `true` at its end when it only does something.'
+                        : 'This function has to give a value, and can end without one.');
                     $signature = new Signature($parameters, $result, $signature->fails);
                 }
             } else {
@@ -829,7 +840,7 @@ class Checker
             }
         } finally {
             $remembered = $this->remembered;
-            [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isDeferred, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter] = $outside;
+            [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isDeferred, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter, $this->isPiece] = $outside;
         }
         if ($before !== count($this->problems)) {
             throw array_pop($this->problems);
@@ -1231,6 +1242,9 @@ class Checker
         if ($actual->function !== null && $actual->function->result === $wanted) {
             return Habits::text($node) . ($actual->function->parameters === [] ? '()' : '(...)');
         }
+        if ($actual->generic === 'async.Task' && $actual->arguments[0] === $wanted) {
+            return 'async.wait(' . Habits::text($node) . ')';
+        }
         if ($wanted === Type::string() && $actual === Type::sql()) {
             return '"{' . Habits::text($node) . '}"';
         }
@@ -1354,6 +1368,9 @@ class Checker
         if ($missing !== [] && ($this->isDefault || $this->ofParameter !== null)) {
             throw new Problem($position, 'A default cannot fail, and this one can with ' . self::names($missing) . '. Handle it here with `catch`.', array_key_first($missing) . ' -> ...');
         }
+        if ($missing !== [] && $this->isPiece) {
+            throw new Problem($position, self::NO_FAILURE . ' Handle ' . self::names($missing) . ' here, and give what stands in for the value, such as `none`.', 'catch { ' . array_key_first($missing) . ' -> none }');
+        }
         if ($missing !== [] && $this->isGivenAway) {
             throw new Problem($position, 'Where this function goes, nothing handles ' . self::names($missing) . '. Handle it here with `catch`.', array_key_first($missing) . ' -> ...');
         }
@@ -1412,11 +1429,12 @@ class Checker
         if (!$this->isDeferred && ($this->function === null || array_diff_key($fails, $this->function->fails) === [])) {
             return new Problem($node->position, "{$who} Pass that on with `?`, or handle it with `catch`.", "{$call}?");
         }
-        $write = "{$call} catch { " . implode(', ', array_map(static fn(string $name): string => "{$name} -> ...", array_keys($fails))) . ' }';
+        $write = "{$call} catch { " . implode(', ', array_map(fn(string $name): string => "{$name} -> " . ($this->isPiece && !$this->isDeferred ? 'none' : '...'), array_keys($fails))) . ' }';
 
         return new Problem($node->position, $who . match (true) {
             $this->isDeferred => ' Handle it with `catch`, as a `defer` cannot pass it on.',
             $this->isDefault, $this->ofParameter !== null => ' Handle it with `catch`, as a default cannot fail.',
+            $this->isPiece => ' ' . self::NO_FAILURE . ' Give what stands in for the value, such as `none`.',
             $this->isGivenAway => ' Handle it with `catch`, as nothing does where this function goes.',
             default => ' Handle it with `catch`. To pass it on with `?`, this function has to say `fails ' . implode(', ', array_keys($this->function->fails + $fails)) . '`.',
         }, $write);
@@ -1500,6 +1518,10 @@ class Checker
     {
         $type = $this->anyCall($node->call, true, $this->wantedOf($node->call, $expected));
         $name = self::nameOf($node->call);
+        if ($wants && $expected === null && $type->hasValue() && $type->inner === null && array_any($node->arms, static fn(CatchArm $arm): bool => count($arm->body->statements) === 1 && $arm->body->statements[0] instanceof Nothing)) {
+            // Nothing else says so, but then all of it is what may be missing.
+            $expected = Type::maybe($type);
+        }
         // So that an arm can say `none` where the call always gives something.
         $type = $wants ? $this->fit($node->call, $type, $expected) : $type;
         $left = $fails = $this->failsOf($node->call);
@@ -1609,6 +1631,11 @@ class Checker
         }
         if ($type->function !== null && $function?->function !== null && $type !== $function && $type->function->parameters === $function->function->parameters && $type->function->result === $function->function->result) {
             $more = array_diff_key($type->function->fails, $function->function->fails);
+            if (in_array($node, $this->pieces, true)) {
+                throw new Problem($node->position, self::NO_FAILURE . ' This function can, with ' . self::names($more) . '. Write one that calls it, and gives what stands in for the value, such as `none`.', $node instanceof Name
+                    ? 'fn(' . ($type->function->parameters === [] ? '' : 'x') . ") { {$node->name}(" . ($type->function->parameters === [] ? '' : 'x') . ') catch { _ -> none } }'
+                    : 'catch { ' . array_key_first($more) . ' -> none }');
+            }
             throw new Problem($node->position, 'This function can fail with ' . self::names($more) . ', and here it may ' . ($function->function->fails === [] ? 'not fail' : 'only fail with ' . self::names($function->function->fails)) . '. Handle it in the function with `catch`.', array_key_first($more) . ' -> ...');
         }
         $this->types[$node] = $type;
@@ -2282,7 +2309,7 @@ class Checker
             throw new Problem($node->position, "This is a function, and " . lcfirst($who) . " shows what it gives. Call it.", Habits::text($node) . ($type->function->parameters === [] ? '()' : '(...)'));
         }
         if ($type->item !== null || $type->key !== null || $type->isStruct || ($type->isEnum && !$type->isPlainEnum())) {
-            throw new Problem($node->position, "{$who} can show `string`, `int`, `float`, `bool` and an enum without data, and this is {$type->described()}.");
+            throw new Problem($node->position, "{$who} can show `string`, `int`, `float`, `bool` and an enum without data, and this is {$type->described()}.", $type->generic === 'async.Task' ? 'async.wait(' . Habits::text($node) . ')' : null);
         }
     }
 
@@ -3069,6 +3096,9 @@ class Checker
             $seen[] = $part;
             if ($part->function !== null) {
                 throw new Problem($position, ($part === $type ? 'This is a function' : ucfirst($type->described()) . ' has a function in it') . ', which is code and nothing to write down. ' . ($part === $type ? 'Call it.' : 'Leave it out, in a struct of its own.'));
+            }
+            if ($part->generic === 'async.Task') {
+                throw new Problem($position, ($part === $type ? 'This is a piece of work' : ucfirst($type->described()) . ' has a piece of work in it') . ', which means nothing outside of this program. `async.wait` gives its result.', $part === $type ? 'async.wait(...)' : null);
             }
             if ($part === Type::sql()) {
                 throw new Problem($position, ($part === $type ? 'This is a `mysql.Sql`' : ucfirst($type->described()) . ' has a `mysql.Sql` in it') . ', which is a statement and no data: it never comes from outside, and `"{sql}"` gives its text. ' . ($part === $type ? 'Take a `string`.' : 'Leave it out, in a struct of its own.'));

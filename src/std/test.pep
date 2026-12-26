@@ -127,7 +127,7 @@ fn @test_failed() {
 }
 
 // The last step of each test.
-fn @test_passed() {
+fn @test_passed() { // ASYNC: @async_finish()
     @flush()
     @syscall(231, 0, 0, 0, 0, 0, 0)
 }

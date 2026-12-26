@@ -133,7 +133,8 @@ final class Library
             $modules += array_fill_keys(self::NEEDS[$module] ?? [], true);
         }
 
-        $marks = [...$tests ? ['// TEST: '] : [], ...$tests && $isBeside ? ['// BESIDE: '] : [], ...isset($modules['lines']) ? ['// LINES: '] : [], ...in_array('askedAt', $names['http'] ?? [], true) ? ['// SINCE: '] : []];
+        $marks = [...$tests ? ['// TEST: '] : [], ...$tests && $isBeside ? ['// BESIDE: '] : [], ...isset($modules['lines']) ? ['// LINES: '] : [], ...in_array('askedAt', $names['http'] ?? [], true) ? ['// SINCE: '] : [],
+            ...isset($modules['async']) ? ['// ASYNC: ', ...isset($modules['mysql']) ? ['// ASYNC MYSQL: '] : []] : []];
 
         return array_merge(...array_map(static fn(string $module): array => self::statements($module, $marks), array_keys($modules)));
     }
@@ -141,7 +142,7 @@ final class Library
     /**
      * What stands in one file of the library. Every other program of this process gets the same tree.
      *
-     * @param list<string> $marks What follows one of these in a line is only for a program that runs tests, that reads lines or that asks when a request came in. In any other it is a comment.
+     * @param list<string> $marks What follows one of these in a line is only for a program that runs tests, that reads lines, that asks when a request came in or that has work that runs at once. In any other it is a comment.
      * @return list<Node>
      */
     private static function statements(string $module, array $marks): array
