@@ -813,7 +813,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
         for i in 0..count {
             let event = @load(s + 24) + i * 12
             let socket = @load(event + 4)
-            if socket == listener {
+            if socket == @load(s + 8) {
                 // Few at once, for the others to get theirs. A round with much to do takes more, or new
                 // connections would wait for long.
                 @http_accept(s, 1 + count / 16)
@@ -1032,6 +1032,8 @@ fn @http_stop(s: int) {
     @store(s + 168, 0)
     @http_accepting(s, 0)
     @call(3, @load(s + 8), 0, 0)
+    // Its number is now that of the next file, such as one that a task waits for.
+    @store(s + 8, -1)
     for socket in 0..@load(s + 80) + 1 {
         let c = @http_connection(s, socket)
         if @load(c) == 1 {

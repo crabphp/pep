@@ -193,3 +193,21 @@ $folder = files(['a.pep' => <<<'PEP'
     PHP]);
 putenv('PHP=' . PHP_BINARY);
 same('in a server', ["ok      others go on\nok      others go on after the last output\nok      too much for a request\n3 of 3 tests passed\n", '', 0], execute(['timeout', '30', $pep, 'test', "{$folder}/a.pep", "{$folder}/ask.php", "{$folder}/silent.php"]));
+
+// A server that is told to stop still answers what has started, also when that opens files from then on: those of a timer, of a
+// program, of a database. The listener is closed by then, and Linux gives its number to the next one.
+$folder = files(['a.pep' => <<<'PEP'
+    fn handle(request: http.Request): http.Response {
+        file.write(program.args()[0], "") catch { _ -> {} }
+        for i in 0..5 { time.sleep(0.1) }
+        let result = program.run("sh", ["-c", "exec <&- >&- 2>&-; sleep 0.1; exit 5"]) catch { program.Problem { problem } -> return http.text(problem) }
+        http.text("{result.status}")
+    }
+    let server = http.start(handle)
+    program.run("sh", ["-c", "\"$0\" -n \"$1\" \"$2\" \"$3\" > /dev/null 2>&1 &", program.env("PHP") ?? "php", program.args()[1], server.address, program.args()[2]])?
+    while !file.exists(program.args()[0]) { time.sleep(0.01) }
+    http.stop(server)
+    while !file.exists(program.args()[2]) { time.sleep(0.01) }
+    print(file.read(program.args()[2])?)
+    PEP, 'ask.php' => '<?php $answer = (string) @file_get_contents($argv[1]); file_put_contents("{$argv[2]}.new", $answer); rename("{$argv[2]}.new", $argv[2]);']);
+same('what has started when a server stops', ["5\n", '', 0], execute(['timeout', '20', $pep, 'run', "{$folder}/a.pep", "{$folder}/started", "{$folder}/ask.php", "{$folder}/answer"]));
