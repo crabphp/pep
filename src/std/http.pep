@@ -11,8 +11,8 @@
 // a request or an answer is incomplete.
 
 // `path` and `query` are as they were sent, with %20 and the like in them.
-struct http.Request { method: string = "GET", path: string = "/", query: string = "", head: string = "", body: string = "" }
-
+struct http.Request { method: string = "GET", path: string = "/", query: string = "", head: string = "", body: string = "" // BODIES: file: string = ""
+}
 struct http.Header { name: string, value: string }
 
 // `tries` is how often http.send asked for it, and 0 when nobody did.
@@ -22,19 +22,19 @@ struct http.Response {
     body: string = ""
     headers: list<http.Header> = []
     tries: int = 0
-    // FILES: file: int = 0
+    // FILES: file: int = 0 // STREAM: stream: int = 0
 }
 
 // `bodyLimit` is the most bytes that a body may have, up to 100 MB. With `log` there is a line for every answer.
 // `problem` gives the answer where the server has to make one itself: it gets the status, which stays as it is, and its
 // name, such as 413 and `Content Too Large`; http.asked and http.mistake say more. `stopLimit` is how many seconds the requests that have started get when it stops.
 // http.serve calls `ready` with its address, such as `http://127.0.0.1:8080`, once clients can connect.
-struct http.Settings { bodyLimit: int = 1048576, log: bool = false, problem: (fn(int, string): http.Response)? = none, stopLimit: int = 30, ready: (fn(string))? = none }
-
+struct http.Settings { bodyLimit: int = 1048576, log: bool = false, problem: (fn(int, string): http.Response)? = none, stopLimit: int = 30, ready: (fn(string))? = none // BODIES: folder: http.Folder? = none
+}
 // A file that a form sent: `name` is that of the field and `file` that of the file, without folders. `type` is
 // what the client says that it is. An http.Call sends the same.
-struct http.Upload { name: string, file: string, type: string = "application/octet-stream", body: string }
-
+struct http.Upload { name: string, file: string, type: string = "application/octet-stream", body: string // BODIES: path: string = ""
+}
 // Who is at the other end of a connection. Behind a proxy that is the proxy.
 struct http.Client { address: string = "127.0.0.1", port: int = 0 }
 
@@ -238,7 +238,7 @@ fn http.fields(request: http.Request): map<string, string> {
 // The files of a form with `enctype="multipart/form-data"`, byte for byte as they were sent. A field for
 // a file in which nobody chose one is left out.
 fn http.uploads(request: http.Request): list<http.Upload> {
-    var uploads: list<http.Upload> = []
+    var uploads: list<http.Upload> = [] // BODIES: var number = 0
     let body = @word(request.body)
     let mark = @http_mark(@word(http.header(request, "Content-Type") ?? ""))
     var at = @http_first_part(body, mark)
@@ -255,8 +255,8 @@ fn http.uploads(request: http.Request): list<http.Upload> {
                 name: @value(@load(part)),
                 file: @value(@load(part + 8)),
                 type: @value(@load(part + 16)),
-                body: @value(@copied_text(body + 16 + start, end - start)),
-            })
+                body: @value(@copied_text(body + 16 + start, end - start)), // BODIES: path: @bodies_upload(body, number),
+            }) // BODIES: number += 1
         }
         @release(scratch)
         read += end - at + 1000
@@ -347,7 +347,7 @@ fn @http_part(from: int, length: int): int {
         if at + size + 1 >= length || @load_byte(from + at + size + 1) != 10 { return 0 }
         if size == 0 { break }
         let line = from + at
-        let colon = @find_byte(line, 58, size)
+        let colon = @find_byte(line, 58, size) // BODIES: if colon == size { // BODIES: at += size + 2 // BODIES: continue }
         if colon == 19 && name == 0 && @http_same(line, @word("content-disposition"), 19) {
             name = @http_parameter(line, size, @word("name"))
             file = @http_parameter(line, size, @word("filename"))
@@ -429,8 +429,8 @@ fn @http_unquoted(from: int, start: int, end: int): int {
 fn http.serve(address: string, handle: fn(http.Request): http.Response, settings: http.Settings = http.Settings {}) fails http.CannotListen { @http_serve(address, @word(handle), settings)? }
 
 fn @http_serve(address: string, handle: int, settings: http.Settings) fails http.CannotListen { // ASYNC: @async_is_no_server() // ASYNC: @async_end()
-    if settings.bodyLimit < 0 || settings.bodyLimit > 104857600 {
-        @stop(@place(@word("")), @word("The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is {settings.bodyLimit}."))
+    if settings.bodyLimit < 0 || settings.bodyLimit > 104857600 { // BODIES: if !@bodies_fit(settings) {
+        @stop(@place(@word("")), @word("The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is {settings.bodyLimit}.")) // BODIES: }
     }
     @http_check_stop_limit(settings)
     let place = @http_address(@word(address))
@@ -451,7 +451,7 @@ fn @http_serve(address: string, handle: int, settings: http.Settings) fails http
     @http_watch(listener, handle, settings, if given > 0 { @call(110, 0, 0, 0) } else { 0 })
 }
 
-fn @http_check_stop_limit(settings: http.Settings) {
+fn @http_check_stop_limit(settings: http.Settings) { // BODIES: @bodies_check(settings)
     if settings.stopLimit < 1 || settings.stopLimit > 3600 {
         @stop(@place(@word("")), @word("The stopLimit of a server can be 1 to 3600 seconds. This one is {settings.stopLimit}."))
     }
@@ -622,13 +622,13 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
     @store(s + 104, signals)
     @store(s + 112, settings.bodyLimit)
     // The head, the body, and always some more to read into, for the lines between chunks.
-    @store(s + 136, settings.bodyLimit + 131072)
+    @store(s + 136, settings.bodyLimit + 131072) // BODIES: @bodies_start(s, settings)
     @store(s + 144, counts)
     @store(s + 152, number)
     @store(s + 160, workers)
     @store(s + 480, parent)
     // MISTAKE: @set(33, @map_memory(4096))
-    // FILES: @set(35, 1)
+    // FILES: @set(35, 1) // STREAM: @set(35, 1)
     @store(s + 504, settings.stopLimit)
     // The one before it may have ended with some.
     @http_count(s, 0)
@@ -638,7 +638,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
     @store(s, epoll)
     @set(40, epoll)
     @set(41, @load(s + 56))
-    @set(42, @map_memory(32768))
+    @set(42, @map_memory(32768)) // STREAM: @set(42, @map_memory(262144))
     if settings.problem != none {
         @store(s + 400, @word(settings))
         @store(s + 408, @task_take())
@@ -647,7 +647,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
     @http_events(s, 1, signals, 1)
     @http_tick(s)
     @set(60, 0)
-    while true {
+    while true { // STREAM: if @load(s + 2304) != 0 { @stream_flush(s) }
         @flush()
         if @load(s + 128) != 0 { @http_write_log(s) }
         // At most a second, and not at all when a task only let others go first.
@@ -864,7 +864,7 @@ fn @http_close(s: int, socket: int) {
     @http_forget_input(s, c)
     @http_forget_output(c)
     // A task that still works for this client may ask who it was.
-    if @load(c + 64) != 0 { @store(@load(c + 64) + 216, @load(c + 88)) }
+    if @load(c + 64) != 0 { @store(@load(c + 64) + 216, @load(c + 88)) } // STREAM: if @load(c + 64) != 0 { @stream_left(@load(c + 64)) } // BODIES: @bodies_left(s, socket)
     // FILES: if @load(c + 96) != 0 { @call(3, @load(c + 96) - 1, 0, 0) }
     @fill(c, 0, 128)
     // This takes it out of epoll as well.
@@ -965,7 +965,7 @@ fn @http_is_over(s: int): bool {
     true
 }
 
-fn @http_is_idle(c: int): bool { // FILES: if @load(c + 96) != 0 { return false }
+fn @http_is_idle(c: int): bool { // BODIES: if @bodies_is_coming(c) { return false } // FILES: if @load(c + 96) != 0 { return false }
     @load(c + 8) == 0 && @load(c + 24) == 0 && @load(c + 56) == 0 && @load(c + 64) == 0
 }
 
@@ -994,7 +994,7 @@ fn @http_ready(s: int, socket: int, events: int) {
         return
     }
     // FILES: if @load(c + 96) != 0 { @http_send_rest(s, c, socket) }
-    // FILES: if @load(c) == 0 || @load(c + 96) != 0 { return }
+    // FILES: if @load(c) == 0 || @load(c + 96) != 0 { return } // OPEN: if @load(c + 64) != 0 && @open_is_left(s, @load(c + 64), socket) { // OPEN: @http_close(s, socket) // OPEN: return }
     if @load(c + 64) != 0 {
         // Its request is not answered yet. When the client is gone, nobody wants the answer any more;
         // else there is the next request already, and Linux would say so again and again.
@@ -1009,7 +1009,7 @@ fn @http_ready(s: int, socket: int, events: int) {
     @http_read(s, c, socket)
 }
 
-fn @http_read(s: int, c: int, socket: int) {
+fn @http_read(s: int, c: int, socket: int) { // BODIES: if @bodies_of(socket) != 0 { @bodies_read(s, c, socket, @bodies_of(socket)) // BODIES: return } 
     let before = @load(c + 16)
     let kept = @load(c + 8)
     // An incomplete request has room for the largest that is accepted, so this is never full. Not more
@@ -1042,7 +1042,7 @@ fn @http_read(s: int, c: int, socket: int) {
             return
         }
     }
-    @http_process(s, c, socket, data, total)
+    @http_process(s, c, socket, data, total) // BODIES: @bodies_go_on(s, c, socket)
 }
 
 // Whether an empty line came with what is new. Also one that ends wrong, so that it is refused now and not later.
@@ -1067,7 +1067,7 @@ fn @http_process(s: int, c: int, socket: int, data: int, length: int) {
     if data == @load(c + 8) + 64 { @copy(s + 304, data - 56, 56) } else { @store(s + 328, 0) }
     while at < total && sent == 1 && @load(c + 56) == 0 && @load(c + 64) == 0 {
         let size = @http_parse(s, data + at, total - at)
-        if size == 0 {
+        if size == 0 { // BODIES: if @load(s + 2440) == 1 { // BODIES: @bodies_begin(s, c, socket, data + at, total - at) // BODIES: at = total // BODIES: break } 
             // Chunks that were read are shorter now.
             if @load(s + 328) != 0 { total = at + @load(s + 344) }
             break
@@ -1092,7 +1092,7 @@ fn @http_process(s: int, c: int, socket: int, data: int, length: int) {
         @store(task + 152, @load(s + 256))
         @store(s + 288, data + at)
         at += size
-        @store(task + 200, @load(s + 232))
+        @store(task + 200, @load(s + 232)) // BODIES: @store(task + 440, @load(s + 2456)) // BODIES: @store(task + 464, s) // BODIES: @store(s + 2456, 0)
         @store(task + 208, 0)
         @store(task + 216, 0)
         if @task_begin(task, @code(@http_answer), s) == 2 {
@@ -1106,7 +1106,7 @@ fn @http_process(s: int, c: int, socket: int, data: int, length: int) {
             @store(c + 56, 1)
             at = total
         }
-        // FILES: if @load(c + 96) != 0 { sent = @http_send(s, c, socket) }
+        // FILES: if @load(c + 96) != 0 { sent = @http_send(s, c, socket) } // STREAM: if @load(c + 24) != 0 { sent = @http_send(s, c, socket) }
         // Many requests at once: do not let the answers grow without end.
         if @load(s + 48) > 1048576 { sent = @http_send(s, c, socket) }
     }
@@ -1195,7 +1195,7 @@ fn @http_resume(s: int, task: int, reason: int) {
 }
 
 // The task is over. It would keep up to 4 MB for the next one, and with large bodies every task would soon do so.
-fn @http_give(s: int, task: int) {
+fn @http_give(s: int, task: int) { // OPEN: @opens_over(task) // BODIES: @bodies_drop(s, @load(task + 440)) // BODIES: @store(task + 440, 0)
     // FILES: @files_over(s, task)
     if @load(task + 200) > 1048576 {
         @forget(@load(task + 48), 16777216)
@@ -1217,7 +1217,7 @@ fn @http_go_on(s: int, c: int, socket: int) {
         @http_process(s, c, socket, @load(c + 8) + 64, @load(c + 16))
     } else {
         @store(c + 48, @load(s + 72) + 60)
-    }
+    } // BODIES: @bodies_go_on(s, c, socket)
     // It may be closed by now, or wait again.
     if @load(c + 72) == 1 && @load(c + 64) == 0 && @load(c + 24) == 0 {
         @store(c + 72, 0)
@@ -1304,7 +1304,7 @@ fn @http_send_rest(s: int, c: int, socket: int) {
     // FILES: if !@files_go_on(s, c, socket) { return }
     @store(c + 72, 0)
     @http_events(s, 3, socket, 1)
-    if @load(c + 64) == 0 { @http_go_on(s, c, socket) } else { @store(c + 48, @load(s + 72) + 3600) }
+    if @load(c + 64) == 0 { @http_go_on(s, c, socket) } else { @store(c + 48, @load(s + 72) + 3600) } // STREAM: if @load(c + 64) != 0 { @stream_goes_on(@load(c + 64)) }
 }
 
 // Reading a request
@@ -1362,7 +1362,7 @@ fn @http_parse(s: int, data: int, total: int): int {
     if at > 65536 { return -431 }
     if minor == 1 && @load(s + 264) != 1 { return -400 }
     if !@is_utf8(data, at) { return -400 }
-    @store(s + 224, at)
+    @store(s + 224, at) // BODIES: if @load(s + 2448) != 0 { // BODIES: @store(s + 232, @load(s + 2448) - 1) // BODIES: @store(s + 2448, 0) // BODIES: return at + @load(s + 232) } // BODIES: if @bodies_takes(s, data, at) { // BODIES: @store(s + 2440, 1) // BODIES: return 0 }
     var end = at + @load(s + 232)
     var all = end
     if @load(s + 360) == 1 {
@@ -1619,12 +1619,12 @@ fn @http_answer(s: int) {
         path: @value(@copied_text(target, path)),
         query: @value(if path == size { @word("") } else { @copied_text(target + path + 1, size - path - 1) }),
         head: @value(@copied_text(headers, data + @load(s + 224) - 2 - headers)),
-        body: @value(if @load(s + 232) == 0 { @word("") } else { @copied_text(data + @load(s + 224), @load(s + 232)) }),
+        body: @value(if @load(s + 232) == 0 { @word("") } else { @copied_text(data + @load(s + 224), @load(s + 232)) }), // BODIES: file: @bodies_file(s),
     }
     // It has the body now. While it works, nobody needs a large one twice.
     if @load(s + 232) > 4194304 { @forget(data + @load(s + 224), @load(s + 232)) }
     @store(task + 232, @word(request))
-    let isHead = request.method == "HEAD"
+    let isHead = request.method == "HEAD" // STREAM: @store(task + 424, 0) // STREAM: @store(task + 448, 0) // OPEN: @store(task + 472, 0)
     // STOPPING: @store(task + 368, 0)
     // MISTAKE: let kept = @scratch(4112)
     // MISTAKE: @fill(kept, 0, 16)
@@ -1633,7 +1633,7 @@ fn @http_answer(s: int) {
     // MISTAKE: if address == 0 { @said_keep(kept) }
     // What goes wrong from here on is no mistake of the last line that called the library.
     @set(60, 0)
-    @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 }
+    @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 } // STREAM: if address != 0 && !isHead && @stream_is_wanted(@value(address)) { // STREAM: let sent = @stream_answer(s, @value(address)) // STREAM: if sent >= 0 { // STREAM: if @load(s + 120) != 0 { @stream_log(s, @value(address), request, sent, started) } // STREAM: return // STREAM: } // STREAM: address = 0 // STREAM: }
     if address == 0 || !@http_can_send(s, @value(address)) {
         // MISTAKE: if @load(kept + 8) == 0 { @said_keep(kept) }
         address = @http_ask_program(s, 500)
@@ -1776,7 +1776,7 @@ fn @http_answer_of_program(asked: int): http.Response {
     let settings: http.Settings = @value(@load(asked))
     let status = @load(asked + 8)
     let problem = settings.problem ?? return http.Response { status: status }
-    let given = problem(status, @http_reason(status))
+    let given = problem(status, @http_reason(status)) // STREAM: if given.stream != 0 && given.body == "" { @stop(@word(""), @word("The function in `problem` of http.Settings has to give a whole answer, and no `http.stream`.")) }
     // An `http.json` alone would say that all is well.
     http.Response {
         status: status
@@ -1868,7 +1868,7 @@ fn @http_reason(status: int): string {
     if status == 500 { return "Internal Server Error" }
     if status == 501 { return "Not Implemented" }
     if status == 503 { return "Service Unavailable" }
-    if status == 505 { return "HTTP Version Not Supported" }
+    if status == 505 { return "HTTP Version Not Supported" } // BODIES: if status == 507 { return "Insufficient Storage" }
     ""
 }
 
@@ -1882,7 +1882,7 @@ fn @http_can_send(s: int, response: http.Response): bool {
         if @load(name + 8) == 0 || !@http_is_name(s + 2048, name + 16, @load(name + 8)) { return @http_wrong("`{header.name}` cannot be the name of a header.") }
         if @http_has_control(@word(header.value)) { return @http_wrong("The header `{header.name}` has a new line or another control character in it.") }
         if @http_is_own(name) { return @http_wrong("The server writes the header `{header.name}` itself.") }
-    }
+    } // STREAM: if response.body == "" && response.stream != 0 && @stream_kept(response.stream) == 0 { return @http_wrong("The stream of this response was made for another request. Call `http.stream` for each answer.") }
     // FILES: if response.body == "" && @files_place(response.file) < 0 { return @http_wrong("The file of this response is closed, as it was opened for another request. Call `http.file` or `http.static` for each answer.") }
     true
 }
@@ -1905,12 +1905,12 @@ fn @http_respond(s: int, response: http.Response, isHead: bool): bool {
     to = @http_put(to, @word("\r\nDate: "))
     @copy(to, s + 512, 29)
     to += 29
-    let hasBody = status != 204 && status != 304
+    let hasBody = status != 204 && status != 304 // STREAM: let isStream = @stream_is_wanted(response)
     if hasBody {
         to = @http_put(to, @word("\r\nContent-Type: "))
-        to = @http_put(to, @word(response.type))
+        to = @http_put(to, @word(response.type)) // STREAM: let end = to
         to = @http_put(to, @word("\r\nContent-Length: "))
-        to = @write_json_int(to, size)
+        to = @write_json_int(to, size) // STREAM: if isStream { to = @stream_length(s, response.stream, end) }
     }
     for header in response.headers {
         to = @http_put(to, @word("\r\n"))
@@ -1990,4 +1990,30 @@ fn @http_date(to: int, time: int): int {
 fn @http_two(to: int, number: int) {
     @store_byte(to, 48 + number / 10)
     @store_byte(to + 1, 48 + number % 10)
+}
+
+// All headers of a request, in their order, also one that is there several times.
+fn http.headers(request: http.Request): list<http.Header> {
+    var headers: list<http.Header> = []
+    // What clients send has only `\r\n`. A test may have written `\n`.
+    for line in request.head.lines() {
+        let colon = line.indexOf(":") ?? continue
+        if colon > 0 { headers.push(http.Header { name: line.slice(0, colon), value: line.slice(colon + 1).trim() }) }
+    }
+    return headers
+}
+
+// Those of them that go on to another server, or back to the client. The others are about one connection only, as `Connection` itself
+// and all that it names, or are written by whoever sends the next one.
+fn http.passOn(headers: list<http.Header>): list<http.Header> {
+    var own = ["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "host", "content-length", "expect"]
+    for header in headers {
+        if header.name.lower() == "connection" { for name in header.value.split(",") { own.push(name.trim().lower()) } }
+    }
+    var others: list<http.Header> = []
+    for header in headers {
+        // A tab is as good as a space, and nobody here sends one.
+        if !own.contains(header.name.lower()) { others.push(http.Header { name: header.name, value: header.value.replace("\t", " ") }) }
+    }
+    return others
 }

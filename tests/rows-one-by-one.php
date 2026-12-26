@@ -162,6 +162,7 @@ foreach ([
 
 // A server with one worker: others go on, connections come back, and those that wait for one another give way.
 $server = proc_open(['taskset', '-c', cores(1), build($start . strtr(<<<'PEP'
+    struct Small { id: int, t: string }
     fn handle(request: http.Request): http.Response {
         if request.path == "/all" { return http.text("{mysql.each("select * from pep_each", fn(row: Row) { })}") }
         if request.path == "/inside" {
@@ -174,6 +175,12 @@ $server = proc_open(['taskset', '-c', cores(1), build($start . strtr(<<<'PEP'
         if request.path == "/first" {
             mysql.each("select id from pep_each", fn(id: int) { fail Other { l: [] } }) catch { Other -> {} }
             return http.text("one")
+        }
+        if request.path == "/stream" {
+            return http.stream([], fn(send) {
+                let count = mysql.each("select id, t from pep_each order by id", fn(row: Small) { send("{row.id} {row.t}\n") })
+                send("{count} {mysql.inTransaction()}")
+            })
         }
         if request.path == "/wrong" { mysql.each("select id from pep_each order by id", fn(id: int) { if id == 3 { print(1 / (id - 3)) } }) }
         http.text("{mysql.inTransaction()}")
@@ -203,10 +210,29 @@ same('with a question for each row', ['300'], array_values(array_unique(array_ma
 same('the first row only', ['one'], array_values(array_unique(array_map(static fn(): string => $body($ask('/first')), range(1, 40)))));
 same('mistakes', ["Something went wrong here.\n"], array_values(array_unique(array_map(static fn(): string => $body($ask('/wrong')), range(1, 40)))));
 same('and it still works', ['300'], array_values(array_unique(array_map($body, array_map(static fn(): mixed => $ask('/inside'), range(1, 5))))));
+// An answer that is made of the rows while they come: for who reads all of it slowly, and for who goes away in the middle.
+$all = $body($ask('/stream'));
+$wanted = hash_init('md5');
+foreach ($pdo->query('select id, t from pep_each order by id') as $row) {
+    hash_update($wanted, "{$row['id']} {$row['t']}\n");
+}
+hash_update($wanted, '183000 false');
+same('rows in a stream', hash_final($wanted), md5($all));
+for ($i = 0; $i < 25; $i++) {
+    $socket = $ask('/stream');
+    fread($socket, 100_000);
+    fclose($socket);
+}
+$slow = array_map(static fn(): mixed => $ask('/stream'), range(1, 4));
+usleep(200_000);
+same('others while four wait for their clients', 'false', $body($ask('/')));
+same('who all get the same', [$all], array_values(array_unique(array_map($body, $slow))));
+same('and it still works after that', ['300'], array_values(array_unique(array_map($body, array_map(static fn(): mixed => $ask('/inside'), range(1, 5))))));
 proc_terminate($server);
 for ($try = 0; $try < 1000 && proc_get_status($server)['running']; $try++) {
     usleep(10_000);
 }
+same('and no connection', 0, (int) $pdo->query("select count(*) from information_schema.processlist where db = '{$database}' and id <> connection_id()")->fetchColumn());
 same('and nothing is left of the rows', false, str_contains((string) file_get_contents("{$directory}/each"), 'left owned memory'));
 $server = null;
 $pdo->exec('drop table pep_each');

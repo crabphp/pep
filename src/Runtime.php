@@ -432,7 +432,7 @@ final class Runtime
      */
     private function needed(array $names, int $checking): string
     {
-        $functions = self::functionsIn(str_replace('CHECKING', (string) $checking, (string) file_get_contents(__DIR__ . '/runtime.pep')) . $this->source);
+        $functions = self::functionsIn(str_replace(['CHECKING', 'TASKS'], [(string) $checking, isset($this->given['@stream_send']) ? '32768' : '4096'], (string) file_get_contents(__DIR__ . '/runtime.pep')) . $this->source);
         $hasNumbers = false;
         $source = [];
         while ($names !== []) {

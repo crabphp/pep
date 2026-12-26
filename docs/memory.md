@@ -97,7 +97,28 @@ Each request that runs next to others has memory of its own. What it had is free
 - the room that a worker reads into and writes answers to, when more than 256 KB of it was used;
 - what a connection to the database has sent and received.
 
-A worker looks for this once a second, and gives back one place in each round of its loop, so that nobody waits for more than one. Measured with one worker and 200 requests at the same time that each hold 1.9 MB of text: 204 KB before, 583 MB at the peak, 980 KB 7 seconds later. What stays is one page for each place, up to 4096 of them.
+A worker looks for this once a second, and gives back one place in each round of its loop, so that nobody waits for more than one. Measured with one worker and 200 requests at the same time that each hold 1.9 MB of text: 204 KB before, 583 MB at the peak, 980 KB 7 seconds later. What stays is one page for each place, up to 4096 of them, or 32,768 in a program with `http.stream`.
+
+## An answer that is made piece by piece
+
+A stream can send more than there is memory, and it has no rules of its own for that. Its function runs in the task of its request, and it is a function like any other: what a round of a loop makes is scratch memory of that round and is free at its end, and a `var` that gets a new value frees the old one. This works because `send` keeps nothing. It copies the text to where the worker collects what is to be sent, or waits until there is room, and has let go of it when it comes back.
+
+What is there for one stream, besides what its function holds:
+
+| | |
+| --- | --- |
+| the request, with its body, and the response with its headers | scratch memory of the task, until the end |
+| the function with what it remembers | owned memory of the task |
+| up to 64 KB that are collected | one place for the whole worker |
+| up to 64 KB that did not fit into the socket | from Linux, and given back when they are sent |
+
+So a stream that waits has only its task: a page each for its stack, what it is, its scratch and its owned memory. That is 16 KB, and Linux needs another 10 KB for the tables of their addresses, measured with 5,000 open connections that get an event each second. After 3 seconds without use all but one page of each goes back.
+
+An answer from [`http.open`](guide.md#large-answers-and-files) has a memory of its own, from Linux, until it is closed or its request is over: up to 192 KB that were read, and what the TLS of its connection needs. A piece that `http.read` gives is a copy in the scratch memory of who asks, so a loop over the pieces stays small like any other.
+
+The other way, [a body that goes to a file](guide.md#large-bodies) is never in the memory of a request. What the loop has of it is one place for the whole worker that it reads into, 1 MB, and for each connection what cannot be told apart yet, up to 16 KB, and the text fields of a form.
+
+2 GB in pieces of 10 MB, to one client, added less than 13 MB to a worker.
 
 ## Pieces of work
 

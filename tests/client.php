@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-// The HTTP client against servers that are right, wrong and out to do harm: php tests/client.php [seed]
+// The HTTP client against servers that are right, wrong and out to do harm: php tests/client.php [seed] [open]
 // All of them run here, with certificates made here. For the servers of others see online.php.
 
 use Pep\Compiler;
@@ -194,7 +194,31 @@ function shown(array $result): string
     return $result['reason'] === '' ? "{$result['status']} " . $result['body'] : "{$result['reason']}: {$result['problem']}";
 }
 
-$program = build((string) file_get_contents(__DIR__ . '/client.pep'), 'client.pep');
+// With `open`, all of this through http.open and http.read, which have to give the same.
+$isOpen = in_array('open', $argv, true);
+$program = build(str_replace('http.send(call) catch', $isOpen ? 'opened(call) catch' : 'http.send(call) catch', (string) file_get_contents(__DIR__ . '/client.pep')) . ($isOpen ? <<<'PEP'
+
+    // In pieces, with the limits that http.send has for all of it.
+    fn opened(call: http.Call): http.Response fails http.Failed {
+        let start = time.milliseconds()
+        let answer = http.open(call)?
+        defer { http.close(answer) }
+        var body = ""
+        while true {
+            let piece = http.read(answer) catch {
+                http.Failed { reason, problem, tries } -> {
+                    if reason == http.Reason.Time && problem == "Nothing more of the answer came for {call.seconds} seconds." { fail http.Failed { reason, problem: "There was no complete answer within {call.seconds} seconds.", tries } }
+                    fail http.Failed { reason, problem, tries }
+                }
+            }
+            body += piece ?? break
+            if body.len > call.limit { fail http.Failed { reason: http.Reason.Size, problem: "The answer has more than {call.limit} bytes. If that is right, give the call a larger `limit`.", tries: answer.tries } }
+            if time.milliseconds() - start >= call.seconds * 1000 { fail http.Failed { reason: http.Reason.Time, problem: "There was no complete answer within {call.seconds} seconds.", tries: answer.tries } }
+        }
+        if http.read(answer)? != none { fail http.Failed { reason: http.Reason.Answer, problem: "more after the end" } }
+        http.Response { ...answer, body }
+    }
+    PEP : ''), 'client.pep');
 
 // Plain HTTP: what the request looks like, and answers of all forms.
 
@@ -680,7 +704,8 @@ foreach (call($program, array_column($wrong, 0)) as $i => $result) {
 // Answers.
 $calls = array_map(static fn(int $i): array => ['url' => "{$url}/answer/{$i}", 'limit' => 1000], array_keys($names));
 foreach (call($program, $calls) as $i => $result) {
-    same("answer: {$names[$i]}", $answers[$names[$i]][1], shown($result));
+    // http.open leaves the size to who reads, and this one ends before it is too much.
+    same("answer: {$names[$i]}", $isOpen && $names[$i] === 'a large length' ? 'Answer: The connection ended before the answer was complete.' : $answers[$names[$i]][1], shown($result));
 }
 foreach (call($program, array_map(static fn(int $i): array => ['url' => "{$url}/random/{$i}"], array_keys($random))) as $i => $result) {
     $body = file_get_contents("{$url}/random/{$i}", false, stream_context_create(['http' => ['ignore_errors' => true, 'protocol_version' => 1.1]]));

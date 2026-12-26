@@ -1,0 +1,189 @@
+<?php
+
+declare(strict_types=1);
+
+// Answers that are read piece by piece, downloads into files and bodies out of them, in a script. tests/gateway.php and `tests/client.php open` have
+// what servers can do wrong, and tests/http.php headers of real requests.
+
+require __DIR__ . '/../support.php';
+
+$there = "{$directory}/there";
+mkdir($there);
+file_put_contents("{$there}/large", $large = str_repeat(random_bytes(70_001), 31));
+file_put_contents("{$there}/65536", substr($large, 0, 65536));
+file_put_contents("{$there}/empty", '');
+file_put_contents("{$there}/old", 'old');
+modes('answers piece by piece', strtr(<<<'PEP'
+    fn handle(request: http.Request): http.Response {
+        let count = request.query.toInt() ?? 0
+        match request.path {
+            "/count" -> http.stream(["X-Kind": "count"], fn(send) {
+                for i in 0..count {
+                    send("{i} ")
+                    time.sleep(0.01)
+                }
+            })
+            "/file" -> http.file("THERE/large") catch { _ -> http.text("none") }
+            "/sum" -> http.text("{request.method} {request.body.len} {crypto.sha256(request.body)} {http.header(request, "Content-Type") ?? "none"} {http.header(request, "Content-Length") ?? "none"}")
+            "/gone" -> http.Response { status: 404, body: "there is no such thing" }
+            "/moved" -> http.redirect("/count?2")
+            "/kept" -> http.redirect("/sum", 307)
+            "/empty" -> http.text("")
+            _ -> http.text("{request.path} {shared.add(request.path, 1, 60)}")
+        }
+    }
+
+    fn all(answer: http.Response): string fails http.Failed {
+        var text = ""
+        while true { text += http.read(answer)? ?? break }
+        text
+    }
+
+    fn told(path: string): string { "{file.size(path) catch { _ -> -1 }} {crypto.sha256(file.read(path) catch { _ -> "" })}" }
+
+    fn downloaded(call: http.Call, limit: int = 100000000): string {
+        let answer = http.download(call, "THERE/new", limit) catch {
+            http.Failed { reason, problem } -> return "{reason}: {problem} {file.list("THERE") catch { _ -> [] }.len}"
+            file.Problem { path, problem } -> return "{path.slice(-4)}: {problem}"
+        }
+        "{answer.status} {answer.body} {told("THERE/new")}"
+    }
+
+    let server = http.start(handle, http.Settings { bodyLimit: 10000000 })
+    let base = server.address
+    let answer = http.open(http.Call { url: base + "/count?3" })?
+    print("{answer.status} {answer.body.len} {http.headerOf(answer, "X-Kind") ?? "none"} {answer.tries}")
+    print(http.read(answer)? ?? "none")
+    // The script gets a loop in the middle of it, for its pieces of work, and loses it again.
+    print(async.map([1, 2, 3], fn(i) { i * 2 }).map(fn(i) { "{i}" }).join(" "))
+    print(async.wait(async.start(fn() { all(answer)? }))?)
+    print(http.read(answer)? ?? "none")
+
+    // Two that are open at the same time, one that is left, and one that is closed.
+    let one = http.open(http.Call { url: base + "/count?4" })?
+    let two = http.open(http.Call { url: base + "/count?5" })?
+    print("{http.read(two)? ?? ""}{http.read(one)? ?? ""}{all(two)?}{all(one)?}")
+    let left = http.open(http.Call { url: base + "/count?1000" })?
+    http.close(left)
+    http.close(left)
+    print(http.read(left)? ?? "closed")
+    print(all(http.open(http.Call { url: base + "/moved", follow: true })?)?)
+    print("{all(http.open(http.Call { url: base + "/empty" })?)?.len} {all(http.open(http.Call { url: base + "/file", method: "HEAD" })?)?.len}")
+    print(http.open(http.Call { url: "http://127.0.0.1:1/" }) catch { http.Failed { reason, tries } -> { http.text("{reason} {tries}") } }.body)
+    print(crypto.sha256(all(http.open(http.Call { url: base + "/file" })?)?) == "SUM")
+    // A mistake ends an attempt, and closes what that has open.
+    let before = (file.list("/proc/self/fd") catch { _ -> [] }).len
+    for i in 0..30 {
+        let outcome = async.attempt(fn() {
+            let open = http.open(http.Call { url: base + "/count?1000" }) catch { _ -> return 0 }
+            let piece = http.read(open) catch { _ -> none }
+            if piece == none { return 1 }
+            1 / (i - i)
+        })
+        match outcome {
+            Done -> print("done")
+            Mistake { message } -> if message != "Division by zero." { print(message) }
+        }
+    }
+    let handed = async.attempt(fn() { http.open(http.Call { url: base + "/count?2" }) catch { _ -> http.text("") } })
+    match handed {
+        Done { value } -> print(all(value)?)
+        Mistake { message } -> print(message)
+    }
+    print((file.list("/proc/self/fd") catch { _ -> [] }).len <= before + 2)
+
+    // Into a file.
+    let call = http.Call { url: base + "/file" }
+    print(downloaded(call) == "200  LENGTH SUM")
+    print(downloaded(call, LENGTH) == "200  LENGTH SUM")
+    file.delete("THERE/new") catch { _ -> print("not there") }
+    print(downloaded(call, LENGTH - 1))
+    print(downloaded(http.Call { url: base + "/count?300" }, 100))
+    print(downloaded(http.Call { url: base + "/gone" }))
+    print(file.exists("THERE/new"))
+    print(downloaded(http.Call { url: base + "/empty" }).slice(0, 7))
+    print(http.download(call, "THERE/nowhere/new") catch { http.Failed { problem } -> http.text(problem)
+        file.Problem { problem } -> http.text(problem) }.body)
+    http.download(http.Call { url: base + "/x" }, "THERE/old") catch { _ -> print("not there") }
+    print("{file.read("THERE/old")?} {file.list("THERE")?.len}")
+
+    // Out of a file.
+    for name in ["large", "65536", "empty"] {
+        let sent = http.send(http.Call { url: base + "/sum", method: "PUT", file: "THERE/" + name, type: "text/x" })?.body
+        print("{name} {sent.contains(" {told("THERE/" + name)} text/x ")}")
+    }
+    let headers = [http.Header { name: "Content-Type", value: "a/b" }]
+    let kept = http.Call { url: base + "/kept", method: "POST", file: "THERE/old", headers }
+    print(http.send(http.Call { ...kept, follow: true })?.body.slice(0, 7))
+    print(http.makeRequest(kept).body)
+    print(all(http.open(http.Call { ...kept, url: base + "/sum" })?)?.split(" ").slice(3).join(" "))
+    for wrong in [http.Call { ...kept, file: "THERE/nothing" }, http.Call { ...kept, file: "THERE" }, http.Call { ...kept, body: "a" }, http.Call { ...kept, method: "GET" }] {
+        print(http.send(wrong) catch { http.Failed { reason, problem } -> { http.text("{reason}: {problem}") } }.body)
+    }
+
+    // Headers.
+    let request = http.Request { head: "A: 1\r\nb:2\nA:  3 \r\nnothing\r\n: x\r\nConnection: B, close\r\nTE: x\r\nHost: y\r\nX: a:b\r\n" }
+    let shown = fn(all: list<http.Header>): string { all.map(fn(header) { "{header.name}={header.value}" }).join(" ") }
+    print(shown(http.headers(request)))
+    print(shown(http.passOn(http.headers(request))))
+    print(http.headers(http.Request {}).len)
+    PEP, ['THERE' => $there, 'SUM' => hash('sha256', $large), 'LENGTH' => (string) strlen($large)]), strtr(<<<'TEXT'
+    200 0 count 1
+    0 
+    2 4 6
+    1 2 
+    none
+    0 0 1 2 3 4 1 2 3 
+    closed
+    0 1 
+    0 0
+    Connection 1
+    true
+    0 1 
+    true
+    true
+    true
+    Size: The answer has more than MOST bytes. If that is right, give http.download a larger limit. 4
+    Size: The answer has more than 100 bytes. If that is right, give http.download a larger limit. 4
+    404 there is no such thing -1 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+    false
+    200  0 
+    there is no such file
+    /x 1 5
+    large true
+    65536 true
+    empty true
+    POST 4 
+    /x 1
+    a/b 4
+    Call: The `file` of a call cannot be read: there is no such file.
+    Call: The `file` of a call is no file, but a folder, a device or a pipe.
+    Call: A call has a `file` or a `body`, a `form` or `uploads`, and only one of them.
+    Call: A call with a `file` needs a `method` that sends a body, such as "PUT".
+    A=1 b=2 A=3 Connection=B, close TE=x Host=y X=a:b
+    A=1 A=3 X=a:b
+    0
+
+    TEXT, ['MOST' => (string) (strlen($large) - 1)]));
+
+// One that breaks off is a failure, and makes no file.
+[$output, $errors, $status] = program(strtr(<<<'PEP'
+    let server = http.start(fn(request) {
+        http.stream([], fn(send) {
+            send("some")
+            time.sleep(0.01)
+            print("{1 / request.body.len}")
+        })
+    })
+    let answer = http.open(http.Call { url: server.address })?
+    print(http.read(answer)? ?? "none")
+    print((http.read(answer) catch { http.Failed { problem } -> { problem } }) ?? "none")
+    print((http.read(answer) catch { http.Failed { problem } -> { problem } }) ?? "none")
+    print(http.download(http.Call { url: server.address }, "THERE/broken") catch {
+        http.Failed { problem } -> http.text(problem)
+        file.Problem { problem } -> http.text(problem)
+    }.body)
+    print(file.list("THERE")?.join(" "))
+    PEP, ['THERE' => $there]));
+$broken = 'The connection ended before the answer was complete.';
+same('an answer that breaks off', ["some\n{$broken}\nnone\n{$broken}\n65536 empty large new old\n", str_repeat("test.pep:5:19  Division by zero.\n", 2), 0], [$output, $errors, $status]);

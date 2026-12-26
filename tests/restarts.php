@@ -24,7 +24,7 @@ if (($argv[1] ?? '') === 'client') {
 function clients(int $port, int $client, string $directory, int $seed): void
 {
     mt_srand($seed);
-    $kinds = ['kept', 'kept', 'kept', 'idle', 'new', 'new', 'new', 'late', 'sleep', 'kept sleep', 'parts', 'big'];
+    $kinds = ['kept', 'kept', 'kept', 'idle', 'new', 'new', 'new', 'late', 'sleep', 'kept sleep', 'parts', 'big', 'stream', 'kept stream', 'big stream'];
     $all = $did = [];
     foreach ($kinds as $i => $kind) {
         $all[$i] = ['kind' => $kind, 'socket' => null, 'state' => 'rest', 'until' => 0.0, 'asked' => 0, 'id' => '', 'got' => '', 'began' => 0.0];
@@ -64,7 +64,7 @@ function clients(int $port, int $client, string $directory, int $seed): void
             }
             if ($one['state'] === 'connect') {
                 $write[$i] = $one['socket'];
-            } elseif ($one['state'] === 'wait' && ($one['kind'] !== 'big' || mt_rand(0, 2) === 0)) {
+            } elseif ($one['state'] === 'wait' && (!str_starts_with($one['kind'], 'big') || mt_rand(0, 2) === 0)) {
                 $read[$i] = $one['socket'];
             }
             // An answer that never comes. Linux may take three seconds to connect when it dropped the first packet twice.
@@ -97,7 +97,7 @@ function clients(int $port, int $client, string $directory, int $seed): void
         }
         foreach ($read as $i => $socket) {
             $one = &$all[$i];
-            $more = @socket_read($socket, $one['kind'] === 'big' ? 65_536 : 1_000_000);
+            $more = @socket_read($socket, str_starts_with($one['kind'], 'big') ? 65_536 : 1_000_000);
             if ($more === false && in_array(socket_last_error($socket), [SOCKET_EAGAIN, SOCKET_EINTR], true)) {
                 continue;
             }
@@ -109,12 +109,22 @@ function clients(int $port, int $client, string $directory, int $seed): void
             }
             $one['got'] .= $more;
             $end = strpos($one['got'], "\r\n\r\n");
-            if ($end === false || preg_match('/^Content-Length: (\d+)\r$/m', $one['got'], $found) !== 1 || strlen($one['got']) < $end + 4 + (int) $found[1]) {
+            if ($end === false) {
                 continue;
             }
-            $body = substr($one['got'], $end + 4);
-            $right = "~^(one|two) {$one['id']} " . ($one['kind'] === 'parts' ? 'abcdef' : '') . ($one['kind'] === 'big' ? '(0123456789){200000}' : '') . '$~D';
-            $isRight = str_starts_with($one['got'], 'HTTP/1.1 200 OK') && ($one['kind'] === 'big'
+            if (str_contains($one['kind'], 'stream')) {
+                // Looking at all of the chunks takes time.
+                $body = str_ends_with($one['got'], "0\r\n\r\n") ? whole(substr($one['got'], $end + 4)) : null;
+                if ($body === null) {
+                    continue;
+                }
+            } elseif (preg_match('/^Content-Length: (\d+)\r$/m', $one['got'], $found) !== 1 || strlen($one['got']) < $end + 4 + (int) $found[1]) {
+                continue;
+            } else {
+                $body = substr($one['got'], $end + 4);
+            }
+            $right = "~^(one|two) {$one['id']} " . ($one['kind'] === 'parts' ? 'abcdef' : '') . (str_starts_with($one['kind'], 'big') ? '(0123456789){200000}' : '') . '$~D';
+            $isRight = str_starts_with($one['got'], 'HTTP/1.1 200 OK') && (str_starts_with($one['kind'], 'big')
                 ? substr($body, 4) === "{$one['id']} " . str_repeat('0123456789', 200_000)
                 : preg_match($right, $body) === 1);
             $isLast = str_contains(substr($one['got'], 0, $end + 2), "\r\nConnection: close\r\n");
@@ -125,6 +135,21 @@ function clients(int $port, int $client, string $directory, int $seed): void
     file_put_contents("{$directory}/client-{$client}", json_encode([$did, $ids, $slowest]));
 }
 
+/** The body that these chunks make, or null when they are not all of it. */
+function whole(string $chunks): ?string
+{
+    $body = '';
+    for ($at = 0; preg_match('/\G([0-9A-F]+)\r\n/', $chunks, $found, 0, $at) === 1; $at += strlen($found[0]) + $size + 2) {
+        $size = (int) hexdec($found[1]);
+        if ($size === 0) {
+            return substr($chunks, $at) === "0\r\n\r\n" ? $body : null;
+        }
+        $body .= substr($chunks, $at + strlen($found[0]), $size);
+    }
+
+    return null;
+}
+
 function send(array &$one): void
 {
     $isKept = str_starts_with($one['kind'], 'kept') || $one['kind'] === 'idle';
@@ -132,6 +157,8 @@ function send(array &$one): void
     $path = match ($one['kind']) {
         'sleep', 'kept sleep' => '/sleep',
         'big' => '/big',
+        'stream', 'kept stream' => '/stream',
+        'big stream' => '/big-stream',
         default => '/',
     };
     [$bytes, $next] = match (true) {
@@ -198,6 +225,28 @@ $source = <<<'PEP'
             print("slept {request.query}")
         }
         if request.path == "/busy" { while true { } }
+        if request.path == "/stream" {
+            return http.stream([], fn(send) {
+                for part in ["VERSION", " ", request.query, " "] {
+                    time.sleep(0.05)
+                    send(part)
+                }
+            })
+        }
+        if request.path == "/big-stream" {
+            return http.stream([], fn(send) {
+                send("VERSION {request.query} ")
+                for i in 0..20 { send("0123456789".repeat(10000)) }
+            })
+        }
+        if request.path == "/endless" {
+            return http.stream([], fn(send) {
+                while true {
+                    send("x")
+                    time.sleep(0.01)
+                }
+            })
+        }
         let rest = if request.path == "/big" { "0123456789".repeat(200000) } else { request.body }
         http.text("VERSION {request.query} {rest}")
     }
@@ -405,7 +454,18 @@ foreach (['/long?8', '/busy'] as $path) {
     same("the limit is over for {$path}", [true, $took], [$path === '/busy' ? $took >= 3_000 && $took < 7_000 : $took >= 900 && $took < 1_600, $took]);
     same('and the client gets nothing', 'broken off: ', $answer($socket));
 }
-same('it says so', 1, $lines($log, 'The time to stop is over, and not all requests were finished.'));
+foreach (['1.1', '1.0'] as $version) {
+    $server = $start($file, $log);
+    fwrite($socket = stream_socket_client("tcp://127.0.0.1:{$port}"), "GET /endless HTTP/{$version}\r\nHost: x\r\n\r\n");
+    usleep(50_000);
+    proc_terminate($server);
+    $took = $ends($server);
+    for ($text = ''; is_string($part = @fread($socket, 65536)) && $part !== ''; $text .= $part) {
+    }
+    // The end of a connection of HTTP/1.0 would look like the end of the answer.
+    same("a stream without end, HTTP/{$version}", [true, true, false, $version === '1.0'], [$took >= 900 && $took < 1_600, str_ends_with($text, $version === '1.0' ? 'xxx' : "1\r\nx\r\n"), str_ends_with($text, "0\r\n\r\n"), $part === false]);
+}
+same('it says so', 3, $lines($log, 'The time to stop is over, and not all requests were finished.'));
 
 // The second signal, on its own workers and on those of a new version.
 put($of('one'), $file);

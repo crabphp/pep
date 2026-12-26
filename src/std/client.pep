@@ -30,7 +30,7 @@ struct http.Call {
     follow: bool = false
     limit: int = 10485760
     verify: bool = true
-    trust: string = ""
+    trust: string = "" // OPEN: file: string = ""
 }
 
 // What kind of thing went wrong: the call itself, finding the host, the connection to it, the time, its certificate, an
@@ -79,7 +79,7 @@ fn http.send(call: http.Call): http.Response fails http.Failed {
         if isLast || !(answer.status == 429 || answer.status >= 500) { return answer }
         let after = @client_after(answer) ?? call.pause
         // To ask before that is no use, and longer nobody here wants to wait. The answer says how long it would be.
-        if after > call.pauseLimit && after != call.pause { return answer }
+        if after > call.pauseLimit && after != call.pause { return answer } // OPEN: @open_forget(answer)
         @client_pause(after)
     }
 }
@@ -103,7 +103,7 @@ fn @client_after(answer: http.Response): int? {
 
 // The request that a server gets when this call is sent, for a test that gives it to a handler. So the address may also
 // be only a path.
-fn http.makeRequest(call: http.Call): http.Request {
+fn http.makeRequest(call: http.Call): http.Request { // OPEN: if call.file != "" { return http.makeRequest(http.Call { ...call, file: "", type: if call.type == "application/json" { "application/octet-stream" } else { call.type }, body: file.read(call.file) catch { _ -> "" } }) }
     let problem: string = @value(@client_problem(call))
     if problem != "" { @stop(@place(@word("")), @word(problem)) }
     let place = @client_place(@word(if call.url.startsWith("/") { "http://localhost" + call.url } else { call.url }))
@@ -128,7 +128,7 @@ fn http.makeRequest(call: http.Call): http.Request {
 }
 
 // One try, and where the answer says that something is elsewhere, up to five more if that is wanted.
-fn @client_follow(call: http.Call, tries: int): http.Response fails http.Failed {
+fn @client_follow(call: http.Call, tries: int): http.Response fails http.Failed { // OPEN: if @load(@get(46) + 472) == 1 { return @open_follow(call, tries)? }
     var address = call.url
     var method = call.method.upper()
     var hasBody = true
@@ -166,7 +166,7 @@ fn @client_follow(call: http.Call, tries: int): http.Response fails http.Failed 
         }
         if !isThere {
             // The other one is somebody else, whom neither the headers nor the body are for.
-            isSame = false
+            isSame = false // OPEN: if hasBody && call.file != "" { fail http.Failed { reason: http.Reason.Answer, problem: "The server sent the call with its body to another host. Ask that one yourself if you trust it." } }
             if hasBody && (call.body != "" || @client_has_form(call)) { fail http.Failed { reason: http.Reason.Answer, problem: "The server sent the call with its body to another host. Ask that one yourself if you trust it." } }
         }
         address = @value(joined)
@@ -203,7 +203,7 @@ fn @client_problem(call: http.Call): int {
     if call.body != "" && call.uploads.len > 0 { return @word("A call has a `body` or `uploads`, and not both.") }
     if call.body != "" && call.form.len > 0 { return @word("A call has a `body` or a `form`, and not both.") }
     if call.token != "" && call.user != "" { return @word("A call has a `token` or a `user`, and not both.") }
-    if call.user.contains(":") { return @word("The `user` of a call cannot have a `:` in it.") }
+    if call.user.contains(":") { return @word("The `user` of a call cannot have a `:` in it.") } // OPEN: if call.file != "" && @open_file_problem(call) != "" { return @word(@open_file_problem(call)) }
     if @http_has_control(@word(call.type)) || @http_has_control(@word(call.token)) { return @word("The `type` or the `token` of a call has a new line or another control character in it.") }
     if call.uploads.len > 0 {
         let verb = call.method.upper()
@@ -211,7 +211,7 @@ fn @client_problem(call: http.Call): int {
         for name, value in call.form {
             if @http_has_control(@word(name)) { return @word("The name of a field in the `form` of a call has a new line or another control character in it.") }
         }
-        for upload in call.uploads {
+        for upload in call.uploads { // BODIES: if upload.path != "" { return @word("An upload of this call is in a file, and all of a form that is sent has to be in memory. Read it into its `body` with `file.read`, and leave out the `path`.") }
             if @http_has_control(@word(upload.name)) || @http_has_control(@word(upload.file)) || @http_has_control(@word(upload.type)) {
                 return @word("The `name`, the `file` or the `type` of an upload has a new line or another control character in it.")
             }
@@ -422,7 +422,7 @@ fn @client_joined(place: int, location: int): int {
 
 // The request
 
-fn @client_request(call: http.Call, place: int, method: string, hasBody: bool, isSame: bool): int {
+fn @client_request(call: http.Call, place: int, method: string, hasBody: bool, isSame: bool): int { // OPEN: @store(@get(46) + 480, 0)
     let target: string = @value(@load(place + 24))
     let host: string = @value(@load(place + 32))
     var text = "{method} {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n"
@@ -442,7 +442,7 @@ fn @client_request(call: http.Call, place: int, method: string, hasBody: bool, i
         if call.token != "" { text += "Authorization: Bearer " + call.token + "\r\n" }
         if call.user != "" { text += "Authorization: Basic " + (call.user + ":" + call.password).base64() + "\r\n" }
     }
-    if !hasAgent { text += "User-Agent: Pep\r\n" }
+    if !hasAgent { text += "User-Agent: Pep\r\n" } // OPEN: if hasBody && call.file != "" { return @open_request(call, text, hasType) }
     if hasBody && call.uploads.len > 0 {
         let boundary = @client_boundary(call)
         let size = @client_parts(0, call, boundary)
@@ -556,7 +556,7 @@ fn @link_close(c: int) {
     @store(c, 0)
 }
 
-fn @client_close(c: int) {
+fn @client_close(c: int) { // OPEN: @open_end_file()
     if @load(c) != 0 && @load(c + 136) != 0 { @tls_close(c) }
     @link_close(c)
 }
@@ -581,7 +581,7 @@ fn @client_talk(c: int, call: http.Call, place: int, request: int, isHead: bool)
         if isSecure || @load(c + 32) != 3 { return }
         // It may have answered already, and not want the rest.
         @store(c + 24, 0)
-    }
+    } // OPEN: if @load(@get(46) + 480) != 0 && !@open_give_file(c, isSecure) { return }
     @client_read(c, isSecure, @scratch(room), room, call.limit, isHead)
 }
 
@@ -1170,6 +1170,14 @@ fn @client_headers(c: int): list<http.Header> {
             headers.push(http.Header { name: @value(text), value: @value(@client_clean(@trim(@copied_text(at + name + 1, length - name - 1)))) })
         }
         at += length + 2
-    }
+    } // PASSING: headers = @client_passed(c, headers)
     return headers
+}
+
+// Without those that the `Connection` of the answer names, for a program that passes answers on.
+fn @client_passed(c: int, headers: list<http.Header>): list<http.Header> {
+    let head: string = @value(@copied_text(@load(c + 48), @load(c + 56) - @load(c + 48)))
+    let own = http.headers(http.Request { head }).filter(fn(header) { header.name.lower() == "connection" })
+    let others = http.passOn(own + headers)
+    return others
 }
