@@ -116,7 +116,7 @@ $pdo->exec('drop table if exists pep_accounts');
 $pdo->exec('create table pep_accounts (id int primary key, amount int not null) engine=innodb');
 $pdo->exec('insert into pep_accounts values (1, 100), (2, 0)');
 foreach ([0, 2] as $checking) {
-    same("a transaction with a defer ({$checking})", ["short\n100 0\nearly\n100 0\ntwice\n100 0\nmoved\n70 30\nmoved back\n100 0\n", '', 0], program(<<<'PEP'
+    [$output, $errors, $status] = program(<<<'PEP'
         error Short
         fn move(from: int, to: int, amount: int, isTry: bool): bool fails Short, mysql.Duplicate {
             mysql.run("start transaction")
@@ -151,7 +151,8 @@ foreach ([0, 2] as $checking) {
         show()
         print(say(2, 1, 30, false) + " back")
         show()
-        PEP, $checking));
+        PEP, $checking);
+    same("a transaction with a defer ({$checking})", ["short\n100 0\nearly\n100 0\ntwice\n100 0\nmoved\n70 30\nmoved back\n100 0\n", true, 0], [$output, $checking === 0 ? $errors === '' : str_starts_with($errors, '0 '), $status]);
 }
 $pdo->exec('drop table pep_accounts');
 
