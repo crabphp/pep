@@ -1,0 +1,246 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Pep;
+
+/** `pep guide`: all of docs/guide.md, the parts of it that a word names, or a line for each name of the library. */
+final class Guide
+{
+    private const string FIRST = <<<'TEXT'
+        `pep guide WORD` prints only what is about that: a heading or a name, such as `pep guide mysql`, `pep guide http.readValues` or `pep guide defer`.
+        `pep guide reference` prints all names of the library with what they take and give, one line each, and `pep guide reference http` those of one part.
+
+
+        TEXT;
+
+    /** What the compiler makes itself and no file of the library has. */
+    private const array MADE = [
+        'json' => ['json.read(text: string): T fails json.Invalid', 'json.write(value: T): string'],
+        'math' => ['math.pi: float', 'math.e: float'],
+        'mysql' => [
+            'mysql.query(statement: mysql.Sql, value, value ...): list<T>', 'mysql.one(statement: mysql.Sql, value, value ...): T fails mysql.NoRow',
+            'mysql.run(statement: mysql.Sql, value, value ...): mysql.Done fails mysql.Duplicate', 'mysql.Sql, the type of a statement',
+        ],
+    ];
+
+    /** With more sections than this, only their names are told. */
+    private const int MOST = 3;
+
+    /** @var list<array{level: int, title: string, text: string}> Each with the text up to the next heading. */
+    private array $sections = [];
+
+    /** @param string $text The guide. */
+    public function __construct(private readonly string $text)
+    {
+        $isCode = false;
+        foreach (explode("\n", $text) as $line) {
+            $isCode = str_starts_with($line, '```') ? !$isCode : $isCode;
+            if (!$isCode && preg_match('/^(#{1,3}) (.*)$/', $line, $found) === 1) {
+                $this->sections[] = ['level' => strlen($found[1]), 'title' => $found[2], 'text' => ''];
+            }
+            $this->sections[count($this->sections) - 1]['text'] .= "{$line}\n";
+        }
+    }
+
+    public function all(): string
+    {
+        return self::FIRST . $this->text;
+    }
+
+    /** What is about this word, or null when nothing is. */
+    public function about(string $word): ?string
+    {
+        $word = (string) preg_replace('/\(\)$/', '', trim($word));
+        if (preg_match('/^reference(?: (\w+))?$/i', $word, $found) === 1) {
+            return self::reference(strtolower($found[1] ?? ''));
+        }
+        $signatures = implode('', array_map(static fn(string $line): string => "{$line}\n", self::signatures($word)));
+        $signatures .= $signatures === '' ? '' : "\n";
+        // Its own heading, with all below it.
+        foreach ($this->sections as $index => $section) {
+            if ($section['level'] > 1 && self::place($section['title']) === self::place($word)) {
+                return $signatures . $this->withAllBelow($index);
+            }
+        }
+        $part = in_array(strtolower($word), Lexer::MODULES, true) ? self::reference(strtolower($word)) . "\n" : '';
+        $signatures .= $part;
+        $found = $part !== '' ? $this->ofPart(strtolower($word)) : ($this->inIndex($word) ?: $this->withTitle($word) ?: $this->withName($word));
+        if ($found !== [] && count($found) <= self::MOST) {
+            return $signatures . implode('', array_map(fn(int $index): string => $this->sections[$index]['text'], $found));
+        }
+
+        return $found === [] ? null : "{$signatures}`{$word}` is in these sections:\n" . $this->commands($found);
+    }
+
+    /** What is said when nothing is about it. */
+    public function nothing(string $word): string
+    {
+        $names = array_merge(...array_map(static fn(string $module): array => array_map(static fn(string $name): string => "{$module}.{$name}", Library::names($module)), Lexer::MODULES));
+        $near = Program::nearest($word, [...$names, ...array_column($this->sections, 'title')]);
+
+        return "The guide has nothing about `{$word}`." . ($near === null ? '' : " There is `{$near}`.") . " It has these sections:\n"
+            . $this->commands(array_keys(array_filter($this->sections, static fn(array $section): bool => $section['level'] > 1)))
+            . "pep guide reference\n";
+    }
+
+    /** @param string $module Empty for all. */
+    public static function reference(string $module = ''): ?string
+    {
+        if ($module !== '' && !in_array($module, Lexer::MODULES, true)) {
+            return null;
+        }
+        $text = '';
+        foreach ($module === '' ? Lexer::MODULES : [$module] as $one) {
+            $text .= $text === '' ? '' : "\n";
+            $text .= isset(self::MADE[$one]) ? "# {$one}, made by the compiler\n" . implode("\n", self::MADE[$one]) . "\n" : '';
+            foreach (Library::files($one) as $file) {
+                $lines = self::linesOf($file, $one);
+                $text .= $lines === [] ? '' : "# {$one}, in src/std/{$file}.pep\n" . implode("\n", $lines) . "\n";
+            }
+        }
+
+        return $text;
+    }
+
+    /** @return list<string> The line for each of these that is a name of the library, whatever its capitals. */
+    private static function signatures(string $name): array
+    {
+        $module = strtolower(explode('.', $name)[0]);
+        if (!str_contains($name, '.') || !in_array($module, Lexer::MODULES, true)) {
+            return [];
+        }
+
+        $lines = explode("\n", (string) self::reference($module));
+        // `http.header` and `http.Header` are two names.
+        $isIt = '/^(?:\w+ )?' . preg_quote($name, '/') . '\b(?!\.)/';
+
+        return array_values(preg_grep($isIt, $lines) ?: preg_grep("{$isIt}i", $lines) ?: []);
+    }
+
+    /**
+     * What a file of the library has for others, as a user of it writes the names and types.
+     *
+     * @return list<string>
+     */
+    private static function linesOf(string $file, string $module): array
+    {
+        $source = (string) file_get_contents(__DIR__ . "/std/{$file}.pep");
+        preg_match_all("/^(fn|struct|error|enum) {$module}\.\w+/m", $source, $found, PREG_OFFSET_CAPTURE);
+        $lines = [];
+        foreach ($found[0] as $index => [$start, $at]) {
+            $kind = $found[1][$index][0];
+            // A function up to its body, which is the first `{` outside of all parentheses, and all others up to the `}` of their first one.
+            $depth = 0;
+            $end = $at + strlen($start);
+            while ($source[$end] !== "\n" || $depth > 0) {
+                if ($kind === 'fn' && $depth === 0 && $source[$end] === '{') {
+                    break;
+                }
+                $depth += str_contains('({', $source[$end]) ? 1 : (str_contains(')}', $source[$end]) ? -1 : 0);
+                $end++;
+            }
+            $text = (string) preg_replace(['~\s*(?<!:)//.*~', '/,?\s*\n\s*/', '/\{, /', '/, \}$/'], ['', ', ', '{ ', ' }'], substr($source, $at, $end - $at));
+            $lines[] = trim($kind === 'fn' ? substr($text, 3) : $text);
+        }
+
+        return $lines;
+    }
+
+    private static function place(string $title): string
+    {
+        return str_replace(' ', '-', (string) preg_replace('/[^a-z0-9 -]/', '', strtolower($title)));
+    }
+
+    /** A section and those below it. */
+    private function withAllBelow(int $index): string
+    {
+        $text = $this->sections[$index]['text'];
+        for ($next = $index + 1; ($this->sections[$next]['level'] ?? 0) > $this->sections[$index]['level']; $next++) {
+            $text .= $this->sections[$next]['text'];
+        }
+
+        return $text;
+    }
+
+    /** @param list<int> $sections */
+    private function commands(array $sections): string
+    {
+        return implode('', array_map(fn(int $index): string => 'pep guide ' . strtolower((string) preg_replace('/[^\w <>?-]/', '', $this->sections[$index]['title'])) . "\n", $sections));
+    }
+
+    /** @return list<string> The groups of the index: some sections, and what is in them. */
+    private function groups(): array
+    {
+        $index = array_find($this->sections, static fn(array $section): bool => $section['title'] === 'Where to find what')['text'] ?? '';
+
+        return preg_split('/; |\n/', $index) ?: [];
+    }
+
+    /** @return list<int> The sections that a group of the index leads to. */
+    private function linked(string $group): array
+    {
+        preg_match_all('/\]\(#([^)]*)\)/', $group, $found);
+
+        return array_keys(array_filter($this->sections, static fn(array $section): bool => in_array(self::place($section['title']), $found[1], true)));
+    }
+
+    /** @return list<int> Where the index sends who looks for this name. */
+    private function inIndex(string $name): array
+    {
+        $quoted = preg_quote("`{$name}`", '/');
+        foreach ($this->groups() as $group) {
+            // The name of a link itself, as in [`mysql.Value`](#values-that-are-chosen).
+            if (preg_match("/\\[[^\\]]*{$quoted}[^\\]]*\\]\\(#[^)]*\\)/i", $group, $link) === 1) {
+                return $this->linked($link[0]);
+            }
+            if (preg_match("/{$quoted}/i", $group) !== 1) {
+                continue;
+            }
+            $linked = $this->linked($group);
+            $own = array_values(array_filter($linked, fn(int $index): bool => $this->names($index, $name)));
+            if ($own !== []) {
+                return $own;
+            }
+            // Only below one of them.
+            $below = [];
+            foreach ($linked as $index) {
+                for ($next = $index + 1; ($this->sections[$next]['level'] ?? 0) > $this->sections[$index]['level']; $next++) {
+                    $below = $this->names($next, $name) ? [...$below, $next] : $below;
+                }
+            }
+
+            return $below ?: $linked;
+        }
+
+        return [];
+    }
+
+    /** Whether a section has this name in its text or in an example. */
+    private function names(int $section, string $name): bool
+    {
+        return preg_match('/(?<![\w])' . preg_quote($name, '/') . '(?!\w)/i', $this->sections[$section]['text']) === 1;
+    }
+
+    /** @return list<int> Those with the word in their heading. */
+    private function withTitle(string $word): array
+    {
+        return $word === '' ? [] : array_keys(array_filter($this->sections, static fn(array $section): bool => $section['level'] > 1 && preg_match('/\b' . preg_quote($word, '/') . '/i', $section['title']) === 1));
+    }
+
+    /** @return list<int> Those that write it as code. */
+    private function withName(string $word): array
+    {
+        $quoted = preg_quote($word, '/');
+
+        return $word === '' ? [] : array_keys(array_filter($this->sections, static fn(array $section): bool => $section['level'] > 1 && $section['title'] !== 'Where to find what' && preg_match("/`(?:[^`\\n]*\\W)?{$quoted}(?:\\W[^`\\n]*)?`/i", $section['text']) === 1));
+    }
+
+    /** @return list<int> The sections for the names of one part of the library. */
+    private function ofPart(string $module): array
+    {
+        $all = array_merge(...array_map($this->linked(...), preg_grep("/`{$module}\\./", $this->groups()) ?: []));
+
+        return array_values(array_unique($all));
+    }
+}

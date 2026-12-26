@@ -155,7 +155,7 @@ final class Generator
         if (in_array('@release', $names, true)) {
             $this->slowRelease();
         }
-        Routines::write($this->assembler);
+        Routines::write($this->assembler, in_array('http.mistake', $names, true));
 
         return $this->assembler;
     }

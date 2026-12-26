@@ -442,6 +442,7 @@ require __DIR__ . '/uploads.php';
 require __DIR__ . '/connections.php';
 require __DIR__ . '/routes.php';
 require __DIR__ . '/answers.php';
+require __DIR__ . '/sent-files.php';
 require __DIR__ . '/shared.php';
 
 if ($isSlow) {

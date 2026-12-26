@@ -193,6 +193,9 @@ class Checker
     /** @var ?\SplObjectStorage<Expression, string> For a call of a function with a `T`, which one it is. */
     protected ?\SplObjectStorage $chosen = null;
 
+    /** @var ?\SplObjectStorage<Expression, ?string> The names of other scripts that tests run. */
+    private ?\SplObjectStorage $scripts = null;
+
     /** @var list<bool> The loops around this place, innermost last: has it a `break`? */
     private array $loops = [];
 
@@ -259,7 +262,7 @@ class Checker
             $this->forgetSql();
         }
 
-        return new Checked($script, $this->types, $this->functions, array_filter($this->structs, static fn(Type $type): bool => $type->error > 0), $this->wrapped, $this->program, $this->names, $this->callees, array_values($this->unnamed), $this->loose, $this->ofLibrary, $this->remembering, $this->chosen);
+        return new Checked($script, $this->types, $this->functions, array_filter($this->structs, static fn(Type $type): bool => $type->error > 0), $this->wrapped, $this->program, $this->names, $this->callees, array_values($this->unnamed), $this->loose, $this->ofLibrary, $this->remembering, $this->chosen, $this->scripts);
     }
 
     /** From here on a `mysql.Sql` is the `string` that it is in memory: only the checker keeps them apart. */
@@ -3155,6 +3158,19 @@ class Checker
         }
     }
 
+    /** Which script a test runs. It is compiled along with the test, so its name has to be known by then. */
+    private function otherScript(?Expression $script): void
+    {
+        if ($script === null || ($script instanceof Text && $script->parts === [])) {
+            return;
+        }
+        if (!$script instanceof Text || !array_all($script->parts, static fn(string|Expression $part): bool => is_string($part))) {
+            throw new Problem($script->position, 'The script is compiled along with this test, so its name has to stand here as a text, or as a `const`.', '"worker.pep"');
+        }
+        $this->scripts ??= new \SplObjectStorage();
+        $this->scripts[$script] = null;
+    }
+
     /**
      * @param bool $isHandled Whether a `?` or a `catch` is there for its failures.
      * @param ?Type $expected What it is to give, which `json.read` and calls like it ask about.
@@ -3226,6 +3242,9 @@ class Checker
             if ($isStatement) {
                 $this->needRow($node, $result);
             }
+        }
+        if (in_array($node->function, ['test.run', 'test.start'], true)) {
+            $this->otherScript($node->arguments[$node->function === 'test.run' ? 3 : 0] ?? null);
         }
         if (in_array($node->function, Library::ENDS, true)) {
             $result = Type::never();

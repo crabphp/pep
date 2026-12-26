@@ -92,11 +92,12 @@ fn @client_after(answer: http.Response): int? {
     var digits = 0
     while digits < text.len && @load_byte(from + digits) >= 48 && @load_byte(from + digits) <= 57 { digits += 1 }
     if digits > 0 && digits == text.len { return text.toInt() ?? int.max }
-    // `Fri, 25 Dec 2026 05:06:07 GMT`: whether it is one, and then its parts.
-    if @http_moment(@word(text)) < 0 { return none }
+    // `Fri, 25 Dec 2026 05:06:07 GMT`
+    if text.len != 29 || !text.endsWith(" GMT") { return none }
     var month = 1
-    while @equal(from + 8, @word("JanFebMarAprMayJunJulAugSepOctNovDec") + 13 + month * 3, 3) == 0 { month += 1 }
+    while month < 13 && @equal(from + 8, @word("JanFebMarAprMayJunJulAugSepOctNovDec") + 13 + month * 3, 3) == 0 { month += 1 }
     let date = time.Date { year: @http_number(from + 12, 4), month, day: @http_number(from + 5, 2), hour: @http_number(from + 17, 2), minute: @http_number(from + 20, 2), second: @http_number(from + 23, 2) }
+    if month == 13 || date.year < 1970 || date.day < 1 || date.hour < 0 || date.minute < 0 || date.second < 0 { return none }
     0.max(time.from(date) - time.now())
 }
 

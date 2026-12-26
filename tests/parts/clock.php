@@ -14,6 +14,8 @@ $test = static function (string $source) use ($pep, $directory): array {
     return execute(['timeout', '30', $pep, 'test', "{$directory}/clock.pep"]);
 };
 
+file_put_contents("{$directory}/other.pep", 'print(time.now())');
+file_put_contents("{$directory}/plain.pep", 'print(program.args().len)');
 same('the clock of a test', ["ok      expires\nok      goes back\nok      the script\nok      the next one starts with the real time\n4 of 4 tests passed\n", '', 0], $test(<<<'PEP'
     fn handle(request: http.Request): http.Response {
         shared.add("asked", 1, 1800)
@@ -69,6 +71,12 @@ same('the clock of a test', ["ok      expires\nok      goes back\nok      the sc
         let parts = test.run([], "", ["A": "b"]).output.trim().split(" ")
         assert isNear(parts[0].toInt() ?? 0, 1000)
         assert parts.slice(1) == ["1", "60"]
+        let other = test.run(["x"], "", [], "other.pep")
+        assert isNear(other.output.trim().toInt() ?? 0, 1000)
+        let beside = test.start("other.pep")
+        test.forward(500)
+        assert isNear(test.wait(beside).output.trim().toInt() ?? 0, 1000)
+        assert test.run([], "", [], "plain.pep").output == "0\n"
     }
 
     test "the next one starts with the real time" {

@@ -68,7 +68,7 @@ fn @test_run(code: int, name: string) {
     }
 }
 
-// How many seconds the clock of this test is ahead of the real one. The script that test.run starts has it from its environment.
+// How many seconds the clock of this test is ahead of the real one. A script that a test starts has it from its environment.
 fn @test_moved(): int {
     if @get(29) != 0 { return @load(@get(29) + 4088) }
     let mark = @get(0)

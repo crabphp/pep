@@ -1,7 +1,7 @@
 // The clock of a test. A program gets this file when it names something of it.
 //
 // How many seconds it is ahead of the real one is at 4088 of the page that all processes of a test share: see test.pep. So the
-// servers of the test follow it, and the next test starts with the real one. test.run gives it to the script in PEP_TEST_MOVED.
+// servers of the test follow it, and the next test starts with the real one. A script that a test starts gets it in PEP_TEST_MOVED.
 
 // From here on time.now() is this moment, and goes on from it.
 fn test.setTime(seconds: int) {

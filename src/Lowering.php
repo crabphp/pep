@@ -1831,6 +1831,9 @@ final class Lowering
      */
     private function texts(Expression $node): array
     {
+        if (($this->program->scripts[$node] ?? null) !== null) {
+            return [$this->program->scripts[$node]];
+        }
         if ($node instanceof Text) {
             $parts = [];
             foreach ($node->parts as $part) {

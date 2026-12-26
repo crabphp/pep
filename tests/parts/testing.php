@@ -51,6 +51,16 @@ $folder = files(['a.pep' => $handle . <<<'PEP'
         assert http.send(http.Call { url: server.address, headers: [long] })?.status == 431
         assert http.get(server.address)?.status == 200
     }
+    test "a file" {
+        file.write(program.args()[0], "0123456789".repeat(100_000))?
+        let send = fn(request: http.Request): http.Response { http.file(program.args()[0]) catch { _ -> http.Response { status: 404 } } }
+        assert send(http.Request {}).body.len == 1_000_000
+        let server = http.start(send)
+        let answer = http.get(server.address)?
+        assert answer.body == send(http.Request {}).body
+        file.delete(program.args()[0])?
+        assert http.get(server.address)?.status == 404
+    }
     test "two, and one that is stopped" {
         let one = http.start(handle)
         let two = http.start(fn(request) { http.text("two") }, http.Settings {})
@@ -78,7 +88,7 @@ $folder = files(['a.pep' => $handle . <<<'PEP'
         assert seen.len > 1
     }
     PEP]);
-same('a server in a test, whose words nobody needs', ["ok      what it answers itself\nok      two, and one that is stopped\nok      what is shared\nok      many workers\n4 of 4 tests passed\n", '', 0], execute([$pep, 'test', "{$folder}/a.pep"]));
+same('a server in a test, whose words nobody needs', ["ok      what it answers itself\nok      a file\nok      two, and one that is stopped\nok      what is shared\nok      many workers\n5 of 5 tests passed\n", '', 0], execute([$pep, 'test', "{$folder}/a.pep", "{$folder}/sent"]));
 
 // Nothing is left, however the test ends.
 
@@ -203,3 +213,45 @@ foreach ([['--side-by-side', $folder], [$folder, '--side-by-side']] as $argument
 }
 $folder = files(['a.pep' => 'print(1)']);
 same('no tests', ["There are no tests below {$folder}. Write one: test \"adds\" { assert 1 + 1 == 2 }\n", '', 1], execute([$pep, 'test', $folder]));
+
+// With work that runs at once: a file that a piece of it opened belongs to the request, and so does what is known of a mistake.
+$folder = files(['a.pep' => <<<'PEP'
+    fn wrong(status: int, reason: string): http.Response {
+        let piece = async.start(fn() {
+            time.sleep(0.01)
+            http.mistake() })
+        let mistake = async.wait(piece) ?? return http.text("none")
+        http.text("{mistake.line} {mistake.message}")
+    }
+    fn send(): http.Response { http.file(program.args()[0]) catch { _ -> http.Response { status: 404 } } }
+    fn handle(request: http.Request): http.Response {
+        if request.path == "/fds" { return http.text("{(file.list("/proc/self/fd") catch { _ -> [] }).len}") }
+        if request.path == "/wrong" { let a = async.start(fn() {
+            time.sleep(0.01)
+            1 / request.body.len })
+            return http.text("{async.wait(a)}") }
+        let a = async.start(send)
+        let b = async.start(fn() { 
+            time.sleep(0.02) 
+            send() })
+        if request.path == "/drop" { return http.text("{async.wait(a).status} {async.wait(b).status}") }
+        if request.path == "/a" { return async.wait(a) }
+        async.wait(b)
+    }
+    test "pieces" {
+        file.write(program.args()[0], "x".repeat(300_000))?
+        let c = async.start(send)
+        assert async.wait(c).body.len == 300_000
+        assert send().body.len == 300_000
+        let server = http.start(handle, http.Settings { problem: wrong })
+        let before = http.get(server.address + "/fds")?.body
+        for i in 0..20 {
+            assert http.get(server.address + "/a")?.body.len == 300_000
+            assert http.get(server.address + "/b")?.body.len == 300_000
+            assert http.get(server.address + "/drop")?.body == "200 200"
+            assert http.get(server.address + "/wrong")?.body == "13 Division by zero."
+        }
+        assert http.get(server.address + "/fds")?.body == before
+    }
+    PEP]);
+same('files and mistakes of pieces', ["ok      pieces\n1 of 1 tests passed\n", '', 0], execute([$pep, 'test', "{$folder}/a.pep", "{$folder}/sent"]));

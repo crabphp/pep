@@ -12,10 +12,10 @@ use Pep\Ast\Node;
 final class Library
 {
     /** What a part needs from others. Those that are not in Lexer::MODULES are only for them. */
-    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'http' => ['watch'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash', 'time'], 'lines' => ['file'], 'form' => ['http', 'json', 'fields'], 'run' => ['file', 'program', 'test'], 'options' => ['program', 'json', 'fields'], 'csv' => ['json', 'fields'], 'clock' => ['time', 'test']];
+    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'http' => ['watch'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash', 'time'], 'lines' => ['file'], 'files' => ['http', 'file'], 'form' => ['http', 'json', 'fields'], 'run' => ['file', 'program', 'test'], 'options' => ['program', 'json', 'fields'], 'csv' => ['json', 'fields'], 'clock' => ['time', 'test']];
 
     /** Other files of a part, as most programs with a server ask nobody else anything: the names in one bring it along. */
-    private const array MORE = ['file' => ['lines'], 'http' => ['client', 'beside', 'form'], 'json' => ['fields'], 'mysql' => ['values'], 'program' => ['lines', 'run', 'options'], 'test' => ['run', 'clock']];
+    private const array MORE = ['file' => ['lines'], 'http' => ['files', 'client', 'beside', 'form'], 'json' => ['fields'], 'mysql' => ['values'], 'program' => ['lines', 'run', 'options'], 'test' => ['run', 'clock']];
 
     /** What the compiler makes itself: see Checker and Runtime. */
     private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run', 'Sql']];
@@ -29,8 +29,8 @@ final class Library
      */
     public const array ONLY_GIVE = [
         'crypto.random', 'crypto.same', 'crypto.sha256', 'crypto.sign', 'crypto.token', 'csv.line', 'file.exists', 'file.isFolder', 'file.isLink',
-        'http.allValues', 'http.asked', 'http.askedAt', 'http.client', 'http.cookie', 'http.fields', 'http.header', 'http.headerOf', 'http.isOk', 'http.json', 'http.makeHead', 'http.makeRequest', 'http.readValues', 'http.redirect', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
-        'json.changed', 'json.isThere', 'json.valid', 'json.valueOf', 'json.write', 'mysql.raw', 'program.args', 'program.env', 'program.readOptions', 'shared.count', 'shared.left', 'shared.text', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text', 'url.origin', 'url.query', 'url.sameOrigin', 'url.text',
+        'http.allValues', 'http.asked', 'http.askedAt', 'http.client', 'http.cookie', 'http.fields', 'http.file', 'http.header', 'http.headerOf', 'http.isOk', 'http.json', 'http.makeHead', 'http.makeRequest', 'http.mistake', 'http.readValues', 'http.redirect', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
+        'json.changed', 'json.isThere', 'json.valid', 'json.valueOf', 'json.write', 'mysql.raw', 'program.args', 'program.env', 'program.readOptions', 'shared.count', 'shared.left', 'shared.text', 'test.output', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text', 'url.origin', 'url.query', 'url.sameOrigin', 'url.text',
     ];
 
     /** What ends the program, so that nothing after it runs. */
@@ -57,6 +57,12 @@ final class Library
         }
 
         return self::$names[$module];
+    }
+
+    /** @return list<string> The files in src/std with what a program can name of a part. */
+    public static function files(string $module): array
+    {
+        return in_array($module, self::ONLY_VALUES, true) ? [] : [$module, ...self::MORE[$module] ?? []];
     }
 
     /** @return list<string> */
@@ -109,11 +115,13 @@ final class Library
      * @param list<Token> $tokens Of the program.
      * @param bool $tests Whether its tests are to run.
      * @param bool $isBeside Whether that ends with the process that starts it.
+     * @param bool $isTested Whether the program is a script that a test runs, for which hashes are as cheap as in the test.
      * @return list<Node> The structs, errors and functions of the parts it uses.
      */
-    public static function load(array $tokens, bool $tests, bool $isBeside = false): array
+    public static function load(array $tokens, bool $tests, bool $isBeside = false, bool $isTested = false): array
     {
-        $modules = $tests ? ['test' => true] : [];
+        // Also for a script that a test runs, which may have to know what time that has.
+        $modules = $tests || $isTested ? ['test' => true] : [];
         $names = [];
         foreach ($tokens as $token) {
             if ($token->kind === TokenKind::Name && str_contains($token->text, '.')) {
@@ -136,7 +144,7 @@ final class Library
             $modules += array_fill_keys(self::NEEDS[$module] ?? [], true);
         }
 
-        $marks = [...$tests ? ['// TEST: '] : [], ...$tests && $isBeside ? ['// BESIDE: '] : [], ...isset($modules['lines']) ? ['// LINES: '] : [], ...in_array('askedAt', $names['http'] ?? [], true) ? ['// SINCE: '] : [],
+        $marks = [...$tests || $isTested ? ['// TEST: '] : [], ...$tests && $isBeside ? ['// BESIDE: '] : [], ...isset($modules['lines']) ? ['// LINES: '] : [], ...in_array('askedAt', $names['http'] ?? [], true) ? ['// SINCE: '] : [], ...in_array('mistake', $names['http'] ?? [], true) ? ['// MISTAKE: '] : [], ...isset($modules['files']) ? ['// FILES: '] : [],
             ...isset($modules['async']) ? ['// ASYNC: ', ...isset($modules['mysql']) ? ['// ASYNC MYSQL: '] : []] : []];
 
         return array_merge(...array_map(static fn(string $module): array => self::statements($module, $marks), array_keys($modules)));
@@ -145,7 +153,7 @@ final class Library
     /**
      * What stands in one file of the library. Every other program of this process gets the same tree.
      *
-     * @param list<string> $marks What follows one of these in a line is only for a program that runs tests, that reads lines, that asks when a request came in or that has work that runs at once. In any other it is a comment.
+     * @param list<string> $marks What follows one of these in a line is only for a program that runs tests, that reads lines, that asks when a request came in or what a mistake was, that answers with files or that has work that runs at once. In any other it is a comment.
      * @return list<Node>
      */
     private static function statements(string $module, array $marks): array
