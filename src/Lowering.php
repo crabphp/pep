@@ -2128,7 +2128,7 @@ final class Lowering
         $arguments = $this->arguments($node);
         $this->sayCaller($node);
         $this->add(new Ir\Call($result, $function, $arguments));
-        if (in_array($function, Library::ENDS, true) || ($this->program->functions[$function] ?? null)?->result === Type::never()) {
+        if (($this->program->functions[$function] ?? null)?->result === Type::never()) {
             $this->end(new Over());
         }
     }

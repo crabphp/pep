@@ -33,9 +33,6 @@ final class Library
         'json.changed', 'json.isThere', 'json.valid', 'json.valueOf', 'json.write', 'mysql.raw', 'program.args', 'program.env', 'program.readOptions', 'program.stopping', 'shared.count', 'shared.left', 'shared.text', 'test.output', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text', 'url.origin', 'url.query', 'url.sameOrigin', 'url.text',
     ];
 
-    /** What ends the program, so that nothing after it runs. */
-    public const array ENDS = ['program.exit', 'program.wrongUse'];
-
     /** What had a name of its own before parameters had defaults, and takes the same values under the other one. */
     private const array GONE = [
         'crypto.hashPasswordWith' => 'crypto.hashPassword', 'http.redirectWith' => 'http.redirect', 'http.serveWith' => 'http.serve', 'http.startWith' => 'http.start',

@@ -63,6 +63,7 @@ same('and what there is', true, str_contains($errors, "pep guide forms and uploa
 [$output, , $status] = execute([$pep, 'guide', 'reference']);
 same('the reference', [$guide->about('reference'), 0], [$output, $status]);
 same('the reference of one part', true, str_contains($output, (string) $guide->about('reference mysql')) && str_starts_with((string) $guide->about('reference mysql'), "# mysql, made by the compiler\nmysql.query("));
+same('what does not come back says so', ["program.exit(status: int): never", "program.wrongUse(problem: string, usage: string): never"], array_values(preg_grep('/^program\.(?:exit|wrongUse)\(/', explode("\n", $output))));
 same('of no part', null, $guide->about('reference nothing'));
 $lines = array_values(array_filter(explode("\n", $output), static fn(string $line): bool => $line !== '' && $line[0] !== '#'));
 preg_match_all('/^(?:(?:struct|enum|error) )?(\w+\.\w+)/m', implode("\n", $lines), $found);

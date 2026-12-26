@@ -3406,9 +3406,6 @@ class Checker
         if (in_array($node->function, ['test.run', 'test.start'], true)) {
             $this->otherScript($node->arguments[$node->function === 'test.run' ? 3 : 0] ?? null);
         }
-        if (in_array($node->function, Library::ENDS, true)) {
-            $result = Type::never();
-        }
         $this->types[$node] = $result;
 
         if ($signature->fails !== [] && !$isHandled) {
