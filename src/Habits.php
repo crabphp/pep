@@ -56,7 +56,7 @@ final class Habits
         'json_encode' => 'json.write($1)', 'json_decode' => 'json.read($1)?', 'json_validate' => 'json.valid($1)', 'sleep' => 'time.sleep($1)',
         'file_get_contents' => 'file.read($1)?', 'file_put_contents' => 'file.write($1, $2)?', 'file_exists' => 'file.exists($1)', 'is_file' => 'file.exists($1)', 'unlink' => 'file.delete($1)?',
         'mkdir' => 'file.makeFolder($1)?', 'rename' => 'file.rename($1, $2)?', 'scandir' => 'file.list($1)?',
-        'time' => 'time.now()', 'var_dump' => 'print($1)', 'print_r' => 'print($1)', 'println' => 'print($1)', 'die' => 'program.exit(1)', 'exit' => 'program.exit(1)', 'getenv' => 'program.env($1)',
+        'time' => 'time.now()', 'var_dump' => 'print($1)', 'print_r' => 'print($1)', 'println' => 'print($1)', 'await' => 'async.wait($1)', 'die' => 'program.exit(1)', 'exit' => 'program.exit(1)', 'getenv' => 'program.env($1)',
         'eprint' => 'program.warn($1)', 'eprintln' => 'program.warn($1)', 'error_log' => 'program.warn($1)', 'is_dir' => 'file.isFolder($1)', 'is_link' => 'file.isLink($1)', 'filesize' => 'file.size($1)?',
     ];
 

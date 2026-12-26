@@ -253,6 +253,9 @@ final class GenericChecker extends Checker
         if ($node->isBare || !isset($this->generics->types()[$node->struct])) {
             return parent::structOf($node, $expected);
         }
+        if ($node->struct === 'async.Task' && !$node->position->isLibrary) {
+            throw new Problem($node->position, 'Only `async.start` makes an `async.Task`.', 'async.start(fn() { ... })');
+        }
         $open = $this->openType($node->struct, $node->position);
         if (!$open->isStruct) {
             throw new Problem($node->position, "`{$node->struct}` is {$open->described()}, and no struct.");
@@ -337,6 +340,9 @@ final class GenericChecker extends Checker
         $open = $this->with($this->generics->parametersOf($name), fn(): Signature => $this->signatureOf($this->generics->functions()[$name]));
         $this->needCount($open, $node);
         $given = array_map(static fn(Expression $argument, Type $type): array => [$argument, $type, "`{$name}`"], $node->arguments, array_slice($open->parameters, 0, count($node->arguments)));
+        if ($name === 'async.start' || $name === 'async.map') {
+            $this->pieces[] = $node->arguments[$name === 'async.start' ? 0 : 1];
+        }
         [$copy, $signature] = $this->generics->function($name, $this->generics->solve($name, $given, $open->result, $expected, $node->position), $node->position);
         $this->chosen[$node] = $copy;
         // One that was looked at has defaults of its own already.

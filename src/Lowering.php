@@ -289,6 +289,10 @@ final class Lowering
         $this->block($body, $result);
         if (str_starts_with($name, self::TEST)) {
             $this->add(new Ir\Call(null, '@test_passed', []));
+        } elseif (($name === self::SCRIPT || $name === self::TESTED) && isset($this->program->functions['@async_finish'])) {
+            // No piece of work outlives what started it.
+            $this->called['@async_finish'] = true;
+            $this->add(new Ir\Call(null, '@async_finish', []));
         }
         $this->leave($result);
         $this->failingTest();
@@ -1962,6 +1966,17 @@ final class Lowering
             // The same word under another type. Only the standard library can say that.
             $value = $this->value($node->arguments[0]);
             if ($result !== null) {
+                $this->add(new Copy($result, $value));
+            }
+            return;
+        }
+        if ($node->function === '@kept' || $node->function === '@freed') {
+            // For the memory that std/async.pep takes from one task to another.
+            $type = $this->type($node->arguments[0]);
+            $value = $this->value($node->arguments[0]);
+            if ($type->isInMemory()) {
+                $this->add($node->function === '@kept' ? new Ir\Call($result ?? $this->allocate(Type::int()), Runtime::keep($type), [$value]) : new Ir\Call(null, Runtime::free($type), [$value]));
+            } elseif ($result !== null) {
                 $this->add(new Copy($result, $value));
             }
             return;

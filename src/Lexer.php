@@ -34,7 +34,7 @@ final class Lexer
     private array $ready = [];
 
     /** The parts of the standard library. `http.serve` is one name. */
-    public const array MODULES = ['crypto', 'file', 'http', 'json', 'math', 'mysql', 'program', 'shared', 'test', 'time'];
+    public const array MODULES = ['async', 'crypto', 'file', 'http', 'json', 'math', 'mysql', 'program', 'shared', 'test', 'time'];
 
     private const string OVER_LINES = ' over several lines stands between `"""` at the end of a line, and `"""` on a line of its own.';
 

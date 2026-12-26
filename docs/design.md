@@ -283,7 +283,7 @@ This is to be measured, not assumed: give an agent the guide and a fixed set of 
 
 ## Left out on purpose
 
-Pointers, manual memory, null, exceptions, classes, inheritance, macros, build scripts, `async`, and anything about HTTP routes.
+Pointers, manual memory, null, exceptions, classes, inheritance, macros, build scripts, `async` as a word of the language, and anything about HTTP routes.
 
 ## Decided for later
 

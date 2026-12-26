@@ -23,7 +23,7 @@
 // its ring starts, 128 the size of that, 136 whether it was used, 144 how long to sleep at most, 160 for the time.
 
 // The bytes for all of it, instead of 16 MB. Before anything is in it, and before the server starts.
-fn shared.reserve(bytes: int) {
+fn shared.reserve(bytes: int) { // ASYNC: @async_finish()
     if bytes < 1048576 || bytes > 68719476736 { @stop(@place(@word("")), @word("shared.reserve takes 1048576 bytes, which is 1 MB, to 68719476736, which is 64 GB. This is {bytes}.")) }
     if @get(46) != @get(45) { @stop(@place(@word("")), @word("shared.reserve inside a request comes too late, as the workers are there already. Call it before the server starts.")) }
     let page = @get(13)

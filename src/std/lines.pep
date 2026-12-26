@@ -101,7 +101,7 @@ fn @lines_more(opened: int): int {
     if opened == 0 { @flush() }
     var count = -4
     while count == -4 || count == -11 {
-        // Reading never waits when whoever started this program has said so.
+        // Reading never waits when whoever started this program has said so. // ASYNC: if count == -11 { @async_watch(opened) }
         if count == -11 { @wait_for(opened, 0, 3600) }
         count = @syscall(0, opened, @load(place + 8) + @load(place + 32), @load(place + 16) - @load(place + 32), 0, 0, 0)
     }

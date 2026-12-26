@@ -980,6 +980,10 @@ final class Generator
                 $a->emit('4C 8B 70 08');                    // mov r14, [rax + 8]
                 $a->jump('E9', 'stop.with');                // jmp stop.with
                 break;
+            case '@leave':
+                $a->jump('E8', 'flush');                    // call flush
+                $a->jump('E9', 'fail');                     // jmp fail
+                break;
             case '@load':
                 $this->fromMemory($step, '8B', $offset);    // mov result, [address]
                 break;

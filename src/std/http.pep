@@ -72,9 +72,9 @@ fn http.makeHead(headers: map<string, string>): string {
 }
 
 // Who sent the request that is being answered. Outside of a server, as in a test, it is this machine with the port 0.
-fn http.client(): http.Client { // TEST: if @get(29) != 0 && @load(@get(29)) == 1 { return http.Client { address: @value(@copied_text(@get(29) + 24, @load(@get(29) + 16))), port: @load(@get(29) + 8) } }
-    let task = @get(46)
-    if task == @get(45) { return http.Client {} }
+fn http.client(): http.Client { // TEST: if @get(29) != 0 && @load(@get(29)) == 1 { return http.Client { address: @value(@copied_text(@get(29) + 24, @load(@get(29) + 16))), port: @load(@get(29) + 8) } } // ASYNC: if @get(21) == 1 { return http.Client {} }
+    var task = @get(46)
+    if task == @get(45) { return http.Client {} } // ASYNC: if @async_is_in_request() { task = @async_request() }
     // When the client has left, its connection may be that of somebody else by now.
     let place = if @load(task + 216) != 0 { task + 216 } else { @get(41) + @load(task + 136) * 128 + 88 }
     http.Client {
@@ -85,7 +85,7 @@ fn http.client(): http.Client { // TEST: if @get(29) != 0 && @load(@get(29)) == 
 
 // The request that is being answered, for the function in http.Settings { problem }, which does not get it. Where the
 // server refused one before the handler, it has what is known for sure, and "" for all else: see @http_known.
-fn http.asked(): http.Request {
+fn http.asked(): http.Request { // ASYNC: if @async_is_in_request() { return @value(@load(@async_request() + 232)) } // ASYNC: if @get(21) == 1 { return http.Request { method: "", path: "" } }
     let task = @get(46)
     if task == @get(45) { return http.Request { method: "", path: "" } }
     @value(@load(task + 232))
@@ -93,7 +93,7 @@ fn http.asked(): http.Request {
 
 // When the server had all of the request that is being answered, as time.microseconds counts. Outside of a server that is now.
 // Only a program with this function writes it down: see `SINCE` below, and Library.php.
-fn http.askedAt(): int {
+fn http.askedAt(): int { // ASYNC: if @async_is_in_request() { return @load(@async_request() + 240) } // ASYNC: if @get(21) == 1 { return @async_microseconds() }
     let task = @get(46)
     if task != @get(45) { return @load(task + 240) }
     let memory = @scratch(16)
@@ -107,7 +107,8 @@ fn http.askedAt(): int {
 // The machine code that ends a mistake puts what it says at word 33 of the runtime too, and its length in word 34. That is for the
 // whole worker, so the task takes a copy at once.
 fn http.mistake(): http.Mistake? {
-    let task = @get(46)
+    var task = @get(46)
+    // ASYNC: if @async_is_in_request() { task = @async_request() }
     if @get(33) == 0 || task == @get(45) || @load(task + 416) == 0 || @load(@load(task + 416) + 8) == 0 { return none }
     let said: string = @value(@load(task + 416))
     let all = if said.endsWith("\n") { said.slice(0, -1) } else { said }
@@ -444,7 +445,7 @@ fn @http_unquoted(from: int, start: int, end: int): int {
 // Answers requests until it is told to stop, with Ctrl+C or a TERM signal.
 fn http.serve(address: string, handle: fn(http.Request): http.Response, settings: http.Settings = http.Settings {}) fails http.CannotListen { @http_serve(address, @word(handle), settings)? }
 
-fn @http_serve(address: string, handle: int, settings: http.Settings) fails http.CannotListen {
+fn @http_serve(address: string, handle: int, settings: http.Settings) fails http.CannotListen { // ASYNC: @async_is_no_server() // ASYNC: @async_finish()
     if settings.bodyLimit < 0 || settings.bodyLimit > 104857600 {
         @stop(@place(@word("")), @word("The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is {settings.bodyLimit}."))
     }
@@ -1172,7 +1173,7 @@ fn @http_resume(s: int, task: int, reason: int) {
     // It may have been made ready twice, by what it waited for and by its time.
     if @load(task + 88) != 2 { return }
     @store(task + 104, reason)
-    @store(s + 376, 0)
+    @store(s + 376, 0) // ASYNC: if @async_goes_on(task) { return }
     if @task_go(task) == 2 { return }
     let socket = @load(task + 136)
     let stays = @load(task + 144)
@@ -1633,11 +1634,11 @@ fn @http_answer(s: int) {
     // MISTAKE: if address == 0 { @http_note(kept) }
     // What goes wrong from here on is no mistake of the last line that called the library.
     @set(60, 0)
-    @task_settle()
+    @task_settle() // ASYNC: if !@async_settle() { address = 0 }
     if address == 0 || !@http_can_send(s, @value(address)) {
         // MISTAKE: if @load(kept + 8) == 0 { @http_note(kept) }
         address = @http_ask_program(s, 500)
-        @task_settle()
+        @task_settle() // ASYNC: if !@async_settle() { address = 0 }
     }
     // Nothing waits any more. From here on the answer is in a place that all requests share.
     @store(s + 240, @load(task + 144))
@@ -1706,7 +1707,7 @@ fn @http_answer_refused(s: int, status: int, isTask: bool) {
         // MISTAKE: @store(task + 416, 0)
         address = @http_ask_program(s, status)
     }
-    if isTask { @task_settle() }
+    if isTask { @task_settle() } // ASYNC: if isTask && !@async_settle() { address = 0 }
     @store(s + 240, 0)
     @store(s + 256, 1)
     let before = @load(s + 48)

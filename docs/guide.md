@@ -35,6 +35,7 @@ print(2 > 1)         // -> true
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`
+- [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`
 - [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [transactions](#transactions), [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
 - [Processes](#processes), [mistakes while running](#mistakes-while-running), and what [Pep does not have](#pep-does-not-have)
 
@@ -1184,7 +1185,7 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 ```
 
 - `time.now()` is this moment. `time.milliseconds()` and `time.microseconds()` are only for how long something took.
-- `time.sleep(0.2)` goes on after so many seconds, 0 to 86400, and never too early. What was printed before is shown first. A request of a server sleeps alone: others go on meanwhile. If it has asked MySQL before, it keeps its connection until it is over, and a worker has 10. For an `int` write `time.sleep(pause.toFloat())`.
+- `time.sleep(0.2)` goes on after so many seconds, 0 to 86400, and never too early. What was printed before is shown first. A request of a server sleeps alone: others go on meanwhile. If it has asked MySQL before, it keeps its connection until it is over, or waits for [pieces of work](#work-that-runs-at-once), and a worker has 10. For an `int` write `time.sleep(pause.toFloat())`.
 - `time.read` takes what `time.text` and `time.iso` give, also without a time of day or with a zone, and gives an `int?`.
 - `weekday` is 1 for Monday to 7 for Sunday.
 - To show the time of a zone, add its seconds: `time.text(time.now() + 7 * 3600)`.
@@ -1771,6 +1772,60 @@ An address from a stranger can lead to services inside of your own network. Chec
 
 [examples/prices.pep](../examples/prices.pep) puts these together.
 
+## Work that runs at once
+
+A request that asks the database and two other services asks them one after another. In pieces of work it asks all of them at the same time, and takes as long as the slowest:
+
+```pep server
+struct Order { id: int, total: int }
+struct Weather { text: string }
+struct Page { orders: list<Order>, weather: Weather? }
+
+fn openOrders(): list<Order> { mysql.query("select id, total from orders where state = 'open'") }
+
+fn weather(): Weather fails http.Failed, json.Invalid {
+    json.read(http.get("https://api.example.com/weather")?.body)?
+}
+
+fn dashboard(): http.Response {
+    let orders = async.start(fn() { openOrders() })                    // async.Task<list<Order>>
+    let today = async.start(fn() { weather() catch { _ -> none } })    // async.Task<Weather?>
+    let page = Page { orders: async.wait(orders), weather: async.wait(today) }
+    http.json(json.write(page))
+}
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+http.serve("127.0.0.1:8080", fn(_) { dashboard() })?
+```
+
+`async.map` does the same with each item of a list, for so many at a time, and gives the results in the order of the items:
+
+```pep
+fn deliver(hook: string): int {
+    time.sleep(0.01)
+    if hook == "/gone" { 404 } else { 200 }
+}
+
+let hooks = ["/a", "/gone", "/b", "/c"]
+let statuses = async.map(hooks, fn(hook) { deliver(hook) }, 2)    // at most 2 at once, or 10 without a number
+print(json.write(statuses))                                       // -> [200,404,200,200]
+let one = async.start(fn() { deliver("/d") })
+print(async.wait(one) + async.wait(one))                          // -> 400
+```
+
+- `async.start` runs the function until it waits for the first time, and then the line after it. `async.wait` gives the result, waiting if it is not there yet, and gives the same again when it is asked twice.
+- **Only waiting is shared**: for the database, another service, `time.sleep`, `program.run`. Pieces take turns on one processor, so calculating is not faster in them, and one that calculates for long holds up all others, as do files, `file.lock` and reading standard input.
+- **A piece cannot fail.** It handles what can go wrong with `catch`, and gives what stands in for the value: `none`, a variant of an enum, or a struct with the problem in it. It has to give something: `true` when it only does something.
+- **It has copies** of the variables that it uses, as every function without a name, so nothing that changes is shared. What it finds out is what it gives back.
+- **Nothing outlives its starter.** A request waits for all of its pieces before its answer is sent, also for those that nobody asked, and so do a script and a test at their end. `program.exit` ends all at once. A piece that starts others waits for them in the same way, and only it and its pieces can ask for their results.
+- **A mistake in a piece**, such as a division by zero, is one of the whole request: the log has the line of the piece, the other pieces are finished, `async.map` starts no more, and the answer has the status 500. A script ends with status 1.
+- Each piece has a connection to MySQL of its own, and a worker has 10. More pieces wait for their turn, up to 10 seconds. Whoever waits for pieces lends its own connection to others meanwhile, so what belongs to a connection, such as a temporary table, may be gone after it.
+- **A [transaction](#transactions) belongs to who began it.** A piece that is started in one is not in it, and does not see what it has changed. Do not wait inside a transaction for pieces that use the database: it keeps its connection, and enough such requests wait for each other until the 10 seconds are over. What a piece leaves open is rolled back at its end.
+- A request or a script can have 1000 pieces at once, and all requests of a worker together 3000. More is a mistake. `async.map` with a small number is the way through a long list.
+- What `async.start` gave is kept until its starter is over. A script that runs for days takes `async.map`, which keeps nothing.
+
+Not there: stopping a piece from outside, the first of several to finish, and a time limit for a piece. The [calls to other services](#calling-other-services) have one of their own.
+
 ## MySQL
 
 `mysql.use` says which database, once. A statement has a `?` for each value, and the values come after it.
@@ -1922,7 +1977,7 @@ What people reach for who know other languages, and what to write instead:
 - **`null`, exceptions, `try`, `finally` and `throw`.** See [missing values](#missing-values), [failures](#failures) and [`defer`](#cleaning-up).
 - **`? :`, `++`, `;`, `/* */`, `while let` and `0..=3`.** Write an `if` with a value, `i += 1`, nothing, `//`, `?? break` and `0..4`.
 - **`...` anywhere but in a struct.** Lists are joined with `+` and maps with `merged`. An enum is not made from another one.
-- **`async` and threads.** Each request of a server is on its own, and others go on while it waits.
+- **`async` and `await` before a function or a call, and threads.** Any function can wait, and other requests go on meanwhile. For two things at once in one request there is [`async.start`](#work-that-runs-at-once). It has no way to stop a piece, to take the first of several or to give one a time limit.
 - **Timers and work after the answer.** `time.sleep` waits in the middle of a request. What has to happen every minute or later is another program, started by cron or with a loop and `time.sleep` in it, that finds in the database what there is to do.
 - **JSON without a type.** `json.valid` says whether a text is any. To look into it, write a struct with the fields that you need, or a `map`.
 - **Pictures**, such as their size. Pep has only their bytes: `byteAt` and `slice`.

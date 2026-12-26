@@ -278,7 +278,12 @@ foreach (['replaced by a new version' => 'replace', 'stopped and started' => 'st
     $file = "{$directory}/{$way}";
     $log = "{$directory}/{$way}.log";
     foreach (['one', 'two'] as $version) {
-        put(strtr($source, ['PORT' => (string) $port, 'LIMIT' => '30', 'VERSION' => $version]), "{$file}-{$version}");
+        // One of them waits in pieces of work, one of which only the end of the request waits for.
+        $waits = $version === 'one' ? $source : str_replace('{ time.sleep(0.25) }', '{ async.map([0.1, 0.2, async.wait(async.start(fn() { async.start(fn() { time.sleep(0.25)
+            1 })
+            0.15 }))], fn(seconds) { time.sleep(seconds)
+            1 }) }', $source);
+        put(strtr($waits, ['PORT' => (string) $port, 'LIMIT' => '30', 'VERSION' => $version]), "{$file}-{$version}");
     }
     copy("{$file}-one", $file);
     chmod($file, 0o700);
