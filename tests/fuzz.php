@@ -231,7 +231,7 @@ $source = <<<'PEP'
         for name, value in http.fields(if isForm { request } else { http.Request { } }) { all += told("form", name + "=" + value) }
         for upload in http.uploads(request) {
             let sent = SENT
-            all += told("upload", upload.name + "|" + upload.file + "|" + upload.type + "|" + sent)
+            all += "upload {upload.name.hex()} {upload.file.hex()} {upload.type.hex()} {sent.hex()}\n"
         }
         if request.path != "/" || request.method == "HEAD" { return http.text(all) }
         http.stream([], fn(send) {
@@ -368,7 +368,7 @@ for ($number = 0; microtime(true) < $end && $wrong < 10; $number++) {
         }
         foreach ($lines as [$what, $value]) {
             if ($what === 'upload') {
-                foreach (explode('|', (string) hex2bin($value), 4) as $j => $part) {
+                foreach (array_map(hex2bin(...), explode(' ', $value)) as $j => $part) {
                     // As it was sent, but for the `\` in names and a type of our own.
                     if (!str_contains(str_replace('\\', '', $request[3]), str_replace('\\', '', $part)) && !($j === 2 && $part === 'application/octet-stream')) {
                         $report($number, 'an upload with something that was not sent', json_encode([$part, $request[3]], JSON_INVALID_UTF8_SUBSTITUTE));
