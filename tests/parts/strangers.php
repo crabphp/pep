@@ -67,6 +67,28 @@ foreach (["Transfer-Encoding : chunked\r\n\r\n0\r\n\r\n", "A\xffB: c\r\n\r\n"] a
     same('a header with a name that is none', ["400000\nAnswer The answer of the server is not HTTP.\n", 0], [stream_get_contents($pipes[1]), proc_close($client)]);
 }
 
+// A server on this machine that sends a little and then much. With segments as large as Linux takes there, it waits for a timer of 0.2
+// seconds, three times for these 8 MB, which take 0.01 to 0.02 without: see @in_segments in runtime.pep.
+$program = (new Pep\Compiler('print((http.get(program.args()[0]) catch { _ -> http.text("") }).body.len)', 'client.pep'))->with(0, false)->compile();
+file_put_contents("{$directory}/client", $program);
+$took = 9.0;
+for ($try = 0; $try < 3 && $took > 0.25; $try++) {
+    $client = proc_open(["{$directory}/client", 'http://' . stream_socket_get_name($listener, false)], [1 => ['pipe', 'w']], $pipes);
+    $socket = stream_socket_accept($listener, 10);
+    socket_set_option(socket_import_stream($socket), SOL_TCP, TCP_NODELAY, 1);
+    fread($socket, 4096);
+    $start = microtime(true);
+    fwrite($socket, "HTTP/1.1 200 OK\r\nContent-Length: 8390908\r\n\r\n" . str_repeat('y', 2300));
+    for ($i = 0; $i < 128; $i++) {
+        fwrite($socket, str_repeat('x', 65_536));
+    }
+    $length = stream_get_contents($pipes[1]);
+    $took = microtime(true) - $start;
+    fclose($socket);
+    proc_close($client);
+}
+same('a server on this machine that sends much', ["8390908\n", true], [$length, $took <= 0.25 ?: $took]);
+
 // Everything that reads a head or a form, with damage, and with the first byte that nobody may touch right behind the text.
 $lines = [];
 $words = ["\r\n", "\r", "\n", "\r\n--B", '--', '"', '\\', ';', ':', '=', '%', '%4', '&', '+', ' ', "\t", '', "\xff"];

@@ -18,6 +18,12 @@ $compiler = new Compiler(str_replace('ADDRESS', (string) stream_socket_get_name(
             print("{done.changed} {done.id}")
         }
         "each" -> print(mysql.each("select 1", fn(row: Row) { print("{row.id} {row.at} {row.name ?? "none"}") }))
+        "long" -> {
+            let rows: list<Row> = mysql.query("select 1")
+            var length = 0
+            for row in rows { length += (row.name ?? "").len }
+            print("{rows.len} {length}")
+        }
         "call" -> print((mysql.run("call other(1)") catch { mysql.Duplicate -> mysql.Done { changed: -1, id: 0 } }).changed)
         "floats" -> {
             let all: list<float> = mysql.query("select 1")
@@ -144,3 +150,29 @@ same('many small numbers', ["100000 true little\n", '', 0, true], $told([...$sta
 $answers = [[$hello], [$ok], [$prepared], ["\3", $column($text('id'), 8), $column($text('at'), 8), $column($text('name'), 253), "\0\0{$id}{$id}" . $text('crab'), $end]];
 same('a column of another type', ['', "The column `at` is a number, and the field is a text.\n", 1, true], $told($answers));
 same('a column of another type, each', ['', "The column `at` is a number, and the field is a text.\n", 1, true], $told($answers, 'each'));
+
+// Large rows after a small one: without @in_segments in runtime.pep, Linux waits for a timer of 0.04 seconds in
+// three of four. All of it takes 0.01, and the one in the middle of nine counts.
+$row = static fn(int $size): string => "\0\0{$id}{$at}\xFD" . substr(pack('V', $size), 0, 3) . str_repeat('x', $size);
+$times = [];
+for ($try = 0; $try < 9; $try++) {
+    $process = proc_open(['timeout', '-s', 'KILL', '20', "{$directory}/liar", 'long'], [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+    $socket = stream_socket_accept($listener, 5);
+    socket_set_option(socket_import_stream($socket), SOL_TCP, TCP_NODELAY, 1);
+    foreach ($rows() as $index => $packets) {
+        $index === 0 || fread($socket, 100_000);
+        fwrite($socket, $frame($packets));
+    }
+    $start = microtime(true);
+    fwrite($socket, $frame([$row(2300)]));
+    for ($i = 0; $i < 60; $i++) {
+        fwrite($socket, $frame([$row(65_000)]));
+    }
+    fwrite($socket, $frame([$end]));
+    $output = (string) stream_get_contents($pipes[1]);
+    $times[] = microtime(true) - $start;
+    fclose($socket);
+    proc_close($process);
+}
+sort($times);
+same('large rows come without a pause', ["61 3902300\n", true], [$output, $times[4] <= 0.035 ?: $times]);

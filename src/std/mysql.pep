@@ -297,6 +297,7 @@ fn @mysql_open(d: int): int {
     @store(task + 112, @code(@mysql_end)) // EACH: @store(task + 112, @code(@mysql_over))
     @store(task + 120, c)
     @watch(socket)
+    @in_segments(socket, ip / 16777216)
     let started = @call(42, socket, address, 16)
     if started != 0 && started != -115 { @mysql_lost(c, @word("The database cannot be reached.")) }
     if started == -115 {

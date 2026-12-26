@@ -536,6 +536,7 @@ fn @link_open(c: int, kind: int, ip: int, port: int): int {
         return -24
     }
     @store(c, socket + 1)
+    if kind == 1 { @in_segments(socket, if family == 2 { @load_byte(ip + 8) } else { 0 }) }
     // MOMENT: @store(@get(46) + 360, socket)
     let address = @scratch(32)
     @fill(address, 0, 32)

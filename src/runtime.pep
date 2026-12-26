@@ -2515,6 +2515,19 @@ fn @wait_for(socket: int, writing: int, seconds: int): int {
 
 // For the standard library
 
+// For a socket before it listens or connects, with the first number of its address: TCP_MAXSEG, in how large segments both sides send.
+//
+// Linux sends no part of a segment. When a whole one does not fit into the window that the other side has announced and nothing is
+// on its way, it waits for a timer of 0.2 seconds, and the other side only announces more once its window is twice as large. In a
+// network a segment is small beside the window. On one machine it has 32 KB and the window 64, so after a small piece the second
+// segment did not fit, and each 32 KB took 0.2 seconds. So here it is as large as in most networks, and elsewhere no larger than in
+// any, which matters to those on this machine that come over an address of a network. Linux still moves 64 KB at once.
+fn @in_segments(socket: int, first: int) {
+    let size = @scratch(8)
+    @store(size, if first == 127 { 1460 } else { 8960 })
+    @syscall(54, socket, 6, 2, size, 4, 0)
+}
+
 fn @call(number: int, a: int, b: int, c: int): int { @syscall(number, a, b, c, 0, 0, 0) }
 
 // Ends a process that this one started: with TERM, so that it can finish, and after two seconds with KILL.

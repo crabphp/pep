@@ -136,6 +136,13 @@ $source = <<<'PEP'
                 time.sleep(0.2)
                 send("body")
             })
+            // One piece, and then 8 MB in others, or as one text or a file.
+            "/much" -> http.stream([], fn(send) {
+                if numbers[0] > 0 { send("y".repeat(numbers[0])) }
+                for i in 0..numbers[2] / numbers[1] { send("x".repeat(numbers[1])) }
+            })
+            "/text" -> http.text("x".repeat(numbers[0]))
+            "/file" -> http.file("DIRECTORY/streams/large") catch { _ -> http.Response { status: 404 } }
             "/calls" -> http.stream([], fn(send) { deep(send, 200) })
             _ -> http.Response { status: 404 }
         }
@@ -362,6 +369,60 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
         same("{$how}: 3,000 rounds of 100 KB", [300_000_000, true], [$length, $peak - $atFirst < 3000 ?: $peak - $atFirst]);
     }
 
+    // Whatever comes in which pieces, Linux never waits for a timer. That is 0.2 seconds each time, and 3 of them were usual for
+    // 8 MB: see @in_segments in runtime.pep. Without it these take 10 ms, or 200 on a machine with much else to do. The better of two counts.
+    file_put_contents("{$directory}/streams/large", str_repeat('x', 8_400_000));
+    $took = static function (string $target, int $part, int $room, int $pause = 0) use ($port, $get): float {
+        $socket = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
+        $room === 0 || socket_set_option($socket, SOL_SOCKET, SO_RCVBUF, $room);
+        socket_set_option($socket, SOL_SOCKET, SO_RCVTIMEO, ['sec' => 3, 'usec' => 0]);
+        socket_connect($socket, '127.0.0.1', $port);
+        // Small answers before it on the same connection are as a small first piece.
+        socket_write($socket, str_repeat($get('/text?2300'), 2) . $get($target, "Connection: close\r\n"));
+        [$start, $length, $waited] = [microtime(true), 0, 0.0];
+        while (($count = (int) @socket_recv($socket, $bytes, $part, 0)) > 0 && microtime(true) - $start < 3) {
+            $length += $count;
+            if ($pause > 0) {
+                $before = microtime(true);
+                usleep($pause);
+                $waited += microtime(true) - $before;
+            }
+        }
+
+        // Only what the client did not wait for itself.
+        return $length > 1_000_000 ? microtime(true) - $start - $waited : 99.0;
+    };
+    $slow = [];
+    $targets = ['/text?8400000', '/file'];
+    foreach ([0, 1, 300, 2100, 5000, 20_000, 70_000] as $first) {
+        foreach ([700, 2100, 20_000, 65_536, 100_000] as $size) {
+            $targets[] = "/much?{$first},{$size},";
+        }
+    }
+    // How much the client reads at once, the room that it asks Linux for, how long it pauses after each, and how much it gets.
+    foreach ([[4096, 0, 0, 8_400_000], [65_536, 0, 0, 8_400_000], [1 << 20, 0, 0, 8_400_000], [65_536, 16_384, 0, 1_050_000], [65_536, 100_000, 0, 8_400_000], [65_536, 0, 1000, 4_200_000]] as [$part, $room, $pause, $all]) {
+        foreach (count($slow) < 5 ? $targets : [] as $target) {
+            $target .= str_ends_with($target, ',') ? $all : '';
+            if (($best = min($took($target, $part, $room, $pause), 0.25)) >= 0.25 && ($best = $took($target, $part, $room, $pause)) >= 0.25) {
+                $slow[] = "{$target} in parts of {$part} with room for {$room} and pauses of {$pause}: " . round($best, 2);
+            }
+        }
+    }
+    same("{$how}: no answer waits for a timer", [], $slow);
+    // The same for a text on a connection that stays, where the timer is that of the client, with 0.04 seconds.
+    $times = [];
+    $socket = connect($port);
+    for ($i = 0; $i < 9; $i++) {
+        $start = microtime(true);
+        foreach ([2300, 200_000] as $size) {
+            fwrite($socket, $get("/text?{$size}"));
+            response($socket);
+        }
+        $times[] = microtime(true) - $start;
+    }
+    sort($times);
+    same("{$how}: nor does a text after a small one", true, $times[4] < 0.03 ?: $times);
+
     // Those that leave, at every point. Files, locks and memory come back, and the function ends at its next `send`.
     for ($round = 0; $round < 2; $round++) {
         fwrite($socket = connect($port), $get('/until?' . [10, 100_000][$round]));
@@ -372,7 +433,8 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
         usleep(100_000);
         $noted('rounds');
         usleep(100_000);
-        same("{$how}: who leaves ends the function", ['', '', $before + 4, $before], [$noted('rounds'), $noted('deferred'), $open, $files()]);
+        // Its connection, the lock and the file, and one more while it sleeps and does not wait for its client.
+        same("{$how}: who leaves ends the function", ['', '', true, $before], [$noted('rounds'), $noted('deferred'), $open === $before + 4 || ($round === 1 && $open === $before + 3), $files()]);
     }
     $noted('attempted');
     fwrite($socket = connect($port), $get('/attempt'));

@@ -449,6 +449,8 @@ fn @http_serve(address: string, handle: int, settings: http.Settings) fails http
     let given = @http_given(place)
     if given < 0 { fail http.CannotListen { address: address, problem: "a new version has to serve on the address of the old one. To change that, stop the server and start it again" } }
     let listener = if given > 0 { given } else { @http_listen(place) }
+    // The old version may have been built by a Pep that did not do this.
+    if given > 0 { @in_segments(given, place / 65536 / 16777216) }
     if listener == -98 { fail http.CannotListen { address: address, problem: "something else uses this port" } }
     if listener == -13 { fail http.CannotListen { address: address, problem: "ports below 1024 need more rights" } }
     if listener < 0 { fail http.CannotListen { address: address, problem: "Linux refused it, with error {-listener}" } }
@@ -514,6 +516,7 @@ fn @http_listen(place: int): int {
     @syscall(54, listener, 1, 2, memory, 4, 0)
     let port = place % 65536
     let ip = place / 65536
+    @in_segments(listener, ip / 16777216)
     @store(memory, 2)
     @store_byte(memory + 2, port / 256)
     @store_byte(memory + 3, port % 256)
