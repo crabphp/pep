@@ -1,0 +1,113 @@
+<?php
+
+declare(strict_types=1);
+
+// A database that sends what is not in the protocol of MySQL, one thing at a time. tests/fuzz-mysql.php has found these, and looks for more.
+
+use Pep\Compiler;
+
+require __DIR__ . '/../support.php';
+
+$listener = stream_socket_server('tcp://127.0.0.1:0');
+$compiler = new Compiler(str_replace('ADDRESS', (string) stream_socket_get_name($listener, false), <<<'PEP'
+    struct Row { id: int, at: string, name: string? }
+    mysql.use("mysql://a:b@ADDRESS/c")
+    match program.args()[0] {
+        "run" -> {
+            let done = mysql.run("insert into a values (1)") catch { mysql.Duplicate { problem } -> mysql.Done { changed: -1, id: problem.len } }
+            print("{done.changed} {done.id}")
+        }
+        "each" -> print(mysql.each("select 1", fn(row: Row) { print("{row.id} {row.at} {row.name ?? "none"}") }))
+        _ -> {
+            let rows: list<Row> = mysql.query("select 1")
+            for row in rows { print("{row.id} {row.at} {row.name ?? "none"}") }
+        }
+    }
+    PEP), 'test.pep');
+$program = $compiler->with(1, false)->compile();
+is_string($program) || exit("{$program[0]->position->line}: {$program[0]->getMessage()}\n");
+file_put_contents("{$directory}/liar", $program);
+chmod("{$directory}/liar", 0o700);
+
+$frame = static fn(array $packets): string => implode('', array_map(static fn(string $packet): string => substr(pack('V', strlen($packet)), 0, 3) . "\1{$packet}", $packets));
+$text = static fn(string $text): string => chr(strlen($text)) . $text;
+$column = static fn(string $name, int $type): string => "\3def" . str_repeat("\1a", 3) . $name . "\0" . "\x0C" . pack('vVCvC', 255, 100, $type, 0, 0) . "\0\0";
+$hello = "\x0A8.4.9\0" . pack('V', 7) . 'saltsalt' . "\0\xFF\xF7\xFF\2\0\xFF\x81\x15" . str_repeat("\0", 10) . "saltsaltsalt\0mysql_native_password\0";
+$ok = "\0\1\0\2\0\0\0";
+$prepared = "\0" . pack('Vvv', 1, 0, 0) . "\0\0\0";
+$columns = ["\3", $column($text('id'), 8), $column($text('at'), 12), $column($text('name'), 253)];
+$end = "\xFE\0\0\2\0\0\0";
+$id = pack('P', 5);
+$at = "\4" . pack('vCC', 2026, 12, 27);
+
+/** Says these one after another, each when the program has sent something, and gives what that says and how long it took. */
+$told = static function (array $answers, string $way = 'query') use ($listener, $directory, $frame): array {
+    $from = microtime(true);
+    $process = proc_open(['timeout', '-s', 'KILL', '5', "{$directory}/liar", $way], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    $socket = stream_socket_accept($listener, 5);
+    foreach ($answers as $index => $packets) {
+        if ($index > 0 && (string) fread($socket, 100_000) === '') {
+            break;
+        }
+        @fwrite($socket, $frame($packets));
+    }
+    stream_set_blocking($pipes[1], false);
+    // It goes on reading until the program closes the connection.
+    stream_set_timeout($socket, 5);
+    while (($bytes = @fread($socket, 100_000)) !== '' && $bytes !== false) {
+    }
+    fclose($socket);
+    stream_set_blocking($pipes[1], true);
+    $output = (string) stream_get_contents($pipes[1], 10_000);
+    $errors = (string) stream_get_contents($pipes[2], 10_000);
+    $status = proc_close($process);
+
+    return [$output, (string) preg_replace(['/^test.pep:\d+:\d+  /', '/\d+ \d+\n$/'], '', $errors), $status, microtime(true) - $from < 3];
+};
+
+$rows = static fn(string ...$rows): array => [[$hello], [$ok], [$prepared], [...$columns, ...$rows]];
+$wrong = "The database sent something that is not in the protocol of MySQL.\n";
+$right = "\0\0{$id}{$at}" . $text('crab');
+same('rows that are right', ["5 2026-12-27 00:00:00 crab\n5 2026-12-27 00:00:00 none\n", '', 0, true], $told($rows($right, "\0\x10{$id}{$at}", $end)));
+foreach ([
+    'an error of two bytes' => [[[$hello], [$ok], ["\xFF\x28"]], "MySQL: an error without a word\n"],
+    'an error without a state' => [[[$hello], [$ok], ["\xFF\x28\4No"]], "MySQL: No\n"],
+    'an error in place of a row' => [$rows($right, "\xFF"), "MySQL: an error without a word\n"],
+    'an error first of all' => [[["\xFF\x10\4Too many connections"]], "MySQL: Too many connections\n"],
+    'a text that is longer than its row' => [$rows("\0\0{$id}{$at}\x20crab", $end), $wrong],
+    'a text of less than nothing' => [$rows("\0\0{$id}{$at}\xFE" . str_repeat("\xFF", 8), $end), $wrong],
+    'a text of 2 to the power of 62' => [$rows("\0\0{$id}{$at}\xFE" . pack('P', 1 << 62), $end), $wrong],
+    'a text of 100 MB' => [$rows("\0\0{$id}{$at}\xFE" . pack('P', 100_000_000), $end), $wrong],
+    'a row that ends in a number' => [$rows("\0\0\5\0"), $wrong],
+    'a row that ends in its nulls' => [$rows("\0"), $wrong],
+    'a row that starts with something else' => [$rows("\1\0{$id}{$at}" . $text('crab')), $wrong],
+    'a time of 5 bytes' => [$rows("\0\0{$id}\5" . pack('vCCC', 2026, 12, 27, 1) . $text('crab')), $wrong],
+    'an end that is cut off' => [$rows($right, "\xFE\0"), $wrong],
+    'a packet with nothing in it' => [$rows($right, ''), $wrong],
+    'more columns than there can be' => [[[$hello], [$ok], [$prepared], ["\xFE" . pack('P', 1 << 57)]], $wrong],
+    'less than no columns' => [[[$hello], [$ok], [$prepared], ["\xFE" . pack('P', -8)]], $wrong],
+    'a wish for a file' => [[[$hello], [$ok], [$prepared], ["\xFB/etc/passwd"]], $wrong],
+    'a column with a name of less than nothing' => [[[$hello], [$ok], [$prepared], ["\1", $column("\xFE" . pack('P', -100), 8)]], $wrong],
+    'a column that is cut off' => [[[$hello], [$ok], [$prepared], ["\1", "\3def\1a\1a\1a\2id\0\x0C"]], $wrong],
+    'a statement without a number' => [[[$hello], [$ok], ["\0\1"]], $wrong],
+    'a hello that is cut off' => [[[substr($hello, 0, 30)]], "What answers at this address is not MySQL.\n"],
+    'a login without an end' => [[[$hello], array_fill(0, 200_000, "\1\3")], $wrong],
+    'a login that nobody knows' => [[[$hello], ["\7"]], $wrong],
+    'another salt that is cut off' => [[[$hello], ["\xFEmysql_native_password\0salt"]], $wrong],
+] as $name => [$answers, $problem]) {
+    foreach (['query', 'each'] as $way) {
+        [$output, $errors, $status, $isQuick] = $told($answers, $way);
+        // What came before it is told by mysql.each.
+        same("{$name}, {$way}", ['', $problem, 1, true], [$way === 'each' ? (string) preg_replace('/^(5 2026-12-27 00:00:00 crab\n)*/', '', $output) : $output, $errors, $status, $isQuick]);
+    }
+}
+foreach ([
+    'what a statement changed is cut off' => [[[$hello], [$ok], [$prepared], ["\0\1"]], ['', $wrong, 1, true]],
+    'a duplicate without a word' => [[[$hello], [$ok], [$prepared], ["\xFF" . pack('v', 1062)]], ["-1 23\n", '', 0, true]],
+] as $name => [$answers, $expected]) {
+    same($name, $expected, $told($answers, 'run'));
+}
+// The same name where a message has it.
+$answers = [[$hello], [$ok], [$prepared], ["\3", $column($text('id'), 8), $column($text('at'), 8), $column($text('name'), 253), "\0\0{$id}{$id}" . $text('crab'), $end]];
+same('a column of another type', ['', "The column `at` is a number, and the field is a text.\n", 1, true], $told($answers));
+same('a column of another type, each', ['', "The column `at` is a number, and the field is a text.\n", 1, true], $told($answers, 'each'));

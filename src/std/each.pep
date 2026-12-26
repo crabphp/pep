@@ -18,7 +18,7 @@ fn @mysql_each(sql: int, kinds: int, values: int, fields: int, convert: int, wor
         @store(c + 8, 0)
         @mysql_stop(@word("This statement gives no rows. Use mysql.run for it."))
     }
-    let columns = @mysql_count(packet)
+    let columns = @mysql_width(c, packet)
     let isPlain = @load_byte(fields + 16) == 61
     let size = if isPlain { 1 } else { @mysql_lines(fields) }
     // As in @mysql_query.
@@ -27,12 +27,10 @@ fn @mysql_each(sql: int, kinds: int, values: int, fields: int, convert: int, wor
     for i in 0..columns { found += @mysql_column(c, map + i * 64, fields, isPlain && i == 0, isPlain) }
     if @load(c + 32) == 1 { @mysql_packet(c) }
     if found < size { @mysql_missing(c, map, columns, fields) }
-    // The names, for messages, with the byte before each that says how long it is: the rows come to where they are now.
+    // The names, for messages: the rows come to where they are now.
     for i in 0..columns {
-        let name = @load(map + i * 64 + 40) - 1
-        let kept = @scratch(256)
-        @copy(kept, name, @load_byte(name) + 1)
-        @store(map + i * 64 + 40, kept + 1)
+        let column = map + i * 64
+        @store(column + 40, @copied_text(@load(column + 40), @load(column + 32)) + 16)
     }
     let task = @get(46)
     let isOpen = @load(c + 24) % 2 == 1
@@ -88,15 +86,7 @@ fn @mysql_next(c: int): int {
         @mysql_stop(@join(@word("MySQL: "), @mysql_said(c, row)))
     }
     if mark != 254 || @load(c + 80) >= 16777215 { return row }
-    // As in @mysql_query.
-    var state = row + 3
-    if @load(c + 32) == 0 {
-        @mysql_count(row + 1)
-        @mysql_count(@get(61))
-        state = @get(61)
-    }
-    @store(c + 24, @load_byte(state) + @load_byte(state + 1) * 256)
-    @store(c + 8, 0)
+    @mysql_ended(c, row)
     0
 }
 

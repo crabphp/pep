@@ -150,6 +150,7 @@ fn @transaction_end(isRight: bool) {
             @mysql_again(c, packet)
             @mysql_stop(@join(@word("MySQL: "), @mysql_said(c, packet)))
         }
+        if @load_byte(packet) != 0 { @mysql_wrong(c) }
         @store(c + 24, 0)
         @transaction_give(c, task, @load(task + 296), @code(@mysql_end))
     } else { @transaction_back(c) }
@@ -160,7 +161,7 @@ fn @transaction_end(isRight: bool) {
 fn @transaction_back(c: int) {
     let task = @get(46)
     @mysql_command(c, 3, @word("rollback"))
-    if @load_byte(@mysql_packet(c)) == 255 {
+    if @load_byte(@mysql_packet(c)) != 0 {
         @mysql_close(c)
         return
     }
