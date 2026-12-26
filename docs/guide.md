@@ -23,7 +23,7 @@ print(2 > 1)         // -> true
 - [Failures](#failures): `error`, `fail`, `fails`, `catch`, `?`; [cleaning up](#cleaning-up): `defer`
 - [Tests](#tests): `test`, `assert`, `pep test`, `test.run`
 - [More than one file](#more-than-one-file): `use`, `pub`
-- [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; `file.lock`, `file.unlock`
+- [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; `file.lock`, `file.unlock`
 - [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.Invalid`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
@@ -1098,6 +1098,24 @@ These can fail with `file.Problem`, which has the `path` and the `problem`. Only
 
 `file.isFolder(path)` is also true for a link to a folder. Such a link can lead back up, so a program that goes through all folders below one leaves out what `file.isLink(path)` says is a link.
 
+### Private files and whole ones
+
+```pep
+let path = "/tmp/pep-guide-settings.json"
+file.write(path, '{}', "600")?                     // only its owner can read it
+file.replace(path, '{"token":"secret"}')?
+print(file.mode(path)? + " " + file.read(path)?)  // -> 600 {"token":"secret"}
+print(time.now() - file.changed(path)? < 60)      // -> true
+file.setMode(path, "644")?
+print(file.mode(path)?)                           // -> 644
+file.delete(path)?
+```
+
+- A mode is a text, as for `chmod`: `"600"` is for the owner alone, `"644"` for all to read and the owner to write, `"755"` for a program. `file.write` and `file.replace` take one as their last value, and the file has it before the first byte is in it. Without one a new file can mostly be read by all, and one that is there keeps its mode. What cannot be a mode is a mistake.
+- `file.replace(path, text)` is for a file that others may read at the same moment, or that must not be lost: they get all of the old one or all of the new one. It writes a file beside it, with a name like `.5f0c.tmp`, waits until that is on the disk, and gives it the name. When something goes wrong, the old one is still there and the new one deleted. Only a program that is killed in the middle leaves it. A link stays a link, and the file it leads to is replaced.
+- `file.replace` does not stop two programs from replacing what the other one wrote: for that there is a [lock](#one-at-a-time).
+- `file.changed(path)` is when the file was last written, as [`time.now()`](#time) gives it, in whole seconds. A file that was written twice in one second looks the same.
+
 ### Line by line
 
 `file.read` has all of a file in memory. A large one is read line by line, which needs only a small part of it at a time:
@@ -1127,7 +1145,7 @@ Two runs of a command that read a file, change it and write it can lose what the
 let path = "/tmp/pep-guide-count.txt"
 file.lock(path)?
 let count = if file.exists(path) { file.read(path)?.toInt() ?? 0 } else { 0 }
-file.write(path, "{count + 1}")?
+file.replace(path, "{count + 1}")?
 file.unlock(path)
 print(file.read(path)?)                           // -> 1
 file.delete(path)?

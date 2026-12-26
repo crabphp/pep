@@ -35,15 +35,47 @@ fn file.read(path: string): string fails file.Problem {
     @value(text)
 }
 
-// All of the file is the text after this.
-fn file.write(path: string, text: string) fails file.Problem {
-    // open: to write, made when it is not there, and emptied.
-    let problem = @file_put(path, text, 524865)
+// All of the file is the text after this. With a mode, such as "600", it has that before anything is written.
+fn file.write(path: string, text: string, mode: string = "") fails file.Problem {
+    // open: to write, made when it is not there, and emptied, but with a mode only after it has that.
+    let problem = if mode == "" { @file_put(path, text, 524865, -1) } else { @file_put(path, text, 524353, @file_mode(mode)) }
     if problem < 0 { fail file.Problem { path: path, problem: @file_problem(problem) } }
 }
 
+// The same for a file that others may read right now: they get the old one or the new one, and never a half. The text goes into a
+// file beside it, on the disk and not only in memory, which then takes its name. Without a mode it keeps the one it had.
+fn file.replace(path: string, text: string, mode: string = "") fails file.Problem {
+    // Where a link leads, or that would be gone. Nothing is left of one that leads nowhere.
+    let target = if file.isLink(path) { @file_real(path) } else { path }
+    let about = @scratch(144)
+    let isThere = @file_call(4, target, about, 0) == 0
+    if isThere && @load_byte(about + 25) / 16 == 4 { fail file.Problem { path: path, problem: @file_problem(-21) } }
+    let rights = if mode != "" { @file_mode(mode) } else if isThere { @load(about + 24) % 512 } else { -1 }
+    let random = @scratch(8)
+    // getrandom
+    @syscall(318, random, 8, 0, 0, 0, 0)
+    let name: string = @value(@hex_text(random, 8))
+    let beside = target.slice(0, (target.lastIndexOf("/") ?? -1) + 1) + ".{name}.tmp"
+    // open: to write, and only when it is new.
+    let opened = @file_call(2, beside, 524481, if rights < 0 { 438 } else { 384 })
+    if opened < 0 { fail file.Problem { path: path, problem: @file_problem(opened) } }
+    // fchown: who may not give it to the old owner stays the owner. fchmod
+    if isThere { @syscall(93, opened, @load(about + 28) % 4294967296, @load(about + 32) % 4294967296, 0, 0, 0) }
+    var problem = if rights < 0 { 0 } else { @syscall(91, opened, rights, 0, 0, 0, 0) }
+    // A second number for the open file, as the first is closed when all is written. fsync
+    let again = @syscall(32, opened, 0, 0, 0, 0, 0)
+    let written = @file_fill(opened, if problem < 0 { "" } else { text })
+    if problem == 0 { problem = if written < 0 { written } else { @syscall(74, again, 0, 0, 0, 0, 0) } }
+    @syscall(3, again, 0, 0, 0, 0, 0)
+    if problem == 0 { problem = @syscall(82, @file_path(beside), @file_path(target), 0, 0, 0, 0) }
+    if problem < 0 {
+        @file_call(87, beside, 0, 0)
+        fail file.Problem { path: path, problem: @file_problem(problem) }
+    }
+}
+
 fn file.append(path: string, text: string) fails file.Problem {
-    let problem = @file_put(path, text, 525377)
+    let problem = @file_put(path, text, 525377, -1)
     if problem < 0 { fail file.Problem { path: path, problem: @file_problem(problem) } }
 }
 
@@ -104,6 +136,45 @@ fn file.size(path: string): int fails file.Problem {
     if problem == 0 && @load_byte(about + 25) / 16 == 4 { problem = -21 }
     if problem < 0 { fail file.Problem { path: path, problem: @file_problem(problem) } }
     @load(about + 48)
+}
+
+// When something in it was changed last, in seconds as time.now() gives them.
+fn file.changed(path: string): int fails file.Problem {
+    let about = @scratch(144)
+    let problem = @file_call(4, path, about, 0)
+    if problem < 0 { fail file.Problem { path: path, problem: @file_problem(problem) } }
+    @load(about + 88)
+}
+
+// Who may do what with it, as `chmod` writes it: "644".
+fn file.mode(path: string): string fails file.Problem {
+    let about = @scratch(144)
+    let problem = @file_call(4, path, about, 0)
+    if problem < 0 { fail file.Problem { path: path, problem: @file_problem(problem) } }
+    (@load(about + 24) % 4096).toString(8).padLeft(3, "0")
+}
+
+fn file.setMode(path: string, mode: string) fails file.Problem {
+    let problem = @file_call(90, path, @file_mode(mode), 0)
+    if problem < 0 { fail file.Problem { path: path, problem: @file_problem(problem) } }
+}
+
+fn @file_mode(mode: string): int {
+    let number = if mode.len < 3 || mode.len > 4 || mode.startsWith("-") { -1 } else { mode.toInt(8) ?? -1 }
+    if number < 0 { @stop(@place(@word("")), @word("`{mode}` is no mode of a file. Write it like \"600\", which only the owner can read and write, or \"644\", which all can read.")) }
+    number
+}
+
+// Where a path with links in it leads, or the path itself when that is nowhere.
+fn @file_real(path: string): string {
+    // open: only its place.
+    let opened = @file_call(2, path, 2621440, 0)
+    if opened < 0 { return path }
+    let room = @scratch(4096)
+    // readlink
+    let length = @file_call(89, "/proc/self/fd/{opened}", room, 4096)
+    @syscall(3, opened, 0, 0, 0, 0, 0)
+    if length < 1 || length > 4095 { path } else { @value(@copied_text(room, length)) }
 }
 
 // What Linux says it is, with stat (4) or, for a link itself, lstat (6): 4 is a folder, 8 a file and 10 a link. 0 when nothing is there.
@@ -214,10 +285,24 @@ fn @file_path(path: string): int {
     place
 }
 
-fn @file_put(path: string, text: string, how: int): int {
-    // 0666, of which the umask takes away what it should.
-    let opened = @file_call(2, path, how, 438)
+fn @file_put(path: string, text: string, how: int, mode: int): int {
+    // 0666, of which the umask takes away what it should, or 0600 until it has the right one.
+    let opened = @file_call(2, path, how, if mode < 0 { 438 } else { 384 })
     if opened < 0 { return opened }
+    if mode >= 0 {
+        // fchmod and ftruncate
+        var problem = @syscall(91, opened, mode, 0, 0, 0, 0)
+        if problem == 0 { problem = @syscall(77, opened, 0, 0, 0, 0, 0) }
+        if problem < 0 {
+            @syscall(3, opened, 0, 0, 0, 0, 0)
+            return problem
+        }
+    }
+    @file_fill(opened, text)
+}
+
+// Writes all of the text and closes the file.
+fn @file_fill(opened: int, text: string): int {
     let from = @word(text) + 16
     var at = 0
     while at < text.len {
@@ -240,6 +325,7 @@ fn @file_problem(number: int): string {
         -18 -> "the two places are on different disks"
         -20 -> "something in the path is not a directory"
         -21 -> "it is a directory"
+        -27 -> "the file is larger than it may be"
         -28 -> "the disk is full"
         -30 -> "the disk can only be read"
         -39 -> "the folder is not empty"
