@@ -292,10 +292,10 @@ final class Lowering
         $this->block($body, $result);
         if (str_starts_with($name, self::TEST)) {
             $this->add(new Ir\Call(null, '@test_passed', []));
-        } elseif (($name === self::SCRIPT || $name === self::TESTED) && isset($this->program->functions['@async_finish'])) {
+        } elseif (($name === self::SCRIPT || $name === self::TESTED) && isset($this->program->functions['@async_end'])) {
             // No piece of work outlives what started it.
-            $this->called['@async_finish'] = true;
-            $this->add(new Ir\Call(null, '@async_finish', []));
+            $this->called['@async_end'] = true;
+            $this->add(new Ir\Call(null, '@async_end', []));
         }
         $this->leave($result);
         $this->failingTest();
@@ -1992,6 +1992,10 @@ final class Lowering
             $this->add($fails === [] ? new Constant($result ?? $this->allocate(Type::int()), 0) : new Ir\Call($result ?? $this->allocate(Type::int()), '@get', [$this->constant(Runtime::ERROR)]));
             return;
         }
+        if ($node->function === '@told') {
+            $this->told($node, $result ?? $this->allocate(Type::int()));
+            return;
+        }
         if ($node->function === '@kept' || $node->function === '@freed') {
             $this->outcome($node, $result);
             return;
@@ -2091,6 +2095,28 @@ final class Lowering
                 $this->end(new Jump($after));
                 $this->start($next);
             }
+        }
+        $this->end(new Jump($after));
+        $this->start($after);
+    }
+
+    /** `@told(work, problem, value)`: the same failure as a text, `Gone { name: a }`, or 0 when there is none. */
+    private function told(Ast\Call $node, int $result): void
+    {
+        [$problem, $value] = $this->operands(array_slice($node->arguments, 1));
+        $this->add(new Constant($result, 0));
+        $after = $this->newBlock();
+        foreach ($this->type($node->arguments[0])->function->fails ?? [] as $error) {
+            [$one, $next] = [$this->newBlock(), $this->newBlock()];
+            $this->end(new BranchCompare(Comparison::Equal, $problem, $this->constant($error->error), $one, $next));
+            $this->start($one);
+            $data = $value;
+            if ($error->fields !== []) {
+                $this->add(new Copy($data = $this->allocate($error), $value));
+            }
+            $this->add(new Copy($result, $this->joined($this->failureTexts($error, $data, $node->position))));
+            $this->end(new Jump($after));
+            $this->start($next);
         }
         $this->end(new Jump($after));
         $this->start($after);
@@ -2605,7 +2631,8 @@ final class Lowering
     /** An error as it is called in the file of this place. */
     private function nameOf(string $error, Position $position): string
     {
-        return $this->program->program?->inWordsOf($position, $error) ?? $error;
+        // In the library there are no names of the program, so it is one for whoever starts that.
+        return ($position->isLibrary ? $this->program->program?->inWordsOfFile(0, $error) : $this->program->program?->inWordsOf($position, $error)) ?? $error;
     }
 
     /** @param list<int> $texts */

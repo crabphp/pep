@@ -170,6 +170,14 @@ $source = <<<'PEP'
                 let first = async.wait(two) catch { Refused { path, tries } -> "{path}/{tries.len}", Tired -> "tired" }
                 first + " " + all.join(" ")
             }
+            // Who waits for the first hears of that. Who waits for none has made a mistake.
+            "/unheard" -> {
+                let one = async.start(fn() { risky(mark, n % 5)? })
+                let two = async.start(fn() { risky(mark, 3)? })
+                if n >= 10 { return "never seen" }
+                let first = async.wait(one) catch { _ -> return "heard" }
+                first.join("+") + (async.wait(two) catch { _ -> [" both"] }).join("+")
+            }
             "/attempt" -> {
                 // Each has a mistake or a value, at once and while other requests do the same.
                 let all = async.map([1, 2, n % 3, 4], fn(i) {
@@ -261,6 +269,11 @@ foreach ([0 => 'normal', 2 => 'junk and reuse'] as $checking => $mode) {
         }
     }
     same("60 requests at once ({$mode})", [], $wrong);
+
+    // Failures of which the request never hears, and of which it does.
+    $sockets = array_map(static fn(int $i): mixed => begin($port, "/unheard?{$i}"), [1, 3, 4, 11, 13, 5, 14]);
+    same("failures that nobody waits for ({$mode})", ['200 1#+1 both', '200 heard', '200 heard', ...array_fill(0, 2, '500 Internal Server Error! /unheard!'), '200 5#+0 both', '500 Internal Server Error! /unheard!'], array_map(finish(...), $sockets));
+    same("they are in the log ({$mode})", 3, substr_count((string) file_get_contents($log), 'This work has failed, and nobody has waited for it: '));
 
     // Clients that leave while pieces run: they are finished, and nothing is mixed up.
     for ($i = 0; $i < 20; $i++) {

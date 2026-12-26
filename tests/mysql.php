@@ -942,6 +942,10 @@ foreach ([0, 2] as $checking) {
             async.start(fn() { time.sleep(0.02)
                 1 / zero })
             true }) })) + " " + all())
+        // A failure that nobody waited for is known before the commit.
+        print(told(async.attempt(fn() { mysql.transaction(fn() { add(1, 5)
+            let lost = async.start(fn(): int { mysql.one("select id from pep_stock where id = 99")? })
+            true }) })) + " " + all())
         // What is not for it.
         print(told(async.attempt(fn() { mysql.transaction(fn() { add(1, 5)
             mysql.transaction(fn() { add(1, 5) }) }) })))
@@ -1026,15 +1030,16 @@ foreach ([0, 2] as $checking) {
         43 Division by zero. 70 130 0
         3 MySQL: Unknown column 'nope' in 'field list' 70 130 0
         48 Division by zero. 70 130 0
-        52 This is inside of another `mysql.transaction` already, and MySQL has only one at a time. Let this function do its work without one, and begin it where it is called.
-        54 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: start transaction
-        54 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out:   BEGIN
-        54 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: commit
-        54 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: Rollback
-        56 A transaction has begun already, with `start transaction`. Use `mysql.transaction` there too, or do this without it.
-        57 The `tries` of `mysql.transaction` can be 1 to 100. This is 0.
+        52 This work has failed, and nobody has waited for it: mysql.NoRow. Take its result with `async.wait`, and a `?` or a `catch`. 70 130 0
+        56 This is inside of another `mysql.transaction` already, and MySQL has only one at a time. Let this function do its work without one, and begin it where it is called.
+        58 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: start transaction
+        58 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out:   BEGIN
+        58 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: commit
+        58 `mysql.transaction` begins, commits and rolls back by itself. To roll back, let its function fail. Take this out: Rollback
+        60 A transaction has begun already, with `start transaction`. Use `mysql.transaction` there too, or do this without it.
+        61 The `tries` of `mysql.transaction` can be 1 to 100. This is 0.
         70 130 0
-        62 This statement has ended the transaction and kept what it did so far, as MySQL does for some. Do it outside of `mysql.transaction`: create table if not exists pep_none (id int)
+        66 This statement has ended the transaction and kept what it did so far, as MySQL does for some. Do it outside of `mysql.transaction`: create table if not exists pep_none (id int)
         three begins
         three begins
         three begins

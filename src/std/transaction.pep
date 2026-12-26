@@ -93,6 +93,8 @@ fn @transaction_end(isRight: bool) {
     // What its own pieces find out counts too.
     while @load(task + 264) != 0 { @async_rest(task) }
     if @load(task + 280) == 1 { @leave() }
+    let lost = if isRight { @async_lost(task) } else { 0 }
+    if lost != 0 { @async_tell(lost) }
     @store(task + 192, @word("At the end of a transaction: "))
     let c = @load(task + 168)
     if isRight {

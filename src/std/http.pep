@@ -428,7 +428,7 @@ fn @http_unquoted(from: int, start: int, end: int): int {
 // Answers requests until it is told to stop, with Ctrl+C or a TERM signal.
 fn http.serve(address: string, handle: fn(http.Request): http.Response, settings: http.Settings = http.Settings {}) fails http.CannotListen { @http_serve(address, @word(handle), settings)? }
 
-fn @http_serve(address: string, handle: int, settings: http.Settings) fails http.CannotListen { // ASYNC: @async_is_no_server() // ASYNC: @async_finish()
+fn @http_serve(address: string, handle: int, settings: http.Settings) fails http.CannotListen { // ASYNC: @async_is_no_server() // ASYNC: @async_end()
     if settings.bodyLimit < 0 || settings.bodyLimit > 104857600 {
         @stop(@place(@word("")), @word("The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is {settings.bodyLimit}."))
     }
@@ -1633,11 +1633,11 @@ fn @http_answer(s: int) {
     // MISTAKE: if address == 0 { @said_keep(kept) }
     // What goes wrong from here on is no mistake of the last line that called the library.
     @set(60, 0)
-    @task_settle() // ASYNC: if !@async_settle() { address = 0 }
+    @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 }
     if address == 0 || !@http_can_send(s, @value(address)) {
         // MISTAKE: if @load(kept + 8) == 0 { @said_keep(kept) }
         address = @http_ask_program(s, 500)
-        @task_settle() // ASYNC: if !@async_settle() { address = 0 }
+        @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 }
     }
     // Nothing waits any more. From here on the answer is in a place that all requests share.
     @store(s + 240, @load(task + 144))
@@ -1706,7 +1706,7 @@ fn @http_answer_refused(s: int, status: int, isTask: bool) {
         // MISTAKE: @store(task + 416, 0)
         address = @http_ask_program(s, status)
     }
-    if isTask { @task_settle() } // ASYNC: if isTask && !@async_settle() { address = 0 }
+    if isTask { @task_settle() } // ASYNC: if isTask && !@async_settle(address != 0) { address = 0 }
     @store(s + 240, 0)
     @store(s + 256, 1)
     let before = @load(s + 48)

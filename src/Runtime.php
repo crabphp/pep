@@ -77,7 +77,7 @@ final class Runtime
     public const array CALL_BACK = ['@mapped' => true, '@filtered' => true, '@first_that' => true, '@sorted_by' => true];
 
     /** Those that are no functions, but something for the lowering to do. */
-    private const array NO_CALLS = ['@word', '@value', '@failure', '@kept', '@freed', '@code', '@invoke', '@invoke_both', '@invoke_code'];
+    private const array NO_CALLS = ['@word', '@value', '@failure', '@told', '@kept', '@freed', '@code', '@invoke', '@invoke_both', '@invoke_code'];
 
     /** Those that may get one more argument, a fixed number to add to the address, and with how many they come. */
     public const array WITH_OFFSET = ['@load' => 1, '@store' => 2, '@load_byte' => 1, '@store_byte' => 2];
@@ -153,6 +153,8 @@ final class Runtime
         // The number of what a function that was called just now has failed with, or 0. With that number and the word that it
         // gave: the word that stands for a copy in owned memory, and the end of such a one.
         $signatures['@failure'] = new Signature([Type::anything()], Type::int());
+        // That failure as a text, for a message.
+        $signatures['@told'] = new Signature([Type::anything(), Type::int(), Type::int()], Type::int());
         $signatures['@kept'] = new Signature([Type::anything(), Type::int(), Type::int()], Type::int());
         $signatures['@freed'] = new Signature([Type::anything(), Type::int(), Type::int()], Type::nothing());
 

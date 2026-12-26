@@ -21,12 +21,13 @@
 // A place for a result has 64 bytes: 0 the result, 8 whether the piece runs (1), has given it (2), made a mistake (3) or has
 // failed (3 and the number of the error, whose fields are the result then, as after any call that fails), 16 the first
 // task that waits for it, 24 its number, or 0 when nobody has it, 32 the next one of the same starter, or the next free one. A
-// number is never used twice, so one whose starter is over is noticed. Those of async.map are the first 24 bytes only, in its own
+// number is never used twice, so one whose starter is over is noticed. 40 the text of its failure, 48 the text of the place where it was
+// started, and 56 whether somebody has waited for it. Those of async.map are the first 24 bytes only, in its own
 // scratch memory.
 //
 // What a task knows from 256 on: the first place for a result of its pieces, 264 how many of them run, 272 whether it waits
 // until one of them is over, 280 whether one made a mistake, 304, only for a request and the script, how many run below
-// it at any depth, 312 the next task that waits for the same result, 352 the async.attempt that all of it is in, whose mistakes
+// it at any depth, 312 the next task that waits for the same result, 392 the number of the last piece there was when it heard of a failure, 352 the async.attempt that all of it is in, whose mistakes
 // are not written to standard error, or 0, 360 a file
 // that the library has open for a moment, or 0. And only a piece: 288 its place for the result, 296 its
 // starter, 320 its work, 328 what that gets, 336 where async.map counts those that run, or 0, 344 the request or script it is part of.
@@ -47,7 +48,9 @@ fn async.start<T, E>(work: fn(): T fails E): async.Task<T, E> {
             let call: fn(): int = @value(@word(work))
             let value = call()
             let problem = @failure(work)
+            let told = @told(work, problem, value)
             let before = @async_to_starter()
+            if problem != 0 { @store(@load(@get(46) + 288) + 40, @keep_text(told)) }
             @async_done(@kept(work, problem, value), problem, before)
         }))
     }
@@ -125,6 +128,8 @@ fn @async_start(work: int): int {
     @store(place + 16, 0)
     @store(place + 24, id)
     @store(place + 32, @load(task + 256))
+    @store(place + 48, @get(60))
+    @store(place + 56, 0)
     @store(task + 256, place)
     if !@async_begin(place, work, 0, 0) { @async_too_many() }
     id
@@ -178,7 +183,7 @@ fn @async_piece(place: int) {
     // ATTEMPT: if @load(place + 8) == 1 { @async_mistake(task) }
     // Its connection to the database first, as its own pieces may wait for one.
     @task_settle()
-    let isWhole = @async_settle()
+    let isWhole = @async_settle(@load(place + 8) == 2)
     // AGAIN: if !isWhole && place == group + 48 { @store(group + 24, 0) }
     let isRight = isWhole && @load(place + 8) != 1 // ATTEMPT: @async_give_back(task, isRight)
     // Nothing waits from here on.
@@ -237,7 +242,9 @@ fn @async_problem(place: int): int { if @load(place + 8) > 3 { @load(place + 8) 
 
 // What is in a place, as a function that can fail gives it: the number of the error goes into word 6, and else a 0.
 fn @async_outcome(place: int): int {
-    @set(6, @async_problem(place))
+    let problem = @async_problem(place)
+    if problem != 0 { @store(@get(46) + 392, @get(22)) }
+    @set(6, problem)
     @load(place)
 }
 
@@ -247,6 +254,7 @@ fn @async_wait(id: int): int {
         @async_stop(@word("This piece of work was started by one that is over, and its result went with that. Wait for it there, and give back what it gives."))
     }
     let task = @get(46)
+    @store(place + 56, 1)
     if @load(place + 8) == 1 {
         @async_lend()
         @store(task + 312, @load(place + 16))
@@ -373,10 +381,36 @@ fn @async_together(places: int, count: int): int {
     place
 }
 
+// The first piece of a task that has failed while nobody waited for it, or 0. Those that ran already when the task heard of another
+// failure do not count: it has mostly left then, before it came to the line that waits for them.
+fn @async_lost(task: int): int {
+    var place = @load(task + 256)
+    var lost = 0
+    while place != 0 {
+        if @load(place + 8) > 3 && @load(place + 56) == 0 && @load(place + 24) / 1048576 > @load(task + 392) { lost = place }
+        place = @load(place + 32)
+    }
+    lost
+}
+
+// Makes a mistake of it, at the line that has started it.
+fn @async_tell(place: int) {
+    @stop(@load(place + 48), @join(@join(@word("This work has failed, and nobody has waited for it: "), @load(place + 40)), @word(". Take its result with `async.wait`, and a `?` or a `catch`.")))
+}
+
 // The end of whoever may have started some: a request, or a piece. Waits for all of them, and says whether none made a mistake.
-fn @async_settle(): bool {
+// `isRight` is whether it has come to its own end. Then one that has failed unheard is a mistake too.
+fn @async_settle(isRight: bool): bool {
     let task = @get(46)
     while @load(task + 264) != 0 { @async_rest(task) }
+    if isRight && @load(task + 280) == 0 {
+        let lost = @async_lost(task)
+        if lost != 0 {
+            @guarded(@code(@async_tell), lost)
+            // ATTEMPT: @async_mistake(task)
+            @store(task + 280, 1)
+        }
+    }
     var place = @load(task + 256)
     while place != 0 {
         let next = @load(place + 32)
@@ -385,10 +419,18 @@ fn @async_settle(): bool {
         @set(18, place)
         place = next
     }
-    let isRight = @load(task + 280) == 0
+    let isWhole = @load(task + 280) == 0
     @store(task + 256, 0)
     @store(task + 280, 0)
-    isRight
+    @store(task + 392, 0)
+    isWhole
+}
+
+// The end of the script or a test, or of what the script does before it is a server for good.
+fn @async_end() {
+    @async_finish()
+    let lost = @async_lost(17592186044416)
+    if lost != 0 { @async_tell(lost) }
 }
 
 // The same for the script and a test, at their end and before a server starts, whose workers are copies of this process. The

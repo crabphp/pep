@@ -283,10 +283,79 @@ same('what a script does goes on while pieces wait, and the other way round', ["
     PEP);
 same('20,000 pieces leave nothing behind', ["true true 0\n4999\n2000 true\n", '', 0], [$output, $errors, $status]);
 
+// Failures that somebody waited for, or that came after another one was heard, are none.
+modes('failures and who hears of them', <<<'PEP'
+    error Gone { name: string, seen: list<string> = [] }
+    error Closed
+    fn go(n: int): string fails Gone, Closed {
+        time.sleep(if n % 2 == 0 { 0 } else { 0.002 })
+        if n == 1 { fail Gone { name: "g" + "{n}", seen: ["a" + "b"] } }
+        if n == 2 { fail Closed }
+        "went {n}"
+    }
+    fn both(first: int, second: int): string {
+        let a = async.start(fn() { go(first)? })
+        let b = async.start(fn() { go(second)? })
+        joined(a, b) catch { Gone { name } -> name, Closed -> "closed" }
+    }
+    fn joined(a: async.Task<string, Gone | Closed>, b: async.Task<string, Gone | Closed>): string fails Gone, Closed { async.wait(a)? + " " + async.wait(b)? }
+    fn told(outcome: async.Outcome<string>): string { match outcome { Done { value } -> value, Mistake { message, line } -> "{line} {message}" } }
+    print("{both(3, 4)}, {both(1, 2)}, {both(2, 1)}, {both(3, 1)}")
+    // The first of those that nobody heard of is told.
+    print(told(async.attempt(fn() {
+        let fine = async.start(fn() { go(3)? })
+        let a = async.start(fn() { go(1)? })
+        let b = async.start(fn() { go(2)? })
+        "never"
+    })))
+    // One that is started after another failure was heard counts again.
+    print(told(async.attempt(fn() {
+        let a = async.start(fn() { go(1)? })
+        let heard = async.wait(a) catch { _ -> "heard" }
+        let b = async.start(fn() { go(2)? })
+        heard
+    })))
+    print(told(async.attempt(fn() {
+        let a = async.start(fn() { go(1)? })
+        async.map([4, 2], fn(n) { go(n)? }) catch { _ -> return "left" }
+        async.wait(a) catch { _ -> "no" }
+    })))
+    // A piece that waits for one is somebody. What it fails with itself is another matter.
+    print(told(async.attempt(fn() {
+        let a = async.start(fn() { go(1)? })
+        let b = async.start(fn() { async.wait(a) catch { _ -> "b heard" } })
+        async.wait(b)
+    })))
+    print(told(async.attempt(fn() {
+        let a = async.start(fn() { go(1)? })
+        let b = async.start(fn() { async.wait(a)? })
+        "never"
+    })))
+    var all: list<string> = []
+    for i in 0..50 {
+        all.push(both(i % 5, i % 3))
+    }
+    print(all.join("").len)
+    PEP, <<<'TEXT'
+    went 3 went 4, g1, closed, g1
+    20 This work has failed, and nobody has waited for it: Gone { name: g1, seen: ... }. Take its result with `async.wait`, and a `?` or a `catch`.
+    28 This work has failed, and nobody has waited for it: Closed. Take its result with `async.wait`, and a `?` or a `catch`.
+    left
+    b heard
+    44 This work has failed, and nobody has waited for it: Gone { name: g1, seen: ... }. Take its result with `async.wait`, and a `?` or a `catch`.
+    297
+
+    TEXT);
+
 // Mistakes.
 foreach ([
     'a division by zero' => ["let zero = [0][0]\nlet a = async.start(fn() { time.sleep(0.01)\n1 / zero })\nprint(\"before\")\nprint(async.wait(a))\nprint(\"after\")", ["before\n", "test.pep:3:3  Division by zero.\n", 1]],
     'one that nobody waited for' => ["let zero = [0][0]\nasync.start(fn() { time.sleep(0.01)\n1 / zero })\nprint(\"end\")", ["end\n", "test.pep:3:3  Division by zero.\n", 1]],
+    'a failure that nobody waited for' => ["error Gone { name: string, n: int }\nfn go(n: int): int fails Gone { fail Gone { name: \"a\" + \"b\", n } }\nlet a = async.start(fn() { go(1)? })\nlet b = async.start(fn() { time.sleep(0.01)\ngo(2)? })\nprint(\"end\")", ["end\n", "test.pep:3:9  This work has failed, and nobody has waited for it: Gone { name: ab, n: 1 }. Take its result with `async.wait`, and a `?` or a `catch`.\n", 1]],
+    'in a piece, which is a mistake of that' => ["error Gone\nfn go(): int fails Gone { fail Gone }\nprint(async.wait(async.start(fn() { let a = async.start(fn() { go()? })\n5 })))", ['', "test.pep:3:45  This work has failed, and nobody has waited for it: Gone. Take its result with `async.wait`, and a `?` or a `catch`.\n", 1]],
+    'before the script is a server' => ["let a = async.start(fn() { time.sleep(0.01)\nfile.read(\"/there/is/none\")? })\nhttp.serve(\"127.0.0.1:0\", fn(request) { http.text(\"\") })?", ['', "test.pep:1:9  This work has failed, and nobody has waited for it: file.Problem { path: /there/is/none, problem: there is no such file }. Take its result with `async.wait`, and a `?` or a `catch`.\n", 1]],
+    'the end of the program does not look' => ["error Gone\nfn go(): int fails Gone { fail Gone }\nlet a = async.start(fn() { go()? })\nprogram.exit(0)", ['', '', 0]],
+    'a mistake of its own comes first' => ["error Gone\nfn go(): int fails Gone { fail Gone }\nlet zero = [0][0]\nprint(async.wait(async.start(fn() { let a = async.start(fn() { go()? })\n5 / zero })))", ['', "test.pep:5:3  Division by zero.\n", 1]],
     'in a piece of a piece' => ["let zero = [0][0]\nlet a = async.start(fn() { async.start(fn() { 1 / zero })\ntime.sleep(0.01)\n5 })\nprint(async.wait(a))", ['', "test.pep:2:49  Division by zero.\n", 1]],
     'in a map no other one starts' => ["let zero = [0][0]\nprint(async.map([1, 2, 3, 4, 5, 6], fn(n) { print(n)\ntime.sleep(if n == 2 { 0.02 } else { 0.3 })\nif n == 2 { 1 / zero } else { n } }, 2).sum())", ["1\n2\n", "test.pep:4:15  Division by zero.\n", 1]],
     'a failure at the top' => ["let a = async.start(fn() { file.read(\"/there/is/none\")? })\nprint(\"before\")\nprint(async.wait(a)?)", ["before\n", "test.pep:3:20  file.Problem { path: /there/is/none, problem: there is no such file }\n", 1]],
@@ -315,6 +384,16 @@ $folder = files(['a.pep' => <<<'PEP'
         1 / zero })
         assert true
     }
+    test "a failure that nobody hears of" {
+        let a = async.start(fn() { file.read("/there/is/none")? })
+        assert true
+    }
+    test "one that is waited for when there is a server" {
+        let a = async.start(fn() { file.read("/there/is/none")? })
+        let server = http.start(fn(request) { http.text("up") })
+        assert get(server.address) == "up"
+        assert async.wait(a) fails file.Problem
+    }
     test "beside a server" {
         let before = async.start(fn() { double(4) })
         let server = http.start(fn(request) { time.sleep(0.1)
@@ -331,7 +410,7 @@ $folder = files(['a.pep' => <<<'PEP'
     print("{program.args()[0]} and {async.map([1, 2], double).sum()}")
     PEP]);
 [$output, $errors, $status] = execute([PHP_BINARY, __DIR__ . '/../../bin/pep', 'test', "{$folder}/a.pep"]);
-same('in tests', ["ok      at once\nFAILED  a mistake\nok      beside a server\nok      the script\n3 of 4 tests passed\n", true, 1], [$output, str_contains($errors, 'a.pep:8:7  Division by zero.'), $status]);
+same('in tests', ["ok      at once\nFAILED  a mistake\nFAILED  a failure that nobody hears of\nok      one that is waited for when there is a server\nok      beside a server\nok      the script\n4 of 6 tests passed\n", true, true, 1], [$output, str_contains($errors, 'a.pep:8:7  Division by zero.'), str_contains($errors, 'a.pep:12:13  This work has failed, and nobody has waited for it: file.Problem { path: /there/is/none'), $status]);
 
 // Other programs, files and standard input.
 same('other programs at the same time', ["true\nabc\n", '', 0], program(<<<'PEP'
