@@ -2419,7 +2419,7 @@ final class Lowering
     private function stop(array $texts, Position $position): void
     {
         $text = $this->joined($texts);
-        if (!str_starts_with($this->routine->name, self::TEST) || !$this->hasDeferred()) {
+        if (!str_starts_with($this->routine->name, self::TEST) || $this->routine->name === self::TESTED || !$this->hasDeferred()) {
             $this->end(new Stop($text, $position));
             return;
         }

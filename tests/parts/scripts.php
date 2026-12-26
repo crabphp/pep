@@ -69,6 +69,9 @@ same('what cannot be given to it', 1, preg_match('~^\S+a\.pep:\d+:\d+  The scrip
 same('a file without one', ["ok      no script\n1 of 1 tests passed\n", '', 0], execute([$pep, 'test', "{$folder}/lib/words.pep"]));
 same('many files', true, str_ends_with(execute([$pep, 'test', '--side-by-side', $folder, 'outside'])[0], "4 of 5 tests passed in 2 files\n"));
 same('run has no tests', ["Hello, Dau\n", '', 0], execute([$pep, 'run', "{$folder}/a.pep", 'Dau']));
+// The script itself, as `pep run` has it: nothing that is deferred runs when a failure ends it.
+$folder = files(['a.pep' => "error Bad\nfn bad() fails Bad { fail Bad }\ndefer { print(\"never\") }\nbad()?\ntest \"t\" { let result = test.run()\nprint(\"{result.status} [{result.output}] {result.errors.endsWith(\"a.pep:4:6  Bad\\n\")}\") }"]);
+same('a failure ends the script with a defer', ["1 [] true\nok      t\n1 of 1 tests passed\n", '', 0], execute([$pep, 'test', "{$folder}/a.pep"]));
 same('not in a script', ['', "test.pep:1:1  `test.run` works only in a test. Elsewhere `program.run` runs another program.\n", 1], program('test.run()'));
 same('a variable of that name', ["1\n", '', 0], program("let test = 1\nprint(test)\ntest \"a\" { }"));
 
