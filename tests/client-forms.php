@@ -26,7 +26,8 @@ $source = <<<'PEP'
     // Whether a handler in a test gets all of it back.
     fn isWhole(call: http.Call): bool {
         let request = http.makeRequest(call)
-        let given = call.uploads.filter(fn(upload) { upload.file != "" })
+        // What came in has its size, which nobody has to give for one that is sent.
+        let given = call.uploads.filter(fn(upload) { upload.file != "" }).map(fn(upload) { http.Upload { ...upload, size: upload.body.len } })
         request.path == "/form" && http.fields(request) == call.form && http.uploads(request) == given
     }
 
