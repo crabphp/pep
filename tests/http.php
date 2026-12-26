@@ -381,7 +381,7 @@ $place = '127.0.0.1:' . free_port();
 $pinned = "{$directory}/pinned";
 file_put_contents($pinned, (new Pep\Compiler(strtr($source, ['ADDRESS' => $place, 'DIRECTORY' => $directory]), 'server.pep'))->compile());
 chmod($pinned, 0o700);
-$single = proc_open(['taskset', '-c', '0', $pinned], [1 => ['file', '/dev/null', 'w']], $pipes);
+$single = proc_open(['taskset', '-c', processors(), $pinned], [1 => ['file', '/dev/null', 'w']], $pipes);
 for ($try = 0; $try < 100 && !($other = @stream_socket_client("tcp://{$place}")); $try++) {
     usleep(20_000);
 }

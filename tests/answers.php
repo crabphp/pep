@@ -45,7 +45,7 @@ $start = static function (string $source, int $checking, array $before = []) use
     }
     file_put_contents("{$directory}/answers", $program);
     chmod("{$directory}/answers", 0o700);
-    $answers = proc_open(['taskset', '-c', '1', ...$before, "{$directory}/answers"], [1 => ['file', "{$directory}/answers.log", 'w'], 2 => ['file', "{$directory}/answers.log", 'a']], $pipes);
+    $answers = proc_open(['taskset', '-c', processors(), ...$before, "{$directory}/answers"], [1 => ['file', "{$directory}/answers.log", 'w'], 2 => ['file', "{$directory}/answers.log", 'a']], $pipes);
     for ($try = 0; $try < 100 && !@fsockopen('127.0.0.1', $port); $try++) {
         usleep(20_000);
     }

@@ -797,7 +797,7 @@ foreach ([0, 2] as $checking) {
         http.serve("SERVER", fn(request) { http.text(work(request)) })?
         PEP, ['ADDRESS' => $address, 'SERVER' => '127.0.0.1:' . PORT]), $checking);
     // One worker, so with 10 connections.
-    $server = proc_open(['taskset', '-c', '0', $program], [1 => ['file', "{$directory}/pieces{$checking}", 'a'], 2 => ['file', "{$directory}/pieces{$checking}", 'a']], $pipes);
+    $server = proc_open(['taskset', '-c', processors(), $program], [1 => ['file', "{$directory}/pieces{$checking}", 'a'], 2 => ['file', "{$directory}/pieces{$checking}", 'a']], $pipes);
     for ($try = 0; $try < 200 && !@fsockopen('127.0.0.1', PORT); $try++) {
         usleep(20_000);
     }
@@ -1088,7 +1088,7 @@ $program = build($functions . strtr(<<<'PEP'
     mysql.use("ADDRESS")
     http.serve("SERVER", fn(request) { http.text(answer(request)) })?
     PEP, ['ADDRESS' => $address, 'SERVER' => '127.0.0.1:' . PORT]), 2);
-$server = proc_open(['taskset', '-c', '0-1', $program], [1 => ['file', "{$directory}/transactions", 'a'], 2 => ['file', "{$directory}/transactions", 'a']], $pipes);
+$server = proc_open(['taskset', '-c', processors(2), $program], [1 => ['file', "{$directory}/transactions", 'a'], 2 => ['file', "{$directory}/transactions", 'a']], $pipes);
 for ($try = 0; $try < 200 && !@fsockopen('127.0.0.1', PORT); $try++) {
     usleep(20_000);
 }
@@ -1169,7 +1169,7 @@ $program = build(strtr(<<<'PEP'
     PEP, ['ADDRESS' => $address, 'SERVER' => '127.0.0.1:' . PORT]), 2);
 $pdo->exec('delete from pep_stock');
 $pdo->exec('insert into pep_stock (id, amount) with recursive all_of (n) as (select 1 union all select n + 1 from all_of where n < 1000) select n, n * 2 from all_of');
-$server = proc_open(['taskset', '-c', '2', $program], [1 => ['file', "{$directory}/streams", 'a'], 2 => ['file', "{$directory}/streams", 'a']], $pipes);
+$server = proc_open(['taskset', '-c', processors(), $program], [1 => ['file', "{$directory}/streams", 'a'], 2 => ['file', "{$directory}/streams", 'a']], $pipes);
 for ($try = 0; $try < 200 && !@fsockopen('127.0.0.1', PORT); $try++) {
     usleep(20_000);
 }

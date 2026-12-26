@@ -198,7 +198,7 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     }
     file_put_contents($file, $program);
     chmod($file, 0o700);
-    $streamer = proc_open(['taskset', '-c', '2', $file], [1 => ['file', "{$file}.log", 'a'], 2 => ['file', "{$file}.log", 'a']], $pipes);
+    $streamer = proc_open(['taskset', '-c', processors(), $file], [1 => ['file', "{$file}.log", 'a'], 2 => ['file', "{$file}.log", 'a']], $pipes);
     // Also when this breaks off in the middle.
     register_shutdown_function(static fn(): bool => proc_get_status($streamer)['running'] && proc_terminate($streamer));
     for ($try = 0; $try < 100 && !@fsockopen('127.0.0.1', $port); $try++) {

@@ -63,7 +63,7 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     $file = "{$directory}/sender-{$port}";
     file_put_contents($file, (new Pep\Compiler(strtr($source, ['ADDRESS' => "127.0.0.1:{$port}", 'DIRECTORY' => $directory]), 'sent.pep'))->with($checking, false)->compile());
     chmod($file, 0o700);
-    $sender = proc_open(['taskset', '-c', '0', $file], [1 => ['file', "{$file}.log", 'a'], 2 => ['file', "{$file}.log", 'a']], $pipes);
+    $sender = proc_open(['taskset', '-c', processors(), $file], [1 => ['file', "{$file}.log", 'a'], 2 => ['file', "{$file}.log", 'a']], $pipes);
     for ($try = 0; $try < 100 && !@fsockopen('127.0.0.1', $port); $try++) {
         usleep(20_000);
     }

@@ -94,7 +94,7 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     file_put_contents("{$directory}/folder/.pep-" . strrev($left), 'locked');
     file_put_contents("{$directory}/folder/other", 'other');
     flock($locked = fopen("{$directory}/folder/.pep-" . strrev($left), 'r'), LOCK_EX);
-    $taker = proc_open(['taskset', '-c', '2', $file], [1 => ['file', "{$file}.log", 'a'], 2 => ['file', "{$file}.log", 'a']], $pipes);
+    $taker = proc_open(['taskset', '-c', processors(), $file], [1 => ['file', "{$file}.log", 'a'], 2 => ['file', "{$file}.log", 'a']], $pipes);
     // Also when this breaks off in the middle.
     register_shutdown_function(static fn(): bool => proc_get_status($taker)['running'] && proc_terminate($taker));
     for ($try = 0; $try < 100 && !@fsockopen('127.0.0.1', $port); $try++) {
@@ -174,7 +174,7 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     $plain = free_port();
     file_put_contents("{$file}-plain", (new Pep\Compiler((string) preg_replace('/, folder: http\.Folder \{.*?\}/', '', str_replace((string) $port, (string) $plain, $text)), 'folders.pep'))->with($checking, false)->compile());
     chmod("{$file}-plain", 0o700);
-    $process = proc_open(['taskset', '-c', '2', "{$file}-plain"], [1 => ['file', '/dev/null', 'a'], 2 => ['file', '/dev/null', 'a']], $pipes);
+    $process = proc_open(['taskset', '-c', processors(), "{$file}-plain"], [1 => ['file', '/dev/null', 'a'], 2 => ['file', '/dev/null', 'a']], $pipes);
     for ($try = 0; $try < 100 && !@fsockopen('127.0.0.1', $plain); $try++) {
         usleep(20_000);
     }

@@ -99,7 +99,7 @@ exec("{$directory}/wrong 2>&1", $lines, $status);
 same('a limit that is too high', [['a.pep:2:1  The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is 104857601.'], 1], [$lines, $status]);
 
 // Large bodies, with one worker, so that nobody else can answer in its place.
-[$port, $process] = $start('bodyLimit: 104857600, log: true', "{$directory}/requests", ['taskset', '-c', '0']);
+[$port, $process] = $start('bodyLimit: 104857600, log: true', "{$directory}/requests", ['taskset', '-c', processors()]);
 $large = random_bytes(1 << 20);
 $large = str_repeat($large, 20);
 $form = static fn(string $body): string => "--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.bin\"\r\n\r\n{$body}\r\n--B--\r\n";

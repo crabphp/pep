@@ -10,7 +10,7 @@ use Pep\Compiler;
 function run_server(string $program, int $port, array $env = []): array
 {
     global $directory;
-    $process = proc_open(['taskset', '-c', '0', $program], [1 => ['file', "{$directory}/log", 'a'], 2 => ['file', "{$directory}/log", 'a']], $pipes, null, $env + getenv());
+    $process = proc_open(['taskset', '-c', processors(), $program], [1 => ['file', "{$directory}/log", 'a'], 2 => ['file', "{$directory}/log", 'a']], $pipes, null, $env + getenv());
     for ($try = 0; $try < 100 && !($socket = @fsockopen('127.0.0.1', $port)); $try++) {
         usleep(20_000);
     }

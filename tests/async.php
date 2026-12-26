@@ -50,8 +50,7 @@ function serve(string $source, int $checking = 0, int $workers = 1): array
     file_put_contents($file, $program);
     chmod($file, 0o700);
     // As many workers as processors that it may use. taskset becomes the program.
-    $processors = '0' . ($workers > 1 ? '-' . $workers - 1 : '');
-    $process = proc_open(['taskset', '-c', $processors, $file], [1 => ['file', "{$file}.log", 'a'], 2 => ['file', "{$file}.log", 'a']], $pipes);
+    $process = proc_open(['taskset', '-c', processors($workers), $file], [1 => ['file', "{$file}.log", 'a'], 2 => ['file', "{$file}.log", 'a']], $pipes);
     $running[] = $process;
     for ($try = 0; $try < 200 && !@fsockopen('127.0.0.1', $port); $try++) {
         usleep(10_000);

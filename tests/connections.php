@@ -189,7 +189,7 @@ proc_terminate($process);
 proc_close($process);
 
 // What a peak needed goes back to Linux: 200 requests at the same time, each with 1.9 MB of text while it waits.
-[$port, $process] = $start('', "{$directory}/peak", ['taskset', '-c', '0']);
+[$port, $process] = $start('', "{$directory}/peak", ['taskset', '-c', processors()]);
 $sockets = [];
 for ($i = 0; $i < 200; $i++) {
     $sockets[] = connect($port);
