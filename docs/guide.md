@@ -148,7 +148,7 @@ An `int` next to a `float` becomes one, and so does a whole number that is writt
 
 Text stands in `"`. A value in `{ }` is put in: `int`, `float`, `bool` and `string` can be. `+` joins two texts, and never a text and a number.
 
-**Every `{` in it starts a value.** It is `"{name}"`, and neither `"${name}"` nor `"{$name}"`. For a dollar before a variable write `"$" + "{price}"`. A plain `{` is `\{`, and a plain `}` needs nothing. The value in the braces cannot start with a text of its own, but for a method of one, as in `{"-".repeat(5)}`.
+**Every `{` in it starts a value.** It is `"{name}"`, and neither `"$name"` nor `"${name}"` nor `"{$name}"`. For a dollar before a variable write `"$" + "{price}"`. A plain `{` is `\{`, and a plain `}` needs nothing. The value in the braces cannot start with a text of its own, but for a method of one, as in `{"-".repeat(5)}`.
 
 **In `'` a text is raw**, as in PHP: nothing is put in, and only `\'` and `\\` mean something else than what is there. So it is right for a route, for JSON, for HTML, and for a brace alone.
 
@@ -282,7 +282,7 @@ let empty: list<int> = []
 print(empty.len)                     // -> 0
 ```
 
-The first item is `[0]`. A place that is not there stops the program. An empty list needs its type written.
+The first item is `[0]`. A place that is not there stops the program. An empty list needs its type written, but where the other side of an `if` or another arm of a `match` says it: `if isNew { [] } else { names }`.
 
 ```pep
 var prices = [5, 3, 9, 3]

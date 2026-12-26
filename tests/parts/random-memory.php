@@ -63,7 +63,8 @@ final class RandomMemory
         let f = fn(): T { b.one }
         var g = f
         b = Box { one: g() }
-        for y in old.all { b.one = y }
+        let picked = if g() == x && b.all.len > 5 { [] } else { old.all }
+        for y in picked { b.one = y }
         b.one
         }
         fn either<T>(x: T, y: T, t: string): T { if t.len % 2 == 0 { return x }

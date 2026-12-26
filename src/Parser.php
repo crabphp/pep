@@ -1701,7 +1701,7 @@ final class Parser
         }
         $this->take();
 
-        return new Text($quote->position, $parts);
+        return new Text($quote->position, $parts, quote: $quote->text[0] === '"' ? $quote->text : null);
     }
 
     private function list(Token $open): ListOf|MapOf

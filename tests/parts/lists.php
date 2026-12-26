@@ -441,3 +441,33 @@ foreach ([
     $problems = (new Compiler("var l = [1]\nlet f = [1]\nlet s = [\"a\"]\nvar m = [\"a\": 1]\nvar g: list<int>? = none\n{$source}", 'test.pep'))->check();
     same("refuse {$source}", $expected, implode(' + ', array_map(static fn(Pep\Problem $p): string => $p->getMessage() . ($p->write === null ? '' : " Write: {$p->write}"), $problems)));
 }
+
+// An empty one has the type of the other side, whichever comes first.
+modes('an empty list or map on one side', <<<'PEP'
+    enum Kind { Few { all: list<string> }, None, Other }
+    let known = ["a", "b"]
+    let missing: string? = none
+    for kind in [Kind.Few { all: ["x"] }, Kind.None, Kind.Other] {
+        for isNew in [true, false] {
+            var names = if isNew { [] } else { known }
+            names.push("c{names.len}")
+            var more = match kind { None -> [], Few { all } -> all, Other -> { let n = names.len
+                if n == 1 { [] } else { [] } } }
+            more += names
+            var by = if isNew { ["k": more] } else { [] }
+            by["n"] = more
+            let maybe = if isNew { [] } else { [known].get(0) }
+            let there = if let m = missing { [] } else { [m2(names)] }
+            print("{names.join(",")} {more.join(",")} {by.len} {(maybe ?? ["none"]).len} {there[0].len}")
+        }
+    }
+    fn m2(l: list<string>): list<string> { l + l }
+    PEP, <<<'TEXT'
+    c0 x,c0 2 0 2
+    a,b,c2 x,a,b,c2 1 2 6
+    c0 c0 2 0 2
+    a,b,c2 a,b,c2 1 2 6
+    c0 c0 2 0 2
+    a,b,c2 a,b,c2 1 2 6
+
+    TEXT);
