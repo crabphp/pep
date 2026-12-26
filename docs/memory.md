@@ -155,12 +155,13 @@ The order of the stores is what makes it safe to be killed. Everything new is wr
 
 - Recursion keeps each active call's scratch until that call returns, and its depth is limited.
 - Storing a value that is still used afterwards copies it, where PHP only counts one more user of it.
+- So a value that holds the one before several times, as in `held = Node { of: [held, held, held] }`, is that many times as large after each round of a loop. PHP keeps one of each. A few rounds more and a program ends with `There is not enough memory.`, in a task after 256 MB.
 - An owned block is 32 bytes or a double of that, so up to half of it can be unused.
 
 ## How it is tested
 
 - Every program in the tests runs twice, with every copy made and with copies skipped. The output must match, and match what was expected.
-- Random programs do the same.
+- Random programs do the same, but for those with a value that grows like that: with every copy made it reaches the end of the memory sooner.
 - Checking mode gives freed memory junk contents, and also reuses it at once in a separate run, since junk alone can miss a stale read.
 - At exit, checking mode reports owned memory that was not released.
 - Loops over data of a fixed size must reach a steady memory use, measured from outside the process in normal mode.

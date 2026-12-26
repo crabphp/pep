@@ -359,3 +359,21 @@ modes('a failure while something waits to go in a list', <<<'PEP'
     }
     for k in 0..5 { print("{g(k, 0, "a{k}") catch { _ -> -1 }} {g(k, 1, "a{k}") catch { _ -> -1 }}") }
     PEP, "-1 2\n-1 3\n-1 3\n-1 2\n-1 0\n");
+
+// A value that holds the one before several times holds copies, so each round makes it larger by that much. What fits is the same in
+// every mode. What does not is a mistake that says so, never another value.
+$grown = static fn(int $rounds): string => <<<PEP
+    struct Held { all: list<fn(): string> }
+    fn grown(rounds: int): string {
+        var held = Held { all: [] }
+        for i in 0..rounds {
+            let f = fn(): string { "{i}" + if held.all.len > 0 { held.all[i % 5]() } else { "" } }
+            held = Held { all: [f, f, f, f, f] }
+        }
+        held.all[4]()
+    }
+    match async.attempt(fn() { grown({$rounds}) }) { Done { value } -> print(value), Mistake { message } -> print(message) }
+    print("goes on")
+    PEP;
+modes('a value that holds itself five times', $grown(6), "543210\ngoes on\n");
+same('a value that holds itself five times, too often', ["There is not enough memory.\ngoes on\n", '', 0], program($grown(12)));

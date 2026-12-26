@@ -1983,13 +1983,10 @@ final class RandomMemory
     }
 }
 
-for ($i = 0; $i < 10; $i++) {
-    $isSpread = mt_rand(0, 1) === 0;
-    [$declared, $script, $php] = (new RandomMemory())->make($isSpread);
-    [$files, $more] = $isSpread ? RandomMemory::spread($declared, $script) : [['main.pep' => $declared . $script], ''];
-    ob_start();
-    $GLOBALS['isOver'] = false;
-    $twin = "class Plain extends \\Exception {}\nclass Bad extends \\Exception { public function __construct(public \$t, public \$s, public \$l) {} }\n"
+/** The whole program in PHP: what it does itself, after the functions that all of them use. */
+function twin(string $php): string
+{
+    return "class Plain extends \\Exception {}\nclass Bad extends \\Exception { public function __construct(public \$t, public \$s, public \$l) {} }\n"
         . "function c(\$f, \$a, \$g) { try { return \$f(...\$a); } catch (Plain | Bad \$e) { return \$g(\$e); } }\n"
         . "function toInt(\$t) { return preg_match('/^(-?)0*([0-9]+)$/D', \$t, \$m) === 1 && in_array((string) (int) (\$m[1] . \$m[2]), [\$m[1] . \$m[2], '0'], true) ? (int) \$t : null; }\n"
         . "function flat(\$e) { return \$e[0] === 3 ? \$e[1] : [\$e, [0]]; }\n"
@@ -2002,7 +1999,10 @@ for ($i = 0; $i < 10; $i++) {
         // As texts also where they look like numbers. Of equal ones, such as 0.0 and -0.0, the first.
         . "function least(\$l) { sort(\$l, is_string(\$l[0]) ? SORT_STRING : SORT_REGULAR); return \$l[0]; }\nfunction most(\$l) { \$m = \$l[0]; foreach (\$l as \$x) if ((is_string(\$x) ? strcmp(\$x, \$m) : \$x <=> \$m) > 0) \$m = \$x; return \$m; }\n"
         // A copy of each value, as PHP's closures have with `use`, and to compare.
-        . "final class Remembering { private static int \$calls = 0; public function __construct(public readonly string \$name, public readonly array \$values) {}\n"
+        // It knows how much it holds, with all copies counted, as Pep really makes them.
+        . "final class Remembering { private static int \$calls = 0; public readonly int \$size; public function __construct(public readonly string \$name, public readonly array \$values) { \$this->size = self::size(\$values);\n"
+        . "if (\$this->size > 1_000_000) { \$GLOBALS['isOver'] = true; throw new \\OverflowException(); } }\n"
+        . "private static function size(\$v) { return match (true) { \$v instanceof self => 32 + \$v->size, is_string(\$v) => 32 + strlen(\$v), is_array(\$v) => 32 + array_sum(array_map(self::size(...), \$v)), default => 8 }; }\n"
         . "public function __invoke(...\$given) { if (++self::\$calls > 20000) { \$GLOBALS['isOver'] = true; throw new \\OverflowException(); } \$result = (__NAMESPACE__ . '\\\\' . \$this->name)(...\$this->values, ...\$given);\n"
         . "if (is_string(\$result) && strlen(\$result) > 5000) { \$GLOBALS['isOver'] = true; throw new \\OverflowException(); } return \$result; } }\n"
         . "function same(\$a, \$b) { if (\$a instanceof Remembering && \$b instanceof Remembering) return \$a->name === \$b->name && same(\$a->values, \$b->values);\nif (!is_array(\$a) || !is_array(\$b)) return is_float(\$a) && is_float(\$b) ? \$a == \$b : \$a === \$b;\nif (count(\$a) !== count(\$b)) return false;\nforeach (\$a as \$k => \$v) if (!array_key_exists(\$k, \$b) || !same(\$v, \$b[\$k])) return false;\nreturn true; }\n"
@@ -2010,10 +2010,33 @@ for ($i = 0; $i < 10; $i++) {
         . "function numbers(\$a, \$b) { return \$a < \$b ? range(\$a, \$b - 1) : []; }\nfunction mapped(\$l, \$f) { return array_map(\$f, \$l); }\nfunction filtered(\$l, \$f) { return array_values(array_filter(\$l, \$f)); }\nfunction found(\$l, \$f) { foreach (\$l as \$x) if (\$f(\$x)) return \$x; return null; }\n"
         . "function all(\$l, \$f) { foreach (\$l as \$x) if (!\$f(\$x)) return false; return true; }\nfunction by(\$l, \$k, \$way) { usort(\$l, fn(\$a, \$b) => \$way * (is_string(\$k(\$a)) ? strcmp(\$k(\$a), \$k(\$b)) : \$k(\$a) <=> \$k(\$b))); return \$l; }\n"
         . "function p(\$v) { static \$lines = 0; if (++\$lines > 50000) { \$GLOBALS['isOver'] = true; throw new \\OverflowException(); } echo is_bool(\$v) ? (\$v ? 'true' : 'false') : (is_float(\$v) ? f(\$v) : \$v), \"\\n\"; }\n{$php}";
+}
+
+// That a twin gives up on a value that grows in each round, and not on one of a usual size. With six rounds it is 0.4 MB, with nine 47.
+if ($share === '0') {
+    foreach ([6 => false, 9 => true] as $rounds => $isTooLarge) {
+        $isOver = false;
+        try {
+            eval("namespace Grown{$rounds};\n" . twin("\$w = [];\nfor (\$i = 0; \$i < {$rounds}; \$i++) { \$f = new Remembering('itself', [\$w]); \$w = [\$f, \$f, \$f, \$f, \$f]; }"));
+        } catch (OverflowException) {
+        }
+        same("a value that is five times as large in each of {$rounds} rounds", $isTooLarge, $isOver);
+    }
+}
+
+for ($i = 0; $i < 10; $i++) {
+    $isSpread = mt_rand(0, 1) === 0;
+    [$declared, $script, $php] = (new RandomMemory())->make($isSpread);
+    [$files, $more] = $isSpread ? RandomMemory::spread($declared, $script) : [['main.pep' => $declared . $script], ''];
+    ob_start();
+    $GLOBALS['isOver'] = false;
+    $twin = twin($php);
     try {
         eval("namespace Memory{$i};\n{$twin}");
     } catch (OverflowException) {
-        // Functions that call others in loops inside of each other can go on for hours.
+        // Functions that call others in loops inside of each other can go on for hours. And a function that remembers a value and
+        // goes into it five times makes it five times as large in each round. PHP has one of each, but Pep copies: no memory is
+        // enough for that, and a mode that copies more reaches the end sooner.
         ob_end_clean();
         continue;
     }
