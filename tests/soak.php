@@ -2,16 +2,24 @@
 
 declare(strict_types=1);
 
-// A server that works for as long as you like, with clients that know every answer:
+// Two servers and two workers that run for as long as you like, with clients that know every answer:
 //
-//     PEP_TEST_MYSQL='mysql://root:secret@127.0.0.1:13306/pep' php tests/soak.php [seconds] [seed] [clients] [strict]
+//     PEP_TEST_MYSQL='mysql://root:secret@127.0.0.1:13306/pep' taskset -c 0-1 php tests/soak.php [seconds] [seed] [clients] [strict]
 //
-// 60 seconds without an argument; it is made to run for hours. It makes and drops tables that start with
-// pep_soak. The clients mix orders in JSON, rows and transactions, files, cookies and passwords; they keep
-// connections, ask several things at once, send slowly, send nonsense, and hang up in the middle. Meanwhile
-// it looks at the memory, the files and the connections to the database of every worker: after a warm-up
-// they may not grow. At the end the tables have to say what the clients think they say. With `strict` freed
-// memory is filled with junk and used again at once, which is slower and says nothing about memory.
+// 60 seconds without an argument; it is made to run for hours. It makes and drops tables that start with pep_soak.
+//
+// The clients, 1 or 2 processes, mix orders in JSON, rows and transactions, files, cookies and passwords, work at once, calls to
+// another service, mistakes in `async.attempt`, deadlocks, downloads and jobs. They keep connections, ask several things at once, send
+// slowly, send nonsense, and hang up in the middle. One server and one worker, the steady ones, run from the start to the end.
+// Another server is replaced by a new version again and again, another worker is stopped or killed, and the other service goes away.
+//
+// Every minute (or half a minute, in a run of less than ten) the clients pause, the workers finish what there is, and all has
+// to be right: the tables say what the clients think, no job is lost, no transaction is open, each process can use all of its 10
+// connections, and memory, files and connections of the steady ones are what they were after the first of these pauses. Then
+// it prints one line. It ends at the first thing that is wrong. With `strict` freed memory is filled with junk and used again at once, which is
+// slower and says nothing about memory.
+//
+// It uses at most 600 MB for all of its processes and files, and ends when that is not enough.
 
 use Pep\Compiler;
 
@@ -24,6 +32,9 @@ final class Client
 {
     private const int ACCOUNTS = 20;
 
+    /** What is there again and again: a connection with an even number goes to the steady server, and others to the one that is replaced. */
+    private const int REPLACED = 1;
+
     /** @var array<string, int> How many of each kind. */
     public array $counts = [];
 
@@ -33,34 +44,74 @@ final class Client
     /** @var array<int, int> */
     public array $accounts = [];
 
+    /** @var array<int, int> What this client has added to each of those that all use, also with jobs. */
+    public array $shared = [];
+
+    /** @var array<string, int> How often it has counted in each of the files. */
+    public array $counted = [];
+
+    /** How many jobs it has sent, with the numbers from the first on. */
+    public int $jobs = 0;
+
+    /** How often one of its transfers had to begin again, as MySQL had ended it. */
+    public int $deadlocks = 0;
+
     /** @var list<string> */
     public array $wrong = [];
 
-    /** @var list<resource> */
+    /** The slowest answer to something small, in milliseconds. */
+    public float $slowest = 0.0;
+
+    /** @var array<int, array{socket: resource, asked: int}> */
     private array $connections = [];
 
     private int $nextRow;
 
     private int $nextBlob = 0;
 
-    public function __construct(private readonly int $number, private readonly string $address, private readonly string $folder)
+    private int $nextName = 0;
+
+    /** @var array<string, array{int, string}> The size and the hash of each file to download. */
+    private readonly array $large;
+
+    /** @param array{string, string} $addresses Of the steady server, and of the one that is replaced. */
+    public function __construct(private readonly int $number, private readonly array $addresses, private readonly string $folder)
     {
         $this->nextRow = $number * 1_000_000_000;
         for ($i = 1; $i <= self::ACCOUNTS; $i++) {
             $this->accounts[$number * 1_000 + $i] = 1_000;
         }
+        $this->large = json_decode((string) file_get_contents("{$folder}/large.json"), true);
     }
 
-    public function run(float $seconds): void
+    public function run(): void
     {
-        $until = microtime(true) + $seconds;
-        while (microtime(true) < $until && count($this->wrong) < 10) {
-            match (mt_rand(0, 19)) {
+        $parent = posix_getppid();
+        while ($this->wrong === [] && posix_getppid() === $parent) {
+            clearstatcache();
+            if (file_exists("{$this->folder}/pause")) {
+                $pause = (string) file_get_contents("{$this->folder}/pause");
+                array_map($this->forget(...), array_keys($this->connections));
+                $this->tell($pause);
+                if ($pause === 'over') {
+                    return;
+                }
+                while (@file_get_contents("{$this->folder}/pause") === $pause && posix_getppid() === $parent) {
+                    usleep(20_000);
+                    clearstatcache();
+                }
+                $this->slowest = 0.0;
+                continue;
+            }
+            match (mt_rand(0, 25)) {
                 0 => $this->slowly(),
                 1 => $this->hangUp(),
                 2 => $this->nonsense(),
                 3, 4, 5, 6 => $this->severalOnOne(),
                 7, 8, 9, 10 => $this->severalAtOnce(),
+                11 => $this->download(),
+                12, 13 => $this->severalAtOnce($this->transfer(...)),
+                14, 15, 16 => $this->severalAtOnce(),
                 default => $this->oneByOne(),
             };
             if (mt_rand(0, 300) === 0) {
@@ -70,17 +121,26 @@ final class Client
             // Some time for everyone else on this machine.
             usleep(mt_rand(0, 2_500));
         }
-        foreach ($this->connections as $connection) {
-            fclose($connection);
-        }
+        $this->tell('wrong');
+    }
+
+    /** Writes down all that it knows, for the soak to compare. */
+    public function tell(string $when): void
+    {
+        $file = "{$this->folder}/client-{$this->number}";
+        file_put_contents("{$file}.new", serialize([
+            'when' => $when, 'counts' => $this->counts, 'rows' => $this->rows, 'accounts' => $this->accounts, 'shared' => $this->shared, 'counted' => $this->counted, 'jobs' => $this->jobs, 'deadlocks' => $this->deadlocks,
+            'wrong' => $this->wrong, 'slowest' => $this->slowest,
+        ]));
+        rename("{$file}.new", $file);
     }
 
     /** @return resource */
-    private function connect()
+    private function connect(int $i)
     {
-        $connection = @stream_socket_client("tcp://{$this->address}", $code, $message, 10);
+        $connection = @stream_socket_client("tcp://{$this->addresses[$i % 2]}", $code, $message, 10);
         if ($connection === false) {
-            throw new RuntimeException("cannot connect: {$message}");
+            throw new RuntimeException(($i % 2 === self::REPLACED ? 'the replaced' : 'the steady') . " server refuses a connection: {$message}");
         }
         stream_set_timeout($connection, 25);
 
@@ -90,32 +150,34 @@ final class Client
     /** @return resource One of a few that stay open. */
     private function kept(int $i)
     {
-        return $this->connections[$i] ??= $this->connect();
+        $this->connections[$i] ??= ['socket' => $this->connect($i), 'asked' => 0];
+
+        return $this->connections[$i]['socket'];
     }
 
     private function forget(int $i): void
     {
         if (isset($this->connections[$i])) {
-            fclose($this->connections[$i]);
+            fclose($this->connections[$i]['socket']);
             unset($this->connections[$i]);
         }
     }
 
-    /** @return ?array{int, array<string, string>, string} */
+    /** @return ?array{int, array<string, string>, string} Null when not a byte came. */
     private static function response($connection): ?array
     {
-        $line = fgets($connection);
+        $line = @fgets($connection);
         if ($line === false) {
             return null;
         }
         $headers = [];
-        while (($header = fgets($connection)) !== false && $header !== "\r\n") {
+        while (($header = @fgets($connection)) !== false && $header !== "\r\n") {
             [$name, $value] = [...explode(': ', rtrim($header, "\r\n"), 2), ''];
             $headers[strtolower($name)] = $value;
         }
         $length = (int) ($headers['content-length'] ?? 0);
 
-        return [str_starts_with($line, 'HTTP/1.1 ') ? (int) substr($line, 9, 3) : -1, $headers, $length > 0 ? (string) stream_get_contents($connection, $length) : ''];
+        return [str_starts_with($line, 'HTTP/1.1 ') ? (int) substr($line, 9, 3) : -1, $headers, $length > 0 ? (string) @stream_get_contents($connection, $length) : ''];
     }
 
     private function check(array $request, ?array $response, string $how): bool
@@ -134,7 +196,7 @@ final class Client
 
     private function send(int $i, string $bytes): void
     {
-        // A connection that did nothing for a minute was closed, and that is right.
+        // A connection that did nothing for a minute was closed, and that is right. So it is when its server was replaced.
         $connection = $this->kept($i);
         $read = [$connection];
         $none = null;
@@ -142,16 +204,49 @@ final class Client
             $this->forget($i);
             $connection = $this->kept($i);
         }
-        fwrite($connection, $bytes);
+        @fwrite($connection, $bytes);
+    }
+
+    /**
+     * The answers to what was sent on a connection, in the same order. A version that goes closes a connection that has had an
+     * answer before, and has then not begun what came after it. So that is asked again.
+     *
+     * @param list<array{string, string, array{int, string}|Closure}> $requests
+     */
+    private function answers(int $i, array $requests, string $how): bool
+    {
+        while ($requests !== []) {
+            $response = self::response($this->kept($i));
+            $isReplaced = $i % 2 === self::REPLACED;
+            if ($response !== null || !$isReplaced || $this->connections[$i]['asked'] === 0) {
+                if (!$this->check(array_shift($requests), $response, $how . ($isReplaced ? ', of the replaced server' : ', of the steady server'))) {
+                    $this->forget($i);
+                    return false;
+                }
+                $this->connections[$i]['asked']++;
+                if (!$isReplaced || ($response[1]['connection'] ?? '') !== 'close') {
+                    continue;
+                }
+            }
+            $this->forget($i);
+            if ($requests !== []) {
+                $this->counts['asked again'] = ($this->counts['asked again'] ?? 0) + 1;
+                $this->send($i, implode('', array_column($requests, 1)));
+            }
+        }
+
+        return true;
     }
 
     private function oneByOne(): void
     {
         $i = mt_rand(0, 5);
         $request = $this->request();
+        $from = microtime(true);
         $this->send($i, $request[1]);
-        if (!$this->check($request, self::response($this->kept($i)), 'alone')) {
-            $this->forget($i);
+        $this->answers($i, [$request], 'alone');
+        if (in_array($request[0], ['hello', 'not there', 'sign', 'time', 'cookie', 'values'], true)) {
+            $this->slowest = max($this->slowest, (microtime(true) - $from) * 1000);
         }
     }
 
@@ -164,33 +259,26 @@ final class Client
         $i = mt_rand(0, 5);
         $this->send($i, implode('', array_column($requests, 1)));
         usleep($isLarge ? mt_rand(0, 300_000) : 0);
-        foreach ($requests as $request) {
-            if (!$this->check($request, self::response($this->kept($i)), 'one of ' . count($requests) . ' on a connection')) {
-                $this->forget($i);
-                return;
-            }
-        }
+        $this->answers($i, $requests, 'one of ' . count($requests) . ' on a connection');
     }
 
-    /** Several connections that all wait. */
-    private function severalAtOnce(): void
+    /** Several connections that all wait, also for each other when they want the same. */
+    private function severalAtOnce(?Closure $request = null): void
     {
         $requests = [];
-        for ($i = mt_rand(3, 25); $i > 0; $i--) {
+        for ($i = mt_rand(3, 40); $i > 0; $i--) {
             // Two at once about the same row could come in any order.
-            $requests[$i] = $this->request(false, true);
+            $requests[$i] = $request === null ? $this->request(false, true) : $request();
             $this->send($i, $requests[$i][1]);
         }
         foreach ($requests as $i => $request) {
-            if (!$this->check($request, self::response($this->kept($i)), count($requests) . ' connections at once')) {
-                $this->forget($i);
-            }
+            $this->answers($i, [$request], count($requests) . ' connections at once');
         }
     }
 
     private function slowly(): void
     {
-        $connection = $this->connect();
+        $connection = $this->connect(mt_rand(0, 1));
         $request = $this->request(true);
         foreach (str_split($request[1], max(1, intdiv(strlen($request[1]), mt_rand(2, 15)))) as $piece) {
             fwrite($connection, $piece);
@@ -200,12 +288,51 @@ final class Client
         fclose($connection);
     }
 
+    /** A file, by the handler or from the folder: all of it at once, or slowly, or only a part. */
+    private function download(): void
+    {
+        // The largest one costs the most, and comes less often.
+        $name = array_rand($this->large);
+        if ($this->large[$name][0] > 5_000_000 && mt_rand(0, 2) > 0) {
+            $name = array_rand($this->large);
+        }
+        [$size, $hash] = $this->large[$name];
+        $how = ['all', 'all', 'all', 'slowly', 'slowly', 'hung up'][mt_rand(0, 5)];
+        $connection = $this->connect(mt_rand(0, 1));
+        $target = (mt_rand(0, 1) ? '/files/' : '/static/large/') . $name;
+        fwrite($connection, "GET {$target} HTTP/1.1\r\nHost: x\r\n" . (mt_rand(0, 1) ? "Connection: close\r\n" : '') . "\r\n");
+        $line = @fgets($connection);
+        $length = -1;
+        while (($header = @fgets($connection)) !== false && $header !== "\r\n") {
+            if (str_starts_with($header, 'Content-Length: ')) {
+                $length = (int) substr($header, 16);
+            }
+        }
+        $end = $how === 'hung up' ? mt_rand(0, $size) : $size;
+        $context = hash_init('xxh128');
+        for ($at = 0; $at < $end && ($part = @fread($connection, min(65_536, $end - $at))) !== false && $part !== ''; $at += strlen($part)) {
+            hash_update($context, $part);
+            if ($how === 'slowly' && mt_rand(0, 7) === 0) {
+                usleep(mt_rand(0, 10_000));
+            }
+        }
+        if ($how === 'hung up' && mt_rand(0, 1)) {
+            socket_set_option(@socket_import_stream($connection), SOL_SOCKET, SO_LINGER, ['l_onoff' => 1, 'l_linger' => 0]);
+        }
+        fclose($connection);
+        $this->counts["download {$how}"] = ($this->counts["download {$how}"] ?? 0) + 1;
+        $isRight = $line === "HTTP/1.1 200 OK\r\n" && $length === $size && $at === $end;
+        if (!$isRight || ($how !== 'hung up' && hash_final($context) !== $hash)) {
+            $this->wrong[] = "download {$target}, {$how}: " . json_encode([$line, $length, $at]) . " of {$size}" . ($isRight ? ', with other bytes' : '');
+        }
+    }
+
     /** What is asked here changes nothing that is known, as nobody can say whether it was still done. */
     private function hangUp(): void
     {
-        $connection = $this->connect();
+        $connection = $this->connect(mt_rand(0, 1));
         [$a, $b] = [mt_rand(1, 5), mt_rand(6, 10)];
-        $bytes = match (mt_rand(0, 6)) {
+        $bytes = match (mt_rand(0, 9)) {
             0 => substr($this->order()[1], 0, mt_rand(1, 150)),
             1 => self::get('/big?' . mt_rand(0, 40_000)) . self::get('/'),
             2 => self::get('/sleep?20'),
@@ -213,6 +340,9 @@ final class Client
             4 => self::post('/move', json_encode(['from' => $a, 'to' => $b, 'amount' => 1, 'how' => 'commit'])),
             5 => self::post('/move', json_encode(['from' => $b, 'to' => $a, 'amount' => 1, 'how' => 'leave'])),
             6 => str_repeat(self::get('/sleep?3') . self::get('/mistake'), 5),
+            7 => self::get('/together?n=' . mt_rand(0, 99)) . self::get('/lanes?count=30&limit=4'),
+            8 => self::get('/services?kinds=slow,say,late'),
+            9 => self::get('/attempt?kind=' . ['place', 'piece', 'fail'][mt_rand(0, 2)] . "&name={$this->name()}"),
         };
         stream_set_read_buffer($connection, 0);
         fwrite($connection, $bytes);
@@ -245,11 +375,14 @@ final class Client
             [413, "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n300001\r\n"],
             [505, "GET / HTTP/3.0\r\nHost: x\r\n\r\n"],
         ][mt_rand(0, 11)];
-        $connection = $this->connect();
+        $connection = $this->connect($server = mt_rand(0, 1));
         // After something right, now and then, which still gets its answer.
         $request = mt_rand(0, 1) ? $this->request(true) : null;
         fwrite($connection, ($request[1] ?? '') . $bytes);
-        if ($request === null || $this->check($request, self::response($connection), 'before nonsense')) {
+        $response = $request === null ? null : self::response($connection);
+        $isRight = $request === null || $this->check($request, $response, 'before nonsense');
+        // A version that goes does not look at what comes after an answer.
+        if ($isRight && ($server !== self::REPLACED || ($response[1]['connection'] ?? '') !== 'close')) {
             $this->check(['nonsense', $bytes, static fn(array $response): bool => $response[0] === $status && ($response[1]['connection'] ?? '') === 'close'], self::response($connection), 'refused');
             if (fgets($connection) !== false) {
                 $this->wrong[] = "something comes after a refusal of {$status}";
@@ -294,6 +427,147 @@ final class Client
         return json_encode($value, JSON_THROW_ON_ERROR | (mt_rand(0, 1) ? JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES : 0) | (mt_rand(0, 3) === 0 ? JSON_PRETTY_PRINT : 0));
     }
 
+    private function name(): string
+    {
+        return $this->number . '-' . ++$this->nextName;
+    }
+
+    /** What waits, goes wrong on purpose, or is done later. @return array{string, string, array{int, string}|Closure} */
+    private function newer(): array
+    {
+        return match (true) {
+            ($n = mt_rand(0, 99)) < 18 => $this->together(),
+            $n < 34 => $this->lanes(),
+            $n < 44 => $this->services(),
+            $n < 64 => $this->attempt(),
+            $n < 72 => $this->counted(),
+            $n < 88 => $this->transfer(),
+            default => $this->job(),
+        };
+    }
+
+    private function together(): array
+    {
+        $n = mt_rand(0, 200);
+        $how = ['', '', '', 'mistake', 'leave', 'pass'][mt_rand(0, 5)];
+        $isPicky = $n % 3 === 0;
+        $page = json_encode(['twice' => 2 * $n, 'text' => str_repeat("text {$n}", $n % 50), 'picky' => $isPicky ? "picky about {$n}" : 'fine with ' . 2 * $n, 'below' => ($n % 5) * ($n % 5 - 1)]);
+
+        return ["together: {$how}", self::get("/together?n={$n}&how={$how}"), match (true) {
+            // A failure of a piece that nobody has waited for is a mistake too.
+            $how === 'mistake', $how === 'leave' && $isPicky => [500, "Something went wrong here.\n"],
+            $how === 'leave' => [409, "{\"problem\":\"left {$n}\"}"],
+            $how === 'pass' && $isPicky => [422, "{\"problem\":\"picky about {$n}\"}"],
+            default => [200, $page],
+        }];
+    }
+
+    private function lanes(): array
+    {
+        [$count, $limit, $bad, $how] = [mt_rand(0, 40), mt_rand(1, 12), mt_rand(0, 160), ['fail', 'mistake'][mt_rand(0, 1)]];
+
+        return ['lanes', self::get("/lanes?count={$count}&limit={$limit}&bad={$bad}&how={$how}"), match (true) {
+            $bad >= $count => [200, (string) intdiv(($count - 1) * $count * (2 * $count - 1), 6)],
+            $how === 'fail' => [422, "{\"problem\":\"piece {$bad}\"}"],
+            default => [500, "Something went wrong here.\n"],
+        }];
+    }
+
+    private function services(): array
+    {
+        $answers = ['say' => '200 4', 'slow' => '200 6', 'broken' => '503 6', 'large' => '200 200000', 'late' => 'Time'];
+        $kinds = [];
+        for ($i = mt_rand(1, 4); $i > 0; $i--) {
+            $kinds[] = mt_rand(0, 40) === 0 ? 'late' : ['say', 'slow', 'broken', 'large'][mt_rand(0, 3)];
+        }
+        $before = @file_get_contents("{$this->folder}/service-state");
+
+        return ['services', self::get('/services?kinds=' . implode(',', $kinds)), function (array $r) use ($kinds, $answers, $before): bool {
+            $all = json_decode($r[2], true);
+            if ($r[0] !== 200 || !is_array($all) || count($all) !== count($kinds)) {
+                return false;
+            }
+            // The same before and after means that it was there, or was not there, all of the time.
+            $isUp = str_ends_with((string) $before, 'up') && @file_get_contents("{$this->folder}/service-state") === $before;
+            foreach ($kinds as $i => $kind) {
+                if ($all[$i] !== $answers[$kind] && ($isUp || !in_array($all[$i], ['Connection', 'Answer', 'Time'], true))) {
+                    return false;
+                }
+            }
+            return true;
+        }];
+    }
+
+    private function attempt(): array
+    {
+        $right = [
+            'right' => 'done: first', 'fail' => 'failed: first', 'division' => 'mistake: Division by zero.', 'piece' => 'mistake: Division by zero.', 'memory' => 'mistake: There is not enough memory.',
+            'place' => 'mistake: There is no place 2 in this list, whose `len` is 1.', 'taken' => 'mistake: There is no place 2 in this list, whose `len` is 1.',
+            'sql' => 'mistake: MySQL: Table ', 'exit' => 'mistake: `program.exit` ',
+        ];
+        $kind = array_rand($right);
+
+        return ["attempt: {$kind}", self::get("/attempt?kind={$kind}&name={$this->name()}"), static fn(array $r): bool => $r[0] === 200 && (in_array($kind, ['sql', 'exit'], true) ? str_starts_with($r[2], $right[$kind]) : $r[2] === $right[$kind])];
+    }
+
+    private function counted(): array
+    {
+        $name = 'c' . mt_rand(1, 5);
+        if (mt_rand(0, 2) === 0) {
+            return ['no count', self::get("/count?name={$name}&how=mistake"), [200, 'Division by zero.']];
+        }
+        $this->counted[$name] = ($this->counted[$name] ?? 0) + 1;
+
+        return ['count', self::get("/count?name={$name}"), [200, 'counted']];
+    }
+
+    /** @return array{int, int, int} From, to and how much, between a few that all want at once. */
+    private static function between(): array
+    {
+        $from = mt_rand(1, 6);
+
+        return [$from, ($from + mt_rand(0, 4)) % 6 + 1, mt_rand(1, 50)];
+    }
+
+    private function add(int $from, int $to, int $amount): void
+    {
+        $this->shared[$from] = ($this->shared[$from] ?? 0) - $amount;
+        $this->shared[$to] = ($this->shared[$to] ?? 0) + $amount;
+    }
+
+    private function transfer(): array
+    {
+        [$from, $to, $amount] = self::between();
+        $how = ['', '', '', '', 'fail', 'mistake'][mt_rand(0, 5)];
+        if ($how === '') {
+            $this->add($from, $to, $amount);
+        }
+
+        return ["transfer: {$how}", self::post('/transfer', json_encode(['from' => $from, 'to' => $to, 'amount' => $amount, 'how' => $how])), match ($how) {
+            'fail' => [409, '{"problem":"not wanted"}'],
+            'mistake' => [500, "Something went wrong here.\n"],
+            default => function (array $r) use ($amount): bool {
+                if ($r[0] !== 200 || preg_match('/^moved (\d+), begun (\d+)$/D', $r[2], $found) !== 1 || (int) $found[1] !== $amount || $found[2] === '0') {
+                    return false;
+                }
+                $this->deadlocks += (int) $found[2] - 1;
+                return true;
+            },
+        }];
+    }
+
+    private function job(): array
+    {
+        [$from, $to, $amount] = self::between();
+        $kind = ['whole', 'leased'][mt_rand(0, 1)];
+        if ($kind === 'whole') {
+            $this->add($from, $to, $amount);
+        }
+        $id = $this->number * 1_000_000_000 + ++$this->jobs;
+
+        return ["job: {$kind}", self::post('/jobs', json_encode(['id' => $id, 'kind' => $kind, 'from' => $from, 'to' => $to, 'amount' => $amount])), [202, (string) $id]];
+    }
+
     /**
      * @param bool $isSmall Only with a small answer.
      * @param bool $isAtOnce Together with others on other connections, so in any order.
@@ -301,6 +575,9 @@ final class Client
      */
     private function request(bool $isSmall = false, bool $isAtOnce = false): array
     {
+        if (mt_rand(0, 9) < 4) {
+            return $this->newer();
+        }
         $n = mt_rand(0, 99);
         // One password in about 10 seconds, as each takes 0.4 seconds.
         if ($n === 0 && mt_rand(0, 25) === 0) {
@@ -622,249 +899,806 @@ final class Client
     }
 }
 
+/** The programs that the soak has started, and what they have started: only these it looks at, tells something and kills. */
+final class Programs
+{
+    /** Each request or piece at once has 512 MB of addresses, which stay for the next one. So they say nothing, and what is above a multiple of that does. */
+    private const int TASK = 512 * 1024;
+
+    /** @var array<string, resource> */
+    private array $running = [];
+
+    /** @var array<int, string> Every process there ever was, by its number, with the moment when it began, as numbers come again. */
+    private array $known = [];
+
+    /** @param list<string> $command */
+    public function start(string $name, array $command, ?string $log): int
+    {
+        $files = [0 => ['file', '/dev/null', 'r']] + ($log === null ? [] : [1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']]);
+        $this->running[$name] = proc_open($command, $files, $pipes) ?: throw new RuntimeException("cannot start {$name}");
+        $id = $this->id($name);
+        $this->known[$id] = self::began($id);
+
+        return $id;
+    }
+
+    public function id(string $name): int
+    {
+        return proc_get_status($this->running[$name])['pid'];
+    }
+
+    /** Null while it runs, and then its status, or less than 0 for the signal that ended it. */
+    public function status(string $name): ?int
+    {
+        // PHP tells the status only once before 8.3, and always since then.
+        $now = proc_get_status($this->running[$name]);
+
+        return match (true) {
+            $now['running'] => null,
+            $now['signaled'] => -$now['termsig'],
+            default => $now['exitcode'],
+        };
+    }
+
+    public function tell(string $name, int $signal): void
+    {
+        if ($this->status($name) === null) {
+            proc_terminate($this->running[$name], $signal);
+        }
+    }
+
+    public function wait(string $name, float $seconds): ?int
+    {
+        $until = microtime(true) + $seconds;
+        while (($status = $this->status($name)) === null && microtime(true) < $until) {
+            usleep(10_000);
+        }
+
+        return $status;
+    }
+
+    public function forget(string $name): void
+    {
+        unset($this->running[$name]);
+    }
+
+    /** Of a program and all below it, the one that was started first. @return list<int> */
+    public function family(string $name): array
+    {
+        return $this->status($name) === null ? $this->below($this->id($name)) : [];
+    }
+
+    /** @return list<int> */
+    private function below(int $id): array
+    {
+        $this->known[$id] ??= self::began($id);
+        $all = [$id];
+        foreach (self::children($id) as $child) {
+            array_push($all, ...$this->below($child));
+        }
+
+        return $all;
+    }
+
+    /** @return list<int> */
+    public static function children(int $id): array
+    {
+        return array_map(intval(...), array_values(array_filter(explode(' ', trim((string) @file_get_contents("/proc/{$id}/task/{$id}/children"))))));
+    }
+
+    private static function began(int $id): string
+    {
+        $line = (string) @file_get_contents("/proc/{$id}/stat");
+
+        return explode(' ', substr($line, (int) strrpos($line, ')') + 2))[19] ?? '';
+    }
+
+    /** KB of memory of all that run now. What several share counts once. */
+    public function memory(): int
+    {
+        $sum = 0;
+        foreach ([getmypid(), ...array_merge(...array_map($this->family(...), array_keys($this->running)))] as $id) {
+            preg_match_all('/^(?:Pss|SwapPss):\s+(\d+)/m', (string) @file_get_contents("/proc/{$id}/smaps_rollup"), $found);
+            $sum += array_sum($found[1]);
+        }
+
+        return $sum;
+    }
+
+    /** Those that are still there. @return list<int> */
+    public function left(): array
+    {
+        return array_values(array_filter(array_keys($this->known), fn(int $id): bool => $this->known[$id] !== '' && self::began($id) === $this->known[$id] && !str_contains((string) @file_get_contents("/proc/{$id}/stat"), ') Z ')));
+    }
+
+    /** Whatever happened: nothing goes on without the soak. */
+    public function stopAll(): void
+    {
+        foreach (array_keys($this->running) as $name) {
+            $this->family($name);
+            $this->tell($name, SIGTERM);
+        }
+        for ($try = 0; $try < 100 && $this->left() !== []; $try++) {
+            usleep(20_000);
+            array_map(proc_get_status(...), $this->running);
+        }
+        foreach ($this->left() as $id) {
+            posix_kill($id, SIGKILL);
+        }
+    }
+
+    /** What a process uses: KB of memory and of addresses, connections to the database, and other open files. */
+    public static function look(int $id, int $databasePort): ?array
+    {
+        $status = (string) @file_get_contents("/proc/{$id}/status");
+        if (preg_match('/VmSize:\s+(\d+).*VmRSS:\s+(\d+)/s', $status, $found) !== 1) {
+            return null;
+        }
+        // With what Linux has written to the disk meanwhile, or a busy machine would hide a climb.
+        preg_match('/VmSwap:\s+(\d+)/', $status, $swapped);
+        // PHP gives the connection of the soak to all that it starts, which says nothing about them.
+        $files = array_diff(self::files($id), preg_grep('/^socket:/', self::files((int) getmypid())));
+        $toDatabase = [];
+        foreach (file('/proc/net/tcp') ?: [] as $line) {
+            $parts = preg_split('/\s+/', trim($line));
+            if (str_ends_with($parts[2] ?? '', sprintf(':%04X', $databasePort))) {
+                $toDatabase["socket:[{$parts[9]}]"] = true;
+            }
+        }
+        $others = array_values(array_filter($files, static fn(string $file): bool => !isset($toDatabase[$file])));
+
+        // What all workers of a server share is no memory of one of them, and has a limit of its own.
+        preg_match('/RssShmem:\s+(\d+)/', $status, $shared);
+
+        return ['KB' => (int) $found[2] - (int) ($shared[1] ?? 0) + (int) ($swapped[1] ?? 0), 'KB of shared' => (int) ($shared[1] ?? 0), 'KB of addresses' => (int) $found[1] % self::TASK, 'files' => count($others), 'connections' => count($files) - count($others), 'names' => $others];
+    }
+
+    /** @return list<string> */
+    private static function files(int $id): array
+    {
+        return array_values(array_filter(array_map(static fn(string $file): string => (string) @readlink($file), glob("/proc/{$id}/fd/*") ?: []), static fn(string $name): bool => $name !== ''));
+    }
+
+    /** Seconds of a processor that it has used. */
+    public static function worked(int $id): float
+    {
+        $line = (string) @file_get_contents("/proc/{$id}/stat");
+        $parts = explode(' ', substr($line, (int) strrpos($line, ')') + 2));
+
+        return ((int) ($parts[11] ?? 0) + (int) ($parts[12] ?? 0)) / 100;
+    }
+}
+
+/** A log that a program writes for hours. What was read goes back to Linux, as `/dev/shm` is memory. */
+final class Log
+{
+    public int $answers = 0;
+
+    /** @var array<string, int> All other lines, and how often each came. */
+    public array $lines = [];
+
+    private int $at = 0;
+
+    private int $given = 0;
+
+    public function __construct(public readonly string $path)
+    {
+        touch($path);
+    }
+
+    public function read(): void
+    {
+        $file = fopen($this->path, 'r');
+        fseek($file, $this->at);
+        while (($line = fgets($file)) !== false && str_ends_with($line, "\n")) {
+            $this->at += strlen($line);
+            $line = rtrim($line, "\n");
+            if (preg_match('~^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ (?:[A-Z]+ /[^ ]*|- -) [1-5]\d\d \d+ \d+\.\d\d$~', $line) === 1) {
+                $this->answers++;
+            } elseif (count($this->lines) < 1_000 || isset($this->lines[$line])) {
+                $this->lines[$line] = ($this->lines[$line] ?? 0) + 1;
+            }
+        }
+        fclose($file);
+        if ($this->at - $this->given > 4 * 1_048_576) {
+            $whole = $this->at - $this->at % 4096;
+            exec('fallocate --punch-hole --offset 0 --length ' . $whole . ' ' . escapeshellarg($this->path));
+            $this->given = $this->at;
+        }
+    }
+}
+
 if (($argv[1] ?? '') === 'client') {
-    [, , $number, $seed, $address, $seconds, $result] = $argv;
+    [, , $number, $seed, $steady, $replaced, $directory] = $argv;
     mt_srand((int) $seed * 100 + (int) $number);
-    $client = new Client((int) $number, $address, dirname($result));
+    $client = new Client((int) $number, [$steady, $replaced], $directory);
     try {
-        $client->run((float) $seconds);
+        $client->run();
     } catch (Throwable $error) {
         $client->wrong[] = "client {$number} stopped: {$error->getMessage()} at line {$error->getLine()}";
+        $client->tell('wrong');
     }
-    file_put_contents($result, serialize([$client->counts, $client->rows, $client->accounts, $client->wrong]));
     exit;
 }
+
+// In a process of its own, as the compiler needs much memory, and only for a moment.
+if (($argv[1] ?? '') === 'build') {
+    [, , $source, $file, $version, $isStrict] = $argv;
+    $program = (new Compiler(str_replace('const version = "one"', "const version = \"{$version}\"", (string) file_get_contents($source)), basename($source), $isStrict === 'strict' ? 2 : 0))->compile();
+    if (is_array($program)) {
+        exit(basename($source) . ":{$program[0]->position->line}: {$program[0]->getMessage()}\n");
+    }
+    file_put_contents($file, $program);
+    chmod($file, 0o700);
+    exit;
+}
+
+const SERVICE = <<<'PEP'
+    fn handle(request: http.Request): http.Response {
+        match request.path {
+            "/say" -> http.text("said")
+            "/slow" -> {
+                time.sleep(0.03)
+                http.text("slowly")
+            }
+            "/late" -> {
+                time.sleep(1.5)
+                http.text("too late")
+            }
+            "/large" -> http.text("x".repeat(200000))
+            _ -> http.Response { status: 503, body: "broken" }
+        }
+    }
+    http.serve(program.args()[0], handle)?
+    PEP;
 
 $url = getenv('PEP_TEST_MYSQL') ?: exit("Say which database with PEP_TEST_MYSQL.\n");
 $seconds = (int) ($argv[1] ?? 60);
 $seed = (int) ($argv[2] ?? random_int(1, 1_000_000));
-$clients = (int) ($argv[3] ?? 2);
+$clients = min(2, max(1, (int) ($argv[3] ?? 2)));
 $isStrict = ($argv[4] ?? '') === 'strict';
+mt_srand($seed);
 echo "seed {$seed}, {$seconds} seconds, {$clients} clients", $isStrict ? ', strict' : '', "\n";
+
 $at = parse_url($url);
 $database = trim($at['path'], '/');
-$pdo = new PDO("mysql:host={$at['host']};port={$at['port']};dbname={$database};charset=utf8mb4", $at['user'], urldecode($at['pass'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
-$pdo->exec('drop table if exists pep_soak_rows, pep_soak_accounts, pep_soak_blobs');
+$databasePort = $at['port'] ?? 3306;
+$pdo = new PDO("mysql:host={$at['host']};port={$databasePort};dbname={$database};charset=utf8mb4", $at['user'], urldecode($at['pass'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
+$tables = 'pep_soak_rows, pep_soak_accounts, pep_soak_blobs, pep_soak_shared, pep_soak_jobs, pep_soak_done';
+$pdo->exec("drop table if exists {$tables}");
 $pdo->exec('create table pep_soak_rows (id bigint primary key, title text not null, note text, size varchar(10) not null, tags json not null, amount bigint not null) character set utf8mb4');
 $pdo->exec('create table pep_soak_accounts (id int primary key, amount bigint not null)');
 $pdo->exec('create table pep_soak_blobs (id bigint primary key, data longblob not null)');
+$pdo->exec('create table pep_soak_shared (id int primary key, amount bigint not null)');
+$pdo->exec("create table pep_soak_jobs (id bigint primary key, kind varchar(10) not null, source int not null, target int not null, amount int not null, note text not null, due bigint not null default 0, worker varchar(20) not null default '', key (due))");
+$pdo->exec('create table pep_soak_done (id bigint primary key, times int not null)');
 $accounts = array_merge(range(1, 10), ...array_map(static fn(int $number): array => range($number * 1_000 + 1, $number * 1_000 + 20), range(1, $clients)));
 $pdo->exec('insert into pep_soak_accounts values ' . implode(', ', array_map(static fn(int $id): string => "({$id}, 1000)", $accounts)));
+$pdo->exec('insert into pep_soak_shared values ' . implode(', ', array_map(static fn(int $id): string => "({$id}, 1000)", range(1, 7))));
 
-$directory = '/dev/shm/peptest-stability-soak-' . bin2hex(random_bytes(6));
-mkdir("{$directory}/files", 0o700, true);
-mkdir("{$directory}/public/static/pictures", 0o700, true);
+$directory = '/dev/shm/peptest-soak-' . bin2hex(random_bytes(6));
+$programs = new Programs();
+register_shutdown_function(static function () use ($directory, $programs, $pdo, $tables): void {
+    $programs->stopAll();
+    exec('rm -rf ' . escapeshellarg($directory));
+    $pdo->exec("drop table if exists {$tables}");
+});
+pcntl_async_signals(true);
+foreach ([SIGINT, SIGTERM, SIGHUP] as $signal) {
+    pcntl_signal($signal, static function () use ($signal): never {
+        echo "stopped by a signal\n";
+        exit(128 + $signal);
+    });
+}
+foreach (['files', 'counts', 'jobs', 'public/static/pictures', 'public/static/large'] as $folder) {
+    mkdir("{$directory}/{$folder}", 0o700, true);
+}
 foreach (['a.css' => 'a { color: red }', 'pictures/b.png' => random_bytes(70_000), 'index.html' => '<h1>Hello</h1>', "pictures/\u{e9} x.bin" => random_bytes(3_000), '.hidden' => 'no', 'pictures/large.bin' => ''] as $name => $content) {
     file_put_contents("{$directory}/public/static/{$name}", $content);
 }
+foreach (range(1, 5) as $i) {
+    file_put_contents("{$directory}/counts/c{$i}", '0');
+}
 symlink('../../server', "{$directory}/public/static/out");
-$server = null;
-register_shutdown_function(static function () use ($directory, &$server, $pdo): void {
-    if ($server !== null && proc_get_status($server)['running']) {
-        proc_terminate($server);
-        usleep(500_000);
+// Around the 64 KB from which on a file is sent on its own, and up to some tens of MB.
+$large = [];
+foreach ([0, 5, 60_000, 65_536, 65_537, 700_000, 3_000_000, 30_000_000] as $size) {
+    $file = "{$directory}/public/static/large/{$size}.bin";
+    for ($left = $size, touch($file); $left > 0; $left -= 1_000_000) {
+        file_put_contents($file, random_bytes(min($left, 1_000_000)), FILE_APPEND);
     }
-    exec('rm -rf ' . escapeshellarg($directory));
-    $pdo->exec('drop table if exists pep_soak_rows, pep_soak_accounts, pep_soak_blobs');
-});
-$program = (new Compiler((string) file_get_contents(__DIR__ . '/soak.pep'), 'soak.pep', $isStrict ? 2 : 0))->compile();
-if (is_array($program)) {
-    exit("soak.pep:{$program[0]->position->line}: {$program[0]->getMessage()}\n");
+    $large["{$size}.bin"] = [$size, hash_file('xxh128', $file)];
 }
-file_put_contents("{$directory}/server", $program);
-chmod("{$directory}/server", 0o700);
-$address = '127.0.0.1:' . free_port();
-$server = proc_open(["{$directory}/server", $address, $url, "{$directory}/files"], [1 => ['file', "{$directory}/log", 'a'], 2 => ['file', "{$directory}/log", 'a']], $pipes);
-$parent = proc_get_status($server)['pid'];
-for ($try = 0; $try < 200 && !($first = @stream_socket_client("tcp://{$address}")); $try++) {
-    usleep(20_000);
-}
-fclose($first ?: exit("The server did not start:\n" . file_get_contents("{$directory}/log")));
-$workersNow = static fn(): array => array_map(intval(...), array_filter(explode(' ', trim((string) @file_get_contents("/proc/{$parent}/task/{$parent}/children")))));
-// It takes connections while the last workers are still being made.
-do {
-    $workers = $workersNow();
-    usleep(300_000);
-} while ($workers !== $workersNow());
+file_put_contents("{$directory}/large.json", json_encode($large));
 
-$wrong = [];
-$running = [];
-for ($i = 1; $i <= $clients; $i++) {
-    $running[$i] = proc_open([PHP_BINARY, __FILE__, 'client', (string) $i, (string) $seed, $address, (string) $seconds, "{$directory}/client-{$i}"], [], $pipes);
+file_put_contents("{$directory}/service.pep", SERVICE);
+$strict = $isStrict ? 'strict' : '';
+foreach ([[__DIR__ . '/soak.pep', 'server', 'one'], [__DIR__ . '/soak.pep', 'server-one', 'one'], [__DIR__ . '/soak.pep', 'server-two', 'two'], [__DIR__ . '/soak-worker.pep', 'worker', ''], ["{$directory}/service.pep", 'service', '']] as [$source, $name, $version]) {
+    $said = [];
+    exec(implode(' ', array_map(escapeshellarg(...), [PHP_BINARY, __FILE__, 'build', $source, "{$directory}/{$name}", $version, $strict])), $said);
+    if ($said !== []) {
+        exit(implode("\n", $said) . "\n");
+    }
 }
+copy("{$directory}/server", "{$directory}/changing");
+chmod("{$directory}/changing", 0o700);
 
-/** What a worker uses now: KB of memory, MB of addresses, open files. */
-$look = static function (int $worker): ?array {
-    $status = (string) @file_get_contents("/proc/{$worker}/status");
-    if (preg_match('/VmSize:\s+(\d+).*VmRSS:\s+(\d+)/s', $status, $found) !== 1) {
+$ports = [];
+while (count($ports) < 3) {
+    $ports[free_port()] = true;
+}
+[$steady, $replaced, $service] = array_map(static fn(int $port): string => "127.0.0.1:{$port}", array_keys($ports));
+$logs = [];
+foreach (['steady', 'replaced', 'workers', 'service'] as $name) {
+    $logs[$name] = new Log("{$directory}/{$name}.log");
+}
+/** What one request to a server gives, or null without an answer. */
+$ask = static function (string $address, string $target, float $limit = 20): ?string {
+    $socket = @stream_socket_client("tcp://{$address}", $code, $message, 5);
+    if ($socket === false) {
         return null;
     }
+    fwrite($socket, "GET {$target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    stream_set_timeout($socket, (int) $limit);
+    $all = (string) @stream_get_contents($socket);
+    fclose($socket);
 
-    // With what Linux has written to the disk meanwhile, or a busy machine would hide a climb.
-    preg_match('/VmSwap:\s+(\d+)/', $status, $swapped);
-
-    return ['KB' => (int) $found[2] + (int) ($swapped[1] ?? 0), 'MB of addresses' => (int) $found[1] >> 10, 'files' => count(scandir("/proc/{$worker}/fd") ?: []) - 2];
+    return str_starts_with($all, 'HTTP/1.1 200 ') ? substr($all, strpos($all, "\r\n\r\n") + 4) : null;
 };
-$samples = [];
+/** @param Closure(): bool $isThere */
+$wait = static function (Closure $isThere, float $seconds): bool {
+    for ($until = microtime(true) + $seconds; !($is = $isThere()) && microtime(true) < $until;) {
+        usleep(20_000);
+    }
+
+    return $is;
+};
+$startService = static function (int $time) use ($programs, $directory, $service, $logs, $ask, $wait): void {
+    $programs->start('service', ["{$directory}/service", $service], $logs['service']->path);
+    if (!$wait(static fn(): bool => $ask($service, '/say') === 'said', 10)) {
+        throw new RuntimeException('the second server does not start');
+    }
+    file_put_contents("{$directory}/service.new", "{$time} up");
+    rename("{$directory}/service.new", "{$directory}/service-state");
+};
+$startWorker = static function (string $name) use ($programs, $directory, $url, $service, $logs): void {
+    $programs->start("worker {$name}", ["{$directory}/worker", $name, $url, "{$directory}/jobs", $service], $logs['workers']->path);
+};
+$startService(0);
+foreach (['steady' => [$steady, 'server'], 'replaced' => [$replaced, 'changing']] as $name => [$address, $file]) {
+    $programs->start($name, ["{$directory}/{$file}", $address, $url, "{$directory}/files", $service], $logs[$name]->path);
+    if (!$wait(static fn(): bool => $ask($address, '/version') === 'one', 10)) {
+        exit("The server did not start:\n" . file_get_contents($logs[$name]->path));
+    }
+}
+$startWorker('steady');
+$startWorker('changed-0');
+// It takes connections while the last workers are still being made.
+do {
+    $workers = Programs::children($programs->id('steady'));
+    usleep(300_000);
+} while ($workers !== Programs::children($programs->id('steady')));
+for ($i = 1; $i <= $clients; $i++) {
+    $programs->start("client {$i}", [PHP_BINARY, __FILE__, 'client', (string) $i, (string) $seed, $steady, $replaced, $directory], null);
+}
+
+$wrong = [];
 $start = microtime(true);
-$lastSaid = 0;
-while (true) {
-    sleep(1);
-    $passed = microtime(true) - $start;
-    $sample = ['at' => $passed, 'connections' => (int) $pdo->query("select count(*) from information_schema.processlist where db = '{$database}' and id <> connection_id()")->fetchColumn()];
-    foreach ($workers as $worker) {
-        $sample[$worker] = $look($worker);
+$passed = static fn(): float => microtime(true) - $start;
+$say = static function (string $problem) use (&$wrong, $passed): void {
+    $wrong[] = sprintf('after %d s: %s', $passed(), $problem);
+};
+$versions = $restarted = $killed = $downs = 0;
+$version = 'one';
+$changed = 'changed-0';
+/** @var array<string, float> Workers that were told to stop, and when. */
+$stopping = [];
+$most = 0;
+$pauses = 0;
+$requests = $answersBefore = 0;
+$workedBefore = 0.0;
+$costs = [];
+/** @var array<string, array<string, int>> What the steady ones used in the first pause. */
+$first = [];
+
+/** Whether all that was told to stop has done so in the right way. */
+$checkStopped = static function () use (&$stopping, $programs, $say, $pdo, $logs): void {
+    foreach ($stopping as $name => $since) {
+        $status = $programs->status("worker {$name}");
+        if ($status === null) {
+            if (microtime(true) - $since > 15) {
+                $say("worker {$name} does not stop within 15 seconds");
+                unset($stopping[$name]);
+            }
+            continue;
+        }
+        unset($stopping[$name]);
+        $programs->forget("worker {$name}");
+        $logs['workers']->read();
+        if ($status !== 0 || !isset($logs['workers']->lines["{$name} says bye"])) {
+            $say("worker {$name} was told to stop, and ended with status {$status} in the middle");
+        }
+        // It has finished what it began, or somebody else would have to do that once more.
+        $left = $pdo->query("select group_concat(id) from pep_soak_jobs where worker = '{$name}'")->fetchColumn();
+        if ($left !== null) {
+            $say("worker {$name} was told to stop, and left these jobs unfinished: {$left}");
+        }
     }
-    $isRunning = array_filter($running, static fn($client): bool => proc_get_status($client)['running']) !== [];
-    if (!$isRunning) {
-        break;
+};
+/** Puts the other version in the place of the one that runs. */
+$replace = static function () use (&$version, &$versions, $directory, $programs, $ask, $wait, $replaced, $say): void {
+    $version = $version === 'one' ? 'two' : 'one';
+    copy("{$directory}/server-{$version}", "{$directory}/changing.new");
+    chmod("{$directory}/changing.new", 0o700);
+    rename("{$directory}/changing.new", "{$directory}/changing");
+    $programs->tell('replaced', SIGUSR2);
+    $versions++;
+    if (!$wait(static fn(): bool => $ask($replaced, '/version') === $version, 10)) {
+        $say("version {$versions} does not take over within 10 seconds");
     }
-    $samples[] = $sample;
-    if ($passed - $lastSaid >= max(10, $seconds / 60)) {
-        $lastSaid = $passed;
-        printf("%5d s: %d connections, KB %s, files %s\n", $passed, $sample['connections'], implode(' ', array_map(static fn(int $w): string => (string) ($sample[$w]['KB'] ?? '-'), $workers)), implode(' ', array_map(static fn(int $w): string => (string) ($sample[$w]['files'] ?? '-'), $workers)));
+};
+/** Whether every worker of a server can still use all of its connections to the database at once, and all memory of a piece. */
+$probe = static function (string $address, array $workers) use ($ask, $say): void {
+    $found = [];
+    for ($try = 0; $try < 60 && array_diff($workers, array_keys($found)) !== []; $try++) {
+        [$id, $count, $memory] = explode(' ', $ask($address, '/probe') ?? '0 0 -', 3);
+        $found[(int) $id] = true;
+        if ([$count, $memory] !== ['10', 'full']) {
+            $say("process {$id} can use {$count} of its 10 connections to the database at once, and of the memory for a piece: {$memory}");
+            return;
+        }
     }
-    if ($passed > $seconds + 120) {
-        $wrong[] = 'the clients do not end: something hangs';
-        array_map(static fn($client): bool => proc_terminate($client, SIGKILL), $running);
-        break;
+    if (array_diff($workers, array_keys($found)) !== []) {
+        $say('these workers do not answer: ' . implode(' ', array_diff($workers, array_keys($found))));
+    }
+};
+/** What may be in a log. */
+$isWanted = static fn(string $line): bool => preg_match('~^(Listening on http://127\.0\.0\.1:\d+|(steady|changed-\d+) says bye|)$~', $line) === 1
+    || preg_match('/^soak\.pep:\d+:\d+  (There is no place -?\d+ in this list, whose `len` is \d+\.|This work has failed, and nobody has waited for it: .*)$/', $line) === 1
+    || ($isStrict && preg_match('/^0 \d+$/', $line) === 1);
+
+/** All is quiet: is everything as it should be? */
+$pause = static function (bool $isLast) use (
+    &$wrong, &$first, &$pauses, &$requests, &$answersBefore, &$workedBefore, &$costs, &$stopping, &$most, &$changed, &$versions, &$restarted, &$killed, &$downs, &$state,
+    $programs, $directory, $clients, $wait, $say, $pdo, $probe, $steady, $replaced, $workers, $logs, $isWanted, $isStrict, $passed, $databasePort, $accounts, $checkStopped,
+): void {
+    $number = $isLast ? 'over' : (string) ++$pauses;
+    file_put_contents("{$directory}/pause.new", $number);
+    rename("{$directory}/pause.new", "{$directory}/pause");
+    $worked = array_sum(array_map(Programs::worked(...), $workers));
+    $all = [];
+    $isThere = $wait(static function () use (&$all, $clients, $directory, $number): bool {
+        for ($i = 1; $i <= $clients; $i++) {
+            $all[$i] = unserialize((string) @file_get_contents("{$directory}/client-{$i}")) ?: ['when' => ''];
+        }
+        return array_filter($all, static fn(array $one): bool => !in_array($one['when'], [$number, 'wrong'], true)) === [];
+    }, 120);
+    if (!$isThere) {
+        $say('the clients do not come to an end: something hangs');
+        return;
+    }
+    foreach ($all as $one) {
+        foreach ($one['wrong'] as $problem) {
+            $say($problem);
+        }
+    }
+    if ($wrong !== []) {
+        return;
+    }
+    $wait(static function () use (&$stopping, $checkStopped): bool {
+        $checkStopped();
+        return $stopping === [];
+    }, 20);
+    if (!$wait(static fn(): bool => (int) $pdo->query('select count(*) from pep_soak_jobs')->fetchColumn() === 0, 60)) {
+        $say('the workers do not finish: ' . json_encode($pdo->query('select id, kind, due, worker from pep_soak_jobs limit 3')->fetchAll(PDO::FETCH_ASSOC)) . ' and maybe more are left after 60 seconds');
+    }
+
+    // Each worker opens and uses all of its connections, so from now on all have as many.
+    $probe($steady, $workers);
+    $family = $programs->family('replaced');
+    if (!$wait(static function () use ($programs, &$family, $versions): bool {
+        $family = $programs->family('replaced');
+        return count($family) === ($versions === 0 ? 1 : 2) + count($programs->family('steady')) - 1;
+    }, 40)) {
+        $say('old versions of the replaced server are still there: ' . count($family) . ' processes');
+    }
+    $probe($replaced, array_slice($family, $versions === 0 ? 1 : 2));
+    foreach (['steady', $changed] as $name) {
+        touch("{$directory}/jobs/probe-{$name}");
+        $answer = "{$directory}/jobs/probe-{$name}.answer";
+        if (!$wait(static fn(): bool => file_exists($answer), 20)) {
+            $say("worker {$name} does not look for work any more");
+            continue;
+        }
+        if (($found = file_get_contents($answer)) !== '10 full') {
+            $say("worker {$name} can use this many of its 10 connections to the database at once, and of the memory for a piece: {$found}");
+        }
+        unlink($answer);
+    }
+    // What nobody has used for three seconds goes back to Linux.
+    sleep(6);
+
+    // The tables, and the files.
+    $rows = $amounts = $shared = $counted = $counts = [];
+    $slowest = 0.0;
+    $jobs = $deadlocks = 0;
+    foreach ($all as $i => $one) {
+        $rows += $one['rows'];
+        $amounts += $one['accounts'];
+        $slowest = max($slowest, $one['slowest']);
+        $jobs += $one['jobs'];
+        $deadlocks += $one['deadlocks'];
+        foreach (['shared', 'counted', 'counts'] as $what) {
+            foreach ($one[$what] as $name => $count) {
+                ${$what}[$name] = (${$what}[$name] ?? 0) + $count;
+            }
+        }
+        $done = (int) $pdo->query("select count(*) from pep_soak_done where id between {$i}000000001 and {$i}999999999")->fetchColumn();
+        if ($done !== $one['jobs']) {
+            $say("client {$i} has sent {$one['jobs']} jobs, and {$done} were done");
+        }
+    }
+    if ($deadlocks === 0) {
+        $say('there was no deadlock, so nothing is known about them');
+    }
+    $twice = (int) $pdo->query('select count(*) from pep_soak_done where times > 1')->fetchColumn();
+    $found = [];
+    foreach ($pdo->query('select * from pep_soak_rows order by id') as $row) {
+        $found[$row['id']] = ['title' => $row['title'], 'note' => $row['note'], 'size' => $row['size'], 'tags' => json_decode($row['tags'], true), 'amount' => $row['amount']];
+    }
+    ksort($rows);
+    if ($found !== $rows) {
+        $say('the rows in the database are not those that the clients made: ' . count($found) . ' and ' . count($rows));
+    }
+    $inTable = $pdo->query('select id, amount from pep_soak_accounts order by id')->fetchAll(PDO::FETCH_KEY_PAIR);
+    foreach ($amounts as $id => $amount) {
+        if ($inTable[$id] !== $amount) {
+            $say("account {$id} has {$inTable[$id]}, and should have {$amount}");
+        }
+    }
+    if (array_sum($inTable) !== 1_000 * count($accounts)) {
+        $say('the sum of all accounts is ' . array_sum($inTable) . ', and was ' . 1_000 * count($accounts));
+    }
+    foreach ($pdo->query('select id, amount from pep_soak_shared order by id')->fetchAll(PDO::FETCH_KEY_PAIR) as $id => $amount) {
+        if ($amount !== 1_000 + ($shared[$id] ?? 0)) {
+            $say("the shared account {$id} has {$amount}, and should have " . 1_000 + ($shared[$id] ?? 0));
+        }
+    }
+    foreach ($counted as $name => $count) {
+        if ((int) ($has = @file_get_contents("{$directory}/counts/{$name}")) !== $count) {
+            $say("the file {$name} says {$has}, and the clients have counted {$count}");
+        }
+    }
+    if ((int) $pdo->query('select count(*) from pep_soak_blobs')->fetchColumn() !== 0) {
+        $say('blobs were left behind');
+    }
+    if (($left = glob("{$directory}/files/*")) !== []) {
+        $say(count($left) . ' files were left behind: ' . implode(' ', array_map(basename(...), array_slice($left, 0, 5))));
+    }
+    $inTransaction = $pdo->query("select count(*) from information_schema.innodb_trx join information_schema.processlist on id = trx_mysql_thread_id where db = database() and id <> connection_id()")->fetchColumn();
+    if ((int) $inTransaction !== 0) {
+        $say("{$inTransaction} transactions are still open");
+    }
+
+    // The processes.
+    $shown = [];
+    if ($workers !== Programs::children($programs->id('steady'))) {
+        $say('workers of the steady server were replaced: ' . implode(' ', $workers) . ' and now ' . implode(' ', Programs::children($programs->id('steady'))));
+    }
+    $looked = ['server' => $programs->id('steady'), 'its worker 1' => $workers[0] ?? 0, 'its worker 2' => $workers[1] ?? 0, 'worker' => $programs->id('worker steady'), 'replaced server' => $programs->id('replaced')];
+    foreach (array_slice($family, 1) as $i => $id) {
+        $looked["newest version {$i}"] = $id;
+    }
+    $looked["worker {$changed}"] = $programs->id("worker {$changed}");
+    foreach (array_filter($looked) as $name => $id) {
+        $isSteady = !str_starts_with($name, 'newest') && !str_starts_with($name, 'worker changed');
+        $allowed = $isSteady && isset($first[$name]) ? $first[$name]['KB'] + 300 : 1_000;
+        // It looks once a second what it can give back.
+        $wait(static function () use (&$now, $id, $databasePort, $allowed): bool {
+            $now = Programs::look($id, $databasePort);
+            return $now === null || $now['KB'] <= $allowed;
+        }, $isStrict ? 0 : 10);
+        if ($now === null) {
+            $say("{$name} is gone");
+            continue;
+        }
+        $before = $first[$name] ??= $now;
+        if ($isSteady) {
+            $shown[] = sprintf('%s %d KB %+d, %d files %+d, %d connections %+d', $name, $now['KB'], $now['KB'] - $before['KB'], $now['files'], $now['files'] - $before['files'], $now['connections'], $now['connections'] - $before['connections']);
+        }
+        if (!$isStrict && $now['KB'] > $allowed) {
+            $say("{$name} (process {$id}) keeps {$now['KB']} KB when all is quiet" . ($isSteady ? ", and had {$before['KB']} after the warm-up" : ''));
+        }
+        // The number of files of a new version is that of another new version, whatever it has done.
+        if ($now['files'] > $before['files'] || $now['connections'] > max(10, $before['connections'])) {
+            $say("{$name} (process {$id}) has {$now['files']} files and {$now['connections']} connections open when all is quiet, and had {$before['files']} and {$before['connections']} after the warm-up: " . implode(' ', array_diff($now['names'], $before['names'])));
+        }
+        // The keys of `shared` are over after a minute, and so is their memory, so this is what one busy minute needs.
+        if ($now['KB of shared'] > 20_000) {
+            $say("{$name} (process {$id}) has {$now['KB of shared']} KB of what the workers share");
+        }
+        $open = array_filter($now['names'], static fn(string $file): bool => str_starts_with($file, "{$directory}/") && !str_ends_with($file, '.log'));
+        if ($open !== []) {
+            $say("{$name} (process {$id}) has " . count($open) . ' files of its requests or jobs open when all is quiet: ' . implode(' ', array_slice($open, 0, 3)));
+        }
+        // A little is the stack, and with fewer connections there is less.
+        $more = $now['KB of addresses'] - $before['KB of addresses'];
+        if ($now['connections'] === $before['connections'] && $more > 200) {
+            $say("{$name} (process {$id}) has {$more} KB of addresses more than after the warm-up, which something has not given back");
+        }
+    }
+
+    // The logs.
+    $answers = 0;
+    foreach ($logs as $log) {
+        $log->read();
+        $answers += $log->answers;
+        foreach ($log->lines as $line => $times) {
+            if (!$isWanted($line)) {
+                $say("{$times} times in the log " . basename($log->path) . ': ' . substr($line, 0, 300));
+            }
+        }
+        $log->lines = [];
+    }
+    $sum = array_sum($counts) - ($counts['asked again'] ?? 0);
+    if ($answers < $sum - ($counts['hung up'] ?? 0) - ($counts['download hung up'] ?? 0)) {
+        $say("{$sum} requests were asked, and the logs have only {$answers}");
+    }
+    // How much of a processor an answer of the steady server takes, on whatever else this machine does.
+    $cost = 1_000_000 * ($worked - $workedBefore) / max(1, $logs['steady']->answers - $answersBefore);
+    $costs[] = $cost;
+    printf("%5d s: %d requests (+%d), %d jobs done (%d of them twice), %d wrong; %s; an answer takes %d us of a processor, the slowest small one %.1f ms; %d deadlocks, %d versions replaced, %d workers restarted and %d killed, the other service %d times away; %d MB at most\n",
+        $passed(), $sum, $sum - $requests, $jobs, $twice, count($wrong), implode('; ', $shown), $cost, $slowest, $deadlocks, $versions, $restarted, $killed, $downs, $most >> 10);
+    $requests = $sum;
+    $answersBefore = $logs['steady']->answers;
+    $workedBefore = array_sum(array_map(Programs::worked(...), $workers));
+    $state = $counts;
+};
+
+$state = [];
+$every = $seconds < 600 ? 30 : 60;
+$next = ['pause' => $every, 'replace' => 5.0, 'restart' => 4.0, 'service' => 7.0, 'memory' => 0.0, 'log' => 1.0];
+$isDown = false;
+while ($wrong === [] && $passed() < $seconds) {
+    usleep(50_000);
+    $now = $passed();
+    foreach (range(1, $clients) as $i) {
+        if ($programs->status("client {$i}") !== null) {
+            // It says why, below.
+            break 2;
+        }
+    }
+    foreach (['steady', 'replaced', 'worker steady', "worker {$changed}"] as $name) {
+        if (($status = $programs->status($name)) !== null) {
+            $say("{$name} has ended by itself with status {$status}");
+        }
+    }
+    if ($now >= $next['log']) {
+        foreach ($logs as $log) {
+            $log->read();
+        }
+        $next['log'] = $now + 1;
+    }
+    if ($now >= $next['memory']) {
+        $files = (int) exec('du -sk ' . escapeshellarg($directory));
+        $most = max($most, $memory = $programs->memory() + $files);
+        if ($files > 200 * 1024 || $memory > 600 * 1024) {
+            $say(sprintf('the soak stops itself, as it uses %d MB of memory, %d MB of them for files, and may have 600 and 200', $memory >> 10, $files >> 10));
+        }
+        $next['memory'] = $now + 3;
+    }
+    $checkStopped();
+    if ($now >= $next['replace']) {
+        $replace();
+        $next['replace'] = $now + mt_rand(3_000, 15_000) / 1000;
+    }
+    if ($now >= $next['restart']) {
+        // Mostly told to stop, and sometimes killed. The next one is there before the last has gone.
+        if (mt_rand(0, 3) === 0) {
+            $programs->tell("worker {$changed}", SIGKILL);
+            $programs->wait("worker {$changed}", 5);
+            $programs->forget("worker {$changed}");
+            $killed++;
+        } else {
+            $programs->tell("worker {$changed}", SIGTERM);
+            $stopping[$changed] = microtime(true);
+            $restarted++;
+        }
+        $changed = 'changed-' . ($restarted + $killed);
+        $startWorker($changed);
+        $next['restart'] = $now + mt_rand(2_000, 10_000) / 1000;
+    }
+    if ($now >= $next['service'] || ($isDown && $now >= $next['pause'])) {
+        if ($isDown) {
+            $programs->wait('service', 10);
+            $startService(++$downs);
+        } else {
+            file_put_contents("{$directory}/service.new", 'down');
+            rename("{$directory}/service.new", "{$directory}/service-state");
+            $programs->tell('service', SIGTERM);
+        }
+        $isDown = !$isDown;
+        $next['service'] = $now + ($isDown ? mt_rand(500, 2_500) : mt_rand(5_000, 20_000)) / 1000;
+    }
+    if (!$isDown && $now >= $next['pause'] && $now < $seconds - 10) {
+        $pause(false);
+        unlink("{$directory}/pause");
+        // Nothing of this belongs to the first moments after it.
+        $next = ['pause' => $passed() + $every] + array_map(static fn(float|int $at): float => $at + $passed() - $now, $next);
+    }
+}
+if ($isDown) {
+    $programs->wait('service', 10);
+    $startService(++$downs);
+}
+if ($wrong === []) {
+    $pause(true);
+}
+if ($wrong !== []) {
+    // What the programs say about it.
+    foreach ($logs as $log) {
+        $log->read();
+        foreach ($log->lines as $line => $times) {
+            if (!$isWanted($line)) {
+                $say("{$times} times in the log " . basename($log->path) . ': ' . substr($line, 0, 300));
+            }
+        }
     }
 }
 
-// When all is quiet, a worker gives back what it does not need: after the clients, and after a peak on top of that.
-$quiet = [];
-foreach (['the clients' => 0, 'a peak' => 60] as $what => $many) {
+// Does an answer take longer at the end than after the warm-up? Not less than 10 pauses can say that.
+$part = intdiv(count($costs), 4);
+if ($part >= 3) {
+    $middle = static function (array $all): float {
+        sort($all);
+        return $all[intdiv(count($all), 2)];
+    };
+    [$early, $late] = [$middle(array_slice($costs, 1, $part)), $middle(array_slice($costs, -$part))];
+    printf("an answer took %d us of a processor after the warm-up, and %d at the end\n", $early, $late);
+    if ($late > 1.5 * $early) {
+        $say('the steady server has become slower');
+    }
+}
+
+if ($wrong === []) {
+    // After a peak a worker gives back what it does not need.
     $sockets = [];
-    for ($i = 0; $i < $many; $i++) {
-        $sockets[] = $socket = stream_socket_client("tcp://{$address}");
+    for ($i = 0; $i < 60; $i++) {
+        $sockets[] = $socket = stream_socket_client("tcp://{$steady}");
         fwrite($socket, "GET /hold?40000 HTTP/1.1\r\nHost: x\r\n\r\n");
     }
     usleep(150_000);
-    $peak = array_sum(array_map(static fn(int $worker): int => $look($worker)['KB'] ?? 0, $workers));
+    $kb = static fn(): array => array_map(static fn(int $worker): int => Programs::look($worker, $databasePort)['KB'] ?? 0, $workers);
+    $peak = array_sum($kb());
     foreach ($sockets as $socket) {
         stream_set_timeout($socket, 20);
         if (!str_starts_with((string) fgets($socket), 'HTTP/1.1 200 ')) {
-            $wrong[] = 'a request of the peak has no answer';
+            $say('a request of the peak has no answer');
         }
     }
     $sockets = [];
     sleep(8);
-    foreach ($workers as $worker) {
-        $quiet[$what][] = $now = $look($worker)['KB'] ?? -1;
-        if (!$isStrict && $now > 2_000) {
-            $wrong[] = "worker {$worker} keeps {$now} KB after {$what}, when all is quiet";
+    echo "after a peak of {$peak} KB in the workers of the steady server, and 8 quiet seconds: ", implode(' ', $kb()), " KB\n";
+    if (!$isStrict && max($kb()) > 2_000) {
+        $say('a worker keeps ' . max($kb()) . ' KB after the peak');
+    }
+
+    // All of them stop when they are told to.
+    foreach (['steady', 'replaced', 'worker steady', "worker {$changed}", 'service'] as $name) {
+        $programs->family($name);
+        $programs->tell($name, SIGTERM);
+    }
+    foreach (['steady', 'replaced', 'worker steady', "worker {$changed}", 'service'] as $name) {
+        if (($status = $programs->wait($name, 20)) !== 0) {
+            $say("{$name} " . ($status === null ? 'does not stop' : "stopped with status {$status}"));
         }
     }
-    echo "after {$what} ({$peak} KB in all workers) and 8 quiet seconds: ", implode(' ', $quiet[$what]), " KB\n";
-}
-
-// Is everything still alive, and did nothing grow?
-if ($workers !== $workersNow()) {
-    $wrong[] = 'workers were replaced: ' . implode(' ', $workers) . ' and now ' . implode(' ', $workersNow());
-}
-/** The middle one of what was seen between two parts of the run. */
-$middle = static function (int $worker, string $what, float $from, float $to) use ($samples): int {
-    $part = array_filter(array_column(array_slice($samples, (int) (count($samples) * $from), max(1, (int) (count($samples) * ($to - $from)))), $worker), static fn(?array $one): bool => $one !== null);
-    $all = array_column($part, $what);
-    sort($all);
-
-    return $all[intdiv(count($all), 2)] ?? -1;
-};
-foreach ($workers as $worker) {
-    foreach (['KB' => 20_000, 'MB of addresses' => 6_000, 'files' => 12] as $what => $allowed) {
-        [$early, $half, $late] = [$middle($worker, $what, 0.2, 0.4), $middle($worker, $what, 0.5, 0.7), $middle($worker, $what, 0.8, 1)];
-        if ($what === 'KB') {
-            echo "worker {$worker}: {$middle($worker, $what, 0, 0.05)} KB at the start, {$early} after the warm-up, {$half} in the middle, {$late} at the end; ",
-                "most ", max(array_map(static fn(array $sample): int => $sample[$worker]['KB'] ?? 0, $samples)), " KB; files {$middle($worker, 'files', 0.2, 0.4)} and {$middle($worker, 'files', 0.8, 1)}; ",
-                "addresses {$middle($worker, 'MB of addresses', 0.2, 0.4)} and {$middle($worker, 'MB of addresses', 0.8, 1)} MB\n";
-        }
-        // Under load it goes up and down with the largest requests. Whether something is lost shows when all is quiet, below.
-        if (!$isStrict && ($seconds >= 600 ? $late - $half > max($allowed, 0.6 * ($half - $early)) : $what === 'KB' && $late > 200_000)) {
-            $wrong[] = "worker {$worker} grows: {$early}, {$half}, {$late} {$what}";
-        }
+    if (!$wait(static fn(): bool => $programs->left() === [], 5)) {
+        $say('these processes are still there: ' . implode(' ', $programs->left()));
     }
 }
-$most = max(array_column($samples, 'connections') ?: [0]);
-echo "at most {$most} connections to the database\n";
-if ($most > 10 * count($workers)) {
-    $wrong[] = "{$most} connections to the database, and each worker may have 10";
-}
-
-// What the clients think is in the tables.
-$counts = [];
-$rows = $amounts = [];
-foreach ($running as $i => $client) {
-    proc_close($client);
-    [$did, $its, $has, $problems] = unserialize((string) @file_get_contents("{$directory}/client-{$i}")) ?: [[], [], [], ["client {$i} left nothing"]];
-    array_push($wrong, ...$problems);
-    foreach ($did as $what => $count) {
-        $counts[$what] = ($counts[$what] ?? 0) + $count;
-    }
-    $rows += $its;
-    $amounts += $has;
-}
-usleep(500_000);
-$found = [];
-foreach ($pdo->query('select * from pep_soak_rows order by id') as $row) {
-    $found[$row['id']] = ['title' => $row['title'], 'note' => $row['note'], 'size' => $row['size'], 'tags' => json_decode($row['tags'], true), 'amount' => $row['amount']];
-}
-ksort($rows);
-if ($found !== $rows) {
-    $wrong[] = 'the rows in the database are not those that the clients made: ' . count($found) . ' and ' . count($rows);
-}
-$inTable = $pdo->query('select id, amount from pep_soak_accounts order by id')->fetchAll(PDO::FETCH_KEY_PAIR);
-foreach ($amounts as $id => $amount) {
-    if ($inTable[$id] !== $amount) {
-        $wrong[] = "account {$id} has {$inTable[$id]}, and should have {$amount}";
-    }
-}
-if (array_sum($inTable) !== 1_000 * count($accounts)) {
-    $wrong[] = 'the sum of all accounts is ' . array_sum($inTable) . ', and was ' . 1_000 * count($accounts);
-}
-if ((int) $pdo->query('select count(*) from pep_soak_blobs')->fetchColumn() !== 0) {
-    $wrong[] = 'blobs were left behind';
-}
-if (glob("{$directory}/files/*") !== []) {
-    $wrong[] = 'files were left behind';
-}
-
-// It stops when it is told to, and all of it.
-proc_terminate($server);
-for ($try = 0; $try < 500 && ($now = proc_get_status($server))['running']; $try++) {
-    usleep(20_000);
-}
-if ($now['running'] || $now['exitcode'] !== 0) {
-    $wrong[] = $now['running'] ? 'the server does not stop' : "the server stopped with status {$now['exitcode']}, signal {$now['termsig']}";
-}
-foreach ($workers as $worker) {
-    if (is_dir("/proc/{$worker}")) {
-        $wrong[] = "worker {$worker} is still there";
-        posix_kill($worker, SIGKILL);
-    }
-}
-$log = [];
-$answers = 0;
-$file = fopen("{$directory}/log", 'r');
-while (($line = fgets($file)) !== false) {
-    $line = rtrim($line, "\n");
-    if (preg_match('~^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ (?:[A-Z]+ /[^ ]*|- -) [1-5]\d\d \d+ \d+\.\d\d$~', $line) === 1) {
-        $answers++;
-    } else {
-        $log[$line] = ($log[$line] ?? 0) + 1;
-    }
-}
-foreach ($log as $line => $times) {
-    if (!in_array($line, ["Listening on http://{$address}", 'stopped'], true) && preg_match('/^soak\.pep:\d+:\d+  There is no place -?\d+ in this list, whose `len` is \d+\.$/', $line) !== 1 && !($isStrict && preg_match('/^0 \d+$/', $line) === 1)) {
-        $wrong[] = "{$times} times in the log: " . substr($line, 0, 300);
-    }
-}
-$asked = array_sum($counts) - ($counts['hung up'] ?? 0);
-echo "{$answers} answers in the log\n";
-if ($answers < $asked) {
-    $wrong[] = "{$asked} answers came, and the log has only {$answers}";
-}
-ksort($counts);
-echo array_sum($counts), ' requests (', implode(', ', array_map(static fn(string $what, int $count): string => "{$count} {$what}", array_keys($counts), $counts)), ")\n";
+ksort($state);
+echo implode(', ', array_map(static fn(string $what, int $count): string => "{$count} {$what}", array_keys($state), $state)), "\n";
 foreach (array_slice($wrong, 0, 30) as $problem) {
     echo "FAILED {$problem}\n";
 }
