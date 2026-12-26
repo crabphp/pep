@@ -193,8 +193,17 @@ fn @run_wait(files: int) {
 fn @run_status(id: int): int {
     let place = @scratch(8)
     @store(place, 0)
-    // wait4, again when a signal came in between.
-    while @syscall(61, id, place, 0, 0, 0, 0) == -4 { }
+    // It may go on for long after it has closed all streams. pidfd_open: in a server, a file that can be read when it is over.
+    let ended = if @get(46) == @get(45) { -1 } else { @call(434, id, 0, 0) }
+    if ended >= 0 {
+        @watch(ended)
+        while @syscall(61, id, place, 1, 0, 0, 0) == 0 { @wait_for(ended, 0, 3600) }
+        @unwatch(ended)
+        @call(3, ended, 0, 0)
+    } else {
+        // wait4, again when a signal came in between.
+        while @syscall(61, id, place, 0, 0, 0, 0) == -4 { }
+    }
     let status = @load(place) % 65536
     if status % 128 != 0 { 128 + status % 128 } else { status / 256 }
 }

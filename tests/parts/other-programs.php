@@ -130,6 +130,10 @@ foreach (['TERM', 'KILL', 'INT'] as $signal) {
 $folder = files(['a.pep' => <<<'PEP'
     fn handle(request: http.Request): http.Response {
         if request.path == "/quick" { return http.text("quick") }
+        if request.path == "/silent" {
+            let result = program.run("sh", ["-c", "exec <&- >&- 2>&-; sleep 1; exit 5"]) catch { program.Problem { problem } -> return http.text(problem) }
+            return http.text("{result.status}")
+        }
         let result = program.run("sh", ["-c", "sleep 0.5; tr a b"], request.body) catch { program.Problem { problem } -> return http.text(problem) }
         http.text("{result.status} {result.output == "b".repeat(request.body.len)}")
     }
@@ -142,7 +146,22 @@ $folder = files(['a.pep' => <<<'PEP'
         assert time.milliseconds() - start < 4000
         assert http.get(server.address + "/quick")?.body == "quick"
     }
-    PEP, 'ask.php' => <<<'PHP'
+    // One that has closed its streams and goes on.
+    test "others go on after the last output" {
+        let server = http.start(handle)
+        let all = program.run(program.env("PHP") ?? "php", ["-n", program.args()[1], server.address])?
+        assert all.errors == ""
+        assert all.output == "quick at once, 5"
+    }
+    PEP, 'silent.php' => <<<'PHP'
+    <?php
+    $stream = stream_socket_client('tcp://' . substr($argv[1], 7));
+    fwrite($stream, "GET /silent HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n");
+    usleep(300_000);
+    $start = hrtime(true);
+    echo file_get_contents("{$argv[1]}/quick"), hrtime(true) - $start < 300_000_000 ? ' at once, ' : ' late, ';
+    echo explode("\r\n\r\n", stream_get_contents($stream))[1];
+    PHP, 'ask.php' => <<<'PHP'
     <?php
     $body = str_repeat('a', 1_000_000);
     $streams = [];
@@ -156,4 +175,4 @@ $folder = files(['a.pep' => <<<'PEP'
     }
     PHP]);
 putenv('PHP=' . PHP_BINARY);
-same('in a server', ["ok      others go on\n1 of 1 tests passed\n", '', 0], execute(['timeout', '30', $pep, 'test', "{$folder}/a.pep", "{$folder}/ask.php"]));
+same('in a server', ["ok      others go on\nok      others go on after the last output\n2 of 2 tests passed\n", '', 0], execute(['timeout', '30', $pep, 'test', "{$folder}/a.pep", "{$folder}/ask.php", "{$folder}/silent.php"]));
