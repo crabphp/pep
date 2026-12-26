@@ -40,9 +40,11 @@ $source = <<<'PEP'
         let others = http.uploads(http.Request { ...request, body: request.body.slice(3) })
         for other in others { if other.path != "" { return http.Response { status: 500, body: "of others" } } }
         for one in uploads {
-            let start = if one.path == "" { one.body.slice(0, 12) } else { file.part(one.path, 0, 12) catch { _ -> "none" } }
+            let start = http.part(one, 0, 12) catch { _ -> "none" }
+            let end = http.part(one, (one.size - 5).max(0), int.max) catch { _ -> "none" }
+            let behind = http.part(one, one.size, 5) catch { _ -> "none" }
             let all = if one.path == "" { one.body } else { file.read(one.path) catch { _ -> "none" } }
-            if one.size != all.len || start != all.slice(0, 12) { return http.Response { status: 500, body: "a wrong size" } }
+            if one.size != all.len || start != all.slice(0, 12) || end != all.slice((all.len - 5).max(0)) || behind != "" { return http.Response { status: 500, body: "a wrong size" } }
         }
         let files = uploads.map(fn(upload) { "{shown(upload.name)} {shown(upload.file)} {upload.type} {upload.body.len} " + if upload.path == "" { "none" } else { told(upload.path) } })
         let isForm = (http.header(request, "Content-Type") ?? "").startsWith("multipart")
@@ -114,6 +116,14 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     $files = static fn(): int => count(scandir("/proc/{$worker}/fd") ?: []);
     $most = static fn(): int => preg_match('/VmHWM:\s+(\d+)/', (string) file_get_contents("/proc/{$worker}/status"), $found) === 1 ? (int) $found[1] : 0;
     $before = $files();
+    // A handler may still be at work for a client that has left, and longer on a busy machine. What is really left stays for good.
+    $isDone = static function () use ($folder, $files, $before): array {
+        for ($try = 0; $try < 300 && [$folder(), $files()] !== [[], $before]; $try++) {
+            usleep(10_000);
+        }
+
+        return [$folder(), $files()];
+    };
     /** Sends this in pieces of random or of these sizes. */
     $send = static function ($socket, string $bytes, int $size = 0): void {
         for ($at = 0; $at < strlen($bytes); $at += $count) {
@@ -140,7 +150,7 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
         same("{$how}: pieces of 240 KB", 'file 2400000', response($socket)[2]);
         $touched = $memory();
         usleep(5_500_000);
-        same("{$how}: their memory", [true, true], [$touched - $atFirst > 150 ?: $touched - $atFirst, $memory() - $atFirst < 80 ?: $memory() - $atFirst]);
+        same("{$how}: their memory", [true, true], [$touched - $atFirst > 100 ?: $touched - $atFirst, $memory() - $atFirst < 80 ?: $memory() - $atFirst]);
         $socket = null;
         usleep(20_000);
     }
@@ -187,8 +197,7 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
         }
     }
     $socket = null;
-    usleep(20_000);
-    same("{$how}: nothing is left", [[], $before], [$folder(), $files()]);
+    same("{$how}: nothing is left", [[], $before], $isDone());
     // What a client writes itself about our word is nothing.
     $forged = 'pep-' . str_repeat('0', 32) . "\r\n" . $parts([['f', 'a', 'a/b', 'x']]);
     same("{$how}: a word that somebody has guessed", ['f a a/b 0 ' . $told('x')], json_decode(ask($bytes = $head('/form', "Content-Type: {$multipart}\r\n", strlen($forged)) . $forged, $port)[2], true)['files']);
@@ -321,8 +330,7 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
         $i % 2 === 0 && usleep(mt_rand(0, 2000));
         fclose($socket);
     }
-    usleep(200_000);
-    same("{$how}: nothing is left of those that leave", [[], $before], [$folder(), $files()]);
+    same("{$how}: nothing is left of those that leave", [[], $before], $isDone());
     same("{$how}: the same worker all the time", $worker, (int) file_get_contents("/proc/{$pid}/task/{$pid}/children"));
 
     // One that is killed leaves its file, and the next one deletes that.

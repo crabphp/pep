@@ -113,6 +113,18 @@ unlink("{$directory}/sparse");
 foreach (['-3, 5' => '`file.part` counts from the start of the file, where the first byte is 0, and got -3. For the last 12 bytes write `file.part(path, file.size(path)? - 12, 12)`.', '0, -1' => '`file.part` gives so many bytes, 0 or more, and got -1. Write it like `file.part(path, 0, 12)`.'] as $values => $message) {
     same("a part {$values}", ['', "test.pep:1:7  {$message}\n", 1], program("print(file.part(\"{$directory}/digits\", {$values})?)"));
 }
+// The same of an upload, here one that a test makes up, in memory and in a file.
+$made = 'http.Upload { name: "f", file: "a", body: "0123456789" }';
+modes('parts of an upload', strtr(<<<'PEP'
+    fn part(upload: http.Upload, from: int, length: int): string { http.part(upload, from, length) catch { file.Problem { problem } -> problem } }
+    for upload in [MADE, http.Upload { name: "f", file: "a", body: "", path: "DIR/digits" }] {
+        print([part(upload, 0, 4), part(upload, 8, 4), part(upload, 9, 1), part(upload, 10, 1), part(upload, int.max, int.max), part(upload, 3, 0), part(upload, 2, int.max)].join("|"))
+    }
+    print(part(http.Upload { name: "f", file: "a", body: "", path: "DIR/nowhere" }, 0, 5))
+    PEP, ['DIR' => $directory, 'MADE' => $made]), "0123|89|9||||23456789\n0123|89|9||||23456789\nthere is no such file\n");
+foreach (['-3, 5' => '`http.part` counts from the start of the file, where the first byte is 0, and got -3. For the last 12 bytes write `http.part(upload, upload.size - 12, 12)`.', '0, -1' => '`http.part` gives so many bytes, 0 or more, and got -1. Write it like `http.part(upload, 0, 12)`.'] as $values => $message) {
+    same("a part {$values} of an upload", ['', "test.pep:1:7  {$message}\n", 1], program("print(http.part({$made}, {$values})?)"));
+}
 same('what was written is there', md5($long . $long), md5_file("{$directory}/long2"));
 same('others may read a new file, as the umask says', 0o666 & ~umask(), fileperms("{$directory}/long2") & 0o777);
 array_map(unlink(...), glob("{$directory}/more/{,.}[!.]*", GLOB_BRACE) ?: []);

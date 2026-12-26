@@ -32,7 +32,7 @@ print(2 > 1)         // -> true
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.headers`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
-- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.End`
+- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`, `http.part`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.End`
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`
@@ -1962,7 +1962,9 @@ fn handle(request: http.Request): http.Response {
         }
     }
     for upload in http.uploads(request) {
-        if upload.type != "video/mp4" { return http.Response { status: 422, body: "Only films" } }
+        // Its first bytes say what it is, and `type` only what the client says. Those of an MP4 have `ftyp` in them.
+        let start = http.part(upload, 0, 12) catch { file.Problem { problem } -> return http.Response { status: 500, body: problem } }
+        if start.slice(4, 8) != "ftyp" { return http.Response { status: 422, body: "Only films" } }
         http.saveUpload(upload, "films/" + crypto.token()) catch {
             file.Problem { problem } -> return http.Response { status: 500, body: problem }
         }
@@ -1976,7 +1978,7 @@ http.serve("127.0.0.1:8080", handle, http.Settings { bodyLimit: 5 * 1073741824, 
 
 - **Every file of a form** is then in a file. `path` of the `http.Upload` says where, and its `body` is always `""`. `size` is how many bytes the file has, there as in memory. The text fields stay in memory, up to 1 MB of them, and a form can have 100 files.
 - **Any other body** is in a file when it has more than `from` bytes, or 1 MB without it. `file` of the request says where, and its `body` is `""` then. A smaller one is in `body` as always, and `file` is `""`.
-- `http.saveUpload(upload, path)` and `http.saveBody(request, path)` put it in its place in one step, wherever it is now, so they also work without a folder and in a test. To look at the start of a file first, for example whether it is what its `type` says, there is `file.part(upload.path, 0, 12)`, or `upload.body.slice(0, 12)` when `path` is `""`, as without a folder and in a test.
+- `http.saveUpload(upload, path)` and `http.saveBody(request, path)` put it in its place in one step, wherever it is now, so they also work without a folder and in a test. `http.part(upload, from, length)` gives a part of it in the same way, as [`file.part`](#reading-and-writing-files) does of a file, and has only that in memory: `http.part(upload, 0, 12)` is how it starts.
 - **What the handler does not take is deleted** when its request is over, also after a mistake. Nothing is left of a client that goes away in the middle. When the server itself was killed, it deletes what is left there at its next start.
 - The folder has to exist, and to be on the same disk as the place where the files go. Nobody else can read what is in it. Do not put it into a folder that `http.static` shows.
 - **The limits count while the bytes come in**, and the answer does not wait for the rest: 413 for more than the `bodyLimit` in all or the `fileLimit` in one file, and 507 when less than `free` bytes, or 100 MB without it, would stay free on the disk.

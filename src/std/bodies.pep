@@ -39,6 +39,15 @@ fn http.saveUpload(upload: http.Upload, path: string) fails file.Problem { @bodi
 // The same with the whole body of a request.
 fn http.saveBody(request: http.Request, path: string) fails file.Problem { @bodies_save(request.file, request.body, path)? }
 
+// At most `length` bytes of a file that a form sent, from the byte `from` on, whether it is in memory or in a file. As file.part gives them.
+fn http.part(upload: http.Upload, from: int, length: int): string fails file.Problem {
+    if from < 0 { @stop(@place(@word("")), @word("`http.part` counts from the start of the file, where the first byte is 0, and got {from}. For the last 12 bytes write `http.part(upload, upload.size - 12, 12)`.")) }
+    if length < 0 { @stop(@place(@word("")), @word("`http.part` gives so many bytes, 0 or more, and got {length}. Write it like `http.part(upload, 0, 12)`.")) }
+    if upload.path != "" { return file.part(upload.path, from, length)? }
+    let start = from.min(upload.body.len)
+    upload.body.slice(start, start + length.min(upload.body.len - start))
+}
+
 fn @bodies_save(from: string, body: string, path: string) fails file.Problem {
     if from == "" {
         // Two requests can save to the same place at once, in two workers, and somebody may read there. So it gets its name when all is
