@@ -162,7 +162,7 @@ $folder = files(['lines' => "one\ntwo\n", 'large' => '']);
 ftruncate(fopen("{$folder}/large", 'r+'), 1 << 30);
 [$output, $errors, $status] = program(str_replace('FOLDER', $folder, <<<'PEP'
     let zero = [0][0]
-    fn files(): int { (program.run("sh", ["-c", "ls /proc/$PPID/fd"]) catch { _ -> program.exit(1) }).output.lines().len }
+    fn files(): int { (file.list("/proc/self/fd") catch { _ -> program.exit(1) }).len }
     fn open(): file.Reader { file.open("FOLDER/lines") catch { _ -> program.exit(1) } }
     fn next(outcome: async.Outcome<file.Reader>): string { match outcome { Done { value } -> file.line(value) ?? "closed", Mistake -> "mistake" } }
     async.attempt(fn() { 1 / zero })
