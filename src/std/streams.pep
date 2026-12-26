@@ -21,7 +21,7 @@
 // 0 whether it is one of a server (1) or is only collected (2), 8 the worker, 16 the socket, 24 whether the client is gone, 32 the first
 // task that waits in a `send`, 40 whether one is in the middle of one, 48 the response, 56 whether its head is sent, 64 how the client
 // sees the end: 0 when the connection closes, 1 by chunks, 2 by the length in the head, 72 how many bytes were given so far, 80 how
-// many there have to be, 88 the task of the request, 96 what it has open, 112 how many bytes went out since others had a turn, 144 how long its head was. When it is
+// many there have to be, 88 the task of the request, 96 what it has open, 112 how many bytes went out since others had a turn, 168 the answer from open.pep of which it waits for a piece, or 0, 144 how long its head was. When it is
 // only collected: 120 the text so far and 128 for each piece its length and its time, 136 when it began, 152 whose owned memory that is in. A task that waits in a
 // `send` has the next one at 456.
 //
@@ -75,8 +75,8 @@ fn @stream_failed(told: int) {
 // Calls the function, and gives a place with the whole text and the number under which its pieces are known.
 fn @stream_collected(function: int): int {
     let task = @get(46)
-    let r = @scratch(160)
-    @fill(r, 0, 160)
+    let r = @scratch(176)
+    @fill(r, 0, 176)
     @store(r, 2)
     @store(r + 120, @word(""))
     @store(r + 128, @word(""))
@@ -166,6 +166,7 @@ fn @stream_keep(function: int): int {
 fn @stream_kept(id: int): int {
     var stream = @load(@get(46) + 424)
     while stream != 0 && @load(stream + 8) != id { stream = @load(stream) }
+    // OPEN: if stream == 0 { return @open_of(id) }
     stream
 }
 
@@ -176,8 +177,8 @@ fn @stream_is_wanted(response: http.Response): bool { response.stream != 0 && re
 fn @stream_answer(s: int, response: http.Response): int {
     if !@http_can_send(s, response) { return -1 }
     let task = @get(46)
-    let r = @scratch(160)
-    @fill(r, 0, 160)
+    let r = @scratch(176)
+    @fill(r, 0, 176)
     @store(r, 1)
     @store(r + 8, s)
     @store(r + 16, @load(task + 136))
@@ -186,6 +187,8 @@ fn @stream_answer(s: int, response: http.Response): int {
     @store(r + 48, @word(response))
     @store(r + 64, if @load(task + 152) == 0 { 0 } else { 1 })
     @store(r + 88, task)
+    // OPEN: @store(r + 80, @open_known(response.stream))
+    // OPEN: if @load(r + 80) >= 0 { @store(r + 64, 2) }
     if @load(r + 64) == 0 {
         // A client with HTTP/1.0 takes the end of the connection for the end of the answer. So that must not look like one before all is
         // sent, also when this process is killed. The connection does not stay.
@@ -217,7 +220,8 @@ fn @stream_answer(s: int, response: http.Response): int {
 }
 
 // In the place of a length. A client with HTTP/1.0 knows no chunks, and only sees that the connection ends.
-fn @stream_length(s: int, to: int): int {
+fn @stream_length(s: int, id: int, to: int): int {
+    // OPEN: if @open_known(id) >= 0 { return @write_json_int(@http_put(to, @word("\r\nContent-Length: ")), @open_known(id)) }
     if @load(s + 256) == 1 { return @http_put(to, @word("\r\nTransfer-Encoding: chunked")) }
     @store(s + 240, 0)
     to
@@ -232,6 +236,10 @@ fn @stream_log(s: int, response: http.Response, request: http.Request, sent: int
 
 fn @stream_work(stream: int): int {
     @set(60, @load(stream + 24))
+    // OPEN: if @load(stream + 16) == 0 {
+    // OPEN: @open_pass(stream)
+    // OPEN: return 1
+    // OPEN: }
     @invoke(@load(stream + 16), 0)
     1
 }
@@ -269,11 +277,15 @@ fn @stream_send(text: string) {
         @stream_collect(r, @word(text))
         return
     }
+    @stream_send_bytes(r, @word(text) + 16, text.len)
+}
+
+fn @stream_send_bytes(r: int, from: int, size: int) {
     if @load(r + 24) == 1 { @stream_leave() }
     // Another piece of work may be in the middle of a long text.
     while @load(r + 40) == 1 { @stream_wait(r) }
     @store(r + 40, 1)
-    @stream_give(r, @word(text) + 16, text.len)
+    @stream_give(r, from, size)
     @store(r + 40, 0)
     if @load(r + 32) != 0 { @stream_wake(r) }
     if @load(r + 24) == 1 { @stream_leave() }
@@ -409,6 +421,7 @@ fn @stream_is_gone(r: int) {
     @store(r + 24, 1)
     if @load(s + 2304) == r { @store(s + 2304, 0) }
     @stream_wake(r)
+    // OPEN: @open_give_up(r)
 }
 
 // The server closes the connection of this task, which still works.

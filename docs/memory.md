@@ -114,6 +114,8 @@ What is there for one stream, besides what its function holds:
 
 So a stream that waits has only its task: a page each for its stack, what it is, its scratch and its owned memory. That is 16 KB, and Linux needs another 10 KB for the tables of their addresses, measured with 5,000 open connections that get an event each second. After 3 seconds without use all but one page of each goes back.
 
+An answer from [`http.open`](guide.md#large-answers-and-files) has a memory of its own, from Linux, until it is closed or its request is over: up to 192 KB that were read, and what the TLS of its connection needs. A piece that `http.read` gives is a copy in the scratch memory of who asks, so a loop over the pieces stays small like any other.
+
 The other way, [a body that goes to a file](guide.md#large-bodies) is never in the memory of a request. What the loop has of it is one place for the whole worker that it reads into, 1 MB, and for each connection what cannot be told apart yet, up to 16 KB, and the text fields of a form.
 
 2 GB in pieces of 10 MB, to one client, added less than 13 MB to a worker.

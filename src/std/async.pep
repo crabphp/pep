@@ -156,7 +156,7 @@ fn @async_begin(place: int, work: int, given: int, group: int): bool {
     @store(task + 344, root)
     // ATTEMPT: @store(task + 352, if place == group + 48 && @load(group + 16) == 1 { group } else { @load(starter + 352) })
     // ATTEMPT: @store(task + 360, 0)
-    // STOPPING: @store(task + 368, 0) // STREAM: @store(task + 448, 0)
+    // STOPPING: @store(task + 368, 0) // STREAM: @store(task + 448, 0) // OPEN: @store(task + 472, 0)
     @store(starter + 264, @load(starter + 264) + 1)
     @store(root + 304, @load(root + 304) + 1)
     @set(20, @get(20) + 1)
@@ -333,7 +333,7 @@ fn @async_give_back(task: int, isRight: bool) {
     let attempt = @load(task + 352)
     if attempt == 0 || attempt != @load(task + 336) || @load(attempt + 32) == 0 { return }
     // ATTEMPT FILE: @file_give_back(attempt, isRight)
-    // ATTEMPT LINES: @lines_give_back(attempt, isRight)
+    // ATTEMPT LINES: @lines_give_back(attempt, isRight) // ATTEMPT OPEN: @opens_give_back(attempt, isRight)
 }
 
 // From one async.attempt to the one around it, if there is one.
@@ -494,7 +494,7 @@ fn @async_open() {
     @set(45, loop)
     @set(21, 1)
     // STOPPING: @watch(@get(24))
-    // ASYNC MYSQL: @mysql_watch()
+    // ASYNC MYSQL: @mysql_watch() // ASYNC OPEN: @opens_watch()
 }
 
 // The connections to the database that the script has already: see mysql.pep. From now on the loop says when something has come.

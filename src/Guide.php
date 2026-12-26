@@ -126,7 +126,7 @@ final class Guide
     private static function linesOf(string $file, string $module): array
     {
         // Some fields are only in programs that name what they are for, and belong into the reference all the same.
-        $source = str_replace('// BODIES: ', "\n", (string) file_get_contents(__DIR__ . "/std/{$file}.pep"));
+        $source = str_replace(['// BODIES: ', '// OPEN: file:'], ["\n", "\nfile:"], (string) file_get_contents(__DIR__ . "/std/{$file}.pep"));
         preg_match_all("/^(fn|struct|error|enum) {$module}\.\w+/m", $source, $found, PREG_OFFSET_CAPTURE);
         $lines = [];
         foreach ($found[0] as $index => [$start, $at]) {

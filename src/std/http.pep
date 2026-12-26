@@ -1195,7 +1195,7 @@ fn @http_resume(s: int, task: int, reason: int) {
 }
 
 // The task is over. It would keep up to 4 MB for the next one, and with large bodies every task would soon do so.
-fn @http_give(s: int, task: int) { // BODIES: @bodies_drop(s, @load(task + 440)) // BODIES: @store(task + 440, 0)
+fn @http_give(s: int, task: int) { // OPEN: @opens_over(task) // BODIES: @bodies_drop(s, @load(task + 440)) // BODIES: @store(task + 440, 0)
     // FILES: @files_over(s, task)
     if @load(task + 200) > 1048576 {
         @forget(@load(task + 48), 16777216)
@@ -1624,7 +1624,7 @@ fn @http_answer(s: int) {
     // It has the body now. While it works, nobody needs a large one twice.
     if @load(s + 232) > 4194304 { @forget(data + @load(s + 224), @load(s + 232)) }
     @store(task + 232, @word(request))
-    let isHead = request.method == "HEAD" // STREAM: @store(task + 424, 0) // STREAM: @store(task + 448, 0)
+    let isHead = request.method == "HEAD" // STREAM: @store(task + 424, 0) // STREAM: @store(task + 448, 0) // OPEN: @store(task + 472, 0)
     // STOPPING: @store(task + 368, 0)
     // MISTAKE: let kept = @scratch(4112)
     // MISTAKE: @fill(kept, 0, 16)
@@ -1910,7 +1910,7 @@ fn @http_respond(s: int, response: http.Response, isHead: bool): bool {
         to = @http_put(to, @word("\r\nContent-Type: "))
         to = @http_put(to, @word(response.type)) // STREAM: let end = to
         to = @http_put(to, @word("\r\nContent-Length: "))
-        to = @write_json_int(to, size) // STREAM: if isStream { to = @stream_length(s, end) }
+        to = @write_json_int(to, size) // STREAM: if isStream { to = @stream_length(s, response.stream, end) }
     }
     for header in response.headers {
         to = @http_put(to, @word("\r\n"))
@@ -1990,4 +1990,30 @@ fn @http_date(to: int, time: int): int {
 fn @http_two(to: int, number: int) {
     @store_byte(to, 48 + number / 10)
     @store_byte(to + 1, 48 + number % 10)
+}
+
+// All headers of a request, in their order, also one that is there several times.
+fn http.headers(request: http.Request): list<http.Header> {
+    var headers: list<http.Header> = []
+    // What clients send has only `\r\n`. A test may have written `\n`.
+    for line in request.head.lines() {
+        let colon = line.indexOf(":") ?? continue
+        if colon > 0 { headers.push(http.Header { name: line.slice(0, colon), value: line.slice(colon + 1).trim() }) }
+    }
+    return headers
+}
+
+// Those of them that go on to another server, or back to the client. The others are about one connection only, as `Connection` itself
+// and all that it names, or are written by whoever sends the next one.
+fn http.passOn(headers: list<http.Header>): list<http.Header> {
+    var own = ["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "host", "content-length", "expect"]
+    for header in headers {
+        if header.name.lower() == "connection" { for name in header.value.split(",") { own.push(name.trim().lower()) } }
+    }
+    var others: list<http.Header> = []
+    for header in headers {
+        // A tab is as good as a space, and nobody here sends one.
+        if !own.contains(header.name.lower()) { others.push(http.Header { name: header.name, value: header.value.replace("\t", " ") }) }
+    }
+    return others
 }

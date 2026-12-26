@@ -29,13 +29,13 @@ print(2 > 1)         // -> true
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
 - [The program itself](#the-program-itself): `program.args`, `program.env`, `program.input`, `program.line`, `program.warn`, `program.exit`; [stopping](#a-script-that-runs-until-it-is-told-to-stop): `program.stopping`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`
 - [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`
-- [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
+- [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.headers`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
 - [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
-- [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`
+- [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`
 - [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
 - [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`; [when a mistake must not end the rest](#work-that-may-make-a-mistake): `async.attempt`, `async.Outcome`
 - [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [transactions](#transactions): `mysql.transaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
@@ -1654,7 +1654,7 @@ http.serve("127.0.0.1:8080", handle)?
 
 `http.serve` calls the function for each request, until Ctrl+C or a TERM signal, and then [finishes](#running-it-for-real) what has started. It fails with `http.CannotListen`, which has the `address` and the `problem`, when it cannot start, such as when something else uses the port. A function around it lists that: `fn start() fails http.CannotListen`. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
 
-- `http.Request` has `method`, `path`, `query` (what comes after the `?`), `head` (all headers, as they were sent) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, and `http.cookie(request, "session")` a cookie.
+- `http.Request` has `method`, `path`, `query` (what comes after the `?`), `head` (all headers, as they were sent) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, the first one with that name. `http.headers(request)` is a `list<http.Header>` of all, in their order, and `http.cookie(request, "session")` a cookie.
 - `http.client()` says who sent the request that is being answered: an `http.Client` with `address`, such as `192.0.2.5`, and `port`. Behind a proxy that is the proxy. What a proxy says about the client is in a header such as `X-Forwarded-For`, which anybody can send, so read it only when the address is that of your own proxy. In the script it is `127.0.0.1` with the port 0, and in a test as well until [http.setClient](#testing-a-handler) says otherwise.
 - `http.setCookie("session", token, 86400)` makes the header that gives a client a cookie for a day, and 0 seconds take it away. It adds `Path=/; HttpOnly; Secure; SameSite=Lax`: the cookie is for the whole site, no script can read it, and browsers send it only over HTTPS or to `localhost`. The value can be any text: what a cookie cannot have, such as `;`, a space or a new line, is sent as `%3B`, and `http.cookie` gives back the original. The name can have letters, digits and signs such as `-` and `_`; any other is a mistake.
 - `http.Response` has `status` (200), `type` (`text/plain; charset=utf-8`), `body` (empty) and `headers`, a `list<http.Header>` with `name` and `value`. `http.text(body)` and `http.json(body)` make one. `http.redirect("/login")` sends the client elsewhere with the status 303, and `http.redirect("/new", 301)` with another one. To add a header, put the response in a `var`: `response.headers.push(http.setCookie(...))`. With a new line in a header or in the type the client gets the status 500 instead, so what a stranger wrote cannot add a header.
@@ -2186,6 +2186,7 @@ print(answer.body)                                         // -> [2]
 | `pauseLimit` | 60 | a 429 or 503 with a `Retry-After`, in seconds or as a date, sets the pause itself. When that would be longer than so many seconds, the call does not wait and gives you that answer |
 | `follow` | `false` | goes where a redirect leads, up to 5 times. Never from `https` to `http`, and headers, token and password are not for another host |
 | `limit` | 10 MB | how large the body of the answer may be, up to 100 MB |
+| `file` | | in place of a `body`: the path of a file whose bytes are sent. See [large answers and files](#large-answers-and-files) |
 | `trust` | | a file with certificates to trust besides those of the machine, such as one of your own |
 | `verify` | `true` | `false` takes any certificate. Then anybody on the way can read and change everything, so it is only for tests |
 
@@ -2207,11 +2208,106 @@ let answer = http.send(http.Call {
 print(answer.body)                                         // -> Crab: crab.png, 10 bytes
 ```
 
+A form with files is sent out of memory, all of it. For one large file there is `file`, see below.
+
 An address from a stranger can lead to services inside of your own network. Check its host first, with [`url.parse`](#addresses).
 
 **HTTPS.** Pep speaks TLS 1.3 only: a server that knows nothing newer than 1.2 is refused, and says so. The certificate has to lead to a root that this machine trusts, count today and be for this host. TLS is written in Pep itself, is new, and nobody else has checked it. It keeps secrets from those who read or change what goes over the network. It does not look at whether a certificate was revoked, and does not protect against programs on the same machine that measure its time and memory, although its ciphers and keys take the same steps for every secret. Where much depends on it, call through a proxy with a TLS that others have checked.
 
 [examples/prices.pep](../examples/prices.pep) puts these together.
+
+### Large answers and files
+
+`http.send` has all of an answer in memory. `http.download(call, path)` puts it into a file, however large it is, and `file` in an `http.Call` sends one:
+
+```pep
+let server = http.start(fn(request) {
+    if request.method == "PUT" { http.text("{request.body.len} bytes") } else { http.text("a film") }
+})
+let answer = http.download(http.Call { url: server.address, seconds: 60 }, "/tmp/pep-guide-film")?
+print("{answer.status} {file.read("/tmp/pep-guide-film")?}")      // -> 200 a film
+let sent = http.send(http.Call { url: server.address, method: "PUT", file: "/tmp/pep-guide-film" })?
+print(sent.body)                                                  // -> 6 bytes
+file.delete("/tmp/pep-guide-film")?
+```
+
+- The file has its name only once all of it is there, and a file with that name is replaced. After a failure it is as before.
+- An answer whose status is not one of 200 to 299 makes no file. It has its `body` as always, to say what is wrong.
+- A download can have 1 GB. A third value says another limit: `http.download(call, path, 10 * 1073741824)`. The `limit` of the call is not for this.
+- It fails with `http.Failed`, or with `file.Problem` when the file cannot be written.
+- A `file` that is sent has the type `application/octet-stream`, or the `type` of the call when you set another one. `seconds` is for all of it.
+
+`http.open(call)` comes back when the head of the answer is there, and `http.read(answer)` gives the next piece of its body, or `none` after the last:
+
+```pep
+let server = http.start(fn(_) {
+    http.stream([], fn(send) {
+        for name in ["crab", "shrimp"] {
+            send(name)
+            time.sleep(0.05)
+        }
+    })
+})
+let answer = http.open(http.Call { url: server.address })?
+print("{answer.status} {answer.body.len}")     // -> 200 0
+while true {
+    let piece = http.read(answer)? ?? break
+    print(piece)                               // -> crab shrimp
+}
+```
+
+- A piece is what has arrived by then, up to 192 KB. The network cuts and joins as it likes, so look for the ends of lines yourself.
+- `seconds` is the time until the head is there, and then again for each piece. There is no limit for all of it.
+- `http.read` fails with `http.Failed` when the answer breaks off, so one that ends with `none` is whole.
+- The connection is closed after the last piece, by `http.close(answer)`, and at the end of the request. A script that opens many and does not read them to their end closes them itself. Only one piece of work can read an answer at a time.
+
+### A gateway
+
+A handler can return an answer from `http.open`. It is passed on while it comes in, also one that is very large or never ends, and the server is asked for more only as fast as the client takes it:
+
+```pep
+fn passed(request: http.Request, to: string): http.Response {
+    let target = request.path + if request.query == "" { "" } else { "?" + request.query }
+    let client = http.Header { name: "X-Forwarded-For", value: http.client().address }
+    let call = http.Call {
+        url: to + target,
+        method: request.method,
+        headers: http.passOn(http.headers(request)).filter(fn(header) { header.name.lower() != "x-forwarded-for" }) + [client],
+        body: request.body,
+        seconds: 10,
+    }
+    http.open(call) catch {
+        http.Failed { reason, problem } -> {
+            program.warn("{request.method} {request.path}: {problem}")
+            http.Response { status: if reason == http.Reason.Time { 504 } else { 502 } }
+        }
+    }
+}
+
+test "a request and its answer go through" {
+    let shop = http.start(fn(request) {
+        let kind = http.header(request, "X-Kind") ?? "none"
+        let headers = [http.Header { name: "X-Shop", value: "1" }]
+        http.Response { status: 201, headers, body: "{request.method} {request.path} {request.query} {kind} {request.body}" }
+    })
+    let gateway = http.start(fn(request) { passed(request, shop.address) })
+    let headers = [http.Header { name: "X-Kind", value: "red" }, http.Header { name: "Connection", value: "X-Secret" }]
+    let call = http.Call { url: gateway.address + "/crabs?page=2", method: "PATCH", body: "text", headers: headers.slice(0, 1) }
+    let answer = http.send(call)?
+    assert answer.status == 201 && http.headerOf(answer, "X-Shop") == "1"
+    assert answer.body == "PATCH /crabs page=2 red text"
+    assert http.passOn(headers).len == 1
+    http.stop(shop)
+    assert http.send(call)?.status == 502
+}
+```
+
+- `http.passOn(headers)` leaves out what is about one connection only: `Connection` and all that it names, `Keep-Alive`, `Proxy-Connection`, `Proxy-Authenticate`, `Proxy-Authorization`, `TE`, `Trailer`, `Transfer-Encoding` and `Upgrade`. Also `Host`, `Content-Length` and `Expect`, which Pep writes itself. All others stay in their order, also those that are there twice. The `headers` of an answer have been through it already.
+- What was a `Content-Length` stays one, and anything else goes on in chunks. When the other server breaks off in the middle, the client sees that too, and the log says so.
+- When the client leaves, the call is closed at once, also when it waits.
+- After the head, `seconds` is how long the other server may be silent. For [events](#answers-piece-by-piece) give it more, such as 3600.
+- The body of the request is there as a whole before the handler starts. With an [`http.Folder`](#large-bodies) in the settings a large one is in a file: add `file: request.file` to the call, and it goes on from there.
+- WebSockets do not go through.
 
 ## Addresses
 
@@ -2528,6 +2624,8 @@ What people reach for who know other languages, and what to write instead:
 - **`...` anywhere but in a struct.** Lists are joined with `+` and maps with `merged`. An enum is not made from another one.
 - **`async` and `await` before a function or a call, and threads.** Any function can wait, and other requests go on meanwhile. For two things at once in one request there is [`async.start`](#work-that-runs-at-once). It has no way to stop a piece, to take the first of several or to give one a time limit.
 - **Timers and work after the answer.** `time.sleep` waits in the middle of a request. What has to happen every minute or later is another program, started by cron or with a [loop](#a-script-that-runs-until-it-is-told-to-stop) and `time.sleep` in it, that finds in the database what there is to do.
+- **WebSockets, HTTP/2 and HTTPS in the server.** What a server has to tell a browser goes through [events](#answers-piece-by-piece), and a proxy in front speaks the others.
+- **A handler that starts before the body of its request is there.** A large one is [in a file](#large-bodies) by then, and what is too much is refused while it comes in.
 - **JSON without a type.** `json.valid` says whether a text is any. To look into it, write a struct with the fields that you need, or a `map`.
 - **Pictures**, such as their size. Pep has only their bytes: `byteAt` and `slice`.
 - **Regular expressions.** Use `split`, `indexOf`, `slice` and `match` on a list.

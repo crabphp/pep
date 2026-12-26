@@ -452,6 +452,7 @@ require __DIR__ . '/answers.php';
 require __DIR__ . '/sent-files.php';
 require __DIR__ . '/streams.php';
 require __DIR__ . '/folders.php';
+require __DIR__ . '/gateway.php';
 require __DIR__ . '/shared.php';
 
 if ($isSlow) {
