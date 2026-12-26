@@ -25,7 +25,10 @@ $sorted = static function (string $json): array {
 foreach ([
     ['[]', [], [], false, []],
     ['["a", "--tag", "x y", "b", "--done"]', ['tag' => 'x y', 'done' => true], ['a', 'b'], false, []],
-    ['["--tag=", "--title=", "--where="]', ['title' => '', 'where' => ['']], [], false, []],
+    // Empty is a text like any other. `none` is only what was left out.
+    ['["--tag=", "--title=", "--where="]', ['tag' => '', 'title' => '', 'where' => ['']], [], false, []],
+    ['["--tag", "", "--title", ""]', ['tag' => '', 'title' => ''], [], false, []],
+    ['["--tag=x", "--tag="]', ['tag' => ''], [], false, []],
     ['["--tag=a=b", "--where", "-x", "--where", "", "--top", "-5"]', ['tag' => 'a=b', 'where' => ['-x', ''], 'top' => -5], [], false, []],
     // Of one that is there twice the last counts, also when the first is wrong.
     ['["--top", "x", "--top=7"]', ['top' => 7], [], false, []],
@@ -66,6 +69,16 @@ foreach ([
     $lines = preg_match('/^(\{.*\}) (\[.*\]) (true|false) (\[.*\])\n$/s', $output, $found) === 1 ? $found : [];
     same("options {$args}", [$sorted($value($other)), $words, $help, $problems, '', 0], [$sorted($lines[1] ?? '[]'), json_decode($lines[2] ?? '', true), ($lines[3] ?? '') === 'true', json_decode($lines[4] ?? '', true), $errors, $status]);
 }
+
+// The same struct from a query, where an empty field is one that nobody has filled in, and from CSV.
+same('options, a query and CSV', ["{\"a\":\"\",\"b\":\"\"} {\"a\":null,\"b\":\"\"} {\"a\":null,\"b\":\"\"} {\"a\":\"x\",\"b\":\"y\"}\n", '', 0], program(<<<'PEP'
+    struct Two { a: string?, b: string = "d" }
+    let given: program.Options<Two> = program.readOptions(["-a=", "-b="])
+    let asked: json.Read<Two> = http.readValues("a=&b=")
+    let row: Two = csv.read(",", ["a", "b"])?
+    let full: Two = csv.read("x,y", ["a", "b"])?
+    print([given.value, asked.value, row, full].map(fn(two) { json.write(two) }).join(" "))
+    PEP));
 
 // The end of a command that was used wrongly.
 $source = <<<'PEP'

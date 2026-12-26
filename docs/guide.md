@@ -1478,6 +1478,7 @@ Usage: show FILE [--tag TEXT] [--state open|done] [--top NUMBER] [--where TEXT].
 - A field is a `string`, an `int`, a `float`, a `bool`, an enum without data, or a `list` of one of these but `bool`, also with a `?` or a default. `dryRun` is `--dry-run`. A field with a name of one letter is a short option: `n: int` is `-n 5`. There are no two names for one option.
 - `--top 5` and `--top=5` are the same. A value that starts with `--` needs the `=`. Options and words can stand in any order, and after a `--` all are words, as are `-` and `-5` everywhere.
 - A `bool` is there or not, and is `false` without a default. `--no-color` makes one `false` whose default is `true`.
+- `--tag=` with nothing after it is the empty text `""`, also for a `string?`, which is `none` only when the option is left out. In a [query or a form](#forms-and-uploads) an empty `string?` is `none`, as a browser sends that for a field that nobody has filled in.
 - A list gets all values, and any other field the last one. Who leaves out a field without a default, a `?` or a list hears that it `is missing`.
 - In the usage, words in capitals say how many words there may be: `FILE` is one, `[FILE]` one or none, `ID...` one or more, and `[ID]...` any number. Without any the command takes none. So `given.words[0]` is there when the usage has a `FILE`. Where anything else stands behind the command, such as `count|sum`, look at `given.words` yourself, best with a [`match`](#match).
 - `--help` and `-h` print the usage and end with 0, unless the struct has a field for them.

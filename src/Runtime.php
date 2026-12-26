@@ -196,7 +196,7 @@ final class Runtime
 
     /**
      * What std/options.pep and std/csv.pep have to know of a struct: a line for each field, with its name, `i`, `f`, `b`, `t` or `e`
-     * for what it is, `l` for a list, `n` for one that is needed and `y` for a `bool` that is true without it, and the texts of an enum.
+     * for what it is, `l` for a list, `n` for one that is needed, `o` for one that can be `none` and `y` for a `bool` that is true without it, and the texts of an enum.
      */
     public static function fieldsAsText(Type $struct): string
     {
@@ -205,7 +205,7 @@ final class Runtime
             $one = $type->inner ?? $type;
             $item = $one->item ?? $one;
             $lines .= "{$name}\t" . ($item->isPlainEnum() ? 'e' : ($item === Type::string() ? 't' : $item->name[0])) . ($one->item === null ? '' : 'l')
-                . ($default === null && $type->inner === null && $one->item === null ? 'n' : '') . ($default instanceof Ast\Boolean && $default->value ? 'y' : '')
+                . ($default === null && $type->inner === null && $one->item === null ? 'n' : '') . ($type->inner === null ? '' : 'o') . ($default instanceof Ast\Boolean && $default->value ? 'y' : '')
                 . "\t" . ($item->isPlainEnum() ? strtr(implode('|', $item->shownAs()), "\t\n", '  ') : '') . "\n";
         }
 
@@ -750,6 +750,8 @@ final class Runtime
             return;
         }
         $variables = $names = $values = $fill = $given = '';
+        // How the code asks whether a `string?` is there, for a query, and for options, where an empty one is.
+        $maybe = [];
         foreach (array_keys($struct->fields) as $number => $name) {
             $field = $struct->fields[$name];
             $one = $field['type']->inner ?? $field['type'];
@@ -763,6 +765,9 @@ final class Runtime
                 : "if {$isName} || (length == {$length} + 2 && @equal(name, @word(\"{$name}[]\") + 16, {$length} + 2) == 1) {\nf{$number} = @form_add(f{$number}, @form_value(mark, from, part, size))\ncontinue\n}\n";
             // An empty one is what a form sends for a field that nobody has filled in. Only a `string` can be that.
             $isThere = static fn(string $text): string => $item === Type::string() && ($one->item !== null || $field['type']->inner === null) ? "{$text} != 0" : "{$text} != 0 && @load({$text} + 8) != 0";
+            if ($field['type']->inner === Type::string()) {
+                $maybe["if {$isThere("f{$number}")} {"] = "if f{$number} != 0 {";
+            }
             $read = self::name('form', $item);
             $without = $field['default'] === null ? self::nothing($field['type']) : self::default($struct, $name) . '()';
             $isNeeded = $field['default'] === null && $field['type']->inner === null && $one->item === null;
@@ -778,7 +783,7 @@ final class Runtime
         $values .= 'let new = @scratch(' . 8 * count($struct->fields) . ")\n{$fill}"
             . "let read = @scratch(16)\n@store(read, new)\n@store(read + 8, if @get(52) == 0 { @json_no_items() } else { @load(@json_error() + 16) })\nread\n}\n";
         if ($this->readsTexts) {
-            $this->source .= 'fn ' . self::readTexts($type) . "(texts: int): int {\n@json_start(@word(\"\"))\n{$given}{$values}";
+            $this->source .= 'fn ' . self::readTexts($type) . "(texts: int): int {\n@json_start(@word(\"\"))\n{$given}" . strtr($values, $maybe);
         }
         $this->source .= !$this->readsForms ? '' : 'fn ' . self::readForm($type) . "(text: int): int {\n@json_start(text)\n{$variables}var at = text + 16\nlet end = at + @load(text + 8)\nwhile at < end {\n"
             . "let from = at\nlet size = @find_byte(at, 38, end - at)\nat += size + 1\nlet part = @find_byte(from, 61, size)\nlet mark = @get(0)\nlet decoded = @url_decoded(from, part, 1)\n"

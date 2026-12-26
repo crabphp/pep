@@ -118,6 +118,8 @@ fn @csv_texts(row: int, header: int, about: int): int {
             let name = @item(header, i)
             if @load(name + 8) == length && @equal(name + 16, at, length) == 1 {
                 text = @item(row, i)
+                // `to`: a `string?`, for which an empty field is none, as in most files.
+                if @load(text + 8) == 0 && @load_byte(at + length + 1) == 116 && @load_byte(at + length + 2) == 111 { text = 0 }
                 break
             }
         }
