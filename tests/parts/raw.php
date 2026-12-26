@@ -30,3 +30,10 @@ same('copy bytes over themselves', ["wrong: 0\n", '', 0], raw(<<<'PEP'
     }
     print("wrong: {wrong}")
     PEP));
+
+// A length below 0 is always a mistake of who asks. It finds nothing, where it once looked through all memory up to the end.
+same('looking through less than nothing', ["0 0 0\n0 0 0\n3 3 3\n", '', 0], raw(<<<'PEP'
+    let place = @scratch(64)
+    for i in 0..64 { @store_byte(place + i, 97) }
+    for length in [-1, -9223372036854775807, 3] { print("{@find_byte(place, 98, length)} {@find_control(place, length)} {@find_escape(place, length)}") }
+    PEP));

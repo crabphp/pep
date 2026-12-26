@@ -335,14 +335,14 @@ final class Routines
         $a->emit('C3');                                     // ret
     }
 
-    /** How far the byte al is from rdi, or rcx if it is not in those rcx bytes. */
+    /** How far the byte al is from rdi, or rcx if it is not in those rcx bytes. 0 when rcx is below 0: a wrong length must not look through all memory. */
     private static function findByte(Assembler $a): void
     {
         $a->label('@find_byte');
         $a->emit('31 D2');                                  // xor edx, edx
         $a->label('find.next');
         $a->emit('48 39 CA');                               // cmp rdx, rcx
-        $a->jump('0F 83', 'find.done');                     // jae
+        $a->jump('0F 8D', 'find.done');                     // jge
         $a->emit('38 04 17');                               // cmp [rdi + rdx], al
         $a->jump('0F 84', 'find.done');                     // je
         $a->emit('48 FF C2');                               // inc rdx
@@ -353,7 +353,7 @@ final class Routines
     }
 
     /**
-     * How far the first of these bytes, or of those below 32, is from rdi; rcx if there is none in rcx bytes.
+     * How far the first of these bytes, or of those below 32, is from rdi; rcx if there is none in rcx bytes, and 0 when that is below 0.
      * Sixteen at a time, with SSE2, which every x86-64 processor has.
      *
      * @param list<int> $bytes
@@ -370,7 +370,7 @@ final class Routines
         $a->label("{$name}.many");
         $a->emit('48 8D 42 10');                            // lea rax, [rdx + 16]
         $a->emit('48 39 C8');                               // cmp rax, rcx
-        $a->jump('0F 87', "{$name}.one");                   // ja
+        $a->jump('0F 8F', "{$name}.one");                   // jg
         $a->emit('F3 0F 6F 04 17');                         // movdqu xmm0, [rdi + rdx]
         $a->emit('66 0F 6F C8');                            // movdqa xmm1, xmm0
         $a->emit('66 0F DA CA');                            // pminub xmm1, xmm2
@@ -391,7 +391,7 @@ final class Routines
         $a->emit('C3');                                     // ret
         $a->label("{$name}.one");
         $a->emit('48 39 CA');                               // cmp rdx, rcx
-        $a->jump('0F 83', "{$name}.done");                  // jae
+        $a->jump('0F 8D', "{$name}.done");                  // jge
         $a->emit('0F B6 04 17');                            // movzx eax, byte [rdi + rdx]
         $a->emit('3C 1F');                                  // cmp al, 31
         $a->jump('0F 86', "{$name}.done");                  // jbe
