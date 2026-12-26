@@ -486,7 +486,7 @@ An enum without any data can be printed and compared, and is its name in JSON an
 ```pep
 enum Status { Open = "open", InProgress = "in-progress" }
 print(Status.InProgress)             // -> in-progress
-let read: Status = json.read("\"open\"")?
+let read: Status = json.read('"open"')?
 print(read == Status.Open)           // -> true
 ```
 
@@ -1228,9 +1228,9 @@ let missing = program.run("no-such-program") catch {
 ```pep
 struct Todo { title: string, done: bool = false, tags: list<string> = [] }
 
-let todo: Todo = json.read("\{\"title\":\"Learn\"\}")?
+let todo: Todo = json.read('{"title": "Learn"}')?
 print(json.write(todo))      // -> {"title":"Learn","done":false,"tags":[]}
-let wrong: Todo = json.read("\{\"title\":5\}") catch {
+let wrong: Todo = json.read('{"title": 5}') catch {
     json.Invalid { field, problem } -> {
         print("{field} {problem}")   // -> title needs a text
         Todo { title: "none" }

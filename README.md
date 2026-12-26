@@ -29,6 +29,8 @@ bin/pep check examples/fib.pep --json
 bin/pep test examples/todos.pep           # run the tests in a file, here with a MySQL database
 bin/pep test examples/shop                # run the tests of all files in a folder
 bin/pep guide
+bin/pep guide http.file                   # only what is about that
+bin/pep guide reference                   # every name of the library, one line each
 php tests/run.php
 php tests/http.php
 php tests/client.php

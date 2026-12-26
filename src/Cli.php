@@ -14,6 +14,8 @@ final class Cli
         pep build <file> [-o <out>]  write a program Linux can run without Pep
         pep check <file> [--json]    look for mistakes only
         pep guide                    the whole language, on one page
+        pep guide <word>             what is about that, such as mysql, http.text or defer
+        pep guide reference          every name of the library, one line each
 
         TEXT;
 
@@ -29,7 +31,7 @@ final class Cli
                 'test' => $this->start($arguments, true),
                 'build' => $this->build($arguments),
                 'check' => $this->check($arguments),
-                'guide' => $this->guide(),
+                'guide' => $this->guide(implode(' ', $arguments)),
                 null, 'help', '--help', '-h' => $this->usage(STDOUT, 0),
                 default => $this->usage(STDERR, 2),
             };
@@ -150,11 +152,13 @@ final class Cli
         return $problems === [] ? 0 : 1;
     }
 
-    private function guide(): int
+    private function guide(string $word): int
     {
-        readfile(__DIR__ . '/../docs/guide.md');
+        $guide = new Guide((string) file_get_contents(__DIR__ . '/../docs/guide.md'));
+        $text = $word === '' ? $guide->all() : $guide->about($word);
+        fwrite($text === null ? STDERR : STDOUT, $text ?? $guide->nothing($word));
 
-        return 0;
+        return $text === null ? 1 : 0;
     }
 
     /** @param list<Problem> $problems */

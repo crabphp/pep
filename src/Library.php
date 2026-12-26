@@ -56,6 +56,12 @@ final class Library
         return self::$names[$module];
     }
 
+    /** @return list<string> The files in src/std with what a program can name of a part. */
+    public static function files(string $module): array
+    {
+        return in_array($module, self::ONLY_VALUES, true) ? [] : [$module, ...self::MORE[$module] ?? []];
+    }
+
     /** @return list<string> */
     private static function namesIn(string $file, string $module): array
     {
