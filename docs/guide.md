@@ -24,6 +24,7 @@ print(2 > 1)         // -> true
 - [Tests](#tests): `test`, `assert`, `pep test`, `test.run`
 - [More than one file](#more-than-one-file): `use`, `pub`
 - [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; `file.lock`, `file.unlock`
+- [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.Invalid`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
 - [The program itself](#the-program-itself): `program.args`, `program.env`, `program.input`, `program.line`, `program.warn`, `program.exit`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`
@@ -1136,6 +1137,50 @@ file.delete(path)?
 - The file does not have to be there, and may be replaced or deleted. The lock is on a file beside it with `.lock` behind its name, `count.txt.lock`, which is made and stays there.
 - To lock a file twice without giving it back is a mistake.
 - It is for commands and for short moments. In a [server](#a-web-server) the whole worker waits meanwhile, with all its requests, and a request that ends without `file.unlock` keeps the lock. There use the database or [`shared`](#what-all-workers-share).
+
+## CSV
+
+`csv.fields` takes a line of comma-separated values apart, and `csv.read` makes a struct of it, by the names of the columns. Both work on one line, so with `file.line` or `program.line` a file of any size needs only little memory:
+
+```pep
+struct Order { product: string, price: float, paid: bool = false }
+
+let path = "/tmp/pep-guide-orders.csv"
+file.write(path, '''
+    day,product,price,paid
+    2026-12-25,"Tea, green",2.50,true
+    2026-12-25,Cup,cheap,
+    2026-12-26,"12"" ruler",3,
+    ''')?
+let orders = file.open(path)?
+let header = csv.fields(file.line(orders) ?? "")?
+var record = 0
+while true {
+    let line = file.line(orders) ?? break
+    record += 1
+    let order: Order = csv.read(line, header, record) catch {
+        csv.Invalid { problem } -> {
+            print("record {record}: {problem}")
+            continue
+        }
+    }
+    print("{order.product} {order.price} {order.paid}")
+}
+file.delete(path)?
+// -> Tea, green 2.5 true
+// -> record 2: price needs a number, and got "cheap"
+// -> 12" ruler 3.0 false
+```
+
+- A wrong line is a failure of its own, `csv.Invalid`, with all that is wrong in its `problem`. The third value is a number that comes back as its `record`, for who passes the failure on.
+- A field in quotes can have commas in it, and quotes that are doubled. What is wrong with quotes is a failure and never guessed. A field that goes over several lines is refused too, so a quote too much never takes the lines after it along.
+- A field of the struct is a `string`, an `int`, a `float`, a `bool`, an enum without data, or one of these with a `?`. What is empty counts as not there, but for a `string`. A line needs as many fields as the header. Columns that the struct does not have are ignored.
+- `header` is only a list of names. A file without one gets `["day", "product"]`, and one with other names than your fields can be changed first.
+- `csv.line(values)` makes a line of a `list<string>`, without its end, and puts in quotes only what needs it.
+
+```pep
+print(csv.line(["Tea, green", "2.50", "12\" ruler"]))    // -> "Tea, green",2.50,"12"" ruler"
+```
 
 ## Time
 

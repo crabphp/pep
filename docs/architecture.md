@@ -36,7 +36,7 @@ It is Pep, in `src/std`, and a program gets the parts whose names it uses, such 
 
 **JSON** is written by the compiler for each type that a program uses, in `Runtime`: one function that writes a struct straight into a text, and one that reads it. Nothing looks at types while running. `json.readAll` has a reader of its own for each type, which puts something in the place of what does not fit; it is in `fields.pep` and only comes along when a program names it.
 
-**Options.** `program.options` is in `options.pep`. The compiler gives it the fields of the struct as a text, `@fields_of`, and `@read_texts` makes the struct out of a text, or a list of them, for each field. That is the second half of what reads a query, so both have the same types, defaults and messages.
+**Options and CSV.** `program.options` is in `options.pep`, and `csv.read` in `csv.pep`. The compiler gives them the fields of the struct as a text, `@fields_of`, and `@read_texts` makes the struct out of a text, or a list of them, for each field. That is the second half of what reads a query, so all of them have the same types, defaults and messages.
 
 **HTTP.** One process watches over the workers, one for each processor, which share the listening socket, the numbers of their connections and, in a program that names it, the memory of `shared`. A worker waits for all its connections with epoll, answers every complete request it has read, and goes on. A connection has memory of its own only while a request or an answer is incomplete.
 

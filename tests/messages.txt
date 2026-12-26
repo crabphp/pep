@@ -3059,3 +3059,22 @@ getopt("ab:")
 ----
 1:1 There is no function `getopt`.
 Write: program.options(program.args(), "show FILE")
+====
+struct F { n: int, p: list<string> }
+let read: F = csv.read("a,b", ["n", "p"])?
+let all: list<string> = csv.read("a,b", ["n", "p"])?
+csv.line(["a"])
+let row = csv.read("a,b", ["n", "p"])
+fputcsv(["a"])
+csv.parse("a,b")
+----
+2:15 `csv.read` does not work with `T` as `F`. The field `p` is a `list<string>`, and a line of CSV has only texts. A field can be a `string`, an `int`, a `float`, a `bool` or an enum without data, also with a `?`.
+3:25 `csv.read` does not work with `T` as a `list<string>`. A line of CSV becomes a struct with a field for each column that you need, and not a `list<string>`. `csv.fields` gives all of them as texts.
+Write: struct Order { product: string, price: float }
+4:1 `csv.line` changes nothing, and what it gives is not used.
+Write: let other = csv.line((...))
+5:11 Nothing here says what `T` of `csv.read` is. Write the type on the `let`.
+Write: let value: int = csv.read(...)?
+6:1 There is no function `fputcsv`.
+Write: print(csv.line(...))
+7:1 There is no such thing in `csv`. It has `Invalid`, `fields`, `read` and `line`.

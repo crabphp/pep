@@ -223,8 +223,24 @@ final class RandomMemory
 
         PEP;
 
-    /** The same by way of the options of a command. */
+    /** The same by way of the options of a command and of a line of CSV. */
     private const string TEXTS = <<<'PEP'
+        struct Flat { t: string, o: string?, n: int, f: float }
+        fn lined(s: S): S {
+        var line = csv.line([s.t, "{s.n}", s.o ?? "", "x", "{s.f}"] + s.l)
+        var header = ["t", "n", "o", "", "f"]
+        for x in s.l { header.push(x + "?") }
+        var one: Flat = csv.read(line, header, s.n) catch { _ -> program.exit(9) }
+        let old = one
+        header.push(s.t + "?")
+        let wrong: Flat = csv.read(line, header, s.n) catch { csv.Invalid { problem, record } -> Flat { t: problem, n: record, f: 1, o: s.o } }
+        line = s.t + "\""
+        let all = csv.fields(line) catch { csv.Invalid { problem } -> [problem] }
+        one.t += "gone"
+        one = Flat { ...old, t: all[0] + s.t }
+        if !one.t.contains("field ") || !wrong.t.contains("and the header {header.len}") || wrong.n != s.n || (s.o != "" && old.o != s.o) { program.exit(9) }
+        S { t: old.t, n: old.n, f: old.f, l: s.l, o: s.o }
+        }
         fn opted(s: S): S {
         var args = ["one", "-t=" + s.t + "!", "--n", "5", "-n={s.n}", "-f", "{s.f}"]
         for x in s.l { args += ["-l=" + x, "w" + s.t] }
@@ -239,7 +255,7 @@ final class RandomMemory
         args = []
         read.words.push(s.t)
         if old.problems != ["There is no --n. Did you mean -n?"] || old.words != ["one", "5"] + s.l.map(fn(x) { "w" + s.t }) + ["-t"] || (s.o != "" && old.value.o != s.o) || old.value.l != s.l { program.exit(9) }
-        S { ...old.value, o: s.o, t: read.value.t.slice(0, -1) }
+        lined(S { ...old.value, o: s.o, t: read.value.t.slice(0, -1) })
         }
 
         PEP;
