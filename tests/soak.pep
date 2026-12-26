@@ -1,5 +1,8 @@
 // What tests/soak.php asks for hours: a bit of everything that a real application does.
-// Started with its address, that of the database, and a directory for files.
+// Started with its address, that of the database, a directory for files, and the address of the second server that
+// it calls. With one more it says what it begins.
+const version = "one"
+
 enum Size { Small = "small", Middle = "middle", Large = "large" }
 
 struct Item { name: string, price: int, count: int = 1, size: Size = Size.Middle, tags: list<string> = [] }
@@ -147,10 +150,191 @@ fn blob(id: int, body: string): http.Response fails mysql.Duplicate {
     http.Response { type: "application/octet-stream", body: kept }
 }
 
+// Work at once
+
+struct Together { twice: int, text: string, picky: string, below: int }
+
+fn twice(n: int): int { mysql.one("select 2 * ?", n) catch { mysql.NoRow -> -1 } }
+
+fn picky(n: int): string fails Refused {
+    let asked = twice(n)
+    if n % 3 == 0 { fail Refused { status: 422, problem: "picky about {n}" } }
+    "fine with {asked}"
+}
+
+// Pieces that ask the database, sleep, fail, and have pieces of their own, and one that nobody waits for.
+fn together(n: int, how: string): Together fails Refused {
+    let asked = async.start(fn() { twice(n) })
+    let text = async.start(fn() {
+        time.sleep(0.002)
+        "text {n}".repeat(n % 50)
+    })
+    let failing = async.start(fn() { picky(n)? })
+    let below = async.start(fn() { async.map(0..n % 5, fn(i) { twice(i) }).sum() })
+    async.start(fn() {
+        time.sleep(0.003)
+        twice(n)
+    })
+    if how == "mistake" {
+        async.start(fn() {
+            time.sleep(0.001)
+            [n][n + 1]
+        })
+    }
+    // Then nobody hears that `failing` has failed, which is a mistake.
+    if how == "leave" { fail Refused { status: 409, problem: "left {n}" } }
+    if how == "pass" { return Together { twice: async.wait(asked), text: async.wait(text), picky: async.wait(failing)?, below: async.wait(below) } }
+    let problem = async.wait(failing) catch { Refused { problem } -> problem }
+    Together { twice: async.wait(asked), text: async.wait(text), picky: problem, below: async.wait(below) }
+}
+
+fn lanes(count: int, limit: int, bad: int, how: string): int fails Refused {
+    async.map(0..count, fn(i) {
+        if i % 3 == 1 { twice(i) } else if i % 3 == 2 { time.sleep(0.001) }
+        if i == bad && how == "fail" { fail Refused { status: 422, problem: "piece {i}" } }
+        if i == bad { [count][i + 1] } else { i * i }
+    }, limit)?.sum()
+}
+
+// What the second server says to each of these, asked at the same time.
+fn services(kinds: string): list<string> {
+    async.map(kinds.split(","), fn(kind) {
+        let answer = http.send(http.Call { url: "http://{program.args()[3]}/{kind}", seconds: 1 }) catch { http.Failed { reason } -> return "{reason}" }
+        "{answer.status} {answer.body.len}"
+    }, 3)
+}
+
+// Mistakes as values, each with a file and a lock that are open at that moment.
+
+fn risky(kind: string, path: string): string fails Refused, file.Problem {
+    file.lock(path)?
+    let reader = file.open(path)?
+    let first = file.line(reader) ?? ""
+    // Others run now, while both are open.
+    let two = twice(1)
+    match kind {
+        "division" -> "{two / (two - 2)}"
+        "place" -> [first][two]
+        "sql" -> {
+            let nothing: list<int> = mysql.query("select nothing from pep_soak_nowhere")
+            "{nothing.len}"
+        }
+        // Refused before any of it is used.
+        "memory" -> "x".repeat(300_000_000)
+        "exit" -> program.exit(two)
+        "piece" -> "{async.map(0..5, fn(i) { 10 / (twice(i) - 4) }).sum()}"
+        "taken" -> {
+            // Rolled back, as the connection is closed.
+            mysql.run("start transaction")
+            mysql.run("update pep_soak_shared set amount = amount + 1 where id = 7") catch { mysql.Duplicate -> {} }
+            [first][two]
+        }
+        _ -> {
+            file.close(reader)
+            file.unlock(path)
+            if kind == "fail" { fail Refused { status: 422, problem: first } }
+            first
+        }
+    }
+}
+
+fn attempt(kind: string, name: string): string fails file.Problem {
+    let path = "{program.args()[2]}/held-{name}"
+    file.write(path, "first\nsecond\nthird\n")?
+    let said = attempted(kind, path)?
+    // It was given back, or this would be a mistake.
+    file.lock(path)?
+    file.unlock(path)
+    file.delete(path + ".lock")?
+    file.delete(path)?
+    said
+}
+
+fn attempted(kind: string, path: string): string fails file.Problem {
+    let outcome = async.attempt(fn() { risky(kind, path)? }) catch {
+        Refused { problem } -> return "failed: {problem}"
+        file.Problem { path: where, problem } -> fail file.Problem { path: where, problem }
+    }
+    match outcome {
+        Done { value } -> "done: {value}"
+        Mistake { message } -> "mistake: {message}"
+    }
+}
+
+// One more in a file that all workers of all servers write, each when it has the lock. Nothing waits in between.
+fn count(name: string, isMistake: bool): string fails file.Problem {
+    let path = "{program.args()[2]}/../counts/{name}"
+    let outcome = async.attempt(fn() {
+        file.lock(path)?
+        let before = file.read(path)?.toInt() ?? 0
+        if isMistake { return "{before / (before - before)}" }
+        file.write(path, "{before + 1}")?
+        file.unlock(path)
+        "counted"
+    })?
+    match outcome {
+        Done { value } -> value
+        Mistake { message } -> message
+    }
+}
+
+// Transactions and jobs
+
+struct Transfer { from: int, to: int, amount: int, how: string }
+
+// In the order that the client says, so that some wait for each other, and MySQL ends one of them.
+fn transfer(request: http.Request): string fails Refused {
+    let move: Transfer = json.read(request.body) catch { json.Invalid { problem } -> fail Refused { status: 422, problem: problem } }
+    // How often it is begun, which the client counts: that many deadlocks there were.
+    let key = "transfer {shared.add("transfers", 1, 86400)}"
+    let done = mysql.transaction(fn() {
+        shared.add(key, 1, 60)
+        mysql.run("update pep_soak_shared set amount = amount - ? where id = ?", move.amount, move.from) catch { mysql.Duplicate -> {} }
+        let slept: int = mysql.one("select 0 + sleep(0.002)") catch { mysql.NoRow -> 9 }
+        mysql.run("update pep_soak_shared set amount = amount + ? where id = ?", move.amount, move.to) catch { mysql.Duplicate -> {} }
+        if move.how == "fail" { fail Refused { status: 409, problem: "not wanted" } }
+        if move.how == "mistake" { return [move.how][move.amount + slept] }
+        "moved {move.amount}"
+    }, 60)?
+    "{done}, begun {shared.count(key)}"
+}
+
+struct Job { id: int, kind: string, from: int, to: int, amount: int }
+
+fn addJob(request: http.Request): http.Response fails Refused, mysql.Duplicate {
+    let job: Job = json.read(request.body) catch { json.Invalid { problem } -> fail Refused { status: 422, problem: problem } }
+    mysql.run("insert into pep_soak_jobs (id, kind, source, target, amount, note) values (?, ?, ?, ?, ?, ?)", job.id, job.kind, job.from, job.to, job.amount, "note {job.id} ".repeat(300))?
+    http.Response { status: 202, body: "{job.id}" }
+}
+
+// Nearly all of the 256 MB that a piece can have for its `var`s, of which this uses only half, as each text has a block of 64 KB. So
+// it is a mistake when an earlier piece at this place has left some MB behind.
+fn full(): string {
+    let outcome = async.attempt(fn() {
+        let some = "x".repeat(32768)
+        var all: list<string> = []
+        for i in 0..3950 { all.push(some + "{i}") }
+        all.len
+    })
+    match outcome {
+        Done -> "full"
+        Mistake { message } -> message
+    }
+}
+
+// The number of this process, whether a piece has all of its memory, and how many connections to the database it can still use at once, which are 10.
+fn probe(isFull: bool): string fails file.Problem {
+    let ids = async.map(0..10, fn(_): int { mysql.one("select connection_id() + sleep(0.3)") catch { mysql.NoRow -> 0 } })
+    var different: map<string, bool> = []
+    for id in ids { different["{id}"] = true }
+    "{file.read("/proc/self/stat")?.split(" ")[0]} {different.len} {if isFull { full() } else { "full" }}"
+}
+
 fn answer(request: http.Request): http.Response fails Refused, mysql.Duplicate, file.Problem {
     if request.path.startsWith("/static/") {
         return http.static(request, program.args()[2] + "/../public") ?? http.Response { status: 404, body: "no file" }
     }
+    if request.path.startsWith("/files/") { return http.file(program.args()[2] + "/../public/static/large/" + request.path.slice(7), ["X-Version": version])? }
     let values = http.values(request.query)
     match request.method + " " + request.path {
         "GET /" -> http.text("Hello")
@@ -209,11 +393,31 @@ fn answer(request: http.Request): http.Response fails Refused, mysql.Duplicate, 
         "GET /hash" -> http.text(crypto.hashPassword(request.query))
         "GET /time" -> http.text(time.iso(time.read(values["at"] ?? "") ?? fail Refused { status: 422, problem: "no time" }))
         "GET /sign" -> http.text(crypto.sign(request.query, "key"))
+        "GET /version" -> http.text(version)
+        "GET /together" -> http.json(json.write(together((values["n"] ?? "").toInt() ?? 0, values["how"] ?? "")?))
+        "GET /lanes" -> http.text("{lanes((values["count"] ?? "").toInt() ?? 0, (values["limit"] ?? "").toInt() ?? 10, (values["bad"] ?? "").toInt() ?? -1, values["how"] ?? "")?}")
+        "GET /services" -> http.json(json.write(services(values["kinds"] ?? "")))
+        "GET /attempt" -> http.text(attempt(values["kind"] ?? "", values["name"] ?? "")?)
+        "GET /count" -> http.text(count(values["name"] ?? "", values["how"] == "mistake")?)
+        "POST /transfer" -> http.text(transfer(request)?)
+        "POST /jobs" -> addJob(request)?
+        "GET /patient" -> {
+            // Until a new version comes, or for a moment.
+            var rounds = 0
+            while !program.stopping() && rounds < 20 {
+                time.sleep(0.005)
+                rounds += 1
+            }
+            http.text("patient")
+        }
+        "GET /probe" -> http.text(probe(request.query == "full")?)
         _ -> fail Refused { status: 404, problem: "there is no {request.path}" }
     }
 }
 
 fn handle(request: http.Request): http.Response {
+    // The server that is replaced says which requests it has begun, as each of these has to have an answer.
+    if program.args().len > 4 { print("begun {http.header(request, "X-Id") ?? "one without a number"}") }
     answer(request) catch {
         Refused { status, problem } -> http.Response { status: status, type: "application/json", body: json.write(Wrong { problem: problem }) }
         mysql.Duplicate -> http.Response { status: 409, body: "there already" }
