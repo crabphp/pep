@@ -2915,3 +2915,125 @@ test "a" { assert test.runn().status == 0 }
 ----
 1:19 There is no such thing in `test`. It has `run`.
 Write: test.run
+====
+# A `$` before a name, as in PHP, where there is such a variable.
+struct User { name: string }
+let name = "Dau"
+let user = User { name }
+print("Hello $name")
+print("Hello $user->name, \"$name\" {name.upper()} $total $5 $")
+print("$names $5 $total US$ $2y$name1 $" + 'Hello $name')
+print('''
+    $name
+    ''')
+print("""
+    Hello $5
+    $name
+    """)
+fn f(id: int): string { "$name $id" }
+let g = fn(x: int): string { "$name" }
+let sql: mysql.Sql = "select * from users where name = $name"
+----
+4:7 A value in a text stands in `{ }`, and `$name` would be shown as it is. For a plain `$name` use a text in `'`.
+Write: "Hello {name}"
+5:7 A value in a text stands in `{ }`, and `$user` would be shown as it is. For a plain `$user` use a text in `'`.
+Write: "Hello {user.name}, \"{name}\" {name.upper()} $total $5 $"
+10:7 A value in a text stands in `{ }`, and `$name` would be shown as it is. For a plain `$name` use a text in `'`.
+Write: {name}
+14:25 A value in a text stands in `{ }`, and `$id` would be shown as it is. For a plain `$id` use a text in `'`.
+Write: "$name {id}"
+15:30 A value in a text stands in `{ }`, and `$name` would be shown as it is. For a plain `$name` use a text in `'`.
+Write: "{name}"
+16:22 `$name` in a statement is no value, and would be sent as it is. A value is a `?` there, and comes after the statement.
+Write: "... = ?", name
+====
+# A text has no keys.
+fn handle(request: http.Request): http.Response {
+    let head = request.head
+    let text = request.path
+    let accept = head["Accept"]
+    let cookie = request.head["Cookie"]
+    let page = request.query["page"]
+    let title = request.body["title"]
+    let body = http.text("a").body["title"]
+    let key = text["key"]
+    http.text(text[0])
+}
+----
+4:22 Only a map has keys, and this is a `string`. `http.header` reads one header of a request.
+Write: http.header(request, "Accept")
+5:30 Only a map has keys, and this is a `string`. `http.header` reads one header of a request.
+Write: http.header(request, "Cookie")
+6:29 Only a map has keys, and this is a `string`. `http.values` makes a map of a query.
+Write: http.values(request.query)["page"]
+7:29 Only a map has keys, and this is a `string`. `http.fields` makes a map of the form that a request has sent.
+Write: http.fields(request)["title"]
+8:35 Only a map has keys, and this is a `string`. A text has `slice(from, to)` for a part of it, by numbers, and `indexOf(part)` for where something starts.
+9:19 Only a map has keys, and this is a `string`. A text has `slice(from, to)` for a part of it, by numbers, and `indexOf(part)` for where something starts.
+10:19 Only a list has items and a map has keys, and this is a `string`.
+Write: text.slice(0, 1)
+====
+# An empty list or map has the type of the other sides.
+let known = ["a"]
+let names = if known.len == 5 { [] } else { known }
+let all = match known.len { 5 -> [], 6 -> { [] }, _ -> [1: "a"] }
+let more = if known.len == 5 { [] } else if known.len == 6 { known } else { [] }
+print(names.len + all.len + more.len)
+let nothing = if known.len == 5 { [] } else { [] }
+let wrong = if known.len == 5 { [] } else { unknown }
+let two = match known.len { 5 -> [], 6 -> known, _ -> [1] }
+let gone = if known.len == 5 { [] } else { program.exit(1) }
+----
+6:35 An empty list or map does not tell what goes in it. Write the type.
+Write: let names: list<string> = []
+7:45 There is nothing called `unknown`.
+8:50 This arm gives a `list<int>`, and those before it a `list<string>`.
+9:32 An empty list or map does not tell what goes in it. Write the type.
+Write: let names: list<string> = []
+====
+# A query or a form has only names and texts.
+struct P { x: int }
+struct F { p: P }
+let read: json.Read<F> = http.readValues("a=b")
+----
+3:26 `http.readValues` does not work with `T` as `F`. The field `p` is `P`, and a query or a form has only texts. A field can be a `string`, an `int`, a `float`, a `bool`, an enum without data or a list of one of these, also with a `?`.
+====
+struct F { n: int, p: list<int?> }
+let read: json.Read<F> = http.readValues("a=b")
+----
+2:26 `http.readValues` does not work with `T` as `F`. The field `p` is a `list<int?>`, and a query or a form has only texts. A field can be a `string`, an `int`, a `float`, a `bool`, an enum without data or a list of one of these, also with a `?`.
+Write: p: list<int>
+====
+struct F { p: json.Field<int> }
+let read: json.Read<F> = http.readValues("a=b")
+----
+2:26 `http.readValues` does not work with `T` as `F`. The field `p` is `json.Field<int>`, and a query or a form has only texts. A field can be a `string`, an `int`, a `float`, a `bool`, an enum without data or a list of one of these, also with a `?`.
+Write: p: int?
+====
+struct F { p: map<string, int> }
+let read: json.Read<F> = http.readValues("a=b")
+----
+2:26 `http.readValues` does not work with `T` as `F`. The field `p` is a `map<string, int>`, and a query or a form has only texts. A field can be a `string`, an `int`, a `float`, a `bool`, an enum without data or a list of one of these, also with a `?`.
+====
+enum E { A, B { x: int } }
+struct F { p: E? }
+let read: json.Read<F> = http.readValues("a=b")
+----
+3:26 `http.readValues` does not work with `T` as `F`. The field `p` is `E?`, and a query or a form has only texts. A field can be a `string`, an `int`, a `float`, a `bool`, an enum without data or a list of one of these, also with a `?`.
+====
+struct F { }
+let read: json.Read<F> = http.readValues("a=b")
+----
+2:26 `http.readValues` does not work with `T` as `F`. A query and a form have a name for each value, so they become a struct with a field for each, and not `F`.
+Write: struct Filter { search: string?, page: int = 1 }
+====
+let read: json.Read<int> = http.readValues("a=b")
+let map: map<string, string> = http.readValues("a=b")
+let nobody = http.readValues("a=b")
+----
+1:28 `http.readValues` does not work with `T` as an `int`. A query and a form have a name for each value, so they become a struct with a field for each, and not an `int`.
+Write: struct Filter { search: string?, page: int = 1 }
+2:32 Nothing here says what `T` of `http.readValues` is. Write the type on the `let`.
+Write: let value: json.Read<int> = http.readValues(...)
+3:14 Nothing here says what `T` of `http.readValues` is. Write the type on the `let`.
+Write: let value: json.Read<int> = http.readValues(...)

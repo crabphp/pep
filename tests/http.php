@@ -25,11 +25,14 @@ function same(string $name, mixed $expected, mixed $actual): void
     }
 }
 
-/** @return resource */
-function connect(int $port = PORT)
+/**
+ * @param int $patience For how many seconds it waits for an answer. A password hash takes long on a machine that has much else to do.
+ * @return resource
+ */
+function connect(int $port = PORT, int $patience = 5)
 {
     $socket = stream_socket_client("tcp://127.0.0.1:{$port}", $code, $message, 3) ?: throw new RuntimeException($message);
-    stream_set_timeout($socket, 5);
+    stream_set_timeout($socket, $patience);
 
     return $socket;
 }
@@ -274,7 +277,7 @@ same('4,000 requests with 2,000 mistakes leave no memory behind', true, $memory(
 same('the workers are the same', $before, $workers());
 same('the mistake is in the log', true, str_contains((string) file_get_contents("{$directory}/log"), 'server.pep:11:9  There is no place '));
 // Ending the program is such a mistake too, also after waiting. Others in the same worker get their answers.
-$sockets = array_map(static fn(): mixed => connect(), range(1, 60));
+$sockets = array_map(static fn(): mixed => connect(patience: 60), range(1, 60));
 foreach ($sockets as $index => $socket) {
     fwrite($socket, $get(['/exit?0', '/turns', '/late-exit', '/hash?a'][$index % 4]) . $get('/after'));
 }
@@ -289,11 +292,11 @@ foreach (['program.exit(number', 'program.exit(3)'] as $text) {
     same("the log names the line of {$text}", 15, preg_match_all("/server\.pep:{$line($text)}:\d+  `program\.exit` inside a request would end those of others too\..* A server is stopped from outside, with Ctrl\+C or a TERM signal\.$/m", (string) file_get_contents("{$directory}/log")));
 }
 // Two that wait for each other in the same worker, and both make a mistake with the library after that.
-$sockets = array_map(static fn(): mixed => connect(), range(1, 8));
+$sockets = array_map(static fn(): mixed => connect(patience: 60), range(1, 8));
 foreach ($sockets as $index => $socket) {
     fwrite($socket, $get($index % 2 === 0 ? '/wait?5' : '/hash?a'));
 }
-same('mistakes with the library after waiting', [500, 200, 500, 200, 500, 200, 500, 200], array_map(static fn(mixed $socket): int => response($socket)[0], $sockets));
+same('mistakes with the library after waiting', [500, 200, 500, 200, 500, 200, 500, 200], array_map(static fn(mixed $socket): ?int => response($socket)[0] ?? null, $sockets));
 $line = substr_count(strstr((string) file_get_contents(__DIR__ . '/server.pep'), '/wait', true) ?: '', "\n") + 1;
 same('they name the line that called it', 4, preg_match_all("/server\.pep:{$line}:\d+  crypto\.random needs the smaller number first\.$/m", (string) file_get_contents("{$directory}/log")));
 

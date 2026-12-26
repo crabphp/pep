@@ -1556,6 +1556,69 @@ fn @json_no_items(): int {
     list
 }
 
+// Reading a query or a form: see form() in Runtime.php. What is wrong is written down as for JSON.
+//
+// Those that read one value give what the type with a `?` has in memory, and 0 when it does not fit. `index` is the place in
+// a list, or -1.
+
+// What comes after the `=`, which may not be there. The name before it is no longer needed.
+fn @form_value(mark: int, from: int, part: int, size: int): int {
+    @release(mark)
+    if part == size { @word("") } else { @url_decoded(from + part + 1, size - part - 1, 1) }
+}
+
+// Puts a text into a list, which doubles when it is full, at 8, 16 and so on. 0 is one without any.
+fn @form_add(list: int, text: int): int {
+    let count = if list == 0 { 0 } else { @load(list + 8) }
+    var target = list
+    if count == 0 || (count >= 8 && @and(count, count - 1) == 0) {
+        target = @scratch(16 + (if count == 0 { 8 } else { count * 2 }) * 8)
+        @store(target, 0)
+        if count != 0 { @copy(target + 16, list + 16, count * 8) }
+    }
+    @set_item(target, count, text)
+    @store(target + 8, count + 1)
+    target
+}
+
+// After 100 there is no room for more.
+fn @form_note(field: int, problem: int) {
+    if @get(52) == 0 || @load(@get(52)) < 100 { @json_note(field, problem) }
+}
+
+fn @form_wrong(text: int, field: int, index: int, problem: int): int {
+    let place = if index < 0 { field } else { @join(@join(@join(field, @word("[")), @int_text(index)), @word("]")) }
+    @form_note(place, if @is_utf8(text + 16, @load(text + 8)) { problem } else { @word("is not valid UTF-8") })
+    0
+}
+
+fn @form_text(text: int, field: int, index: int): int {
+    if @is_utf8(text + 16, @load(text + 8)) { text } else { @form_wrong(text, field, index, 0) }
+}
+
+fn @form_int(text: int, field: int, index: int): int {
+    let place = @to_int(text)
+    if place != 0 { return place }
+    let length = @load(text + 8)
+    var from = if @load_byte(text + 16) == 45 { 1 } else { 0 }
+    let first = from
+    while from < length && @load_byte(text + 16 + from) >= 48 && @load_byte(text + 16 + from) <= 57 { from += 1 }
+    @form_wrong(text, field, index, @word(if from == length && from > first { "is too large a number" } else { "needs a whole number" }))
+}
+
+fn @form_float(text: int, field: int, index: int): int {
+    let place = @to_float(text)
+    if place != 0 { return place }
+    @form_wrong(text, field, index, @word(if @is_float(text + 16, text + 16 + @load(text + 8)) { "is too large a number" } else { "needs a number" }))
+}
+
+// A checkbox of a form sends `on`.
+fn @form_bool(text: int, field: int, index: int): int {
+    let isTrue = @same_text(text, @word("true")) == 1 || @same_text(text, @word("on")) == 1 || @same_text(text, @word("1")) == 1
+    if isTrue || @same_text(text, @word("false")) == 1 || @same_text(text, @word("off")) == 1 || @same_text(text, @word("0")) == 1 { return @maybe_number(if isTrue { 1 } else { 0 }) }
+    @form_wrong(text, field, index, @word("needs true or false"))
+}
+
 // A value in a row that is not what its field can be. Ends the request, with the place of the statement.
 fn @column_stop(name: int, problem: int) {
     let place = @load(@get(46) + 192)

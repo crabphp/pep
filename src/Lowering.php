@@ -1988,6 +1988,13 @@ final class Lowering
             $this->writeJson($node, $result);
             return;
         }
+        if ($node->function === '@http_read_values') {
+            $type = $this->type($node);
+            $this->read[] = $type;
+            $this->called[Runtime::readForm($type)] = true;
+            $this->add(new Ir\Call($result ?? $this->allocate($type), Runtime::readForm($type), $this->operands($node->arguments)));
+            return;
+        }
         if ($node->function === 'mysql.run') {
             // The compiler has seen that it cannot fail, or this would be in callThatFails().
             [, $arguments] = $this->statementCall($node);

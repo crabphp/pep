@@ -270,3 +270,27 @@ foreach (['as it is' => 0, 'with junk in freed memory' => 2] as $kind => $checki
     same("what is known of many at once, {$kind}", [], array_slice($wrong, 0, 1));
     same("nothing is known outside of a request, {$kind}", true, str_starts_with($stop($answers), "before true\n"));
 }
+
+// When a request came in: for a handler, after a mistake in one, and for what the server refuses. Others may come while it waits.
+[$answers, $port] = $start(<<<'PEP'
+    fn took(): string { "{(time.microseconds() - http.askedAt()) / 1000}" }
+    fn handle(request: http.Request): http.Response {
+        if request.path == "/now" { return http.text(took()) }
+        time.sleep(0.3)
+        if request.path == "/mistake" { return http.text([""][request.path.len]) }
+        http.text(took())
+    }
+    print("outside {(time.microseconds() - http.askedAt()).abs() < 1000000}")
+    http.serve("ADDRESS", handle, http.Settings { problem: fn(status, reason) { http.text(took()) } })?
+    PEP, 0);
+$sockets = [];
+foreach (['/slow', '/now', '/mistake', '/slow', '/now'] as $path) {
+    $sockets[] = $socket = connect($port);
+    fwrite($socket, $get($path) . "nonsense\r\n\r\n");
+    usleep(50_000);
+}
+$between = static fn(mixed $took, int $least): bool => is_numeric($took) && $took >= $least && $took < $least + 2000;
+$answered = array_map(static fn(mixed $socket): array => [response($socket), response($socket)], $sockets);
+same('when a request came in', [[200, true], [200, true], [500, true], [200, true], [200, true]], array_map(static fn(int $i): array => [$answered[$i][0][0], $between($answered[$i][0][2], $i === 1 || $i === 4 ? 0 : 300)], range(0, 4)));
+same('when one came in that is refused', array_fill(0, 5, [400, true]), array_map(static fn(array $both): array => [$both[1][0], $between($both[1][2], 0)], $answered));
+same('outside of a request it is now', true, str_starts_with($stop($answers), "outside true\n"));
