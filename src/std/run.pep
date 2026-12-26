@@ -26,7 +26,8 @@ fn program.run(command: string, arguments: list<string> = [], input: string = ""
 fn test.run(arguments: list<string> = [], input: string = "", env: map<string, string> = []): program.Result {
     if @get(29) == 0 { @stop(@place(@word("")), @word("`test.run` works only in a test. Elsewhere `program.run` runs another program.")) }
     // This program once more, with a name that @test_script knows.
-    @run(["/proc/self/exe"], @script_name(), arguments, input, env, 104857600) catch {
+    let moved = if @test_moved() == 0 { env } else { env.merged(["PEP_TEST_MOVED": "{@test_moved()}"]) }
+    @run(["/proc/self/exe"], @script_name(), arguments, input, moved, 104857600) catch {
         program.Problem { problem } -> {
             @stop(@place(@word("")), @word("The script did not run: {problem}."))
             program.Result { status: 1, output: "", errors: "" }

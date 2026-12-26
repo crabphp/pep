@@ -4,7 +4,11 @@
 // `weekday` is 1 for Monday to 7 for Sunday. time.from does not look at it.
 struct time.Date { year: int, month: int = 1, day: int = 1, hour: int = 0, minute: int = 0, second: int = 0, weekday: int = 0 }
 
-fn time.now(): int { @time_of(0) / 1000 }
+// A test can move it: see clock.pep.
+fn time.now(): int {
+    // TEST: if @test_moved() != 0 { return @time_of(0) / 1000 + @test_moved() }
+    @time_of(0) / 1000
+}
 
 // For how long something took: it only goes forward, and starts anywhere.
 fn time.milliseconds(): int { @time_of(1) }

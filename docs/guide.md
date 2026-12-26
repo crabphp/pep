@@ -21,7 +21,7 @@ print(2 > 1)         // -> true
 - [Match](#match), [if](#if), [loops](#loops): `match`, `for`, `while`, `break`, `continue`
 - [Functions](#functions): defaults, [as values](#functions-as-values), [`type`](#names-for-types), [`<T>`](#types-for-any-type), [that remember](#functions-that-remember)
 - [Failures](#failures): `error`, `fail`, `fails`, `catch`, `?`; [cleaning up](#cleaning-up): `defer`
-- [Tests](#tests): `test`, `assert`, `pep test`, `test.run`
+- [Tests](#tests): `test`, `assert`, `pep test`, `test.run`; [the time](#the-time-in-a-test): `test.setTime`, `test.forward`
 - [More than one file](#more-than-one-file): `use`, `pub`
 - [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; `file.lock`, `file.unlock`
 - [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.Invalid`
@@ -1024,6 +1024,37 @@ test "wrong use says how" {
 ```
 
 It runs in the same folder as the test, with the same environment and what `env` adds. It works only in a test, and waits until the script is over, so for a server take [`http.start`](#testing-a-handler). When a test ends, everything that it has started is ended too.
+
+### The time in a test
+
+What expires is tested without waiting. `test.forward(seconds)` lets so many seconds pass at once, and `test.setTime(moment)` makes it another moment, also an earlier one:
+
+```pep
+fn isOver(ends: int): bool { ends <= time.now() }
+
+test "a session ends after 30 minutes" {
+    let ends = time.now() + 30 * 60
+    shared.put("session", "Dau", 30 * 60)
+    test.forward(29 * 60)
+    assert !isOver(ends)
+    assert shared.text("session") == "Dau"
+    test.forward(2 * 60)
+    assert isOver(ends)
+    assert shared.text("session") == none
+}
+
+test "at the end of the year" {
+    test.setTime(time.read("2026-12-31T23:59:50Z") ?? 0)
+    assert time.text(time.now()).startsWith("2026-12-31")
+    test.forward(10)
+    assert time.date(time.now()).year == 2027
+}
+```
+
+- The clock goes on from there. It is that of `time.now()`, of all that [`shared`](#what-all-workers-share) keeps for a time, and of a date in a [`Retry-After`](#calling-other-services). The servers that the test started with `http.start` follow it at once, and a script that `test.run` starts has it too.
+- All others stay as they are: `time.milliseconds()`, `time.microseconds()` and `http.askedAt()`, the time limits of a server and of a call, the log and the `Date` of an answer, the dates of certificates, and `file.changed`. A `time.sleep` still sleeps, for the real time.
+- MySQL has its own clock: `now()` in a statement does not follow. So give it the time as a value: `where ends > ?` with `time.now()`.
+- The next test starts with the real time. Outside of a test both are a mistake.
 
 ### Many files
 

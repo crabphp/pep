@@ -5,7 +5,8 @@
 //
 // Words of the runtime: 10 how many tests there were, 11 how many passed, 29 a page that all processes of a test share.
 // That has 0 whether http.setClient set who asks, 8 the port, 16 the length and 24 the bytes of the address, 64 one more than
-// the number of the file with what the servers printed, or 0, 72 how many processes those have and from 80 on which.
+// the number of the file with what the servers printed, or 0, 72 how many processes those have and from 80 on which,
+// 4088 how many seconds test.setTime and test.forward have moved the clock.
 
 // Such a program can also be the script of its file: test.run starts it once more, with this in the place of its name.
 fn @script_name(): string { "the script of a test" }
@@ -65,6 +66,25 @@ fn @test_run(code: int, name: string) {
     } else {
         print("FAILED  {name}" + if status % 128 != 0 { ": ended by signal {status % 128}" } else { "" })
     }
+}
+
+// How many seconds the clock of this test is ahead of the real one. The script that test.run starts has it from its environment.
+fn @test_moved(): int {
+    if @get(29) != 0 { return @load(@get(29) + 4088) }
+    let mark = @get(0)
+    let name = @word("PEP_TEST_MOVED=") + 16
+    var at = @get(9) + 16 + @load(@get(9)) * 8
+    var moved = 0
+    while @load(at) != 0 {
+        let from = @load(at)
+        if @find_byte(from, 0, 15) == 15 && @equal(from, name, 15) == 1 {
+            let number = @to_int(@copied_text(from + 15, @find_byte(from + 15, 0, 20)))
+            if number != 0 { moved = @load(number) }
+        }
+        at += 8
+    }
+    @set(0, mark)
+    moved
 }
 
 // The numbers of the processes whose parent this one is. None when Linux does not say.

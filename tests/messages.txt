@@ -2913,7 +2913,7 @@ Write: file.lock(...)?
 ====
 test "a" { assert test.runn().status == 0 }
 ----
-1:19 There is no such thing in `test`. It has `run`.
+1:19 There is no such thing in `test`. It has `run`, `setTime` and `forward`.
 Write: test.run
 ====
 # A `$` before a name, as in PHP, where there is such a variable.
@@ -3104,3 +3104,9 @@ Write: file.setMode("a", "600")?
 Write: "600"
 3:1 There is no function `filemtime`.
 Write: file.changed("a")?
+====
+test "a" { test.setTime("2026-12-25") }
+test "b" { test.advance(5) }
+----
+1:25 `test.setTime` needs an `int`, and this is a `string`.
+2:12 There is no such thing in `test`. It has `run`, `setTime` and `forward`.

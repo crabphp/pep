@@ -12,10 +12,10 @@ use Pep\Ast\Node;
 final class Library
 {
     /** What a part needs from others. Those that are not in Lexer::MODULES are only for them. */
-    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'http' => ['watch'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash'], 'lines' => ['file'], 'form' => ['http', 'json', 'fields'], 'run' => ['file', 'program', 'test'], 'options' => ['program', 'json', 'fields'], 'csv' => ['json', 'fields']];
+    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'http' => ['watch'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash', 'time'], 'lines' => ['file'], 'form' => ['http', 'json', 'fields'], 'run' => ['file', 'program', 'test'], 'options' => ['program', 'json', 'fields'], 'csv' => ['json', 'fields'], 'clock' => ['time', 'test']];
 
     /** Other files of a part, as most programs with a server ask nobody else anything: the names in one bring it along. */
-    private const array MORE = ['file' => ['lines'], 'http' => ['client', 'beside', 'form'], 'json' => ['fields'], 'mysql' => ['values'], 'program' => ['lines', 'run', 'options'], 'test' => ['run']];
+    private const array MORE = ['file' => ['lines'], 'http' => ['client', 'beside', 'form'], 'json' => ['fields'], 'mysql' => ['values'], 'program' => ['lines', 'run', 'options'], 'test' => ['run', 'clock']];
 
     /** What the compiler makes itself: see Checker and Runtime. */
     private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run', 'Sql']];

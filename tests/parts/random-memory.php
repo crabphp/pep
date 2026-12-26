@@ -242,15 +242,15 @@ final class RandomMemory
         var line = csv.line([s.t, "{s.n}", s.o ?? "", "x", "{s.f}"] + s.l)
         var header = ["t", "n", "o", "", "f"]
         for x in s.l { header.push(x + "?") }
-        var one: Flat = csv.read(line, header, s.n) catch { _ -> program.exit(9) }
-        let old = one
+        var cells: Flat = csv.read(line, header, s.n) catch { _ -> program.exit(9) }
+        let old = cells
         header.push(s.t + "?")
         let wrong: Flat = csv.read(line, header, s.n) catch { csv.Invalid { problem, record } -> Flat { t: problem, n: record, f: 1, o: s.o } }
         line = s.t + "\""
         let all = csv.fields(line) catch { csv.Invalid { problem } -> [problem] }
-        one.t += "gone"
-        one = Flat { ...old, t: all[0] + s.t }
-        if !one.t.contains("field ") || !wrong.t.contains("and the header {header.len}") || wrong.n != s.n || (s.o != "" && old.o != s.o) { program.exit(9) }
+        cells.t += "gone"
+        cells = Flat { ...old, t: all[0] + s.t }
+        if !cells.t.contains("field ") || !wrong.t.contains("and the header {header.len}") || wrong.n != s.n || (s.o != "" && old.o != s.o) { program.exit(9) }
         placed(S { t: old.t, n: old.n, f: old.f, l: s.l, o: s.o })
         }
         fn opted(s: S): S {

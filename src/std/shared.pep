@@ -152,6 +152,8 @@ fn @shared_unlock(lock: int) {
 // them behind, as Linux needs up to 1 us to read the exact one on some machines.
 fn @shared_now(page: int): int {
     @call(228, 6, page + 160, 0)
+    // A test can move the time, also back. It stays above 0, which is that of a row with nothing in it.
+    // TEST: @store(page + 160, @load(page + 160) + @test_moved() + 4102444800)
     @load(page + 160) * 1000 + @load(page + 168) / 1000000
 }
 
