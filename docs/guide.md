@@ -16,7 +16,7 @@ print(2 > 1)         // -> true
 - [Types](#types), [variables](#variables), [operators](#operators): `let`, `var`, `const`, `==`, `&&`, `??`
 - [Whole numbers](#whole-numbers) and [floats](#floats): `int`, `float`, `%`, `&`, `<<`, `round`, `format`, `toInt`, `toFloat`, `math.pi`, `math.e`
 - [Text](#text): `split`, `trim`, `slice`, `indexOf`, `replace`, `lines`, `padLeft`; as [bytes](#bytes-and-the-web): `base64`, `hex`, `urlEncode`, `escapeHtml`, `isUtf8`
-- [Lists](#lists) and [maps](#maps): `push`, `get`, `sorted`, `map`, `filter`, `find`, `has`, `merged`, `keys`
+- [Lists](#lists) and [maps](#maps): `0..5`, `push`, `get`, `sorted`, `map`, `filter`, `find`, `has`, `merged`, `keys`
 - [Structs](#structs), [missing values](#missing-values), [enums](#enums): `...`, `?`, `none`, `if let`
 - [Match](#match), [if](#if), [loops](#loops): `match`, `for`, `while`, `break`, `continue`
 - [Functions](#functions): defaults, [as values](#functions-as-values), [`type`](#names-for-types), [`<T>`](#types-for-any-type), [that remember](#functions-that-remember), [`never`](#functions-that-do-not-come-back)
@@ -303,6 +303,7 @@ print(prices.indexOf(3) ?? -1)       // -> 1
 
 - `push`, `insert(at, item)`, `pop`, `remove(at)`, `clear` and `+=` change the list. All others leave it as it is and give something new.
 - `+`, `slice` (as for a string), `reversed`, `contains` and `indexOf` work on lists of anything. `sorted`, `unique`, `min` and `max` are for `int`, `float` and `string`, and `sum` is for numbers. `sorted` puts anything in order when it gets a [function](#functions-as-values), and `map`, `filter`, `find`, `any` and `all` need one.
+- `0..5` is the list `[0, 1, 2, 3, 4]`, wherever a value can stand, with any `int` on both sides. Before a point it takes parentheses: `(1..n + 1).map(fn(i) { "row {i}" })`. It is empty when the second number is not the larger one. To do something five times at once write [`async.map(0..5, fn(i) { ... })`](#work-that-runs-at-once).
 - `insert` can also put an item right after the last one: `insert(list.len, item)`. Any other place that is not there stops the program.
 
 When it is not sure that there is one, `get`, `first`, `last`, `min` and `max` give an item, and `pop` and `remove` take one out. All may give nothing, so they give a `string?` here:
@@ -559,7 +560,7 @@ print(price)         // -> 10
 
 ## Loops
 
-`0..3` is 0, 1 and 2. `break` and `continue` work in both loops.
+`0..3` is 0, 1 and 2. In a `for` it only counts, and makes no [list](#lists). `break` and `continue` work in both loops.
 
 ```pep
 for i in 0..3 {
@@ -1448,7 +1449,7 @@ print("Bye")
 - `time.sleep` comes back early for who has asked: at that moment, or right away when the signal came between `program.stopping()` and the sleep. So the loop above ends within a moment. Only once: a sleep that begins later takes its time.
 - **Who has not asked sleeps on.** Each `async.attempt`, `mysql.transaction` and [piece of work](#work-that-runs-at-once) asks for itself, so the pauses of the job in the loop above are whole. A function that the loop calls without one of these is part of the loop.
 - Nothing else is broken off: a query, a call to another service, another program, or reading a line, which waits for the next one. The programs that `program.run` has started get a Ctrl+C too, as they belong to the same terminal, but not a TERM.
-- All pieces see the same. For some jobs at once write `async.map([1, 2, 3], fn(_) { lane() })`, with the loop in `lane`.
+- All pieces see the same. For three jobs at once write `async.map(0..3, fn(_) { lane() })`, with the loop in `lane`.
 - In a request it is true once the server stops or a new version takes over, for a handler that waits for something to happen. The server finishes requests by itself, so all others need not ask. After `http.serve` it is true as well.
 - A HUP or INT that whoever started the program has switched off, as `nohup` does, stays off.
 

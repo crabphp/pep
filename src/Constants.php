@@ -35,6 +35,7 @@ use Pep\Ast\Not;
 use Pep\Ast\Parameter;
 use Pep\Ast\Pattern;
 use Pep\Ast\Propagate;
+use Pep\Ast\Range;
 use Pep\Ast\StructDeclaration;
 use Pep\Ast\StructOf;
 use Pep\Ast\Text;
@@ -331,7 +332,7 @@ final class Constants
                 'A constant is worked out before the program runs, so nothing can be called in it. Let a function give the value, or use a `let` where only the script needs it.',
                 "fn {$name}(): {$type} { ... }",
             ),
-            $node instanceof ListOf, $node instanceof MapOf, $node instanceof StructOf, $node instanceof VariantOf => throw new Problem(
+            $node instanceof ListOf, $node instanceof Range, $node instanceof MapOf, $node instanceof StructOf, $node instanceof VariantOf => throw new Problem(
                 $node->position,
                 self::WHAT . ' Any other value would be made anew wherever it is used, so let a function give it.',
                 "fn {$name}(): " . ($type === '...' ? self::typeOf($node) : $type) . ' { ' . self::short($node) . ' }',
@@ -355,6 +356,7 @@ final class Constants
             $node instanceof StructOf => $node->struct,
             $node instanceof VariantOf => $node->enum,
             $node instanceof ListOf && $node->items !== [] => 'list<' . self::typeOf($node->items[0]) . '>',
+            $node instanceof Range => 'list<int>',
             $node instanceof MapOf => 'map<' . self::typeOf($node->entries[0][0]) . ', ' . self::typeOf($node->entries[0][1]) . '>',
             default => '...',
         };

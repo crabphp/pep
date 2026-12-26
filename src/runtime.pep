@@ -891,6 +891,18 @@ fn @some_items(list: int, from: int, to: int): int {
     new
 }
 
+// `from..to` as a value.
+fn @range(from: int, to: int): int {
+    // Halves, as the difference may be too large a number.
+    if to / 2 - from / 2 > 4294967296 { @no_memory() }
+    let length = if to > from { to - from } else { 0 }
+    let list = @scratch(16 + length * 8)
+    @store(list, 0)
+    @store(list + 8, length)
+    for i in 0..length { @set_item(list, i, from + i) }
+    list
+}
+
 fn @reversed_list(list: int): int {
     let length = @load(list + 8)
     let new = @some_items(list, 0, length)

@@ -47,6 +47,7 @@ use Pep\Ast\OrElse;
 use Pep\Ast\Parameter;
 use Pep\Ast\Pattern;
 use Pep\Ast\Propagate;
+use Pep\Ast\Range;
 use Pep\Ast\ReturnResult;
 use Pep\Ast\StructDeclaration;
 use Pep\Ast\StructOf;
@@ -1003,8 +1004,7 @@ class Checker
                 return Type::never();
             }
         } elseif ($node instanceof ForRange) {
-            $this->expect($node->from, Type::int(), 'The start of a range');
-            $this->expect($node->to, Type::int(), 'The end of a range');
+            $this->range($node);
             $outside = $this->variables;
             $this->declare($node->name, $node->position, Type::int(), false);
             $this->loop($node->body);
@@ -1684,7 +1684,7 @@ class Checker
     private function refuseIdle(Block $body, string $before): void
     {
         $only = count($body->statements) === 1 ? $body->statements[0] : null;
-        if ($only instanceof Nothing || $only instanceof Name || $only instanceof Integer || $only instanceof Decimal || $only instanceof Boolean || $only instanceof Text || $only instanceof ListOf) {
+        if ($only instanceof Nothing || $only instanceof Name || $only instanceof Integer || $only instanceof Decimal || $only instanceof Boolean || $only instanceof Text || $only instanceof ListOf || $only instanceof Range) {
             throw new Problem($only->position, 'Nothing takes the value of this arm. One that does nothing is `{}`.', "{$before} -> {}");
         }
     }
@@ -2159,6 +2159,7 @@ class Checker
             $node instanceof Negate => $this->number($node->operand, '`-`'),
             $node instanceof Not => $this->expect($node->operand, Type::bool(), '`!`'),
             $node instanceof Invert => $this->expect($node->operand, Type::int(), '`~`'),
+            $node instanceof Range => $this->range($node),
             $node instanceof Binary => $this->binary($node, $expected),
             $node instanceof Logic => $this->both($node->left, $node->right, Type::bool(), $node->and ? '`&&`' : '`||`'),
             $node instanceof Compare => $this->compare($node),
@@ -2257,6 +2258,14 @@ class Checker
         $isSame = $isSame && $type->function === null && (!self::isSql($type) || self::isPiece($right) || self::isSql($this->value($right)));
 
         return [$type, $this->value($right, $isSame || $type->item !== null ? $type : null)];
+    }
+
+    private function range(Range|ForRange $node): Type
+    {
+        $this->expect($node->from, Type::int(), 'The start of a range');
+        $this->expect($node->to, Type::int(), 'The end of a range');
+
+        return Type::list(Type::int());
     }
 
     protected function isWritten(Expression $node): bool
@@ -2681,6 +2690,9 @@ class Checker
 
             // Any key may not be there.
             return $this->maybeItem($list->value);
+        }
+        if ($node->index instanceof Range && ($list === Type::string() || $list->item !== null)) {
+            throw Habits::partOf($node->list, $node->index);
         }
         if ($list === Type::string() && $this->value($node->index) === Type::string()) {
             throw Habits::keyOfText($node, $node->list instanceof Field && $this->value($node->list->object) === ($this->structs['http.Request'] ?? null));

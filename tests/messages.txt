@@ -3391,3 +3391,39 @@ fn once(work: fn(): int fails E): int fails E { work()? }
 ----
 1:31 There is no error `E`. When it is to stand for whatever another function fails with, it has to be in the `< >` behind the name of this one.
 Write: fn retry<E>(...) fails E {
+====
+# A range as a list.
+let a: list<int> = [0..5]
+----
+1:20 A range is a list of numbers already, without `[ ]`.
+Write: 0..5
+====
+const all = 1..5 * 2
+----
+1:14 A constant is an `int`, a `float`, a `bool` or a `string`. Any other value would be made anew wherever it is used, so let a function give it.
+Write: fn all(): list<int> { 1..5 * 2 }
+====
+let names = ["a", "b", "c"]
+print(names[0..names.len - 1])
+----
+2:14 Between `[ ]` stands one place. A part comes from `slice(from, to)`, also without the item at `to`.
+Write: names.slice(0, names.len - 1)
+====
+print("abc"[0..2])
+----
+1:14 Between `[ ]` stands one place. A part comes from `slice(from, to)`, also without the item at `to`.
+Write: "abc".slice(0, 2)
+====
+let all = 0..2.5
+----
+1:14 The end of a range needs an `int`, and this is a `float`.
+Write: 2.5.toInt()
+====
+print((0..5).size())
+----
+1:14 A `list<int>` has no `size(...)`.
+Write: (0..5).len
+====
+let a: list<float> = 0..5
+----
+1:23 `a` is a `list<float>`, but this is a `list<int>`.

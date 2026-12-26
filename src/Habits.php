@@ -18,6 +18,7 @@ use Pep\Ast\Name;
 use Pep\Ast\Negate;
 use Pep\Ast\Parameter;
 use Pep\Ast\Propagate;
+use Pep\Ast\Range;
 use Pep\Ast\StructOf;
 use Pep\Ast\Text;
 use Pep\Ast\VariantOf;
@@ -155,7 +156,7 @@ final class Habits
         if ($type === Type::bool()) {
             return $name === 'toInt' ? 'if ' . self::calculated($object) . ' { 1 } else { 0 }' : null;
         }
-        $self = self::text($object);
+        $self = $object instanceof Range ? self::owner($object) : self::text($object);
         $given = array_map(self::text(...), $arguments);
         if ($name === 'substr' && $type === Type::string()) {
             return self::filled('$0.slice(' . self::fromAndLength($arguments, 0) . ')', $self, $given);
@@ -306,6 +307,12 @@ final class Habits
         }, $write);
     }
 
+    /** `names[0..2]`, as in Rust. */
+    public static function partOf(Expression $list, Range $part): Problem
+    {
+        return new Problem($part->position, 'Between `[ ]` stands one place. A part comes from `slice(from, to)`, also without the item at `to`.', self::owner($list) . '.slice(' . self::calculatedAlone($part->from) . ', ' . self::calculatedAlone($part->to) . ')');
+    }
+
     /** `s[0]`: a character has no type of its own, so it is a short string. */
     public static function character(Expression $string, ?Expression $at): string
     {
@@ -371,6 +378,7 @@ final class Habits
             $node instanceof StructOf => $node->struct . ($node->isBare ? '' : ($node->fields === [] && $node->from === null ? ' { }' : ' { ... }')),
             $node instanceof VariantOf => "{$node->enum}.{$node->variant}" . ($node->fields === [] ? '' : ' { ... }'),
             $node instanceof Propagate => self::text($node->call) . '?',
+            $node instanceof Range => self::calculatedAlone($node->from) . '..' . self::calculatedAlone($node->to),
             $node instanceof FunctionOf => 'fn(' . implode(', ', array_map(static fn(Parameter $parameter): string => $parameter->name, $node->parameters)) . ') { ... }',
             $node instanceof Text && count($node->parts) < 2 && is_string($node->parts[0] ?? '') && strlen($node->parts[0] ?? '') < 30
                 => '"' . strtr($node->parts[0] ?? '', ['\\' => '\\\\', '"' => '\"', '{' => '\{', "\n" => '\n', "\t" => '\t', "\r" => '\r']) . '"',
@@ -382,6 +390,9 @@ final class Habits
     public static function owner(Expression $node): string
     {
         $text = self::text($node);
+        if ($node instanceof Range) {
+            return "({$text})";
+        }
 
         return str_starts_with($text, '...') ? '(...)' . substr($text, 3) : $text;
     }
@@ -413,6 +424,14 @@ final class Habits
             $node instanceof MethodCall => self::calculated($node->object) . ".{$node->method}(" . implode(', ', array_map(self::calculated(...), $node->arguments)) . ')',
             default => ($text = self::text($node)) === '...' ? '(...)' : $text,
         };
+    }
+
+    /** The same without parentheses around all of it. */
+    private static function calculatedAlone(Expression $node): string
+    {
+        $text = self::calculated($node);
+
+        return $node instanceof Binary ? substr($text, 1, -1) : $text;
     }
 
     // Numbers

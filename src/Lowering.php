@@ -42,6 +42,7 @@ use Pep\Ast\Nothing;
 use Pep\Ast\OrElse;
 use Pep\Ast\Pattern;
 use Pep\Ast\Propagate;
+use Pep\Ast\Range;
 use Pep\Ast\ReturnResult;
 use Pep\Ast\StructDeclaration;
 use Pep\Ast\StructOf;
@@ -1244,6 +1245,8 @@ final class Lowering
             $type = $this->program->types[$node];
             $lists = $this->operands([$node->left, $node->right]);
             $this->add(new Ir\Call($result, '@join_lists', $lists, partOf: $type->item?->isInMemory() ? $lists : null));
+        } elseif ($node instanceof Range) {
+            $this->add(new Ir\Call($result, '@range', $this->operands([$node->from, $node->to])));
         } elseif ($node instanceof MapOf) {
             $type = $this->program->types[$node];
             // The keys and values only pass by here, so it needs no type of its own.
@@ -2669,6 +2672,7 @@ final class Lowering
             $node instanceof MethodCall && ($node->method === 'pop' || $node->method === 'remove') => true,
             $node instanceof Propagate => self::hasBlock($node->call),
             $node instanceof Negate, $node instanceof Not, $node instanceof Invert => self::hasBlock($node->operand),
+            $node instanceof Range => self::hasBlock($node->from) || self::hasBlock($node->to),
             $node instanceof Binary, $node instanceof Compare, $node instanceof Logic
                 => self::hasBlock($node->left) || self::hasBlock($node->right),
             $node instanceof Ast\Call => array_any($node->arguments, self::hasBlock(...)),

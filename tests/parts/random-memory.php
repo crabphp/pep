@@ -1213,6 +1213,16 @@ final class RandomMemory
         if ($depth > 0 && $this->hasPieces && mt_rand(0, 14) === 0) {
             return $this->throughPieces($type, $scope, $depth - 1, $functions);
         }
+        if ($depth > 0 && $type === 'L' && mt_rand(0, 9) === 0) {
+            // A range as a list, of no numbers when it ends before it starts, at once or in a variable that changes.
+            [$a, $b] = $this->value('T', $scope, $depth - 1, $functions);
+            [$from, $id] = [mt_rand(-2, 3), 'v' . $this->names++];
+            $range = "{$from}..({$a}).len % 5";
+            $same = "numbers({$from}, strlen({$b}) % 5)";
+            return mt_rand(0, 1)
+                ? ["({$range}).map(fn(n{$id}) { \"n{n{$id}}\" })", "mapped({$same}, fn(\$n) => \"n{\$n}\")"]
+                : ["if 1 == 1 {\nvar {$id} = {$range}\nlet o{$id} = {$id}\n{$id}.push(7)\n{$id} += 0..2\n({$id} + o{$id}).map(fn(n{$id}) { \"n{n{$id}}\" })\n} else { [] }", "mapped((fn(\$n) => [...\$n, 7, 0, 1, ...\$n])({$same}), fn(\$n) => \"n{\$n}\")"];
+        }
         if (isset($this->constants[$type]) && $type !== 'B' && mt_rand(0, 6) === 0) {
             return $this->constant($type);
         }
@@ -1958,7 +1968,7 @@ for ($i = 0; $i < 10; $i++) {
         . "if (is_string(\$result) && strlen(\$result) > 5000) { \$GLOBALS['isOver'] = true; throw new \\OverflowException(); } return \$result; } }\n"
         . "function same(\$a, \$b) { if (\$a instanceof Remembering && \$b instanceof Remembering) return \$a->name === \$b->name && same(\$a->values, \$b->values);\nif (!is_array(\$a) || !is_array(\$b)) return is_float(\$a) && is_float(\$b) ? \$a == \$b : \$a === \$b;\nif (count(\$a) !== count(\$b)) return false;\nforeach (\$a as \$k => \$v) if (!array_key_exists(\$k, \$b) || !same(\$v, \$b[\$k])) return false;\nreturn true; }\n"
         . "function place(\$l, \$x) { foreach (\$l as \$k => \$v) if (same(\$v, \$x)) return \$k; return null; }\n"
-        . "function mapped(\$l, \$f) { return array_map(\$f, \$l); }\nfunction filtered(\$l, \$f) { return array_values(array_filter(\$l, \$f)); }\nfunction found(\$l, \$f) { foreach (\$l as \$x) if (\$f(\$x)) return \$x; return null; }\n"
+        . "function numbers(\$a, \$b) { return \$a < \$b ? range(\$a, \$b - 1) : []; }\nfunction mapped(\$l, \$f) { return array_map(\$f, \$l); }\nfunction filtered(\$l, \$f) { return array_values(array_filter(\$l, \$f)); }\nfunction found(\$l, \$f) { foreach (\$l as \$x) if (\$f(\$x)) return \$x; return null; }\n"
         . "function all(\$l, \$f) { foreach (\$l as \$x) if (!\$f(\$x)) return false; return true; }\nfunction by(\$l, \$k, \$way) { usort(\$l, fn(\$a, \$b) => \$way * (is_string(\$k(\$a)) ? strcmp(\$k(\$a), \$k(\$b)) : \$k(\$a) <=> \$k(\$b))); return \$l; }\n"
         . "function p(\$v) { static \$lines = 0; if (++\$lines > 50000) { \$GLOBALS['isOver'] = true; throw new \\OverflowException(); } echo is_bool(\$v) ? (\$v ? 'true' : 'false') : (is_float(\$v) ? f(\$v) : \$v), \"\\n\"; }\n{$php}";
     try {

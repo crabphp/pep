@@ -54,6 +54,7 @@ fn @time_wait(time: int, nanoseconds: int) {
     @watch(timer)
     // timerfd_settime, and then read. That works only when it is over, and not when something woke this task for nothing.
     @syscall(286, timer, 0, time, 0, 0, 0)
+    // Whoever has not asked about stopping is woken too, and sleeps on.
     // STOPPING: @store(@get(46) + 376, 1)
     while @call(0, timer, time, 8) != 8 { // STOPPING: if @stopping_is_new() { break }
         @wait_for(timer, 0, 86400)

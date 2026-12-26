@@ -39,6 +39,12 @@ foreach ([
     "let a = 1 == 2\nif a { print(1) }\nprint(a)" => "false\n",
     "for i in 5..2 { print(i) }\nfor i in 9223372036854775806..9223372036854775807 { print(i) }" => "9223372036854775806\n",
     "var n = 3\nfor i in 0..n { n = 10\n print(i) }" => "0\n1\n2\n",
+    // A range as a value is a list.
+    "let n = 3\nfn count(all: list<int>): int { all.len }\nprint(json.write(0..n) + json.write((1..n + 1).map(fn(i) { i * i })) + json.write(-2..1))\nprint(count(5..2) + count(3..3) + count(-2..2))\nprint((0..2) == [0, 1])" => "[0,1,2][1,4,9][-2,-1,0]\n4\ntrue\n",
+    "var a = 0..2\nlet b = a\na.push(9)\na += 5..7\nlet c: list<list<int>> = [a, 0..1, b, 7..7]\nprint(json.write(c))\nfor i in (0..2) { print(i) }" => "[[0,1,9,5,6],[0],[0,1],[]]\n0\n1\n",
+    // The range is the last to be worked out, so without parentheses `??` is about its start.
+    "let a: int? = none\nlet b: list<int>? = none\nfor i in a ?? 1..3 { print(i) }\nprint((b ?? (4..6)).sum())\nprint((9223372036854775806..9223372036854775807)[0])" => "1\n2\n9\n9223372036854775806\n",
+    "print(json.write(async.map(0..5, fn(i) { i * 10 })))\nprint((0..\n 1000000).sum())" => "[0,10,20,30,40]\n499999500000\n",
     "fn f(): int { while true { return 4 } }\nprint(f())" => "4\n",
     "fn even(n: int): bool { if n == 0 { true } else { odd(n - 1) } }\nfn odd(n: int): bool { if n == 0 { false } else { even(n - 1) } }\nprint(even(10001))" => "false\n",
     "fn f(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int): int { a - b * c + d - e * f + g - h }\nprint(f(1, 2, 3, 4, 5, 6, 7, 8))" => "-32\n",

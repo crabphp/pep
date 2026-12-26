@@ -48,6 +48,7 @@ use Pep\Ast\OrElse;
 use Pep\Ast\Parameter;
 use Pep\Ast\Pattern;
 use Pep\Ast\Propagate;
+use Pep\Ast\Range;
 use Pep\Ast\ReturnResult;
 use Pep\Ast\StructDeclaration;
 use Pep\Ast\StructOf;
@@ -943,23 +944,16 @@ final class Parser
             throw new Problem($this->current()->position, "Expected `in`, found {$this->current()->describe()}.", "for {$name->text} in 0..10 {");
         }
         $this->take();
-        $from = $this->beforeBlock();
-        if (!$this->at(TokenKind::Range)) {
-            $this->hide($name->text);
-            $this->hide($key->text ?? '');
-
-            return new ForItem($name->position, $name->text, $from, $this->block(), $key?->text);
-        }
-        if ($key !== null) {
+        $over = $this->beforeBlock();
+        if ($key !== null && $over instanceof Range) {
             throw new Problem($key->position, 'A range has one name for its numbers.', "for {$key->text} in 0..10 {");
         }
-        $this->take();
-        $this->skipNewlines();
-
-        $to = $this->beforeBlock();
         $this->hide($name->text);
+        $this->hide($key->text ?? '');
 
-        return new ForRange($name->position, $name->text, $from, $to, $this->block());
+        return $over instanceof Range
+            ? new ForRange($name->position, $name->text, $over->from, $over->to, $this->block())
+            : new ForItem($name->position, $name->text, $over, $this->block(), $key?->text);
     }
 
     private function if(): IfElse|IfLet
@@ -1210,6 +1204,18 @@ final class Parser
 
     private function expression(): Expression
     {
+        $from = $this->orElse();
+        if (!$this->at(TokenKind::Range)) {
+            return $from;
+        }
+        $operator = $this->take();
+        $this->skipNewlines();
+
+        return new Range($operator->position, $from, $this->orElse());
+    }
+
+    private function orElse(): Expression
+    {
         $value = $this->or();
         if (!$this->continues(TokenKind::OrElse)) {
             return $value;
@@ -1220,7 +1226,7 @@ final class Parser
         }
         $leaves = $this->current()->kind === TokenKind::Keyword && in_array($this->current()->text, ['return', 'break', 'continue'], true);
         // From the right, so that `a ?? b ?? c` tries one after the other.
-        $other = $leaves ? $this->statement() : $this->nested($this->expression(...));
+        $other = $leaves ? $this->statement() : $this->nested($this->orElse(...));
         $this->refuseMixed($other instanceof Expression ? $other : null, $operator);
 
         return new OrElse($operator->position, $value, new Block($other->position, [$other]));
@@ -1769,6 +1775,9 @@ final class Parser
         }
         $this->open--;
         $this->close($open, TokenKind::CloseList);
+        if (count($items) === 1 && $items[0] instanceof Range && $items[0] !== $this->grouped) {
+            throw new Problem($open->position, 'A range is a list of numbers already, without `[ ]`.', Habits::text($items[0]));
+        }
 
         return $entries === [] ? new ListOf($open->position, $items) : new MapOf($open->position, $entries);
     }
