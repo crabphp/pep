@@ -41,6 +41,14 @@ function same(string $name, mixed $expected, mixed $actual): void
     if ($expected !== $actual) {
         $failed++;
         echo "FAILED {$name} (seed {$seed})\n  expected ", substr(var_export($expected, true), 0, 700), "\n  got      ", substr(var_export($actual, true), 0, 700), "\n";
+        // A long text is cut off above, so the first line that differs is said as well.
+        $lines = explode("\n", var_export($actual, true));
+        foreach (explode("\n", var_export($expected, true)) as $i => $line) {
+            if (($lines[$i] ?? null) !== $line) {
+                echo '  line ', $i + 1, " differs:\n    expected {$line}\n    got      ", $lines[$i] ?? '(nothing)', "\n";
+                break;
+            }
+        }
     }
 }
 
@@ -976,8 +984,13 @@ foreach ([0, 2] as $checking) {
             mysql.run("start transaction")
             lock(2)
             shared.add("held", 1, 60)
-            // MySQL looks for those that wait too long about once a second, so one of a second can take two.
-            time.sleep(2.5)
+            // Until the other one has begun again. MySQL looks for those that wait too long about once a second, and on a busy
+            // machine later than that, so no fixed time is long enough.
+            var waited = 0
+            while shared.count("began") < 2 && waited < 10000 {
+                time.sleep(0.002)
+                waited += 1
+            }
             mysql.run("rollback")
             true
         })
