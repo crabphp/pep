@@ -2861,7 +2861,7 @@ fn isOne(value: mysql.Value): bool {
 }
 
 let sent: list<mysql.Value> = json.read("[5, [1, 2]]")?
-print(sent.map(fn(value) { isOne(value) }))     // -> [true, false]
+print(sent.map(fn(value) { "{isOne(value)}" }).join(" "))     // -> true false
 ```
 
 A struct or a map goes in with `json.write`, and a `list<int>` becomes a list of values, each for a `?` of its own, with `ids.map(fn(id): mysql.Value { id })`. For `in (?)` push the plain list, as above.
