@@ -353,6 +353,13 @@ foreach ($examples[2] as $index => $example) {
     }
 }
 
+// One that is a command with commands in it, and says how to use it when it is started without any.
+preg_match_all('/```pep notes\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);
+same('a command in the guide', 1, count($examples[1]));
+same('it says how to use it', ['', "Usage: notes add TEXT\n       notes list\n       notes remove ID...\n", 2], program($examples[1][0] ?? ''));
+[$output] = execute([(string) realpath(__DIR__ . '/../../bin/pep'), 'test', files(['guide.pep' => $examples[1][0] ?? '']) . '/guide.pep']);
+same('its tests', true, str_contains($output, '2 of 2 tests passed') ?: $output);
+
 preg_match_all('/```pep server\n(.*?)```/s', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $examples);
 same('the servers in the guide', [array_fill(0, 13, []), []], [array_map(static fn(string $example): array => (new Compiler($example, 'guide.pep'))->check(), $examples[1]), (new Compiler((string) file_get_contents(__DIR__ . '/../../examples/server.pep'), 'server.pep'))->check()]);
 

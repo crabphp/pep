@@ -26,7 +26,7 @@ print(2 > 1)         // -> true
 - [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; `file.lock`, `file.unlock`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
-- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.input`, `program.line`, `program.warn`, `program.exit`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`
+- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.input`, `program.line`, `program.warn`, `program.exit`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`
 - [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
@@ -1194,6 +1194,81 @@ print((signature.fromHex() ?? "").base64().slice(0, 8)) // -> UVquEztD
 - `program.input()` is all that comes in on standard input, or what is left of it after [`program.line()`](#line-by-line), which gives the next line.
 - `program.warn(text)` writes a line to standard error, for messages that are not part of the result. `print` writes to standard output.
 - `program.exit(1)` ends the program with this status. Without it the status is 0, and 1 after a mistake. It counts as leaving, so it can stand in an arm of a `catch`, after a `??` and at the end of a function that gives something. In a request of a [server](#a-web-server) it is a mistake: that request gets the status 500 and the server goes on.
+
+### Options of a command
+
+`program.options` reads what stands after the name of a command into a struct with a field for each option. The second value is how the command is written, with its words:
+
+```pep
+enum State { Open = "open", Done = "done" }
+struct Options { tag: string?, state: State?, top: int = 10, where: list<string> = [], dryRun: bool = false }
+
+let args = ["notes.txt", "--tag", "home", "--top=5", "--where", "a=1", "--where", "b=2"]
+let given: program.Options<Options> = program.options(args, "show FILE")    // mostly program.args()
+print(json.write(given.value))   // -> {"tag":"home","state":null,"top":5,"where":["a=1","b=2"],"dryRun":false}
+print(given.words[0])            // -> notes.txt
+print(given.usage)               // -> show FILE [--tag TEXT] [--state open|done] [--top NUMBER] [--where TEXT]... [--dry-run]
+```
+
+When something is wrong it says all of it on standard error, and ends the program with the status 2:
+
+```
+There is no --tga. Did you mean --tag?
+--top needs a whole number, and got "x".
+Usage: show FILE [--tag TEXT] [--state open|done] [--top NUMBER] [--where TEXT]... [--dry-run]
+```
+
+- A field is a `string`, an `int`, a `float`, a `bool`, an enum without data, or a `list` of one of these but `bool`, also with a `?` or a default. `dryRun` is `--dry-run`. A field with a name of one letter is a short option: `n: int` is `-n 5`. There are no two names for one option.
+- `--top 5` and `--top=5` are the same. A value that starts with `--` needs the `=`. Options and words can stand in any order, and after a `--` all are words, as are `-` and `-5` everywhere.
+- A `bool` is there or not, and is `false` without a default. `--no-color` makes one `false` whose default is `true`.
+- A list gets all values, and any other field the last one. Who leaves out a field without a default, a `?` or a list hears that it `is missing`.
+- In the usage, words in capitals say how many words there may be: `FILE` is one, `[FILE]` one or none, `ID...` one or more, and `[ID]...` any number. Without any the command takes none. So `given.words[0]` is there when the usage has a `FILE`. Where anything else stands behind the command, such as `count|sum`, look at `given.words` yourself, best with a [`match`](#match).
+- `--help` and `-h` print the usage and end with 0, unless the struct has a field for them.
+- `program.wrongUse(problem, usage)` is for checks of your own. It ends the program in the same way, and counts as leaving, like `program.exit`.
+- `program.readOptions(args, usage)` gives the same `program.Options`, and never ends the program: `problems` is a list of what is wrong, a sentence for each, and `help` says that somebody asked for it.
+
+A command with commands in it, each with options of its own, is a `match`:
+
+```pep notes
+struct Add { tag: list<string>, due: string? }
+struct List { tag: string?, done: bool = false, top: int = 10 }
+struct Remove { force: bool = false }
+
+fn list(options: List) { print("the first {options.top}") }
+
+let args = program.args()
+let rest = args.slice(1)
+match args.first() ?? "" {
+    "add" -> {
+        let given: program.Options<Add> = program.options(rest, "notes add TEXT")
+        if let due = given.value.due {
+            if time.read(due) == none { program.wrongUse("--due needs a day, such as 2026-12-25.", given.usage) }
+        }
+        print("added {given.words[0]}")
+    }
+    "list" -> {
+        let given: program.Options<List> = program.options(rest, "notes list")
+        list(given.value)
+    }
+    "remove" -> {
+        let given: program.Options<Remove> = program.options(rest, "notes remove ID...")
+        for id in given.words { print("removed {id}") }
+    }
+    _ -> program.wrongUse("", "notes add TEXT\nnotes list\nnotes remove ID...")
+}
+
+test "add" {
+    assert test.run(["add", "milk", "--tag", "home"]).output == "added milk\n"
+    let wrong = test.run(["add", "milk", "--due=soon"])
+    assert wrong.status == 2
+    assert wrong.errors.startsWith("--due needs a day, such as 2026-12-25.\nUsage: notes add TEXT [--tag TEXT]...")
+}
+
+test "list takes no words" {
+    assert test.run(["list", "--top", "5"]).output == "the first 5\n"
+    assert test.run(["list", "milk"]).errors.startsWith("There is no place for \"milk\".")
+}
+```
 
 ### Other programs
 

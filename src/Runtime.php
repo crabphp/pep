@@ -108,6 +108,9 @@ final class Runtime
     /** Whether it reads a query or a form into a struct. */
     private bool $readsForms = false;
 
+    /** Whether it reads options or a line of CSV into one. */
+    private bool $readsTexts = false;
+
     /**
      * What the standard library can call.
      *
@@ -174,6 +177,30 @@ final class Runtime
     public static function readForm(Type $read): string
     {
         return self::name('parse_form', $read);
+    }
+
+    /** The same for a text, or a list of them, for each field: the options of a command or a line of CSV. */
+    public static function readTexts(Type $read): string
+    {
+        return self::name('parse_texts', $read);
+    }
+
+    /**
+     * What std/options.pep and std/csv.pep have to know of a struct: a line for each field, with its name, `i`, `f`, `b`, `t` or `e`
+     * for what it is, `l` for a list, `n` for one that is needed and `y` for a `bool` that is true without it, and the texts of an enum.
+     */
+    public static function fieldsAsText(Type $struct): string
+    {
+        $lines = '';
+        foreach ($struct->fields as $name => ['type' => $type, 'default' => $default]) {
+            $one = $type->inner ?? $type;
+            $item = $one->item ?? $one;
+            $lines .= "{$name}\t" . ($item->isPlainEnum() ? 'e' : ($item === Type::string() ? 't' : $item->name[0])) . ($one->item === null ? '' : 'l')
+                . ($default === null && $type->inner === null && $one->item === null ? 'n' : '') . ($default instanceof Ast\Boolean && $default->value ? 'y' : '')
+                . "\t" . ($item->isPlainEnum() ? strtr(implode('|', $item->shownAs()), "\t\n", '  ') : '') . "\n";
+        }
+
+        return $lines;
     }
 
     /** Gives what a field is when JSON leaves it out. The lowering makes it, from the source of the program. */
@@ -334,6 +361,7 @@ final class Runtime
         $runtime->calls = $calls;
         $runtime->readsAll = array_any(array_keys($calls), static fn(string $name): bool => str_starts_with($name, '@parse_all_json:'));
         $runtime->readsForms = array_any(array_keys($calls), static fn(string $name): bool => str_starts_with($name, '@parse_form:'));
+        $runtime->readsTexts = array_any(array_keys($calls), static fn(string $name): bool => str_starts_with($name, '@parse_texts:'));
         $runtime->compares = array_any(array_keys($calls), static fn(string $name): bool => preg_match('/^@(?:same_function$|(?:same|find_item|show):)/', $name) === 1);
         $runtime->program = $checked->program;
         foreach (preg_grep('/^@show:/', array_keys($calls)) ?: [] as $name) {
@@ -525,7 +553,7 @@ final class Runtime
         if ($this->readsAll) {
             $this->allJson($type);
         }
-        if ($this->readsForms) {
+        if ($this->readsForms || $this->readsTexts) {
             $this->form($type);
         }
         if ($this->usesMysql) {
@@ -712,7 +740,7 @@ final class Runtime
         if ($struct?->isStruct !== true) {
             return;
         }
-        $variables = $names = $values = $fill = '';
+        $variables = $names = $values = $fill = $given = '';
         foreach (array_keys($struct->fields) as $number => $name) {
             $field = $struct->fields[$name];
             $one = $field['type']->inner ?? $field['type'];
@@ -720,6 +748,7 @@ final class Runtime
             $length = strlen($name);
             $isName = "(length == {$length} && @equal(name, @word(\"{$name}\") + 16, {$length}) == 1)";
             $variables .= "var f{$number} = 0\n";
+            $given .= "var f{$number} = @load(texts + " . 8 * $number . ")\n";
             $names .= $one->item === null
                 ? "if {$isName} {\nf{$number} = @form_value(mark, from, part, size)\ncontinue\n}\n"
                 : "if {$isName} || (length == {$length} + 2 && @equal(name, @word(\"{$name}[]\") + 16, {$length} + 2) == 1) {\nf{$number} = @form_add(f{$number}, @form_value(mark, from, part, size))\ncontinue\n}\n";
@@ -737,10 +766,14 @@ final class Runtime
                     . "if f{$number} == 0 { f{$number} = {$without} }\n";
             $fill .= '@store(new + ' . 8 * $number . ", f{$number})\n";
         }
-        $this->source .= 'fn ' . self::readForm($type) . "(text: int): int {\n@json_start(text)\n{$variables}var at = text + 16\nlet end = at + @load(text + 8)\nwhile at < end {\n"
-            . "let from = at\nlet size = @find_byte(at, 38, end - at)\nat += size + 1\nlet part = @find_byte(from, 61, size)\nlet mark = @get(0)\nlet decoded = @url_decoded(from, part, 1)\n"
-            . "let name = decoded + 16\nlet length = @load(decoded + 8)\n{$names}@release(mark)\n}\n{$values}let new = @scratch(" . 8 * count($struct->fields) . ")\n{$fill}"
+        $values .= 'let new = @scratch(' . 8 * count($struct->fields) . ")\n{$fill}"
             . "let read = @scratch(16)\n@store(read, new)\n@store(read + 8, if @get(52) == 0 { @json_no_items() } else { @load(@json_error() + 16) })\nread\n}\n";
+        if ($this->readsTexts) {
+            $this->source .= 'fn ' . self::readTexts($type) . "(texts: int): int {\n@json_start(@word(\"\"))\n{$given}{$values}";
+        }
+        $this->source .= !$this->readsForms ? '' : 'fn ' . self::readForm($type) . "(text: int): int {\n@json_start(text)\n{$variables}var at = text + 16\nlet end = at + @load(text + 8)\nwhile at < end {\n"
+            . "let from = at\nlet size = @find_byte(at, 38, end - at)\nat += size + 1\nlet part = @find_byte(from, 61, size)\nlet mark = @get(0)\nlet decoded = @url_decoded(from, part, 1)\n"
+            . "let name = decoded + 16\nlet length = @load(decoded + 8)\n{$names}@release(mark)\n}\n{$values}";
     }
 
     /** The function that reads as much of a value as fits. What has no parts either fits or not. */

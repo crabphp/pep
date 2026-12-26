@@ -216,6 +216,9 @@ class Checker
             $this->functions['@json_read_all'] = $this->functions['json.read'];
             // And http.readValues, in std/form.pep.
             $this->functions['@http_read_values'] = new Signature([Type::string()], Type::anything());
+            // And program.options and csv.read: what the fields of a struct are, as text, and the struct out of a text for each.
+            $this->functions['@fields_of'] = new Signature([Type::anything()], Type::string());
+            $this->functions['@read_texts'] = new Signature([Type::int()], Type::anything());
         }
         if (isset($this->structs['mysql.Done'])) {
             // With as many values as the statement has question marks: see mysql().
@@ -894,7 +897,7 @@ class Checker
         $last = static fn(?Block $block): bool => $block !== null && $block->statements !== [] && self::endsProgram($block->statements[count($block->statements) - 1]);
 
         return match (true) {
-            $node instanceof Call => $node->function === 'program.exit',
+            $node instanceof Call => in_array($node->function, Library::ENDS, true),
             $node instanceof IfElse, $node instanceof IfLet => $last($node->then) || $last($node->else),
             $node instanceof MatchOn, $node instanceof CatchFailures => array_any($node->arms, static fn(MatchArm|CatchArm $arm): bool => $last($arm->body)),
             default => false,
@@ -3054,6 +3057,30 @@ class Checker
         }
     }
 
+    /** The same for the options of a command and for a line of CSV. Which of the two it is says the file that asks. */
+    private function needTexts(Type $type, Position $position): void
+    {
+        if ($type->isParameter) {
+            return;
+        }
+        $isLine = $position->file === 'csv.pep';
+        if (!$type->isStruct || $type->fields === []) {
+            throw $isLine
+                ? new Problem($position, "A line of CSV becomes a struct with a field for each column that you need, and not {$type->described()}. `csv.fields` gives all of them as texts.", 'struct Order { product: string, price: float }')
+                : new Problem($position, "Options have names, so they become a struct with a field for each, and not {$type->described()}.", 'struct Options { json: bool = false, top: int = 10 }');
+        }
+        $isSimple = static fn(Type $one): bool => $one->isParameter || $one->isPlainEnum() || in_array($one, [Type::int(), Type::float(), Type::string(), Type::bool()], true);
+        foreach ($type->fields as $name => ['type' => $field]) {
+            $one = $field->inner ?? $field;
+            if ($isSimple($one) || (!$isLine && $one->item !== null && $one->item !== Type::bool() && $isSimple($one->item))) {
+                continue;
+            }
+            throw new Problem($position, "The field `{$name}` is {$field->described()}, and " . ($isLine
+                ? 'a line of CSV has only texts. A field can be a `string`, an `int`, a `float`, a `bool` or an enum without data, also with a `?`.'
+                : 'an option is only a text. A field can be a `string`, an `int`, a `float`, a `bool`, an enum without data or a list of one of these but `bool`, also with a `?`.'));
+        }
+    }
+
     private function needJson(Type $type, Position $position): void
     {
         if (!$type->hasValue()) {
@@ -3149,6 +3176,8 @@ class Checker
                 $given = $this->value($argument);
                 if ($node->function === 'json.write') {
                     $this->needJson($given, $argument->position);
+                } elseif ($node->function === '@fields_of') {
+                    $this->needTexts($given->inner ?? $given, $node->position);
                 }
             } elseif ($parameter === Type::functionName()) {
                 $this->types[$argument] = $parameter;
@@ -3168,7 +3197,7 @@ class Checker
                 $this->needRow($node, $result);
             }
         }
-        if ($node->function === 'program.exit') {
+        if (in_array($node->function, Library::ENDS, true)) {
             $result = Type::never();
         }
         $this->types[$node] = $result;

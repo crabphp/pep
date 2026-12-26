@@ -12,10 +12,10 @@ use Pep\Ast\Node;
 final class Library
 {
     /** What a part needs from others. Those that are not in Lexer::MODULES are only for them. */
-    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'http' => ['watch'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash'], 'lines' => ['file'], 'form' => ['http', 'json', 'fields'], 'run' => ['file', 'program', 'test']];
+    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'http' => ['watch'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash'], 'lines' => ['file'], 'form' => ['http', 'json', 'fields'], 'run' => ['file', 'program', 'test'], 'options' => ['program', 'json', 'fields']];
 
     /** Other files of a part, as most programs with a server ask nobody else anything: the names in one bring it along. */
-    private const array MORE = ['file' => ['lines'], 'http' => ['client', 'beside', 'form'], 'json' => ['fields'], 'mysql' => ['values'], 'program' => ['lines', 'run'], 'test' => ['run']];
+    private const array MORE = ['file' => ['lines'], 'http' => ['client', 'beside', 'form'], 'json' => ['fields'], 'mysql' => ['values'], 'program' => ['lines', 'run', 'options'], 'test' => ['run']];
 
     /** What the compiler makes itself: see Checker and Runtime. */
     private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run', 'Sql']];
@@ -30,8 +30,11 @@ final class Library
     public const array ONLY_GIVE = [
         'crypto.random', 'crypto.same', 'crypto.sha256', 'crypto.sign', 'crypto.token', 'file.exists', 'file.isFolder', 'file.isLink',
         'http.allValues', 'http.asked', 'http.askedAt', 'http.client', 'http.cookie', 'http.fields', 'http.header', 'http.headerOf', 'http.isOk', 'http.json', 'http.makeHead', 'http.makeRequest', 'http.readValues', 'http.redirect', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
-        'json.changed', 'json.isThere', 'json.valid', 'json.valueOf', 'json.write', 'mysql.raw', 'program.args', 'program.env', 'shared.count', 'shared.left', 'shared.text', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text',
+        'json.changed', 'json.isThere', 'json.valid', 'json.valueOf', 'json.write', 'mysql.raw', 'program.args', 'program.env', 'program.readOptions', 'shared.count', 'shared.left', 'shared.text', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text',
     ];
+
+    /** What ends the program, so that nothing after it runs. */
+    public const array ENDS = ['program.exit', 'program.wrongUse'];
 
     /** What had a name of its own before parameters had defaults, and takes the same values under the other one. */
     private const array GONE = [

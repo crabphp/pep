@@ -2898,7 +2898,7 @@ Write: fn(string): (fn(int): int) fails Lost
 # Running programs and the script.
 let a = program.exec("ls")
 ----
-1:9 There is no such thing in `program`. It has `args`, `env`, `input`, `warn`, `exit`, `line`, `Result`, `Problem` and `run`.
+1:9 There is no such thing in `program`. It has `args`, `env`, `input`, `warn`, `exit`, `wrongUse`, `line`, `Result`, `Problem`, `run`, `Options`, `options` and `readOptions`.
 ====
 let a = program.run("ls")
 print(a.output)
@@ -3037,3 +3037,25 @@ Write: struct Filter { search: string?, page: int = 1 }
 Write: let value: json.Read<int> = http.readValues(...)
 3:14 Nothing here says what `T` of `http.readValues` is. Write the type on the `let`.
 Write: let value: json.Read<int> = http.readValues(...)
+====
+# Options of a command.
+struct F { p: list<bool>, m: map<string, int> }
+let read: program.Options<F> = program.options([], "x")
+----
+2:32 `program.options` does not work with `T` as `F`. The field `p` is a `list<bool>`, and an option is only a text. A field can be a `string`, an `int`, a `float`, a `bool`, an enum without data or a list of one of these but `bool`, also with a `?`.
+====
+let read: program.Options<int> = program.options([], "x")
+let nobody = program.readOptions([])
+program.readOptions(["a"])
+----
+1:34 `program.options` does not work with `T` as an `int`. Options have names, so they become a struct with a field for each, and not an `int`.
+Write: struct Options { json: bool = false, top: int = 10 }
+2:14 Nothing here says what `T` of `program.readOptions` is. Write the type on the `let`.
+Write: let value: program.Options<int> = program.readOptions(...)
+3:1 Nothing here says what `T` of `program.readOptions` is. Write the type on the `let`.
+Write: let value: program.Options<int> = program.readOptions(...)
+====
+getopt("ab:")
+----
+1:1 There is no function `getopt`.
+Write: program.options(program.args(), "show FILE")

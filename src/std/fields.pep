@@ -35,3 +35,9 @@ fn json.isThere<T>(field: json.Field<T>): bool {
 
 // The value alone, for who has asked json.isThere.
 fn json.valueOf<T>(field: json.Field<T>): T? { json.changed(field, none) }
+
+// What is wrong with a text that somebody wrote, an option or a field of CSV, with that text.
+fn @text_problem(problem: string, text: string): string {
+    if problem == "is not valid UTF-8" { return problem }
+    (if problem.startsWith("is none of ") { "needs one of " + problem.slice(11) } else { problem }) + ", and got \"{text}\""
+}
