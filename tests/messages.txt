@@ -2861,27 +2861,27 @@ struct Request { path: string }
 fn home(r: Request): string { r.path }
 fn route(path: string, all: list<int>, n: int = 2): fn(Request, list<string>): string? fails Lost { home }
 ----
-4:53 This `fails` could be of either function. Put the type of the one that is given back in parentheses: without the `fails` if this function fails, and with it if that one does.
-Write: fn route(path: string, all: list<int>, n: int = ...): (fn(Request, list<string>): string?) fails Lost {
+4:53 This `fails` could be of either function. Put the type of the one that is given back in parentheses: with the `fails` if that one can fail, and without it if this function does.
+Write: fn route(path: string, all: list<int>, n: int = ...): (fn(Request, list<string>): string? fails Lost) {
 ====
 error Lost
 error Late
 fn pick<T>(x: T): fn(T): T fails Lost, Late { fn(y) { x } }
 ----
-3:19 This `fails` could be of either function. Put the type of the one that is given back in parentheses: without the `fails` if this function fails, and with it if that one does.
-Write: fn pick<T>(x: T): (fn(T): T) fails Lost, Late {
+3:19 This `fails` could be of either function. Put the type of the one that is given back in parentheses: with the `fails` if that one can fail, and without it if this function does.
+Write: fn pick<T>(x: T): (fn(T): T fails Lost, Late) {
 ====
 error Lost
 let f = fn(x: int): fn(int): int fails Lost { fn(y) { y } }
 ----
-2:21 This `fails` could be of either function. Put the type of the one that is given back in parentheses: without the `fails` if this function fails, and with it if that one does.
-Write: fn(x: int): (fn(int): int) fails Lost {
+2:21 This `fails` could be of either function. Put the type of the one that is given back in parentheses: with the `fails` if that one can fail, and without it if this function does.
+Write: fn(x: int): (fn(int): int fails Lost) {
 ====
 error Lost
 struct Route { make: fn(string): fn(int): int fails Lost }
 ----
-2:34 This `fails` could be of either function. Put the type of the one that is given back in parentheses: without the `fails` if this function fails, and with it if that one does.
-Write: fn(string): (fn(int): int) fails Lost
+2:34 This `fails` could be of either function. Put the type of the one that is given back in parentheses: with the `fails` if that one can fail, and without it if this function does.
+Write: fn(string): (fn(int): int fails Lost)
 ====
 # Running programs and the script.
 let a = program.exec("ls")
@@ -3601,3 +3601,76 @@ file.line(out)
 5:12 `file.close` needs `file.Reader`, and this is `file.Writer`.
 Write: file.finish(out)?
 6:11 `file.line` needs `file.Reader`, and this is `file.Writer`.
+====
+# The last line of a transaction, where a failure is only handled: no arm gives anything, or one gives a value.
+error Lost
+var count = 0
+fn note() { print(1) }
+fn find(): int fails Lost { fail Lost }
+mysql.transaction(fn() { mysql.run("insert into a values (1)") catch { mysql.Duplicate -> note() } })
+mysql.transaction(fn() {
+    var tries = 0
+    if count == 0 { mysql.run("insert into a values (1)") catch { mysql.Duplicate -> { tries += 1 } } }
+    mysql.run("insert into a values (1)") catch { mysql.Duplicate -> { tries += 1 } }
+})
+mysql.transaction(fn() { file.read("x") catch { file.Problem -> note() } })
+let n: int = find() catch { Lost -> note() }
+let o = async.attempt(fn() { find() catch { Lost -> tries() } })
+----
+12:37 This must give an `int` in place of the result, or leave with `fail` or `program.exit(1)`.
+13:53 There is no function `tries`.
+====
+# A mistake that was caught, and that nobody looks at.
+error Bad
+async.attempt(fn() { 1 })
+fn a() fails Bad { async.attempt(fn() { fail Bad })? }
+async.attempt(fn() { fail Bad }) catch { _ -> print("x") }
+async.map([1], fn(i) { async.attempt(fn() { i }) })
+async.start(fn() { async.attempt(fn() { 1 }) })
+fn b() { defer { async.attempt(fn() { 1 }) } }
+fn c(): async.Outcome<int> { async.attempt(fn() { 1 }) }
+c()
+let _ = async.attempt(fn() { 1 })
+match c() { _ -> {} }
+----
+2:1 Nothing looks at what came of this, so a mistake in there would vanish without a word. Take it, and look at it with `match`.
+Write: let result = async.attempt(...)
+3:20 Nothing looks at what came of this, so a mistake in there would vanish without a word. Take it, and look at it with `match`.
+Write: let result = async.attempt(...)?
+4:1 Nothing looks at what came of this, so a mistake in there would vanish without a word. Take it, and look at it with `match`.
+Write: let result = async.attempt(...) catch { ... }
+5:1 Nothing looks at what came of this, so a mistake in there would vanish without a word. Take it, and look at it with `match`.
+Write: let result = async.map(...)
+6:1 Nothing looks at what came of this, so a mistake in there would vanish without a word. Take it, and look at it with `match`.
+Write: let result = async.start(...)
+7:18 Nothing looks at what came of this, so a mistake in there would vanish without a word. Take it, and look at it with `match`.
+Write: let result = async.attempt(...)
+9:1 Nothing looks at what came of this, so a mistake in there would vanish without a word. Take it, and look at it with `match`.
+Write: let result = c()
+====
+# What a parameter without a type can be, from what is asked of it.
+struct Todo { title: string, n: int }
+struct Same { n: int }
+let a = [fn(t) { if t.title == "" { 1 } else { t.n } }]
+let b = fn(t) { t.n }
+let c = fn(t) { t.trim() }
+let d = fn(t) { t + 1 }
+----
+3:13 Nothing here says what `t` is, so it needs a type.
+Write: t: Todo
+4:12 Nothing here says what `t` is, so it needs a type.
+Write: t: ...
+5:12 Nothing here says what `t` is, so it needs a type.
+Write: t: ...
+6:12 Nothing here says what `t` is, so it needs a type.
+Write: t: int
+====
+# An empty list or map is what the other side is, whatever way there is to it.
+struct Response { headers: map<string, string> }
+let response = Response { headers: [] }
+let a = if response.headers.len == 0 { [] } else { response.headers }
+let b = match a.len { 0 -> { [] }, 1 -> ["x"], _ -> [] }
+let c = if b.len == 0 { [] } else if b.len == 1 { ["k": 1] } else { [] }
+"text"["key"]
+----
+6:7 Only a map has keys, and this is a `string`. A text has `slice(from, to)` for a part of it, by numbers, and `indexOf(part)` for where something starts.

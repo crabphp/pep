@@ -862,8 +862,8 @@ foreach ([0, 2] as $checking) {
         print("{count("select count(*) from pep_rows where id = 5001")} {count("select count(*) from pep_mine")} {count("select is_used_lock('pep own') = connection_id()")}")
         let next = async.attempt(fn() { "{count("select get_lock('pep', 5)")} {count("select coalesce(@pep, 0)")}" })
         match next { Done { value } -> print(value), Mistake { message } -> print(message) }
-        for i in 0..300 { async.attempt(fn() { count("select 1") / (i % 2) }) }
-        async.map([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], fn(i) { async.attempt(fn() {
+        for i in 0..300 { let r1 = async.attempt(fn() { count("select 1") / (i % 2) }) }
+        let r2 = async.map([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], fn(i) { async.attempt(fn() {
             // MySQL closes it and says so, which is then the answer to the rollback.
             mysql.run("set session wait_timeout = 1")
             mysql.run("start transaction")
@@ -947,7 +947,7 @@ foreach ([0, 2] as $checking) {
         print("{move(1, 2, 80) catch { Short { id, left } -> [id] + left }.map(fn(n) { "{n}" }).join(" ")} {all()}")
         // Its connection is that of the caller, before and after, with all that is there.
         mysql.run("create temporary table pep_mine (id int)")
-        mysql.transaction(fn() { mysql.run("insert into pep_mine values (5)") catch { mysql.Duplicate -> {} } })
+        mysql.transaction(fn() { mysql.run("insert into pep_mine values (5)") catch { mysql.Duplicate -> print("twice") } })
         print("{many("select id from pep_mine").len} {many("select count(*) from pep_mine")[0]}")
         print(told(async.attempt(fn() { mysql.transaction(fn() { add(1, 5)
             1 / zero }) })) + " " + all())

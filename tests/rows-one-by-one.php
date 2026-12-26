@@ -125,13 +125,13 @@ $source = $start . <<<'PEP'
     print(both)
     // Mistakes leave nothing open, here nor inside.
     for i in 0..30 {
-        async.attempt(fn() { mysql.each("select * from pep_each", fn(row: Row) {
+        let r1 = async.attempt(fn() { mysql.each("select * from pep_each", fn(row: Row) {
             let one: int = mysql.one("select 1") catch { _ -> 0 }
             print(1 / (one - 1))
         }) })
-        async.attempt(fn() { mysql.transaction(fn() { mysql.each("select * from pep_each", fn(row: Row) { print(row.l[5]) }) }) })
-        async.attempt(fn() { mysql.each("select * from pep_each", fn(row: Row) { mysql.transaction(fn() { mysql.each("select 1", fn(n: int) { print(1 / (n - 1)) }) }) }) })
-        async.attempt(fn() { mysql.each("select * from pep_each", fn(row: Row) { if row.id == 5 { mysql.each("select 'x' as id", fn(x: int) { }) } }) })
+        let r2 = async.attempt(fn() { mysql.transaction(fn() { mysql.each("select * from pep_each", fn(row: Row) { print(row.l[5]) }) }) })
+        let r3 = async.attempt(fn() { mysql.each("select * from pep_each", fn(row: Row) { mysql.transaction(fn() { mysql.each("select 1", fn(n: int) { print(1 / (n - 1)) }) }) }) })
+        let r4 = async.attempt(fn() { mysql.each("select * from pep_each", fn(row: Row) { if row.id == 5 { mysql.each("select 'x' as id", fn(x: int) { }) } }) })
     }
     time.sleep(0.2)
     print(connections() < 4)

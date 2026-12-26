@@ -38,10 +38,10 @@ same('at the end of a test', ["ok      a\nok      b\nok      c\n3 of 3 tests pas
 // In an attempt: closed after a mistake, and else still open for who goes on, also from one in another.
 same('attempts', ["1\nfirst\nfirst second third\n[]\n", '', 0], program(<<<PEP
     fn opened(): int { (file.list("/proc/self/fd") catch { _ -> [] }).len }
-    async.attempt(fn() { true })
+    let r1 = async.attempt(fn() { true })
     let before = opened()
     for i in 0..50 {
-        async.attempt(fn() {
+        let r2 = async.attempt(fn() {
             let out = file.create("{$path}")?
             file.put(out, "first")?
             print(1 / [0][0])

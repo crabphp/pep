@@ -668,7 +668,7 @@ final class Parser
         $this->take();
         $result = $this->type();
         if ($result->fails !== [] && !$result->isMaybe && $result !== $this->groupedType) {
-            throw new Problem($result->position, 'This `fails` could be of either function. Put the type of the one that is given back in parentheses: without the `fails` if this function fails, and with it if that one does.', "{$before}: (" . (new TypeName($result->position, 'fn', $result->of, false, $result->result))->written() . ') fails ' . implode(', ', array_column($result->fails, 1)) . $after);
+            throw new Problem($result->position, 'This `fails` could be of either function. Put the type of the one that is given back in parentheses: with the `fails` if that one can fail, and without it if this function does.', "{$before}: ({$result->written()}){$after}");
         }
 
         return $result;

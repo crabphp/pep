@@ -533,9 +533,9 @@ final class Habits
     private const string UNTYPED = ' is, so it needs a type, or what this is a part of does.';
 
     /** A parameter of a function without a name, where nothing around that says what it gets. */
-    public static function untyped(Parameter $parameter, bool $isPart = false): Problem
+    public static function untyped(Parameter $parameter, string $type = 'int', bool $isPart = false): Problem
     {
-        return new Problem($parameter->position, "Nothing here says what `{$parameter->name}`" . ($isPart ? self::UNTYPED : ' is, so it needs a type.'), "{$parameter->name}: int");
+        return new Problem($parameter->position, "Nothing here says what `{$parameter->name}`" . ($isPart ? self::UNTYPED : ' is, so it needs a type.'), "{$parameter->name}: {$type}");
     }
 
     /** The same in a part of what a variable gets: when the type of that is written, all in it follows. */

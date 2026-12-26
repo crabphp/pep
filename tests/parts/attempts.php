@@ -37,9 +37,12 @@ foreach ([
         print(name) }
         match async.attempt(fn() { say("one")? })? { Done { value } -> print(value), Mistake -> {} }
         match async.attempt(fn() { if zero == 0 { print("two") } }) { Done -> print("done"), Mistake -> {} }
-        async.attempt(fn() { print(1 / zero) })
-        async.attempt(fn() { })
-        async.attempt(fn() { say("")? }) catch { _ -> print("gone") }
+        let r1 = async.attempt(fn() { print(1 / zero) })
+        let r2 = async.attempt(fn() { })
+        let r3 = async.attempt(fn() { say("")? }) catch { _ -> { print("gone")
+            async.Outcome.Done { value: true } } }
+        match async.attempt(fn() { find("a") catch { Gone { seen } -> print(seen.len), Closed -> print("closed") } }) { Done { value } -> print(value), Mistake -> {} }
+        match async.attempt(fn() { find("Dave") catch { _ -> print("no") } }) { Done { value } -> print(value), Mistake -> {} }
         PEP, null],
     'results of every type' => [<<<'PEP'
         enum Shape { Empty, Named { name: string, sides: list<int> } }
@@ -84,7 +87,7 @@ foreach ([
             told(inner) + "+" + told(async.attempt(fn() { "right" }))
         })))
         print(told(async.attempt(fn() {
-            async.attempt(fn() { "{1 / zero}" })
+            let r4 = async.attempt(fn() { "{1 / zero}" })
             "{[1][5]}"
         })))
         let all = async.map([1, 2, 3, 4], fn(n) { told(async.attempt(fn() { turn()
@@ -141,7 +144,7 @@ foreach ([
         PEP, "left 0\nleft 1\nleft 5\ntrue\nm!early\nnone\n0\n2.5\na?\none m! 3\n19\n"],
 ] as $name => [$source, $expected]) {
     $expected ??= [
-        'work that gives nothing gives true' => "one\ntrue\ntwo\ndone\ngone\n",
+        'work that gives nothing gives true' => "one\ntrue\ntwo\ndone\ngone\n2\ntrue\ntrue\n",
         'results of every type' => "9\n2.5\nm!\nnone\n2\nm!2\nfm!\n2 1\ntrue\nm!m!!\n",
         'one in another, and in pieces' => "Division by zero.15+right\nThere is no place 5 in this list, whose `len` is 1.21\nn1 Division by zero.24 n3 Division by zero.24\nThere is no place 7 in this list, whose `len` is 1.29\nDivision by zero.35\nDivision by zero.38\nearly!\n",
     ][$name];
@@ -180,12 +183,12 @@ same('what a mistake says, and not on standard error', [implode("\n", ['before',
 
 // A mistake of the caller stays one of the caller.
 foreach ([
-    'after an attempt' => ["let zero = [0][0]\nasync.attempt(fn() { 1 / zero })\nprint(\"on\")\nprint(1 / zero)", ["on\n", "test.pep:4:9  Division by zero.\n", 1]],
-    'of each kind, after an attempt' => ["let zero = [0][0]\nasync.attempt(fn() { [1][3 + zero] })\nprint([1][4 + zero])", ['', "test.pep:3:10  There is no place 4 in this list, whose `len` is 1.\n", 1]],
-    'in the library, after an attempt' => ["async.attempt(fn() { time.sleep(-1) })\ntime.sleep(-2)", ['', "test.pep:2:1  time.sleep takes 0 to 86400 seconds, which is a day. This was -2.0.\n", 1]],
+    'after an attempt' => ["let zero = [0][0]\nlet r5 = async.attempt(fn() { 1 / zero })\nprint(\"on\")\nprint(1 / zero)", ["on\n", "test.pep:4:9  Division by zero.\n", 1]],
+    'of each kind, after an attempt' => ["let zero = [0][0]\nlet r6 = async.attempt(fn() { [1][3 + zero] })\nprint([1][4 + zero])", ['', "test.pep:3:10  There is no place 4 in this list, whose `len` is 1.\n", 1]],
+    'in the library, after an attempt' => ["let r7 = async.attempt(fn() { time.sleep(-1) })\ntime.sleep(-2)", ['', "test.pep:2:1  time.sleep takes 0 to 86400 seconds, which is a day. This was -2.0.\n", 1]],
     'what a program that wants a log writes' => ["let outcome = async.attempt(fn() { 1 / [0][0] })\nmatch outcome { Done -> {}, Mistake { message, file, line } -> program.warn(\"{file}:{line}  {message}\") }", ['', "test.pep:1  Division by zero.\n", 0]],
-    'in a piece beside it' => ["let zero = [0][0]\nasync.start(fn() { time.sleep(0)\n1 / zero })\nasync.attempt(fn() { time.sleep(0.02)\n5 })\nprint(\"never\")", ['', "test.pep:3:3  Division by zero.\n", 1]],
-    'a failure at the top' => ["async.attempt(fn() { file.read(\"/there/is/none\")? })?\nprint(\"never\")", ['', "test.pep:1:53  file.Problem { path: /there/is/none, problem: there is no such file }\n", 1]],
+    'in a piece beside it' => ["let zero = [0][0]\nasync.start(fn() { time.sleep(0)\n1 / zero })\nlet r8 = async.attempt(fn() { time.sleep(0.02)\n5 })\nprint(\"never\")", ['', "test.pep:3:3  Division by zero.\n", 1]],
+    'a failure at the top' => ["let r9 = async.attempt(fn() { file.read(\"/there/is/none\")? })?\nprint(\"never\")", ['', "test.pep:1:62  file.Problem { path: /there/is/none, problem: there is no such file }\n", 1]],
 ] as $name => [$source, $expected]) {
     same($name, $expected, program($source));
 }
@@ -198,43 +201,43 @@ ftruncate(fopen("{$folder}/large", 'r+'), 1 << 30);
     fn files(): int { (file.list("/proc/self/fd") catch { _ -> program.exit(1) }).len }
     fn open(): file.Reader { file.open("FOLDER/lines") catch { _ -> program.exit(1) } }
     fn next(outcome: async.Outcome<file.Reader>): string { match outcome { Done { value } -> file.line(value) ?? "closed", Mistake -> "mistake" } }
-    async.attempt(fn() { 1 / zero })
+    let r10 = async.attempt(fn() { 1 / zero })
     let own = open()
     let before = files()
     // Closed after a mistake, wherever in it they were opened.
     for i in 0..50 {
-        async.attempt(fn() {
+        let r11 = async.attempt(fn() {
             let one = open()
             file.lock("FOLDER/a") catch { _ -> {} }
             async.wait(async.start(fn() { open() }))
-            async.attempt(fn() { open() })
-            async.attempt(fn() { file.lock("FOLDER/b") catch { _ -> {} } })
-            async.attempt(fn() { open()
+            let r12 = async.attempt(fn() { open() })
+            let r13 = async.attempt(fn() { file.lock("FOLDER/b") catch { _ -> {} } })
+            let r14 = async.attempt(fn() { open()
                 1 / zero })
             file.lock("FOLDER/c") catch { _ -> {} }
             file.close(one)
             1 / zero
         })
-        async.attempt(fn() { (http.file("FOLDER/large") catch { _ -> program.exit(1) }).body.len })
-        async.attempt(fn() { (http.file("FOLDER/none") catch { _ -> program.exit(1) }).body.len })
+        let r15 = async.attempt(fn() { (http.file("FOLDER/large") catch { _ -> program.exit(1) }).body.len })
+        let r16 = async.attempt(fn() { (http.file("FOLDER/none") catch { _ -> program.exit(1) }).body.len })
     }
     print(files() - before)
     print(file.line(own) ?? "closed")
     // Open for whoever goes on when there was none.
     let reader = async.attempt(fn() { open() })
     print(next(reader) + next(reader) + next(reader))
-    async.attempt(fn() { file.lock("FOLDER/a") catch { _ -> {} } })
+    let r17 = async.attempt(fn() { file.lock("FOLDER/a") catch { _ -> {} } })
     let other = program.run("flock", ["-n", "FOLDER/a.lock", "true"]) catch { _ -> program.exit(1) }
     file.unlock("FOLDER/a")
     let free = program.run("flock", ["-n", "FOLDER/a.lock", "true"]) catch { _ -> program.exit(1) }
     print("{other.status} {free.status} {files() - before}")
     // A `defer` does not run after a mistake, and does on every other way.
-    async.attempt(fn() { defer { print("cleaned") }
+    let r18 = async.attempt(fn() { defer { print("cleaned") }
         1 / (zero + 1) })
-    async.attempt(fn() { defer { print("not this one") }
+    let r19 = async.attempt(fn() { defer { print("not this one") }
         1 / zero })
     // Pieces are waited for.
-    async.attempt(fn() { async.start(fn() { time.sleep(0.02)
+    let r20 = async.attempt(fn() { async.start(fn() { time.sleep(0.02)
         print("piece")
         true })
         1 / zero })

@@ -866,7 +866,7 @@ class Checker
         }
         $parameters = [];
         foreach ($node->parameters as $index => $parameter) {
-            $parameters[] = $parameter->type !== null ? $this->type($parameter->type) : $wanted->parameters[$index] ?? throw Habits::untyped($parameter);
+            $parameters[] = $parameter->type !== null ? $this->type($parameter->type) : $wanted->parameters[$index] ?? throw Habits::untyped($parameter, $this->guessed($parameter->name, $node->body));
         }
         $result = $node->result !== null ? $this->resultOf($node->result, $node->fails) : $wanted?->result ?? Type::nothing();
         $isFound = $node->fails === [] && $expected?->takesAnyFailure() === true;
@@ -943,6 +943,32 @@ class Checker
         $this->unnamed[$name] = new FunctionDeclaration($node->position, $name, $node->parameters, $node->result, $node->fails, $body);
 
         return Type::function($signature);
+    }
+
+    /**
+     * What to write as the type of a parameter, from what is asked of it: the one struct with these fields, three dots where
+     * it can be no number, and else an `int`.
+     */
+    private function guessed(string $name, Block $body): string
+    {
+        $fields = $methods = [];
+        $look = static function (mixed $node) use (&$look, &$fields, &$methods, $name): void {
+            if ($node instanceof Field && $node->object instanceof Name && $node->object->name === $name) {
+                $fields[$node->name] = true;
+            } elseif ($node instanceof MethodCall && $node->object instanceof Name && $node->object->name === $name) {
+                $methods[$node->method] = true;
+            }
+            foreach (is_array($node) ? $node : ($node instanceof Node ? get_object_vars($node) : []) as $part) {
+                $look($part);
+            }
+        };
+        $look($body);
+        if ($fields === []) {
+            return $methods === [] ? 'int' : '...';
+        }
+        $fitting = array_filter($this->structs, static fn(?Type $type): bool => $type !== null && array_diff_key($fields, $type->fields) === []);
+
+        return count($fitting) === 1 ? array_key_first($fitting) : '...';
     }
 
     /**
@@ -1140,6 +1166,9 @@ class Checker
             return $isCall ? $this->fit($node, $type, $expected) : $type;
         }
         $this->types[$node] ??= $type;
+        if ($isCall) {
+            $this->refuseUnheard($node instanceof Propagate ? $node->call : $node, $type, Habits::text($node));
+        }
         if ($type->generic === 'async.Task' && $type->arguments[1]->errors() !== []) {
             throw new Problem($node->position, 'Nobody waits for this piece of work, so nobody would hear that it failed with ' . self::names($type->arguments[1]->errors()) . '. Wait for it, or handle the failure in it with `catch`.', 'let task = async.start(...)');
         }
@@ -1708,6 +1737,7 @@ class Checker
             // Nothing else says so, but then all of it is what may be missing.
             $expected = Type::maybe($type);
         }
+        $wants || $this->refuseUnheard($node->call, $type, Habits::text($node->call) . ' catch { ... }');
         // So that an arm can say `none` where the call always gives something.
         $type = $wants ? $this->fit($node->call, $type, $expected) : $type;
         $left = $fails = $this->failsOf($node->call);
@@ -1753,6 +1783,12 @@ class Checker
             $wants || $this->refuseIdle($arm->body, $arm->error ?? '_');
             $given = $this->block($arm->body, $wants, $type);
             $this->variables = $outside;
+            if ($wants && $mayGiveNothing && $given === Type::nothing() && !array_any($node->arms, static fn(CatchArm $one): bool => self::idle($one->body) !== null)) {
+                // An arm only does something, so this is not what the function gives. Once more, as in the middle of it.
+                array_splice($this->problems, $before);
+
+                return $this->catch($node, false, null);
+            }
             if ($wants && $given !== null && $given !== Type::never() && $given !== $type && $before === count($this->problems)) {
                 throw new Problem($arm->body->statements[count($arm->body->statements) - 1]->position ?? $arm->position, $given === Type::nothing()
                     ? "This must give {$type->described()} in place of the result, or leave with {$this->waysOut()}."
@@ -1776,13 +1812,39 @@ class Checker
         return $this->types[$node];
     }
 
+    /** A mistake that async.attempt has caught may not vanish without a word in the source. */
+    private function refuseUnheard(Expression $node, Type $type, string $text): void
+    {
+        if (self::isOutcome($type)) {
+            throw new Problem($node->position, 'Nothing looks at what came of this, so a mistake in there would vanish without a word. Take it, and look at it with `match`.', "let result = {$text}");
+        }
+    }
+
+    private static function isOutcome(Type $type): bool
+    {
+        $inside = $type->item ?? $type->value ?? $type->inner ?? ($type->generic === 'async.Task' ? $type->arguments[0] : null);
+
+        return $type->generic === 'async.Outcome' || ($inside !== null && self::isOutcome($inside));
+    }
+
     /** An arm with only a value, where nothing takes it: who wants to do nothing writes `none` in other languages. */
     private function refuseIdle(Block $body, string $before): void
     {
-        $only = count($body->statements) === 1 ? $body->statements[0] : null;
-        if ($only instanceof Nothing || $only instanceof Name || $only instanceof Integer || $only instanceof Decimal || $only instanceof Boolean || $only instanceof Text || $only instanceof ListOf || $only instanceof Range) {
+        $only = self::idle($body);
+        if ($only !== null) {
             throw new Problem($only->position, 'Nothing takes the value of this arm. One that does nothing is `{}`.', "{$before} -> {}");
         }
+    }
+
+    /** The value that is all there is in a block, if it cannot do anything. */
+    private static function idle(Block $body): ?Node
+    {
+        $only = count($body->statements) === 1 ? $body->statements[0] : null;
+        if ($only instanceof Nothing || $only instanceof Name || $only instanceof Integer || $only instanceof Decimal || $only instanceof Boolean || $only instanceof Text || $only instanceof ListOf || $only instanceof Range) {
+            return $only;
+        }
+
+        return null;
     }
 
     /** What can stand here to go no further. */

@@ -901,7 +901,7 @@ final class Generics
                 self::isKnown($parameter, $types) => $this->with($parameter, $types, $position),
                 $written === null => Type::anything(),
                 $written->type !== null => ($this->type)($written->type, null),
-                default => throw Habits::untyped($written, $isPart),
+                default => throw Habits::untyped($written, isPart: $isPart),
             };
         }
 

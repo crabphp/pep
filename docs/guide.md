@@ -2560,13 +2560,30 @@ print(attempted(3, 1))                           // -> there is no job 3
 - It gives an `async.Outcome`: `Done` with the `value`, or `Mistake` with the `message`, the `file` and the `line`, the same as in the log. Without a place, as when memory is used up, `line` is 0. After a wrong statement `message` has the words of MySQL.
 - What the function fails with is no mistake. It comes out as always, with a `?` or a `catch`.
 - It works in a script, a test and a request, which then goes on. A function that gives nothing gives `true` here, and leaves early with a bare `return`.
-- Nothing is written to standard error, as the `Mistake` says it all, so one that is not looked at is lost. A program that wants the line in its log writes it, as others have it there: `Mistake { message, file, line } -> program.warn("{file}:{line}  {message}")`. When several pieces of the same attempt make a mistake, the first one is told.
+- Nothing is written to standard error, as the `Mistake` says it all. So an `async.attempt` alone on a line is refused: take the outcome, and look at it with `match`. Who really wants nothing of it says so with `let _ = async.attempt(...)`. A program that wants the line in its log writes it, as others have it there: `Mistake { message, file, line } -> program.warn("{file}:{line}  {message}")`. When several pieces of the same attempt make a mistake, the first one is told.
 - Any mistake is meant: a place that is not in a list, a wrong statement, a database that is gone, calls that go too deep, `program.exit` where it is not allowed. Also using up the memory: the function can have 256 MB of values and as much for its `var`s.
 - The function is a [piece of work](#work-that-runs-at-once) and all that is said there holds: it has copies of its variables, and pieces that it has started are waited for, also after a mistake. When one of those makes a mistake it is one of the whole attempt.
 
 **What is given back after a mistake**, however often that happens: all of its memory; its connection to the database, which is rolled back and closed, so nothing that was set there is left, no temporary table and no `get_lock`; the files that it has opened with `file.open` and the locks from `file.lock`. What it has done elsewhere stays: rows that were committed, files that were written, [`shared`](#what-all-workers-share), a request that was sent. A [`defer`](#cleaning-up) in it does not run, as after any mistake: it could count on values that were never finished, or need the memory that is not there. So what has to happen after a mistake stands behind the `async.attempt`.
 
 When the function comes to its end or fails, nothing is closed for it: a `file.Reader` can be its result, and a file that it has forgotten stays open.
+
+**What it has found out before a mistake** is gone with its memory. What has to be known then, such as how far it came, goes into [`shared`](#what-all-workers-share) on the way, under a name that no other request uses at the same time:
+
+```pep
+let zero = 0
+let outcome = async.attempt(fn() {
+    for step in ["read", "count", "send"] {
+        shared.put("job 7", step, 60)
+        if step == "count" { print(1 / zero) }
+    }
+})
+match outcome {
+    Done -> print("done")
+    Mistake { message } -> print("{shared.text("job 7") ?? "start"}: {message}")   // -> count: Division by zero.
+}
+shared.forget("job 7")
+```
 
 It is for the one place around work that others wrote. What you expect to go wrong is an `error`.
 
@@ -2834,6 +2851,17 @@ print(cursor.after == [9.0, "crab", 5, none])   // -> true
 ```
 
 A number with a point or an exponent is a `float` there, and any other an `int`. Only an empty list has nothing that says its type, and becomes one of `int`, which is the same for MySQL.
+
+**Look at what a client sent before it goes into a statement.** `[[1, 2]]` is read as well, as a value that is a list, `Ints`, `Floats`, `Bools` or `Texts`. That is right for `in (?)`, and a mistake for `id > ?`. So where one value is wanted, ask first:
+
+```pep
+fn isOne(value: mysql.Value): bool {
+    match value { Ints | Floats | Bools | Texts -> false, _ -> true }
+}
+
+let sent: list<mysql.Value> = json.read("[5, [1, 2]]")?
+print(sent.map(fn(value) { isOne(value) }))     // -> [true, false]
+```
 
 A struct or a map goes in with `json.write`, and a `list<int>` becomes a list of values, each for a `?` of its own, with `ids.map(fn(id): mysql.Value { id })`. For `in (?)` push the plain list, as above.
 
