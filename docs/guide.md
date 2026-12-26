@@ -36,6 +36,7 @@ print(2 > 1)         // -> true
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`
+- [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
 - [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [transactions](#transactions), [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
 - [Processes](#processes), [mistakes while running](#mistakes-while-running), and what [Pep does not have](#pep-does-not-have)
 
@@ -267,7 +268,7 @@ print("a%20b%26c".urlDecode() ?? "wrong")     // -> a b&c
 print("<b>\"Dau\"</b>".escapeHtml())          // -> &lt;b&gt;&quot;Dau&quot;&lt;/b&gt;
 ```
 
-What reads can find something wrong, and is `none` then. `escapeHtml` makes any text safe to put into HTML, also into an attribute in quotes. `urlEncode` is for one value in an address. For all that comes after a `?` there is [`http.values`](#a-web-server), where a `+` is a space.
+What reads can find something wrong, and is `none` then. `escapeHtml` makes any text safe to put into HTML, also into an attribute in quotes. `urlEncode` is for one value in an address. For all that comes after a `?` there is [`http.values`](#a-web-server), where a `+` is a space, and for a whole address [`url.parse`](#addresses).
 
 ## Lists
 
@@ -1806,11 +1807,45 @@ let answer = http.send(http.Call {
 print(answer.body)                                         // -> Crab: crab.png, 10 bytes
 ```
 
-An address from a stranger can lead to services inside of your own network. Check its host first.
+An address from a stranger can lead to services inside of your own network. Check its host first, with [`url.parse`](#addresses).
 
 **HTTPS.** Pep speaks TLS 1.3 only: a server that knows nothing newer than 1.2 is refused, and says so. The certificate has to lead to a root that this machine trusts, count today and be for this host. TLS is written in Pep itself, is new, and nobody else has checked it. It keeps secrets from those who read or change what goes over the network. It does not look at whether a certificate was revoked, and does not protect against programs on the same machine that measure its time and memory, although its ciphers and keys take the same steps for every secret. Where much depends on it, call through a proxy with a TLS that others have checked.
 
 [examples/prices.pep](../examples/prices.pep) puts these together.
+
+## Addresses
+
+`url.parse` takes an address of the web apart:
+
+```pep
+let link = url.parse("https://Example.com/orders/5?tag=red+crab&page=2#total")?
+print("{link.scheme} {link.host} {link.port}")       // -> https example.com 443
+print("{link.path} {link.query} {link.fragment}")    // -> /orders/5 tag=red+crab&page=2 total
+print(http.values(link.query)["tag"] ?? "")          // -> red crab
+print(url.origin(link))                              // -> https://example.com
+
+let next = url.Parts { ...link, query: url.query(["tag": "a&b", "page": "3"]), fragment: "" }
+print(url.text(next))                                // -> https://example.com/orders/5?tag=a%26b&page=3
+print(url.sameOrigin("https://example.com:443/x", url.text(link)))    // -> true
+print(url.sameOrigin("https://example.com@evil.example/", url.text(link))) // -> false
+let wrong = url.parse("example.com") catch {
+    url.Invalid { problem } -> {
+        print("The address {problem}")               // -> The address does not start like https://
+        url.Parts { host: "example.com" }
+    }
+}
+print(url.text(wrong))                               // -> https://example.com/
+```
+
+- A `url.Parts` has `scheme`, `user`, `password`, `host`, `port`, `path`, `query` and `fragment`. What is not there is `""`, but for the path, which is `/`, and the port, which is the usual one of `https`, `http`, `wss` and `ws`, and 0 for any other scheme.
+- `url.origin(parts)` is the scheme, the host and the port, where that is not the usual one. `url.sameOrigin(a, b)` takes two texts and is `false` when one of them is no whole address. So ask it before a token goes along or a redirect is followed.
+- Any scheme with `://` is read, so say which you want: `link.scheme == "https"`. A path alone, `/login`, is no address.
+- Scheme and host get small letters. `user` and `password` are decoded. `path`, `query` and `fragment` stay as they are, also with a `..` in them, but letters such as `é` and signs such as `"` become `%C3%A9` and `%22`, so the parts can go into a header.
+- An IPv6 address is in brackets, in its shortest form: `[::1]`. An IPv4 address is four plain numbers. `http://2130706433` and `http://127.1`, which many programs take for `127.0.0.1`, are refused.
+- Refused is also what programs read differently: a space, a new line or a `\` anywhere, a second `@` before the path, a dot at the end of the host, a `%` without two digits, and a host with letters such as `é`, which DNS has under a name with `xn--`.
+- `url.text(parts)` makes an address, and encodes in path, query and fragment what cannot stand there. `url.query(values)` makes a query of a map. A host or a port that cannot be one is a mistake, so let what a stranger sent go through `url.parse` first.
+
+It says nothing about where a host leads: a name can stand for `127.0.0.1` as well.
 
 ## MySQL
 

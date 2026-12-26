@@ -30,7 +30,7 @@ final class Library
     public const array ONLY_GIVE = [
         'crypto.random', 'crypto.same', 'crypto.sha256', 'crypto.sign', 'crypto.token', 'csv.line', 'file.exists', 'file.isFolder', 'file.isLink',
         'http.allValues', 'http.asked', 'http.askedAt', 'http.client', 'http.cookie', 'http.fields', 'http.header', 'http.headerOf', 'http.isOk', 'http.json', 'http.makeHead', 'http.makeRequest', 'http.readValues', 'http.redirect', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
-        'json.changed', 'json.isThere', 'json.valid', 'json.valueOf', 'json.write', 'mysql.raw', 'program.args', 'program.env', 'program.readOptions', 'shared.count', 'shared.left', 'shared.text', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text',
+        'json.changed', 'json.isThere', 'json.valid', 'json.valueOf', 'json.write', 'mysql.raw', 'program.args', 'program.env', 'program.readOptions', 'shared.count', 'shared.left', 'shared.text', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text', 'url.origin', 'url.query', 'url.sameOrigin', 'url.text',
     ];
 
     /** What ends the program, so that nothing after it runs. */

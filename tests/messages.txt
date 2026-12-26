@@ -3078,3 +3078,18 @@ Write: let value: int = csv.read(...)?
 6:1 There is no function `fputcsv`.
 Write: print(csv.line(...))
 7:1 There is no such thing in `csv`. It has `Invalid`, `fields`, `read` and `line`.
+====
+let link = url.parse("https://a")
+url.text(url.parse("https://a")?)
+parse_url("https://a")
+let url = "https://a"
+print(url.parse(url).host)
+----
+1:12 `url.parse` can fail with `url.Invalid`. Pass that on with `?`, or handle it with `catch`.
+Write: url.parse(...)?
+2:1 `url.text` changes nothing, and what it gives is not used.
+Write: let other = url.text(url.parse(...)?)
+3:1 There is no function `parse_url`.
+Write: url.parse("https://a")?
+5:7 `url` is your variable here, so `url.parse` is not that of Pep. Give the variable another name.
+Write: let other = ...

@@ -223,8 +223,20 @@ final class RandomMemory
 
         PEP;
 
-    /** The same by way of the options of a command and of a line of CSV. */
+    /** The same by way of the options of a command, of a line of CSV and of an address. */
     private const string TEXTS = <<<'PEP'
+        fn placed(s: S): S {
+        var text = "http://" + s.t.urlEncode() + "@h{s.l.len}.x:{s.t.len + 1}/" + s.t.urlEncode() + "?" + url.query([s.t: s.l.join("&")])
+        var parts = url.parse(text) catch { _ -> program.exit(9) }
+        let old = parts
+        parts.path += s.t + "é"
+        parts.host = "[::{s.t.len}]"
+        text = url.text(parts)
+        let why = url.parse(text + s.t + " ") catch { url.Invalid { problem } -> url.Parts { host: problem } }
+        parts = url.parse(text) catch { _ -> program.exit(9) }
+        if why.host.len < 9 || parts.user != s.t || !old.host.startsWith("h") || url.sameOrigin(text, url.text(old)) || (http.values(old.query)[s.t] ?? "") != s.l.join("&") { program.exit(9) }
+        S { ...s, t: old.path.slice(1).urlDecode() ?? "wrong" }
+        }
         struct Flat { t: string, o: string?, n: int, f: float }
         fn lined(s: S): S {
         var line = csv.line([s.t, "{s.n}", s.o ?? "", "x", "{s.f}"] + s.l)
@@ -239,7 +251,7 @@ final class RandomMemory
         one.t += "gone"
         one = Flat { ...old, t: all[0] + s.t }
         if !one.t.contains("field ") || !wrong.t.contains("and the header {header.len}") || wrong.n != s.n || (s.o != "" && old.o != s.o) { program.exit(9) }
-        S { t: old.t, n: old.n, f: old.f, l: s.l, o: s.o }
+        placed(S { t: old.t, n: old.n, f: old.f, l: s.l, o: s.o })
         }
         fn opted(s: S): S {
         var args = ["one", "-t=" + s.t + "!", "--n", "5", "-n={s.n}", "-f", "{s.f}"]
