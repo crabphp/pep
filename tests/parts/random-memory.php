@@ -352,6 +352,42 @@ final class RandomMemory
         mine = []
         all[0][0]
         }
+        fn tried<A, B, C, D, T, Z>(a: A, b: B, c: C, d: D, work: fn(A, B, C, D): T fails Z): T fails Z {
+        var mine = [a, a]
+        let broken = async.attempt(fn() {
+        var own = mine
+        own.push(mine[1])
+        let one = async.start(fn() { turn(own) })
+        own = []
+        async.wait(one)[mine.len + 1]
+        })
+        match broken {
+        Done -> program.exit(9)
+        Mistake { line } -> if line == 0 { program.exit(9) }
+        }
+        let done = async.attempt(fn() {
+        turn(mine)
+        work(mine[1], b, c, d)?
+        })?
+        mine = []
+        match done { Done { value } -> value, Mistake -> program.exit(9) }
+        }
+        fn attempted<T>(x: T, y: T, t: string): T {
+        var mine = [x, y]
+        let all = async.attempt(fn() {
+        let inner = async.attempt(fn() { turn(mine) })
+        let bad = async.attempt(fn() {
+        var own = mine
+        own.push(x)
+        own = own + own
+        own[t.len + 6]
+        })
+        let last = match bad { Done { value } -> value, Mistake -> mine[1] }
+        match inner { Done { value } -> value + [last], Mistake -> [] }
+        })
+        mine = []
+        match all { Done { value } -> if t.len % 2 == 0 { value[0] } else { value[2] }, Mistake -> program.exit(9) }
+        }
         fn asideAll<T>(l: list<T>, n: int): list<T> {
         var kept = l
         let both = async.map(l, fn(x) {
@@ -628,7 +664,7 @@ final class RandomMemory
         $called = "f{$type}(...), [" . implode(', ', $php) . ']';
         if (mt_rand(0, 2) === 0) {
             // Called by another one, which fails with what this one does.
-            $ways = $this->hasPieces ? ['handed', 'handedOn', 'sentOut', 'sentAll'] : ['handed', 'handedOn'];
+            $ways = $this->hasPieces ? ['handed', 'handedOn', 'sentOut', 'sentAll', 'tried'] : ['handed', 'handedOn'];
             $call = $ways[array_rand($ways)] . '(' . implode(', ', $pep) . ", f{$type})";
         }
 
@@ -1529,7 +1565,10 @@ final class RandomMemory
         }
         [$a, $b] = $this->value($type, $scope, $depth, $functions);
         [$c, $d] = $this->value($type, $scope, $depth, $functions);
-        [$t] = $this->value('T', $scope, 0, $functions);
+        [$t, $u] = $this->value('T', $scope, 0, $functions);
+        if (mt_rand(0, 1)) {
+            return ["attempted({$a}, {$c}, {$t})", "either({$b}, {$d}, {$u})"];
+        }
 
         // Both are worked out before, as they may print something.
         return ["aside({$a}, {$c}, {$t})", "either({$b}, {$d}, '')"];

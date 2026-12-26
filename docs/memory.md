@@ -107,6 +107,8 @@ A [piece](guide.md#work-that-runs-at-once) has a stack, owned memory and scratch
 - **Out:** the result, or what is known about the failure, is copied into the owned memory of the starter, whoever that is: word 1 of the runtime, which says where owned memory is, is that of the starter for this one copy. Nobody else uses it at that moment, as tasks only change where one waits, and the starter is there, as it waits for all of its pieces before it ends.
 - **To whoever waits:** `async.wait` copies it once more, like any function that gives back something from a `var`. `async.map` makes its list of the results themselves, or takes the first failure, copies that to the caller and frees all that the pieces have given.
 
+`async.attempt` is one piece whose result is copied out like that of `async.map`, and then freed. After a mistake there is none, and all that the piece had is gone with its task. Only when memory runs out in the middle of the first copy, into the owned memory of the caller, stays what was copied so far, until the caller is over.
+
 What `async.start` has kept is not freed one by one. It goes with all memory of the starter, so for a script it stays until the end.
 
 ## What workers share

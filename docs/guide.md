@@ -37,7 +37,7 @@ print(2 > 1)         // -> true
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`
 - [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
-- [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`
+- [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`; [when a mistake must not end the rest](#work-that-may-make-a-mistake): `async.attempt`, `async.Outcome`
 - [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [transactions](#transactions), [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
 - [Processes](#processes), [mistakes while running](#mistakes-while-running), and what [Pep does not have](#pep-does-not-have)
 
@@ -2129,13 +2129,53 @@ print(json.write(all))                                            // -> ["/gone"
 - A piece has to give something: `true` when it only does something.
 - **It has copies** of the variables that it uses, as every function without a name, so nothing that changes is shared. What it finds out is what it gives back.
 - **Nothing outlives its starter.** A request waits for all of its pieces before its answer is sent, also for those that nobody asked, and so do a script and a test at their end. `program.exit` ends all at once. A piece that starts others waits for them in the same way, and only it and its pieces can ask for their results.
-- **A mistake in a piece**, such as a division by zero, is one of the whole request: the log has the line of the piece, the other pieces are finished, `async.map` starts no more, and the answer has the status 500. A script ends with status 1.
+- **A mistake in a piece**, such as a division by zero, is one of the whole request: the log has the line of the piece, the other pieces are finished, `async.map` starts no more, and the answer has the status 500. A script ends with status 1. In [`async.attempt`](#work-that-may-make-a-mistake) it ends only that.
 - Each piece has a connection to MySQL of its own, and a worker has 10. More pieces wait for their turn, up to 10 seconds. Whoever waits for pieces lends its own connection to others meanwhile, so what belongs to a connection, such as a temporary table, may be gone after it.
 - **A [transaction](#transactions) belongs to who began it.** A piece that is started in one is not in it, and does not see what it has changed. Do not wait inside a transaction for pieces that use the database: it keeps its connection, and enough such requests wait for each other until the 10 seconds are over. What a piece leaves open is rolled back at its end.
 - A request or a script can have 1000 pieces at once, and all requests of a worker together 3000. More is a mistake. `async.map` with a small number is the way through a long list.
 - What `async.start` gave is kept until its starter is over. A script that runs for days takes `async.map`, which keeps nothing.
 
 Not there: stopping a piece from outside, the first of several to finish, and a time limit for a piece. The [calls to other services](#calling-other-services) have one of their own.
+
+### Work that may make a mistake
+
+A [mistake](#mistakes-while-running) ends the program or the request. A program that works for others, one job after the other, has to go on after it. `async.attempt` runs a function and waits for it, and a mistake in there is a value:
+
+```pep
+error NoJob { id: int }
+
+fn perHead(id: int, heads: int): int fails NoJob {
+    if id == 3 { fail NoJob { id } }
+    100 / heads
+}
+
+fn attempted(id: int, heads: int): string {
+    let outcome = async.attempt(fn() { perHead(id, heads)? }) catch {
+        NoJob { id: missing } -> return "there is no job {missing}"
+    }
+    match outcome {
+        Done { value } -> "{value} for each"
+        Mistake { message, line } -> "line {line}: {message}"
+    }
+}
+
+print(attempted(1, 4))                           // -> 25 for each
+print(attempted(2, 0))                           // -> line 5: Division by zero.
+print(attempted(3, 1))                           // -> there is no job 3
+```
+
+- It gives an `async.Outcome`: `Done` with the `value`, or `Mistake` with the `message`, the `file` and the `line`, the same as in the log. Without a place, as when memory is used up, `line` is 0. After a wrong statement `message` has the words of MySQL.
+- What the function fails with is no mistake. It comes out as always, with a `?` or a `catch`.
+- It works in a script, a test and a request, which then goes on. A function that gives nothing gives `true` here.
+- The line is still written to standard error, so no mistake is lost when nobody looks at it.
+- Any mistake is meant: a place that is not in a list, a wrong statement, a database that is gone, calls that go too deep, `program.exit` where it is not allowed. Also using up the memory: the function can have 256 MB of values and as much for its `var`s.
+- The function is a [piece of work](#work-that-runs-at-once) and all that is said there holds: it has copies of its variables, and pieces that it has started are waited for, also after a mistake. When one of those makes a mistake it is one of the whole attempt.
+
+**What is given back after a mistake**, however often that happens: all of its memory; its connection to the database, which is rolled back and closed, so nothing that was set there is left, no temporary table and no `get_lock`; the files that it has opened with `file.open` and the locks from `file.lock`. What it has done elsewhere stays: rows that were committed, files that were written, [`shared`](#what-all-workers-share), a request that was sent. A [`defer`](#cleaning-up) in it does not run, as after any mistake: it could count on values that were never finished, or need the memory that is not there. So what has to happen after a mistake stands behind the `async.attempt`.
+
+When the function comes to its end or fails, nothing is closed for it: a `file.Reader` can be its result, and a file that it has forgotten stays open.
+
+It is for the one place around work that others wrote. What you expect to go wrong is an `error`.
 
 ## MySQL
 
@@ -2271,7 +2311,7 @@ One process runs for each processor that the program may use, and requests share
 
 ## Mistakes while running
 
-These are not failures, and cannot be caught. A result that does not fit in an `int`, a division by zero, also by `0.0`, a shift by more than 63, a place that is not in a list, calls that go too deep, and values with hundreds of thousands of others inside each other stop the program with the line and exit status 1.
+These are not failures, and there is no `catch` for them. A result that does not fit in an `int`, a division by zero, also by `0.0`, a shift by more than 63, a place that is not in a list, calls that go too deep, and values with hundreds of thousands of others inside each other stop the program with the line and exit status 1. In a request they stop only that, and in [`async.attempt`](#work-that-may-make-a-mistake) only the work, and are a value.
 
 So does what a function of the library cannot do, such as `crypto.random(6, 1)`. The line is then that of your call.
 

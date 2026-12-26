@@ -7,6 +7,7 @@ fn file.read(path: string): string fails file.Problem {
     // open: to read, and closed when another program starts.
     let opened = @file_call(2, path, 524288, 0)
     if opened < 0 { fail file.Problem { path: path, problem: @file_problem(opened) } }
+    // ATTEMPT: @store(@get(46) + 360, opened)
     let text = @scratch(16)
     var length = 0
     var step = 65536
@@ -29,6 +30,7 @@ fn file.read(path: string): string fails file.Problem {
         if step < 1048576 { step *= 2 }
     }
     @syscall(3, opened, 0, 0, 0, 0, 0)
+    // ATTEMPT: @store(@get(46) + 360, 0)
     if problem < 0 { fail file.Problem { path: path, problem: @file_problem(problem) } }
     @store(text, 0)
     @store(text + 8, length)
@@ -187,6 +189,7 @@ fn @file_kind(call: int, path: string): int {
 fn file.list(path: string): list<string> fails file.Problem {
     let directory = @file_call(2, path, 589824, 0)
     if directory < 0 { fail file.Problem { path: path, problem: @file_problem(directory) } }
+    // ATTEMPT: @store(@get(46) + 360, directory)
     var names: list<string> = []
     let room = @scratch(32768)
     while true {
@@ -194,6 +197,7 @@ fn file.list(path: string): list<string> fails file.Problem {
         let size = @syscall(217, directory, room, 32768, 0, 0, 0)
         if size <= 0 {
             @syscall(3, directory, 0, 0, 0, 0, 0)
+            // ATTEMPT: @store(@get(46) + 360, 0)
             if size < 0 { fail file.Problem { path: path, problem: @file_problem(size) } }
             break
         }
@@ -213,13 +217,14 @@ fn file.list(path: string): list<string> fails file.Problem {
 //
 // It is a lock of Linux on a file beside this one, with `.lock` behind its name, which stays there. So the file itself can be
 // missing, written, replaced by another one and deleted. Word 16 of the runtime is where a table of the locks is that this
-// process has: their count, and for each 24 bytes: the disk, the number of the file there, and that of the open file.
+// process has: their count, and for each 32 bytes: the disk, the number of the file there, that of the open file, and the
+// async.attempt that took it, or 0.
 fn file.lock(path: string) fails file.Problem {
     let name = path + ".lock"
     // open: to read, made when it is not there, and closed when another program starts.
     let opened = @file_call(2, name, 524352, 438)
     if opened < 0 { fail file.Problem { path: name, problem: @file_problem(opened) } }
-    if @get(16) == 0 { @set(16, @map_memory(1048576)) }
+    if @get(16) == 0 { @set(16, @map_memory(2097152)) }
     let locks = @get(16)
     let about = @scratch(144)
     // fstat
@@ -237,10 +242,11 @@ fn file.lock(path: string) fails file.Problem {
         @syscall(3, opened, 0, 0, 0, 0, 0)
         fail file.Problem { path: name, problem: @file_problem(problem) }
     }
-    let lock = locks + 8 + count * 24
+    let lock = locks + 8 + count * 32
     @copy(lock, about, 16)
     @store(lock + 16, opened)
     @store(locks, count + 1)
+    // ATTEMPT: @async_holds(lock + 24)
 }
 
 // Gives the lock back. Nothing happens when this program does not have it.
@@ -249,6 +255,11 @@ fn file.unlock(path: string) {
     if @get(16) == 0 || @file_call(4, path + ".lock", about, 0) != 0 { return }
     let lock = @file_lock(about)
     if lock == 0 { return }
+    // ATTEMPT: @async_let_go(lock + 24)
+    @file_unlock(lock)
+}
+
+fn @file_unlock(lock: int) {
     let opened = @load(lock + 16)
     // Not only closed: a server that was started meanwhile has the same open file.
     @syscall(73, opened, 8, 0, 0, 0, 0)
@@ -256,13 +267,28 @@ fn file.unlock(path: string) {
     // The last one takes its place.
     let count = @load(@get(16)) - 1
     @store(@get(16), count)
-    @copy(lock, @get(16) + 8 + count * 24, 24)
+    @copy(lock, @get(16) + 8 + count * 32, 32)
+}
+
+// The locks of an async.attempt that is over: given back after a mistake.
+fn @file_give_back(attempt: int, isRight: bool) {
+    if @get(16) == 0 { return }
+    var i = @load(@get(16)) - 1
+    // From the last one on, as that takes the place of one that goes.
+    while i >= 0 {
+        let lock = @get(16) + 8 + i * 32
+        if @load(lock + 24) == attempt {
+            // ATTEMPT: if isRight { @async_hand_on(lock + 24) } else { @async_let_go(lock + 24) }
+            if !isRight { @file_unlock(lock) }
+        }
+        i -= 1
+    }
 }
 
 // Where the table has the file that stat tells about, or 0.
 fn @file_lock(about: int): int {
     for i in 0..@load(@get(16)) {
-        let lock = @get(16) + 8 + i * 24
+        let lock = @get(16) + 8 + i * 32
         if @load(lock) == @load(about) && @load(lock + 8) == @load(about + 8) { return lock }
     }
     0

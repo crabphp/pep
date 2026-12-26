@@ -830,5 +830,59 @@ foreach ([0, 2] as $checking) {
     same("no task leaves memory behind ({$checking})", false, str_contains((string) file_get_contents("{$directory}/pieces{$checking}"), 'left owned memory'));
 }
 
+// async.attempt: what a mistake says, and that its connection is not one that others get, with what it had there.
+foreach ([0, 2] as $checking) {
+    [$output, $errors, $status] = program(<<<'PEP'
+        struct Told { level: string, message: string }
+        let zero = [0][0]
+        fn count(sql: mysql.Sql): int { mysql.one(sql) catch { mysql.NoRow -> -1 } }
+        fn told(outcome: async.Outcome<bool>): string { match outcome { Done -> "done", Mistake { message, line } -> "{line} {message}" } }
+        fn others(): int { count("select count(*) from information_schema.processlist where db = database() and id <> connection_id()") }
+        print(told(async.attempt(fn() { mysql.run("creat table x (id int)") catch { _ -> {} }
+            true })))
+        print(told(async.attempt(fn() { count("select nope from pep_rows") > 0 })))
+        // Its own has a lock, a variable and a table, and is still there after a mistake in the work.
+        mysql.run("create temporary table pep_mine (id int)")
+        print(count("select get_lock('pep own', 0)"))
+        print(told(async.attempt(fn() {
+            mysql.run("start transaction")
+            mysql.run("insert into pep_rows (id, text) values (5001, 'open')") catch { mysql.Duplicate -> {} }
+            mysql.run("set @pep = 7")
+            count("select get_lock('pep', 0)") / zero > 0
+        })))
+        print("{count("select count(*) from pep_rows where id = 5001")} {count("select count(*) from pep_mine")} {count("select is_used_lock('pep own') = connection_id()")}")
+        let next = async.attempt(fn() { "{count("select get_lock('pep', 5)")} {count("select coalesce(@pep, 0)")}" })
+        match next { Done { value } -> print(value), Mistake { message } -> print(message) }
+        for i in 0..300 { async.attempt(fn() { count("select 1") / (i % 2) }) }
+        async.map([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], fn(i) { async.attempt(fn() {
+            // MySQL closes it and says so, which is then the answer to the rollback.
+            mysql.run("set session wait_timeout = 1")
+            mysql.run("start transaction")
+            count("select 1 from pep_rows limit 1")
+            time.sleep(2.2)
+            1 / zero
+        }) }, 12)
+        print(async.map([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], fn(i) { count("select sleep(0.05)") }).len)
+        time.sleep(0.05)
+        print(others() <= 10)
+        // With a name of its own a column can be a field.
+        mysql.run("drop table if exists pep_none")
+        let all: list<Told> = mysql.query("select 'Warning' as level, 'x' as message")
+        print(all[0].message)
+        PEP, $checking);
+    same("mistakes that are values ({$checking})", [<<<'TEXT'
+        7 MySQL: You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'creat table x (id int)' at line 1
+        4 MySQL: Unknown column 'nope' in 'field list'
+        1
+        17 Division by zero.
+        0 0 1
+        1 0
+        10
+        true
+        x
+
+        TEXT, 0], [$output, $status]);
+}
+
 echo $failed === 0 ? "{$checks} checks passed (seed {$seed})\n" : "{$failed} of {$checks} checks failed (seed {$seed})\n";
 exit($failed === 0 ? 0 : 1);

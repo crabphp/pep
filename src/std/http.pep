@@ -110,26 +110,8 @@ fn http.mistake(): http.Mistake? {
     var task = @get(46)
     // ASYNC: if @async_is_in_request() { task = @async_request() }
     if @get(33) == 0 || task == @get(45) || @load(task + 416) == 0 || @load(@load(task + 416) + 8) == 0 { return none }
-    let said: string = @value(@load(task + 416))
-    let all = if said.endsWith("\n") { said.slice(0, -1) } else { said }
-    // `shop.pep:3:9  Division by zero.`, or without the last number.
-    var place = all.slice(0, all.indexOf("  ") ?? 0).split(":")
-    var line = (place.pop() ?? "").toInt() ?? return http.Mistake { file: "", line: 0, message: all }
-    if let number = (place.last() ?? "").toInt() {
-        if place.len > 1 {
-            place.pop()
-            line = number
-        }
-    }
-    http.Mistake { file: place.join(":"), line: line, message: all.slice((all.indexOf("  ") ?? 0) + 2) }
-}
-
-fn @http_note(kept: int) {
-    let length = @get(34)
-    @copy(kept + 16, @get(33), length)
-    @store(kept + 8, length)
-    // Cut off, or with bytes of others in it. It is likely to become JSON.
-    if !@is_utf8(kept + 16, length) { for i in 0..length { if @load_byte(kept + 16 + i) > 126 { @store_byte(kept + 16 + i, 63) } } }
+    let said = @said_parts(@value(@load(task + 416)))
+    http.Mistake { file: said[0], line: said[1].toInt() ?? 0, message: said[2] }
 }
 
 // What the client said in a header, or `none` when it is not there.
@@ -1631,12 +1613,12 @@ fn @http_answer(s: int) {
     // MISTAKE: @fill(kept, 0, 16)
     // MISTAKE: @store(task + 416, kept)
     var address = @guarded_value(@load(s + 16), @word(request))
-    // MISTAKE: if address == 0 { @http_note(kept) }
+    // MISTAKE: if address == 0 { @said_keep(kept) }
     // What goes wrong from here on is no mistake of the last line that called the library.
     @set(60, 0)
     @task_settle() // ASYNC: if !@async_settle() { address = 0 }
     if address == 0 || !@http_can_send(s, @value(address)) {
-        // MISTAKE: if @load(kept + 8) == 0 { @http_note(kept) }
+        // MISTAKE: if @load(kept + 8) == 0 { @said_keep(kept) }
         address = @http_ask_program(s, 500)
         @task_settle() // ASYNC: if !@async_settle() { address = 0 }
     }

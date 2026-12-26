@@ -1,0 +1,241 @@
+<?php
+
+declare(strict_types=1);
+
+// async.attempt: work whose mistake is a value, and what is given back after one. In a server: tests/async.php, and with a
+// database tests/mysql.php.
+
+require __DIR__ . '/../support.php';
+
+$start = <<<'PEP'
+    struct User { name: string, tags: list<string> = [] }
+    error Gone { name: string, seen: list<string> = [] }
+    error Closed
+    let zero = [0][0]
+    fn turn() { time.sleep(0) }
+    fn find(name: string): User fails Gone, Closed {
+        if name.len == 1 { fail Gone { name: name + "?", seen: [name, "x" + name] } }
+        if name.len == 2 { fail Closed }
+        if name.len == 3 { return User { name: name.repeat(1 / (name.len - 3)) } }
+        User { name: name + "!", tags: [name] }
+    }
+
+    PEP;
+
+foreach ([
+    'a value, a mistake and a failure' => [<<<'PEP'
+        fn told(name: string): string {
+            match async.attempt(fn() { find(name)? }) catch { Gone { seen } -> return seen.join("+"), Closed -> return "closed" } {
+                Done { value } -> value.name + value.tags[0]
+                Mistake { message, file, line } -> "{message} {file}:{line}"
+            }
+        }
+        for name in ["Dave", "a", "bb", "ccc", "Dave"] { print(told(name)) }
+        PEP, "Dave!Dave\na+xa\nclosed\nDivision by zero. test.pep:9\nDave!Dave\n"],
+    'work that gives nothing gives true' => [<<<'PEP'
+        fn say(name: string) fails Gone { if name == "" { fail Gone { name } }
+        print(name) }
+        match async.attempt(fn() { say("one")? })? { Done { value } -> print(value), Mistake -> {} }
+        match async.attempt(fn() { if zero == 0 { print("two") } }) { Done -> print("done"), Mistake -> {} }
+        async.attempt(fn() { print(1 / zero) })
+        async.attempt(fn() { })
+        async.attempt(fn() { say("")? }) catch { _ -> print("gone") }
+        PEP, null],
+    'results of every type' => [<<<'PEP'
+        enum Shape { Empty, Named { name: string, sides: list<int> } }
+        let mark = "m" + "!"
+        fn of<T>(outcome: async.Outcome<T>, other: T): T { match outcome { Done { value } -> value, Mistake -> other } }
+        print(of(async.attempt(fn() { 7 }), 1) + of(async.attempt(fn() { 1 / zero }), 2))
+        print(of(async.attempt(fn() { 2.5 }), 0.0))
+        let some = async.attempt(fn(): string? { turn()
+        mark })
+        let nothing = async.attempt(fn(): string? { none })
+        print(match some { Done { value } -> value ?? "none", Mistake -> "mistake" })
+        print(match nothing { Done { value } -> value ?? "none", Mistake -> "mistake" })
+        print(of(async.attempt(fn() { [[mark], [mark, mark]] }), [])[1].len)
+        print(match of(async.attempt(fn() { Shape.Named { name: mark, sides: [1, 2] } }), Shape.Empty) { Named { name, sides } -> "{name}{sides[1]}", Empty -> "empty" })
+        print(of(async.attempt(fn() { fn(x: string): string { x + mark } }), fn(x) { x })("f"))
+        var kept = of(async.attempt(fn() { ["k": [mark]] }), [])
+        kept["l"] = [mark, mark]
+        print("{kept.len} {(kept["k"] ?? []).len}")
+        let outcome = async.attempt(fn() { [mark] })
+        let same = async.attempt(fn() { [mark] })
+        print(outcome == same)
+        let task = async.attempt(fn() { find(mark + mark)? })?
+        print(match task { Done { value } -> value.name, _ -> "other" })
+        PEP, null],
+    'the work has copies, and the caller goes on with its own' => [<<<'PEP'
+        var list = ["a" + "b"]
+        let first = async.attempt(fn() { turn()
+            var own = list
+            own.push("mine")
+            own[2 + zero] })
+        list.push("c")
+        list[0] = "z"
+        let more = "over" + "write"
+        match first { Mistake { message } -> print("{message} {list.join(",")} {more}"), Done { value } -> print(value) }
+        PEP, "There is no place 2 in this list, whose `len` is 2. z,c overwrite\n"],
+    'one in another, and in pieces' => [<<<'PEP'
+        fn told(outcome: async.Outcome<string>): string { match outcome { Done { value } -> value, Mistake { message, line } -> "{message}{line}" } }
+        print(told(async.attempt(fn() {
+            let inner = async.attempt(fn() { turn()
+                "{1 / zero}" })
+            turn()
+            told(inner) + "+" + told(async.attempt(fn() { "right" }))
+        })))
+        print(told(async.attempt(fn() {
+            async.attempt(fn() { "{1 / zero}" })
+            "{[1][5]}"
+        })))
+        let all = async.map([1, 2, 3, 4], fn(n) { told(async.attempt(fn() { turn()
+            if n % 2 == 0 { "{n / zero}" } else { "n{n}" } })) }, 3)
+        print(all.join(" "))
+        // The mistake of a piece is one of the work that started it: the first is what is told.
+        print(told(async.attempt(fn() {
+            let one = async.start(fn() { turn()
+                "{[1][7]}" })
+            async.start(fn() { time.sleep(0.01)
+                "{1 / zero}" })
+            async.wait(one)
+        })))
+        print(told(async.attempt(fn() {
+            async.start(fn() { 1 / zero })
+            "nobody waited"
+        })))
+        print(told(async.attempt(fn() { async.map([1, 2, 3], fn(n) { n / (n - 2) }).len.toString(2) })))
+        let before = async.start(fn() { turn()
+            "early" })
+        print(told(async.attempt(fn() { async.wait(before) + "!" })))
+        PEP, null],
+    'large ones' => ["let all = async.attempt(fn() { \"x\".repeat(3000000) })\nmatch all { Done { value } -> print(value.len), Mistake -> {} }\nlet broken = async.attempt(fn() { var l = [\"a\".repeat(3000000)]\nl.push(l[0])\nl[2 + zero] })\nprint(match broken { Done -> \"done\", Mistake { line } -> \"{line}\" })", "3000000\n16\n"],
+] as $name => [$source, $expected]) {
+    $expected ??= [
+        'work that gives nothing gives true' => "one\ntrue\ntwo\ndone\ngone\n",
+        'results of every type' => "9\n2.5\nm!\nnone\n2\nm!2\nfm!\n2 1\ntrue\nm!m!!\n",
+        'one in another, and in pieces' => "Division by zero.15+right\nThere is no place 5 in this list, whose `len` is 1.21\nn1 Division by zero.24 n3 Division by zero.24\nThere is no place 7 in this list, whose `len` is 1.29\nDivision by zero.35\nDivision by zero.38\nearly!\n",
+    ][$name];
+    modes($name, $start . $source, $expected);
+}
+
+
+// What is told, and where it goes.
+$folder = files(['main.pep' => <<<'PEP'
+    use "jobs"
+    fn deep(n: int): int { deep(n + 1) + 1 }
+    fn told<T>(outcome: async.Outcome<T>): string { match outcome { Done -> "done", Mistake { message, file, line } -> "{file.split("/").last() ?? ""}:{line} {message}" } }
+    print("before")
+    print(told(async.attempt(fn() { jobs.run(0) })))
+    print(told(async.attempt(fn() { time.sleep(-1) })))
+    print(told(async.attempt(fn() { "x".repeat(300000000) })))
+    print(told(async.attempt(fn() { deep(1) })))
+    print(told(async.attempt(fn() { if 1 == 1 { program.exit(3) } })))
+    print(told(async.attempt(fn() { http.start(fn(request) { http.text("") }) })))
+    print(told(async.attempt(fn() { http.serve("127.0.0.1:0", fn(request) { http.text("") }) catch { _ -> {} } })))
+    print(told(async.attempt(fn() { json.write(["\"\n"]) + "{[1][9]}" })))
+    print("after")
+    PEP, 'jobs.pep' => "pub fn run(n: int): int {\n    10 / n\n}\n"]);
+[$output, $errors, $status] = execute([PHP_BINARY, __DIR__ . '/../../bin/pep', 'run', "{$folder}/main.pep"]);
+$told = [
+    'jobs.pep:2 Division by zero.',
+    'main.pep:6 time.sleep takes 0 to 86400 seconds, which is a day. This was -1.0.',
+    'main.pep:0 There is not enough memory.',
+    'main.pep:2 Too many calls inside each other.',
+    'main.pep:9 `program.exit` inside a piece of work would end the others in the middle. Give back what is wrong, and call it in the script.',
+    'main.pep:10 A request cannot start a server. Start it in the script or in the test.',
+    'main.pep:11 A piece of work cannot be a server. Call `http.serve` in the script.',
+    'main.pep:12 There is no place 9 in this list, whose `len` is 1.',
+];
+same('what a mistake says', [implode("\n", ['before', ...$told, 'after']) . "\n", 0], [$output === '' ? $errors : $output, $status]);
+same('and standard error has the same', array_map(static fn(string $line): string => (string) preg_replace('/^(\S+?):(0|\d+) /', '', $line), $told), array_map(static fn(string $line): string => explode('  ', $line, 2)[1] ?? '', explode("\n", trim($errors))));
+
+// A mistake of the caller stays one of the caller.
+foreach ([
+    'after an attempt' => ["let zero = [0][0]\nasync.attempt(fn() { 1 / zero })\nprint(\"on\")\nprint(1 / zero)", ["on\n", "test.pep:2:24  Division by zero.\ntest.pep:4:9  Division by zero.\n", 1]],
+    'in a piece beside it' => ["let zero = [0][0]\nasync.start(fn() { time.sleep(0)\n1 / zero })\nasync.attempt(fn() { time.sleep(0.02)\n5 })\nprint(\"never\")", ['', "test.pep:3:3  Division by zero.\n", 1]],
+    'a failure at the top' => ["async.attempt(fn() { file.read(\"/there/is/none\")? })?\nprint(\"never\")", ['', "test.pep:1:53  file.Problem { path: /there/is/none, problem: there is no such file }\n", 1]],
+] as $name => [$source, $expected]) {
+    same($name, $expected, program($source));
+}
+
+// What the work held. A file of a gigabyte is too much for the memory of a piece, and none of it is on the disk or read.
+$folder = files(['lines' => "one\ntwo\n", 'large' => '']);
+ftruncate(fopen("{$folder}/large", 'r+'), 1 << 30);
+[$output, $errors, $status] = program(str_replace('FOLDER', $folder, <<<'PEP'
+    let zero = [0][0]
+    fn files(): int { (program.run("sh", ["-c", "ls /proc/$PPID/fd"]) catch { _ -> program.exit(1) }).output.lines().len }
+    fn open(): file.Reader { file.open("FOLDER/lines") catch { _ -> program.exit(1) } }
+    fn next(outcome: async.Outcome<file.Reader>): string { match outcome { Done { value } -> file.line(value) ?? "closed", Mistake -> "mistake" } }
+    async.attempt(fn() { 1 / zero })
+    let own = open()
+    let before = files()
+    // Closed after a mistake, wherever in it they were opened.
+    for i in 0..50 {
+        async.attempt(fn() {
+            let one = open()
+            file.lock("FOLDER/a") catch { _ -> {} }
+            async.wait(async.start(fn() { open() }))
+            async.attempt(fn() { open() })
+            async.attempt(fn() { file.lock("FOLDER/b") catch { _ -> {} } })
+            async.attempt(fn() { open()
+                1 / zero })
+            file.lock("FOLDER/c") catch { _ -> {} }
+            file.close(one)
+            1 / zero
+        })
+        async.attempt(fn() { (http.file("FOLDER/large") catch { _ -> program.exit(1) }).body.len })
+        async.attempt(fn() { (http.file("FOLDER/none") catch { _ -> program.exit(1) }).body.len })
+    }
+    print(files() - before)
+    print(file.line(own) ?? "closed")
+    // Open for whoever goes on when there was none.
+    let reader = async.attempt(fn() { open() })
+    print(next(reader) + next(reader) + next(reader))
+    async.attempt(fn() { file.lock("FOLDER/a") catch { _ -> {} } })
+    let other = program.run("flock", ["-n", "FOLDER/a.lock", "true"]) catch { _ -> program.exit(1) }
+    file.unlock("FOLDER/a")
+    let free = program.run("flock", ["-n", "FOLDER/a.lock", "true"]) catch { _ -> program.exit(1) }
+    print("{other.status} {free.status} {files() - before}")
+    // A `defer` does not run after a mistake, and does on every other way.
+    async.attempt(fn() { defer { print("cleaned") }
+        1 / (zero + 1) })
+    async.attempt(fn() { defer { print("not this one") }
+        1 / zero })
+    // Pieces are waited for.
+    async.attempt(fn() { async.start(fn() { time.sleep(0.02)
+        print("piece")
+        true })
+        1 / zero })
+    print("end")
+    PEP));
+same('what it held is given back', ["0\none\nonetwoclosed\n1 0 0\ncleaned\npiece\nend\n", 0], [$output === '' ? $errors : $output, $status]);
+
+// In a handler: the request goes on, and only a mistake of its own is one of the server. And in a test.
+$folder = files(['a.pep' => <<<'PEP'
+    fn told(outcome: async.Outcome<int>): string { match outcome { Done { value } -> "{value}", Mistake { message, line } -> "{message}{line}" } }
+    fn wrong(status: int, reason: string): http.Response {
+        let mistake = http.mistake() ?? return http.text("none")
+        http.text("{status} {mistake.message}{mistake.line}")
+    }
+    fn answer(request: http.Request): string {
+        let zero = [0][0]
+        let one = async.attempt(fn() { time.sleep(0.01)
+            http.asked().path.len / zero })
+        if request.path == "/own" { return "{[1, 2][7]}" }
+        if request.path == "/piece" { async.start(fn() { time.sleep(0.01)
+            [1, 2][8] }) }
+        told(one) + told(async.attempt(fn() { http.asked().path.len }))
+    }
+    fn get(url: string): string { (http.get(url) catch { _ -> return "failed" }).body }
+    test "in a handler" {
+        let server = http.start(fn(request) { http.text(answer(request)) }, http.Settings { problem: wrong })
+        let all = async.map(["/a", "/own", "/piece", "/bcd"], fn(path) { get(server.address + path) })
+        assert all == ["Division by zero.92", "500 There is no place 7 in this list, whose `len` is 2.10", "500 There is no place 8 in this list, whose `len` is 2.12", "Division by zero.94"]
+    }
+    test "in a test" {
+        let zero = [0][0]
+        assert told(async.attempt(fn() { 1 / zero })) == "Division by zero.23"
+        assert told(async.attempt(fn() { 1 })) == "1"
+    }
+    PEP]);
+[$output, $errors, $status] = execute([PHP_BINARY, __DIR__ . '/../../bin/pep', 'test', "{$folder}/a.pep"]);
+same('in handlers and tests', ["ok      in a handler\nok      in a test\n2 of 2 tests passed\n", 0], [$output . ($status === 0 ? '' : $errors), $status]);

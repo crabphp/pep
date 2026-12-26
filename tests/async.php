@@ -170,6 +170,18 @@ $source = <<<'PEP'
                 let first = async.wait(two) catch { Refused { path, tries } -> "{path}/{tries.len}", Tired -> "tired" }
                 first + " " + all.join(" ")
             }
+            "/attempt" -> {
+                // Each has a mistake or a value, at once and while other requests do the same.
+                let all = async.map([1, 2, n % 3, 4], fn(i) {
+                    let outcome = async.attempt(fn() {
+                        time.sleep(if i == 2 { 0 } else { 0.003 })
+                        let inner = async.start(fn() { risky(mark, i) catch { _ -> [mark] } })
+                        async.wait(inner)[0] + "{10 / (i % 2)}"
+                    })
+                    match outcome { Done { value } -> value, Mistake { line } -> "wrong" }
+                })
+                all.join(" ")
+            }
             "/count" -> "{shared.count("finished")} {shared.count("forgotten")}"
             "/many" -> {
                 var numbers: list<int> = []
@@ -231,6 +243,10 @@ foreach ([0 => 'normal', 2 => 'junk and reuse'] as $checking => $mode) {
     }
     same("pieces that fail ({$mode})", [], $wrong);
 
+    // And that make mistakes, of which each is only that of its attempt.
+    $sockets = array_map(static fn(int $i): mixed => begin($port, "/attempt?{$i}"), range(0, 59));
+    same("mistakes that are values ({$mode})", array_map(static fn(int $i): string => "200 {$i}#10 wrong " . ($i % 3 === 1 ? "{$i}#10" : 'wrong') . ' wrong', range(0, 59)), array_map(finish(...), $sockets));
+
     // Requests that take turns, each with its own.
     $sockets = [];
     for ($i = 0; $i < 60; $i++) {
@@ -284,7 +300,7 @@ for ($i = 0; $i < 160; $i++) {
         // As many places for tasks as it ever needs at once, each with what the last one had.
         $before[0] = $memory($own);
     }
-    $sockets = array_map(static fn(int $n): mixed => begin($port, ['/many?1000', '/mistake?1', '/fails?3', '/asked?1', '/mistake?3', '/fails?4'][$n % 6]), range(0, 7));
+    $sockets = array_map(static fn(int $n): mixed => begin($port, ['/many?1000', '/mistake?1', '/fails?3', '/asked?1', '/mistake?3', '/fails?4', '/attempt?1'][$n % 7]), range(0, 7));
     array_map(finish(...), $sockets);
 }
 same('100,000 pieces leave no files', $before[1], $files($own));

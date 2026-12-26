@@ -122,6 +122,12 @@ class Checker
     /** @var list<Expression> What `async.start` and `async.map` got to run beside the rest, for what is wrong with it. */
     protected array $pieces = [];
 
+    /** @var list<Expression> Those of which only counts whether they came to their end, so one that gives nothing gives `true`. */
+    protected array $mayGiveNothing = [];
+
+    /** Whether the function that is looked at is one of those. */
+    private bool $isOnlyDone = false;
+
     /** Whether this is in one of those, and not in a function further inside. */
     private bool $isPiece = false;
 
@@ -857,7 +863,7 @@ class Checker
         $isFound = $node->fails === [] && $expected?->takesAnyFailure() === true;
         $signature = new Signature($parameters, $result, $node->fails !== [] ? $this->errors($node->fails) : ($isFound ? [] : $wanted?->fails ?? []));
 
-        $outside = [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isDeferred, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter, $this->isPiece, $this->found];
+        $outside = [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isDeferred, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter, $this->isPiece, $this->isOnlyDone, $this->found];
         $this->around = $this->variables + $this->around;
         $this->unfinished += $this->declaring === null ? [] : [$this->declaring => true];
         $this->declaring = null;
@@ -867,15 +873,22 @@ class Checker
         $this->isGivenAway = $wanted !== null && $node->fails === [];
         $this->found = $isFound ? [] : null;
         $this->isPiece = in_array($node, $this->pieces, true);
+        $this->isOnlyDone = $result === Type::anything() && in_array($node, $this->mayGiveNothing, true);
         // It runs later, so what it calls is no part of the default itself.
         $this->ofParameter = null;
         $before = count($this->problems);
+        $body = $node->body;
         try {
             foreach ($node->parameters as $index => $parameter) {
                 $this->declare($parameter->name, $parameter->position, $parameters[$index], false, $parameter);
             }
             if ($result === Type::anything()) {
-                $given = $this->block($node->body, true);
+                $given = $this->block($body, true);
+                if ($before === count($this->problems) && $given === Type::nothing() && $this->isOnlyDone) {
+                    $done = new Boolean($position = $node->body->position, true);
+                    $body = new Block($position, [...$body->statements, $done]);
+                    $given = $this->types[$done] = Type::bool();
+                }
                 if ($before === count($this->problems)) {
                     $result = $given?->hasValue() === true ? $given : throw new Problem($node->position, $this->isPiece
                         ? 'A piece of work has to give something, as that is what is waited for, and this one can end without. Give `true` at its end when it only does something.'
@@ -887,7 +900,7 @@ class Checker
         } finally {
             $signature = new Signature($parameters, $result, $this->found ?? $signature->fails);
             $remembered = $this->remembered;
-            [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isDeferred, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter, $this->isPiece, $this->found] = $outside;
+            [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isDeferred, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter, $this->isPiece, $this->isOnlyDone, $this->found] = $outside;
         }
         if ($before !== count($this->problems)) {
             throw array_pop($this->problems);
@@ -901,7 +914,7 @@ class Checker
             // What is further out than the function around this one has to come through that one.
             $this->remembered += array_diff_key($remembered, $this->variables);
         }
-        $this->unnamed[$name] = new FunctionDeclaration($node->position, $name, $node->parameters, $node->result, $node->fails, $node->body);
+        $this->unnamed[$name] = new FunctionDeclaration($node->position, $name, $node->parameters, $node->result, $node->fails, $body);
 
         return Type::function($signature);
     }
@@ -965,7 +978,7 @@ class Checker
             return $this->if($node, $wants, $expected);
         }
         if ($node instanceof CatchFailures) {
-            return $this->catch($node, $wants, $wants ? $expected : null);
+            return $this->catch($node, $wants, $wants ? $expected : null, $this->isOnlyDone);
         }
         if ($node instanceof IfLet) {
             return $this->ifLet($node, $wants, $wants ? $expected : null);
@@ -1589,9 +1602,10 @@ class Checker
         return $signature->result;
     }
 
-    private function catch(CatchFailures $node, bool $wants, ?Type $expected): Type
+    private function catch(CatchFailures $node, bool $wants, ?Type $expected, bool $mayGiveNothing = false): Type
     {
         $type = $this->anyCall($node->call, true, $this->wantedOf($node->call, $expected));
+        $wants = $wants && ($type->hasValue() || !$mayGiveNothing);
         $name = self::nameOf($node->call);
         if ($wants && $expected === null && $type->hasValue() && $type->inner === null && array_any($node->arms, static fn(CatchArm $arm): bool => count($arm->body->statements) === 1 && $arm->body->statements[0] instanceof Nothing)) {
             // Nothing else says so, but then all of it is what may be missing.

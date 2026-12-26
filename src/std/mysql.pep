@@ -125,7 +125,7 @@ fn @mysql_number(from: int, length: int): int {
 // is not used yet, 56 the next free one, 64 how many statements it has and 72
 // how much room they take, 80 the length of the last packet, 88 the database, 96
 // whether something was sent and nothing read since, 104 when a task gave it back, or
-// 0 when it has no memory to give to Linux.
+// 0 when it has no memory to give to Linux, 112 whether it is closed when its task is over: see async.pep.
 // From 1024 on are the statements, 32 bytes each: 0 the text, 8 its length, 16
 // its number, 24 how many values it takes. From 64 KB on are texts that are not
 // part of the program, from 1 MB on what is to be sent, and from 24 MB on what came.
@@ -203,8 +203,18 @@ fn @mysql_end(c: int) {
         // A transaction that nobody ended.
         @store(task + 192, @word("At the end of a request: "))
         @mysql_command(c, 3, @word("rollback"))
-        @mysql_done(c)
+        // It may say that it has gone, as after a long time without a question. Then the transaction has gone too.
+        if @load_byte(@mysql_packet(c)) == 255 {
+            @mysql_close(c)
+            return
+        }
+        @store(c + 24, 0)
+        @store(c + 8, 0)
     }
+    // ATTEMPT: if @load(c + 112) == 1 {
+    // ATTEMPT: @mysql_close(c)
+    // ATTEMPT: return
+    // ATTEMPT: }
     let d = @load(c + 88)
     let next = @load(d + 48)
     if next == 0 {
@@ -276,6 +286,12 @@ fn @mysql_open(d: int): int {
         @store(d + 32, @load(d + 32) - 1)
         @mysql_stop(@word("Linux gives no more files for connections to the database."))
     }
+    // A mistake from here on closes it.
+    let task = @get(46)
+    @store(c + 8, 1)
+    @store(task + 168, c)
+    @store(task + 112, @code(@mysql_end))
+    @store(task + 120, c)
     @watch(socket)
     let started = @call(42, socket, address, 16)
     if started != 0 && started != -115 { @mysql_lost(c, @word("The database cannot be reached.")) }
@@ -289,7 +305,6 @@ fn @mysql_open(d: int): int {
     }
     @store(address, 1)
     @syscall(54, socket, 6, 1, address, 4, 0)
-    @store(c + 8, 1)
     @mysql_login(c, d)
     @store(c + 8, 0)
     c

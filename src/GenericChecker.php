@@ -379,8 +379,11 @@ final class GenericChecker extends Checker
         $open = $this->with($this->generics->parametersOf($name), fn(): Signature => $this->signatureOf($this->generics->functions()[$name]));
         $this->needCount($open, $node);
         $given = array_map(static fn(Expression $argument, Type $type): array => [$argument, $type, "`{$name}`"], $node->arguments, array_slice($open->parameters, 0, count($node->arguments)));
-        if ($name === 'async.start' || $name === 'async.map') {
-            $this->pieces[] = $node->arguments[$name === 'async.start' ? 0 : 1];
+        if (in_array($name, ['async.start', 'async.map', 'async.attempt'], true)) {
+            $this->pieces[] = $node->arguments[$name === 'async.map' ? 1 : 0];
+        }
+        if ($name === 'async.attempt') {
+            $this->mayGiveNothing[] = $node->arguments[0];
         }
         [$copy, $signature] = $this->generics->function($name, $this->generics->solve($name, $given, $open->result, $expected, $node->position), $node->position);
         $this->chosen[$node] = $copy;

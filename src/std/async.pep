@@ -13,6 +13,8 @@
 // What follows ASYNC in a comment of a library file is a line of its own in a program with this file, and a comment
 // with ASYNC MYSQL only when it has the database as well: see Library.php.
 //
+// What follows ALONE is for a program with async.attempt or mysql.transaction, and ATTEMPT for one with the first of them.
+//
 // Words of the runtime: 17 the places for results, 18 the first free one, 19 how many were ever used, 20 how many pieces
 // run in this process, 21 whether a script or a test has a loop now, 22 the last number that a place got.
 //
@@ -24,8 +26,14 @@
 //
 // What a task knows from 256 on: the first place for a result of its pieces, 264 how many of them run, 272 whether it waits
 // until one of them is over, 280 whether one made a mistake, 304, only for a request and the script, how many run below
-// it at any depth, 312 the next task that waits for the same result. And only a piece: 288 its place for the result, 296 its
+// it at any depth, 312 the next task that waits for the same result, 352 the async.attempt that all of it is in, or 0, 360 a file
+// that the library has open for a moment, or 0. And only a piece: 288 its place for the result, 296 its
 // starter, 320 its work, 328 what that gets, 336 where async.map counts those that run, or 0, 344 the request or script it is part of.
+
+// Whoever calls async.attempt or mysql.transaction waits for one piece, with this in the scratch memory of the call: 0 whether it
+// runs, 8 whether it has failed, as for async.map, 16 which of the two it is (1 or 2), 24 whether a transaction has to begin
+// again, 32 how many files and locks it has that are open, 40 the async.attempt around it, or 0, 48 the place for the result, and
+// from 72 on, only for async.attempt, a text with what the mistake said.
 
 // `id` means something only here, and the checker lets nobody else make one.
 struct async.Task<T, fails E> { id: int }
@@ -72,6 +80,31 @@ fn async.map<T, R, E>(items: list<T>, work: fn(T): R fails E, limit: int = 10): 
     copied()?
 }
 
+// What came of async.attempt. `file` and `line` are where the mistake was, or "" and 0 when that is not known.
+enum async.Outcome<T> { Done { value: T }, Mistake { message: string, file: string, line: int } }
+
+// Runs `work` as a piece and waits for it. A mistake ends only that, and is a value here. It fails with what `work` fails with.
+fn async.attempt<T, E>(work: fn(): T fails E): async.Outcome<T> fails E {
+    let attempt = @async_attempt(@word(fn(_: int) {
+        let call: fn(): int = @value(@word(work))
+        let value = call()
+        let problem = @failure(work)
+        let before = @async_to_starter()
+        @async_done(@kept(work, problem, value), problem, before)
+    }))
+    if @load(attempt + 56) == 3 {
+        let said = @said_parts(@value(attempt + 72))
+        return async.Outcome.Mistake { file: said[0], line: said[1].toInt() ?? 0, message: said[2] }
+    }
+    // It runs when the copy is made that this gives.
+    defer { @freed(work, @async_problem(attempt + 48), @load(attempt + 48)) }
+    let copied = fn(): T fails E {
+        let outcome: fn(int): T fails E = @value(@word(@async_outcome))
+        outcome(attempt + 48)?
+    }
+    async.Outcome.Done { value: copied()? }
+}
+
 fn @async_stop(problem: int) { @stop(@place(@word("")), problem) }
 
 // Starting
@@ -114,6 +147,8 @@ fn @async_begin(place: int, work: int, given: int, group: int): bool {
     @store(task + 328, given)
     @store(task + 336, group)
     @store(task + 344, root)
+    // ATTEMPT: @store(task + 352, if place == group + 48 && @load(group + 16) == 1 { group } else { @load(starter + 352) })
+    // ATTEMPT: @store(task + 360, 0)
     @store(starter + 264, @load(starter + 264) + 1)
     @store(root + 304, @load(root + 304) + 1)
     @set(20, @get(20) + 1)
@@ -136,19 +171,20 @@ fn @async_piece(place: int) {
     @guarded(@code(@async_work), task)
     // After a mistake it may be that of the starter.
     @set(1, task + 512)
+    // ATTEMPT: if @load(place + 8) == 1 { @async_mistake(task) }
     // Its connection to the database first, as its own pieces may wait for one.
     @task_settle()
-    let isRight = @async_settle() && @load(place + 8) != 1
+    let isRight = @async_settle() && @load(place + 8) != 1 // ATTEMPT: @async_give_back(task, isRight)
     // Nothing waits from here on.
     if !isRight { @store(place + 8, 3) }
     let starter = @load(task + 296)
     let root = @load(task + 344)
-    let group = @load(task + 336)
+    let group = @load(task + 336) // ALONE: let wasWrong = @load(starter + 280)
     @store(starter + 264, @load(starter + 264) - 1)
     @store(root + 304, @load(root + 304) - 1)
     @set(20, @get(20) - 1)
     if group != 0 { @store(group, @load(group) - 1) }
-    if !isRight { @store(starter + 280, 1) }
+    if !isRight { @store(starter + 280, 1) } // ALONE: if !isRight && place == group + 48 && (@load(group + 16) == 1 || @load(group + 24) == 1) { @store(starter + 280, wasWrong) }
     // async.map starts no more.
     if group != 0 && @load(place + 8) > 3 { @store(group + 8, 1) }
     if @load(starter + 272) == 1 {
@@ -225,6 +261,71 @@ fn @async_rest(task: int) {
 fn @async_lend() {
     // ASYNC MYSQL: let c = @load(@get(46) + 168)
     // ASYNC MYSQL: if c != 0 && @load(c + 8) == 0 && @load(c + 24) % 2 == 0 { @mysql_end(c) }
+}
+
+// Runs one piece and waits for it. A mistake that is nobody's but the caller's ends the caller too.
+fn @async_alone(work: int, group: int) {
+    let task = @get(46)
+    if !@async_begin(group + 48, work, 0, group) { @async_too_many() }
+    while @load(group) != 0 { @async_rest(task) }
+    if @load(task + 280) == 1 { @leave() }
+}
+
+fn @async_attempt(work: int): int {
+    // Where the machine code puts what a mistake says, for the whole process.
+    if @get(33) == 0 { @set(33, @map_memory(4096)) }
+    let attempt = @scratch(4184)
+    @fill(attempt, 0, 88)
+    @store(attempt + 16, 1)
+    @store(attempt + 40, @load(@get(46) + 352))
+    // The connection of a script stays its own, with all that belongs to it. Those of others have to do for many.
+    if @get(46) != 17592186044416 { @async_lend() }
+    @async_alone(work, attempt)
+    attempt
+}
+
+// A piece somewhere in an async.attempt has just made a mistake, and nobody else has run since. The first one is what is told.
+fn @async_mistake(task: int) {
+    // ALONE MYSQL: if @load(task + 336) != 0 && @load(task + 288) == @load(task + 336) + 48 && @load(@load(task + 336) + 24) == 1 { return }
+    if @load(task + 360) != 0 {
+        @unwatch(@load(task + 360))
+        @call(3, @load(task + 360), 0, 0)
+    }
+    let attempt = @load(task + 352)
+    if attempt == 0 { return }
+    // What it has set there, and its locks, are no business of who gets the connection next.
+    // ASYNC MYSQL: if @load(task + 168) != 0 { @store(@load(task + 168) + 112, 1) }
+    // One of its own pieces has told it already.
+    if @load(attempt + 80) == 0 { @said_keep(attempt + 72) }
+}
+
+// The files that were opened and the locks that were taken in an async.attempt: `place` is where the table of those has whose it is.
+fn @async_holds(place: int) {
+    let attempt = @load(@get(46) + 352)
+    @store(place, attempt)
+    if attempt != 0 { @store(attempt + 32, @load(attempt + 32) + 1) }
+}
+
+fn @async_let_go(place: int) {
+    let attempt = @load(place)
+    if attempt != 0 { @store(attempt + 32, @load(attempt + 32) - 1) }
+    @store(place, 0)
+}
+
+// At the end of an async.attempt. After a mistake they are closed. Else they are open for whoever goes on, and belong to the one around it.
+fn @async_give_back(task: int, isRight: bool) {
+    let attempt = @load(task + 352)
+    if attempt == 0 || attempt != @load(task + 336) || @load(attempt + 32) == 0 { return }
+    // ATTEMPT FILE: @file_give_back(attempt, isRight)
+    // ATTEMPT LINES: @lines_give_back(attempt, isRight)
+}
+
+// From one async.attempt to the one around it, if there is one.
+fn @async_hand_on(place: int) {
+    let around = @load(@load(place) + 40)
+    @async_let_go(place)
+    @store(place, around)
+    if around != 0 { @store(around + 32, @load(around + 32) + 1) }
 }
 
 // Gives the places with the results. Those of pieces that were not started, as one had failed, have a 0 at 8.
