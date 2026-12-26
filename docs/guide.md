@@ -38,7 +38,7 @@ print(2 > 1)         // -> true
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`
 - [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
 - [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`; [when a mistake must not end the rest](#work-that-may-make-a-mistake): `async.attempt`, `async.Outcome`
-- [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [many rows](#many-rows): `values ?`, [transactions](#transactions): `mysql.transaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
+- [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [many rows](#many-rows): `values ?`, [large results](#large-results): `mysql.each`, [transactions](#transactions): `mysql.transaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
 - [Processes](#processes), [mistakes while running](#mistakes-while-running), and what [Pep does not have](#pep-does-not-have)
 
 ## Types
@@ -2300,6 +2300,42 @@ print(save([Customer { name: "Ada", email: "ada@example.org" }, Customer { name:
 - The list can have any length, and an empty one does nothing. More than 1000 rows, or more than about 1 MB, go in several statements, which are still all or nothing: after a `mysql.Duplicate` none of the rows is there. In a transaction that is open only they are taken back. Without one they get one of their own.
 - `changed` counts all rows as MySQL does, where one that `on duplicate key update` has changed is 2. `id` is the number of the first new row.
 - What a row gets from MySQL itself, as with `now()`, cannot stand in `values ?`. Give the value, or let the column have a default.
+
+### Large results
+
+`mysql.query` has all rows in memory. `mysql.each` reads them one by one as they come, and calls a function with each. So a result of any size needs the memory of one row:
+
+```pep server
+struct Check { id: int, time: int, status: int }
+error Enough
+
+fn export(service: int, path: string): int fails file.Problem {
+    file.write(path, "time,status\n")?
+    mysql.each("select id, time, status from checks where service = ? order by id", service, fn(row: Check) {
+        file.append(path, csv.line([time.iso(row.time), "{row.status}"]) + "\n")?
+    })?
+}
+
+fn firstBad(service: int) {
+    mysql.each("select id, time, status from checks where service = ? order by id", service, fn(row: Check) {
+        if row.status >= 500 {
+            print(time.text(row.time))
+            fail Enough
+        }
+    }) catch { Enough -> {} }
+}
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+print(export(5, "/tmp/checks.csv")?)
+firstBad(5)
+```
+
+- The function comes last, after the values. What a row becomes stands at its parameter: a struct or one value, as for `mysql.query`. The call gives how many rows there were.
+- **It ends early when the function fails**, and fails with the same. For who only wants no more rows that is an error of its own, as `Enough` here. The function gives nothing back. As it has [copies](#functions-that-remember) of its variables, a sum is better made by MySQL: `select sum(...)`.
+- **The connection is busy** until the last row was read. What the function asks goes over another connection of the worker, so it does not see what was set on this one, and each such request needs two of the 10. What a transaction there has not committed at the end of the function is rolled back.
+- **In a transaction** `mysql.each` works, and sees what that has changed. But there is only one connection, so a statement in the function is a mistake. Put it into the first one with a `join`, or read the rows with `mysql.query`.
+- MySQL waits as long as the function works with a row, and ends the connection when nothing was read for 60 seconds (`net_write_timeout`). Then it is a mistake.
+- After a failure in a script or a transaction all other rows are still read, and thrown away, as the connection stays. So give a `limit` where you know one.
 
 ### Transactions
 

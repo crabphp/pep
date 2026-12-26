@@ -31,8 +31,21 @@ register_shutdown_function(static function () use (&$server, $directory, $pdo): 
     }
     array_map(unlink(...), glob("{$directory}/*") ?: []);
     rmdir($directory);
-    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random, pep_floats, pep_lists, pep_chosen, pep_accounts, pep_stock, pep_many');
+    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random, pep_floats, pep_lists, pep_chosen, pep_accounts, pep_stock, pep_many, pep_each');
 });
+
+/** So many processors of those that this may use, for `taskset -c`. */
+function cores(int $count): string
+{
+    preg_match('/^Cpus_allowed_list:\s*(.*)$/m', (string) file_get_contents('/proc/self/status'), $found);
+    $all = [];
+    foreach (explode(',', $found[1]) as $part) {
+        [$from, $to] = [...explode('-', $part), $part];
+        array_push($all, ...range((int) $from, (int) $to));
+    }
+
+    return implode(',', array_slice($all, 0, $count));
+}
 
 function same(string $name, mixed $expected, mixed $actual): void
 {
@@ -798,7 +811,7 @@ foreach ([0, 2] as $checking) {
         http.serve("SERVER", fn(request) { http.text(work(request)) })?
         PEP, ['ADDRESS' => $address, 'SERVER' => '127.0.0.1:' . PORT]), $checking);
     // One worker, so with 10 connections.
-    $server = proc_open(['taskset', '-c', '0', $program], [1 => ['file', "{$directory}/pieces{$checking}", 'a'], 2 => ['file', "{$directory}/pieces{$checking}", 'a']], $pipes);
+    $server = proc_open(['taskset', '-c', cores(1), $program], [1 => ['file', "{$directory}/pieces{$checking}", 'a'], 2 => ['file', "{$directory}/pieces{$checking}", 'a']], $pipes);
     for ($try = 0; $try < 200 && !@fsockopen('127.0.0.1', PORT); $try++) {
         usleep(20_000);
     }
@@ -1089,7 +1102,7 @@ $program = build($functions . strtr(<<<'PEP'
     mysql.use("ADDRESS")
     http.serve("SERVER", fn(request) { http.text(answer(request)) })?
     PEP, ['ADDRESS' => $address, 'SERVER' => '127.0.0.1:' . PORT]), 2);
-$server = proc_open(['taskset', '-c', '0-1', $program], [1 => ['file', "{$directory}/transactions", 'a'], 2 => ['file', "{$directory}/transactions", 'a']], $pipes);
+$server = proc_open(['taskset', '-c', cores(2), $program], [1 => ['file', "{$directory}/transactions", 'a'], 2 => ['file', "{$directory}/transactions", 'a']], $pipes);
 for ($try = 0; $try < 200 && !@fsockopen('127.0.0.1', PORT); $try++) {
     usleep(20_000);
 }
@@ -1124,6 +1137,8 @@ for ($try = 0; $try < 1000 && proc_get_status($server)['running']; $try++) {
     usleep(10_000);
 }
 same('and nothing is left', [0, false], [$open(), str_contains((string) file_get_contents("{$directory}/transactions"), 'left owned memory')]);
+
+require __DIR__ . '/rows-one-by-one.php';
 
 echo $failed === 0 ? "{$checks} checks passed (seed {$seed})\n" : "{$failed} of {$checks} checks failed (seed {$seed})\n";
 exit($failed === 0 ? 0 : 1);

@@ -3460,3 +3460,41 @@ Write: values ?
 Write: [one]
 18:1 `mysql.run` can fail with `mysql.Duplicate`. Pass that on with `?`, or handle it with `catch`.
 Write: mysql.run(...)?
+====
+# Rows one by one.
+struct Row { id: int, name: string }
+error Gone { id: int }
+fn show(row: Row) { print(row.name) }
+fn later(row: Row): bool { true }
+mysql.each("select id, name from users", show)
+mysql.each("select id, name from users", fn(row) { print(row.name) })
+mysql.each("select id, name from users where id = ?", 5)
+mysql.each("select id, name from users")
+mysql.each(show)
+mysql.each("select id, name from users where id = ?", show)
+mysql.each("select id, name from users", later)
+mysql.each("select id, name from users", fn(row: Row) { fail Gone { id: row.id } })
+mysql.each("select id, name from users", show)?
+mysql.each("select id, name from users", fn(id: int, name: string) { print(name) })
+mysql.each("select id, name from users", fn(row: list<string>) { print(row[0]) })
+fn all() fails Gone { mysql.each("select id, name from users", fn(row: Row) { fail Gone { id: 5 } })? }
+fn some() { mysql.each("select id, name from users", fn(row: Row) { fail Gone { id: 5 } })? }
+----
+6:45 Nothing here says what `row` is, and that is what each row becomes.
+Write: fn(row: Row) {
+7:55 The last value of `mysql.each` is a function that gets each row, and this is an `int`.
+Write: mysql.each("select ...", fn(row: Row) { ... })
+8:1 `mysql.each` needs a statement, its values, and last a function that gets each row.
+Write: mysql.each("select ...", fn(row: Row) { ... })
+9:1 `mysql.each` needs a statement, its values, and last a function that gets each row.
+Write: mysql.each("select ...", fn(row: Row) { ... })
+10:1 This statement has 1 `?`, and gets 0 values.
+11:42 The function of `mysql.each` gives nothing, and this one gives a `bool`. To read no more rows, let it fail.
+12:1 `mysql.each` can fail with `Gone`. Pass that on with `?`, or handle it with `catch`.
+Write: mysql.each(...)?
+13:47 `mysql.each` cannot fail. Remove the `?`.
+14:42 The last value of `mysql.each` is a function that gets each row, and this is a `fn(int, string)`.
+Write: fn(row: Row) { ... }
+15:1 A row cannot become a `list<string>`. It can be a struct with a field for each column.
+17:91 This function has to say that it can fail with `Gone`.
+Write: fails Gone

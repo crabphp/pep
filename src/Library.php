@@ -18,7 +18,7 @@ final class Library
     private const array MORE = ['file' => ['lines'], 'http' => ['files', 'client', 'beside', 'form'], 'json' => ['fields'], 'mysql' => ['values', 'transaction'], 'program' => ['lines', 'run', 'options', 'stopping'], 'test' => ['run', 'clock']];
 
     /** What the compiler makes itself: see Checker and Runtime. */
-    private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run', 'Sql']];
+    private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run', 'each', 'Sql']];
 
     /** Parts without a file: all in them is a value that the lexer knows. */
     private const array ONLY_VALUES = ['math'];
@@ -141,12 +141,15 @@ final class Library
         if (isset($modules['mysql']) && array_any($tokens, static fn(Token $token): bool => $token->kind === TokenKind::Chunk && Rows::isIn($token->text))) {
             $modules['rows'] = true;
         }
+        if (in_array('each', $names['mysql'] ?? [], true)) {
+            $modules['each'] = true;
+        }
         foreach (array_keys($modules) as $module) {
             $modules += array_fill_keys(self::NEEDS[$module] ?? [], true);
         }
 
         $marks = [...$tests || $isTested ? ['// TEST: '] : [], ...$tests && $isBeside ? ['// BESIDE: '] : [], ...isset($modules['lines']) ? ['// LINES: '] : [], ...in_array('askedAt', $names['http'] ?? [], true) ? ['// SINCE: '] : [], ...in_array('mistake', $names['http'] ?? [], true) ? ['// MISTAKE: '] : [], ...isset($modules['files']) ? ['// FILES: '] : [],
-            ...isset($modules['async']) ? ['// ASYNC: ', ...isset($modules['mysql']) ? ['// ASYNC MYSQL: '] : []] : [], ...self::marksOfAttempts($modules, $names), ...isset($modules['stopping']) ? ['// STOPPING: '] : [], ...isset($modules['rows']) ? ['// ROWS: '] : []];
+            ...isset($modules['async']) ? ['// ASYNC: ', ...isset($modules['mysql']) ? ['// ASYNC MYSQL: '] : []] : [], ...self::marksOfAttempts($modules, $names), ...isset($modules['stopping']) ? ['// STOPPING: '] : [], ...isset($modules['rows']) ? ['// ROWS: '] : [], ...isset($modules['each']) ? ['// EACH: '] : []];
 
         return array_merge(...array_map(static fn(string $module): array => self::statements($module, $marks), array_keys($modules)));
     }

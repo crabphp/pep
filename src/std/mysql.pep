@@ -133,7 +133,7 @@ fn @mysql_number(from: int, length: int): int {
 fn @mysql_connection(): int {
     @mysql_called()
     let task = @get(46)
-    let own = @load(task + 168)
+    let own = @load(task + 168) // EACH: if own != 0 { @mysql_refuse_busy(own) }
     if own != 0 { return own }
     let d = @get(58)
     if d == 0 { @mysql_stop(@word("There is no database yet. Say which one with mysql.use(\"mysql://user:password@127.0.0.1:3306/shop\")")) }
@@ -161,7 +161,7 @@ fn @mysql_connection(): int {
         }
     }
     @store(task + 168, c)
-    @store(task + 112, @code(@mysql_end))
+    @store(task + 112, @code(@mysql_end)) // EACH: @store(task + 112, @code(@mysql_over))
     @store(task + 120, c)
     c
 }
@@ -290,7 +290,7 @@ fn @mysql_open(d: int): int {
     let task = @get(46)
     @store(c + 8, 1)
     @store(task + 168, c)
-    @store(task + 112, @code(@mysql_end))
+    @store(task + 112, @code(@mysql_end)) // EACH: @store(task + 112, @code(@mysql_over))
     @store(task + 120, c)
     @watch(socket)
     let started = @call(42, socket, address, 16)

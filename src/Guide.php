@@ -20,7 +20,7 @@ final class Guide
         'math' => ['math.pi: float', 'math.e: float'],
         'mysql' => [
             'mysql.query(statement: mysql.Sql, value, value ...): list<T>', 'mysql.one(statement: mysql.Sql, value, value ...): T fails mysql.NoRow',
-            'mysql.run(statement: mysql.Sql, value, value ...): mysql.Done fails mysql.Duplicate', 'mysql.Sql, the type of a statement',
+            'mysql.run(statement: mysql.Sql, value, value ...): mysql.Done fails mysql.Duplicate', 'mysql.each(statement: mysql.Sql, value, value ..., work: fn(T) fails E): int fails E', 'mysql.Sql, the type of a statement',
         ],
     ];
 

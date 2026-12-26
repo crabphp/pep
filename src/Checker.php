@@ -249,6 +249,8 @@ class Checker
             // With as many values as the statement has question marks: see mysql().
             $this->functions['mysql.query'] = new Signature([Type::sql()], Type::anything());
             $this->functions['mysql.one'] = new Signature([Type::sql()], Type::anything(), ['mysql.NoRow' => $this->structs['mysql.NoRow']]);
+            // And with a function for the rows, which says what they are and what it all fails with: see each().
+            $this->functions['mysql.each'] = new Signature([Type::sql()], Type::int());
             $this->functions['mysql.run'] = new Signature([Type::sql()], $this->structs['mysql.Done'], ['mysql.Duplicate' => $this->structs['mysql.Duplicate']]);
         }
         $this->signatures();
@@ -1608,6 +1610,7 @@ class Checker
         return match (true) {
             isset($this->callees[$call]) => $this->types[$this->callees[$call]]->function->fails ?? [],
             $call instanceof Call && self::isSure($call) !== null => [],
+            $call instanceof Call && $call->function === 'mysql.each' => $this->types[$call->arguments[count($call->arguments) - 1]]->function->fails ?? [],
             $call instanceof Call => $this->functions[$call->function]->fails ?? [],
             default => [],
         };
@@ -3193,6 +3196,46 @@ class Checker
         return new Signature($parameters, $signature->result, self::isSure($node) === null ? $signature->fails : []);
     }
 
+    /** `mysql.each("select ...", id, fn(row: Check) { ... })`: a statement with its values, and last what is done with each row. */
+    private function each(Call $node, bool $isHandled): Type
+    {
+        $given = $node->arguments;
+        $work = array_pop($given);
+        $statement = new Call($node->position, $node->function, $given, $node->name);
+        $write = 'mysql.each("select ...", fn(row: Row) { ... })';
+        if ($given === []) {
+            throw new Problem($node->position, '`mysql.each` needs a statement, its values, and last a function that gets each row.', $write);
+        }
+        $wanted = null;
+        if ($work instanceof FunctionOf && count($work->parameters) === 1) {
+            $row = $work->parameters[0];
+            if ($row->type === null) {
+                throw new Problem($row->position, "Nothing here says what `{$row->name}` is, and that is what each row becomes.", "fn({$row->name}: Row) {");
+            }
+            $wanted = Type::function(new Signature([$this->type($row->type)], Type::nothing(), ['?' => Type::anyFailure()]));
+        }
+        $type = $this->value($work, $wanted);
+        $function = $type->function;
+        if ($function === null || count($function->parameters) !== 1) {
+            throw new Problem($work->position, "The last value of `mysql.each` is a function that gets each row, and this is {$type->described()}.", $function === null ? $write : 'fn(row: Row) { ... }');
+        }
+        $signature = $this->statementWith($statement, $this->functions[$node->function]);
+        foreach ($given as $index => $argument) {
+            $this->expect($argument, $signature->parameters[$index], "`{$node->function}`");
+        }
+        if ($function->result->hasValue()) {
+            throw new Problem($work->position, "The function of `mysql.each` gives nothing, and this one gives {$function->result->described()}. To read no more rows, let it fail.");
+        }
+        $this->needRow($statement, $function->parameters[0]);
+        $this->types[$work] = $type;
+        $this->types[$node] = $signature->result;
+        if ($function->fails !== [] && !$isHandled) {
+            throw $this->unhandled($node, $function->fails);
+        }
+
+        return $signature->result;
+    }
+
     /** What a column can take: numbers and texts, and any other value goes in as text, an enum as its name, and all else as JSON. */
     private function needColumn(Type $type, Expression $value): void
     {
@@ -3395,6 +3438,9 @@ class Checker
         if ($signature === null) {
             $elsewhere = $this->elsewhere($node->function, $node->position);
             throw ($elsewhere === null ? Habits::call($node->function, $node->arguments, $node->position) : null) ?? new Problem($node->position, "There is no function `{$node->function}`.", $elsewhere, isset($this->broken[$node->function]));
+        }
+        if ($node->function === 'mysql.each') {
+            return $this->each($node, $isHandled);
         }
         $isStatement = in_array($node->function, ['mysql.query', 'mysql.one', 'mysql.run'], true);
         if ($isStatement) {

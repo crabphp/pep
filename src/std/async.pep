@@ -500,7 +500,7 @@ fn @async_open() {
 // The connections to the database that the script has already: see mysql.pep. From now on the loop says when something has come.
 fn @mysql_watch() {
     let own = @load(@get(46) + 168)
-    if own != 0 { @watch(@load(own)) }
+    if own != 0 { @watch(@load(own)) } // EACH: @mysql_watch_busy()
     let d = @get(58)
     if d == 0 || @load(d + 56) != @get(59) { return }
     var c = @load(d + 40)

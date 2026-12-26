@@ -27,7 +27,7 @@ same('all of the guide', [true, '', 0], [str_ends_with($output, "\n\n{$text}"), 
 same('starts with two lines', [2, true], [substr_count(substr($output, 0, -strlen($text)), "\n") - 1, str_starts_with($output, '`pep guide WORD` prints only')]);
 
 foreach ([
-    'mysql' => ['MySQL', 'Many rows', 'Transactions', 'Statements in parts', 'Values that are chosen'],
+    'mysql' => ['MySQL', 'Many rows', 'Large results', 'Transactions', 'Statements in parts', 'Values that are chosen'],
     'http.readValues' => ['Forms and uploads'],
     'HTTP.readvalues()' => ['Forms and uploads'],
     'defer' => ['Cleaning up'],
@@ -88,7 +88,7 @@ $split = static function (string $list): array {
 $source = '';
 $count = 0;
 foreach ($lines as $number => $line) {
-    if (preg_match('/^(?:json\.(?:read|write)|mysql\.(?:query|one|run|Sql|use|raw)|\S+<T>|(?:struct|enum) \S+<T>)\b/', $line) === 1 || str_contains(strtok($line, '('), '<')) {
+    if (preg_match('/^(?:json\.(?:read|write)|mysql\.(?:query|one|run|each|Sql|use|raw)|\S+<T>|(?:struct|enum) \S+<T>)\b/', $line) === 1 || str_contains(strtok($line, '('), '<')) {
         // Made by the compiler for each type, no value for another reason, or with a `T`.
         continue;
     }

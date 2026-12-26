@@ -81,9 +81,9 @@ fn @transaction_begin() {
 // A connection goes from one task to another, with what has to happen to it at the end of that.
 fn @transaction_give(c: int, from: int, to: int, last: int) {
     @store(from + 168, 0)
-    @store(from + 112, 0)
+    @store(from + 112, 0) // EACH: if @load(from + 840) != 0 { @store(from + 112, @code(@mysql_over)) }
     @store(to + 168, c)
-    @store(to + 112, last)
+    @store(to + 112, last) // EACH: if @load(to + 840) != 0 { @store(to + 112, @code(@mysql_over)) }
     @store(to + 120, c)
 }
 
