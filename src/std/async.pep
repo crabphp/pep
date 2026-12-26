@@ -37,7 +37,7 @@
 // it gives is where any other function would leave it, and nobody has to copy it. After a mistake the end goes back to where it was.
 // Until the piece is over nothing that runs in the starter may take scratch memory, which is @async_begin, @async_late and @async_rest.
 //
-// Whoever calls async.attempt or mysql.transaction waits for one piece, with this in the scratch memory of the call: 0 whether it
+// Whoever calls async.attempt or mysql.transaction waits for one piece, with this in its owned memory or in the scratch memory of the call: 0 whether it
 // runs, 8 whether it has failed, as for async.map, 16 which of the two it is (1 or 2), 24 whether a transaction has to begin
 // again, 32 how many files and locks it has that are open, or how many tries are left, 40 the async.attempt around it, or 0, 48 the place for the result, and
 // from 72 on, only for async.attempt, a text with what the mistake said.
@@ -89,11 +89,12 @@ fn async.map<T, R, E>(items: list<T>, work: fn(T): R fails E, limit: int = 10): 
     copied()?
 }
 
-// What came of async.attempt. `file` and `line` are where the mistake was, or "" and 0 when that is not known.
-enum async.Outcome<T> { Done { value: T }, Mistake { message: string, file: string, line: int } }
+// What came of async.attempt. `file`, `line` and `column` are where the mistake was, or "" and 0 when that is not known.
+enum async.Outcome<T> { Done { value: T }, Mistake { message: string, file: string, line: int, column: int } }
 
 // Runs `work` as a piece and waits for it. A mistake ends only that, and is a value here, in place of a line on standard error. It
-// fails with what `work` fails with.
+// fails with what `work` fails with. What `work` gave stays where it is, as this function takes back no scratch memory: see
+// STAYS in Lowering.php. So nothing large may be left there beside it, and what is known about the attempt is in owned memory.
 fn async.attempt<T, E>(work: fn(): T fails E): async.Outcome<T> fails E {
     let attempt = @async_attempt(@word(fn(_: int) {
         // Nothing in here may be a value in scratch memory: then the end of this function would take back what the work has made.
@@ -103,10 +104,11 @@ fn async.attempt<T, E>(work: fn(): T fails E): async.Outcome<T> fails E {
     }))
     if @load(attempt + 56) == 3 {
         let said = @said_parts(@value(attempt + 72))
-        return async.Outcome.Mistake { file: said[0], line: said[1].toInt() ?? 0, message: said[2] }
+        @disown(attempt, 4184)
+        return async.Outcome.Mistake { message: said[3], file: said[0], line: said[1].toInt() ?? 0, column: said[2].toInt() ?? 0 }
     }
-    let outcome: fn(int): T fails E = @value(@word(@async_outcome))
-    async.Outcome.Done { value: outcome(attempt + 48)? }
+    let outcome: fn(int): T fails E = @value(@word(@async_attempted))
+    async.Outcome.Done { value: outcome(attempt)? }
 }
 
 fn @async_stop(problem: int) { @stop(@place(@word("")), problem) }
@@ -299,6 +301,13 @@ fn @async_outcome(place: int): int {
     @load(place)
 }
 
+// The same for async.attempt, which needs its place no more.
+fn @async_attempted(attempt: int): int {
+    let result = @async_outcome(attempt + 48)
+    @disown(attempt, 4184)
+    result
+}
+
 fn @async_wait(id: int): int {
     let place = @get(17) + id % 1048576 * 64
     if id < 1 || @get(17) == 0 || @load(place + 24) != id {
@@ -341,7 +350,7 @@ fn @async_attempt(work: int): int {
     // Where the machine code puts what a mistake says, for the whole process.
     if @get(33) == 0 { @set(33, @map_memory(4096)) }
     let task = @get(46)
-    let attempt = @scratch(4184)
+    let attempt = @own(4184)
     @store(attempt, 0)
     @store(attempt + 8, 0)
     @store(attempt + 16, 1)

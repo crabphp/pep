@@ -1477,8 +1477,8 @@ while !program.stopping() {
     let outcome = async.attempt(fn() { next() })              // a mistake ends only this one
     let isDone = match outcome {
         Done { value } -> value
-        Mistake { message, file, line } -> {
-            program.warn("{file}:{line}  {message}")          // the line that it would have in the log
+        Mistake { message, file, line, column } -> {
+            program.warn("{file}:{line}:{column}  {message}") // the line that it would have in the log
             false
         }
     }
@@ -2583,10 +2583,10 @@ print(attempted(2, 0))                           // -> line 5: Division by zero.
 print(attempted(3, 1))                           // -> there is no job 3
 ```
 
-- It gives an `async.Outcome`: `Done` with the `value`, or `Mistake` with the `message`, the `file` and the `line`, the same as in the log. Without a place, as when memory is used up, `line` is 0. After a wrong statement `message` has the words of MySQL.
+- It gives an `async.Outcome`: `Done` with the `value`, or `Mistake` with the `message`, the `file`, the `line` and the `column`, the same as in the log. Without a place, as when memory is used up, `line` and `column` are 0. After a wrong statement `message` has the words of MySQL.
 - What the function fails with is no mistake. It comes out as always, with a `?` or a `catch`.
 - It works in a script, a test and a request, which then goes on. A function that gives nothing gives `true` here, and leaves early with a bare `return`.
-- Nothing is written to standard error, as the `Mistake` says it all. So an `async.attempt` alone on a line is refused: take the outcome, and look at it with `match`. Who really wants nothing of it says so with `let _ = async.attempt(...)`. A program that wants the line in its log writes it, as others have it there: `Mistake { message, file, line } -> program.warn("{file}:{line}  {message}")`. When several pieces of the same attempt make a mistake, the first one is told.
+- Nothing is written to standard error, as the `Mistake` says it all. So an `async.attempt` alone on a line is refused: take the outcome, and look at it with `match`. Who really wants nothing of it says so with `let _ = async.attempt(...)`. A program that wants the line in its log writes it, as others have it there: `Mistake { message, file, line, column } -> program.warn("{file}:{line}:{column}  {message}")`. When several pieces of the same attempt make a mistake, the first one is told.
 - Any mistake is meant: a place that is not in a list, a wrong statement, a database that is gone, calls that go too deep, `program.exit` where it is not allowed. Also using up the memory: the function can have 256 MB for its `var`s, and as much for its values, together with those of the request around it.
 - The function is a [piece of work](#work-that-runs-at-once) and all that is said there holds: it has copies of its variables, and pieces that it has started are waited for, also after a mistake. When one of those makes a mistake it is one of the whole attempt.
 
