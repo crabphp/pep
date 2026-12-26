@@ -239,6 +239,10 @@ class Checker
             $this->functions['json.read'] = new Signature([Type::string()], Type::anything(), ['json.Invalid' => $this->structs['json.Invalid']]);
             // What json.readAll is made of, in std/fields.pep.
             $this->functions['@json_read_all'] = $this->functions['json.read'];
+            if (isset($this->structs['json.Mode'])) {
+                $loose = new VariantOf($script->position, 'json.Mode', 'Loose', []);
+                $this->functions['json.read'] = new Signature([Type::string(), $this->structs['json.Mode']], Type::anything(), $this->functions['json.read']->fails, [1 => $loose]);
+            }
             // And http.readValues, in std/form.pep.
             $this->functions['@http_read_values'] = new Signature([Type::string()], Type::anything());
             // And program.options and csv.read: what the fields of a struct are, as text, and the struct out of a text for each.
@@ -2576,6 +2580,9 @@ class Checker
                 throw new Problem($node->position, "`{$node->struct}` is {$type->described()}, and no struct.");
             }
         }
+        if ($type?->name === 'json.Raw' && !$node->position->isLibrary) {
+            throw new Problem($node->position, 'Only `json.read` and `json.rawOf` make a `json.Raw`, so what is in it is always JSON.', 'json.rawOf(...)');
+        }
         $type ?? throw new Problem($node->position, "There is no struct `{$node->struct}`.", $this->program?->elsewhere($node->struct, $node->position));
         if ($node->from !== null) {
             $from = $this->value($node->from, $type);
@@ -3048,7 +3055,7 @@ class Checker
         $function = $node->function ?? $node->name;
         if (isset($this->functions[$function])) {
             $signature = $this->functions[$function];
-            if (in_array(Type::anything(), [$signature->result, ...$signature->parameters], true) || str_starts_with($function, 'mysql.')) {
+            if (in_array(Type::anything(), [$signature->result, ...$signature->parameters], true) || (str_starts_with($function, 'mysql.') && $function !== 'mysql.inTransaction')) {
                 throw new Problem($node->position, "`{$node->name}` is no value, as what it takes and gives is not always the same. Write a function that calls it.", $function === 'json.write' ? 'fn(x: int): string { json.write(x) }' : null);
             }
             $this->names[$node] = $function;
@@ -3158,7 +3165,6 @@ class Checker
 
             return $this->value($value);
         }, array_slice($node->arguments, 1), array_keys(array_slice($node->arguments, 1)));
-        $isOfRows = fn(int $index): bool => $index === $rows || ($text === null && $node->function === 'mysql.run' && isset($this->functions['@mysql_rows']) && Rows::canBe($types[$index]));
         // Each of these lists has as many values as it happens to have while running.
         $lists = count(array_filter($types, fn(Type $type, int $index): bool => $index !== $rows && $this->isSqlValue($type->item), ARRAY_FILTER_USE_BOTH));
         $count = count($types) - $lists;
@@ -3180,7 +3186,7 @@ class Checker
         }
         foreach (array_slice($node->arguments, 1) as $index => $value) {
             $type = $types[$index];
-            if ($index === $rows || ($isOfRows($index) && $type->item?->item?->name === 'mysql.Value' && !$areSqlValues)) {
+            if ($index === $rows) {
                 $parameters[] = $type;
                 continue;
             }
@@ -3282,8 +3288,14 @@ class Checker
             // Looked at once it is known.
             return;
         }
+        if ($row->name === 'json.Raw') {
+            throw new Problem($node->position, 'A row has a field for each column, so a `json.Raw` is one of them.', 'struct Row { data: json.Raw }');
+        }
         if ($row->isStruct && $row->fields !== []) {
             foreach ($row->fields as $name => $field) {
+                if ($this->isSqlValue($field['type'])) {
+                    throw new Problem($node->position, "What is in the column `{$name}` always has the same type, so its field does too, such as `int` or `string`, and no `mysql.Value`.", "{$name}: string");
+                }
                 if ($field['type']->generic === 'json.Field') {
                     throw new Problem($node->position, "A column is always there, and `{$name}` is a `{$field['type']->name}`. Let it be null with `?`.", "{$name}: " . Type::maybe($field['type']->arguments[0]->inner ?? $field['type']->arguments[0])->name);
                 }
@@ -3301,7 +3313,7 @@ class Checker
             // Looked at once it is known.
             return;
         }
-        if (!$type->isStruct || $type->fields === []) {
+        if (!$type->isStruct || $type->fields === [] || $type->name === 'json.Raw') {
             throw new Problem($position, "A query and a form have a name for each value, so they become a struct with a field for each, and not {$type->described()}.", 'struct Filter { search: string?, page: int = 1 }');
         }
         $isSimple = static fn(Type $one): bool => $one->isParameter || $one->isPlainEnum() || in_array($one, [Type::int(), Type::float(), Type::string(), Type::bool()], true);
@@ -3323,7 +3335,7 @@ class Checker
             return;
         }
         $isLine = $position->file === 'csv.pep';
-        if (!$type->isStruct || $type->fields === []) {
+        if (!$type->isStruct || $type->fields === [] || $type->name === 'json.Raw') {
             throw $isLine
                 ? new Problem($position, "A line of CSV becomes a struct with a field for each column that you need, and not {$type->described()}. `csv.fields` gives all of them as texts.", 'struct Order { product: string, price: float }')
                 : new Problem($position, "Options have names, so they become a struct with a field for each, and not {$type->described()}.", 'struct Options { json: bool = false, top: int = 10 }');
@@ -3369,6 +3381,10 @@ class Checker
                 $next[] = $part->arguments[0];
                 continue;
             }
+            if ($this->isSqlValue($part)) {
+                // It is what is in it.
+                continue;
+            }
             if ($part->isEnum && !$part->isPlainEnum()) {
                 throw new Problem($position, "`{$part->name}` is an enum with data, which has no usual form in JSON. Put it into a struct of your own.");
             }
@@ -3379,6 +3395,10 @@ class Checker
     protected function needCount(Signature $signature, Call $node): void
     {
         $count = count($node->arguments);
+        if ($count === 2 && in_array($node->function, ['json.read', 'json.readAll'], true) && !$signature->takes(2)) {
+            // The other one is only there in a program that names it: see json.Mode in std/fields.pep.
+            throw new Problem($node->position, "The second value of `{$node->function}` is a `json.Mode`.", "{$node->function}(" . Habits::text($node->arguments[0]) . ', json.Mode.Strict)');
+        }
         if (!$signature->takes($count)) {
             throw new Problem($node->position, "`{$node->function}` takes {$signature->count()}, and got {$count}.");
         }

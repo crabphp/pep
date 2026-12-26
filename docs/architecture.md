@@ -36,7 +36,7 @@ It is made of blocks. Each ends by going to another block, returning, failing or
 
 It is Pep, in `src/std`, and a program gets the parts whose names it uses, such as `http`. Like the runtime it may use the raw operations; functions that do have names with `@`. Names like `http.serve` are one name to the compiler.
 
-**JSON** is written by the compiler for each type that a program uses, in `Runtime`: one function that writes a struct straight into a text, and one that reads it. Nothing looks at types while running. `json.readAll` has a reader of its own for each type, which puts something in the place of what does not fit; it is in `fields.pep` and only comes along when a program names it.
+**JSON** is written by the compiler for each type that a program uses, in `Runtime`: one function that writes a struct straight into a text, and one that reads it. Nothing looks at types while running. `json.readAll` has a reader of its own for each type, which puts something in the place of what does not fit; it is in `fields.pep` and only comes along when a program names it. In a program with `json.Mode` the readers of structs also ask, for a name that they do not know, whether this text is read strictly. A `json.Raw` is a copy of the bytes between where a value starts and where it ends.
 
 **Options and CSV.** `program.options` is in `options.pep`, and `csv.read` in `csv.pep`. The compiler gives them the fields of the struct as a text, `@fields_of`, and `@read_texts` makes the struct out of a text, or a list of them, for each field. That is the second half of what reads a query, so all of them have the same types, defaults and messages.
 

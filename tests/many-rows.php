@@ -93,7 +93,6 @@ foreach ([
     ['let sql: mysql.Sql = "insert into pep_many (name, n) values ?"', 'sql, [["a", "b"], ["c"]]', 'These rows have values for 2 columns, and the one at 1 for 1.'],
     ['let sql: mysql.Sql = "insert into pep_many (name, n) values ?"', 'sql, ["a"]', 'Each of these rows is one value, and this statement has 2 columns. Give a list of structs or of lists.'],
     ['let sql: mysql.Sql = "insert into pep_many (name, n) values ?"', 'sql, rows, 5', 'This statement takes 1 value, and got 2: insert into pep_many (name, n) values ?'],
-    ['let sql: mysql.Sql = "insert into pep_many (name, n) values (?)" + if rows.len == 9 { "values ?" } else { "" }', 'sql, lists', 'A list of rows stands right behind the word `values`, without parentheses: `insert into users (name, email) values ?`.'],
     ['let sql: mysql.Sql = "insert into pep_many (name) values ?"', 'sql, maybe', 'These rows are `none`. Write `?? []` after them, for a list with nothing in it.'],
     ['', '"insert into pep_many (f) values ?", [0.0 + 1.5e308 * 10.0]', 'A database has no `nan` and no `inf`. Use a `float?` that is `none` for them.'],
     ['', '"insert into pep_many (name) values ?", ["x".repeat(400)]', "MySQL: Data too long for column 'name' at row 1"],

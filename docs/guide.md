@@ -28,7 +28,7 @@ print(2 > 1)         // -> true
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
 - [The program itself](#the-program-itself): `program.args`, `program.env`, `program.input`, `program.line`, `program.warn`, `program.exit`; [stopping](#a-script-that-runs-until-it-is-told-to-stop): `program.stopping`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`
-- [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`
+- [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`; [strict](#names-that-nobody-knows): `json.Mode`; [parts as they are](#parts-that-stay-as-they-are): `json.Raw`, `json.rawOf`
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
@@ -1560,7 +1560,7 @@ let missing = program.run("no-such-program") catch {
 
 ## JSON
 
-`json.write` makes JSON of any value, and `json.read` makes a value of JSON. What it reads is the type it is for, so that has to be written. A field with a default may be missing, and so may one with a type like `string?`, which then is `none`. `none` is `null` in JSON, and a map is an object. Fields that the struct does not have are ignored.
+`json.write` makes JSON of any value, and `json.read` makes a value of JSON. What it reads is the type it is for, so that has to be written. A field with a default may be missing, and so may one with a type like `string?`, which then is `none`. `none` is `null` in JSON, and a map is an object. Fields that the struct does not have are ignored, unless you ask to [hear of them](#names-that-nobody-knows).
 
 ```pep
 struct Todo { title: string, done: bool = false, tags: list<string> = [] }
@@ -1628,6 +1628,65 @@ print(change(memo, '{"title":"Shrimps"}')?.note ?? "no note")  // -> They walk s
 ```
 
 `json.changed(field, old)` is the new value, or the old one where the field was left out. `json.isThere(field)` says whether it was there, also as `null`, and `json.valueOf(field)` is a `string?`.
+
+### Names that nobody knows
+
+With `json.Mode.Strict` as the last value of `json.read` or `json.readAll`, a name that the struct does not have is a problem too, with its place and among the others. So a client hears that `colour` was not taken, or that it wrote `titel`:
+
+```pep
+struct Part { name: string, price: float }
+struct Product { title: string, parts: list<Part> }
+
+let sent = '{"titel":"Crab","parts":[{"name":"claw","price":"5","colour":"red"}]}'
+let read: json.Read<Product> = json.readAll(sent, json.Mode.Strict)?
+for wrong in read.problems { print("{wrong.field} {wrong.problem}") }
+// -> titel is not known here
+// -> parts[0].price needs a number
+// -> parts[0].colour is not known here
+// -> title is missing
+```
+
+### Parts that stay as they are
+
+A field of the type `json.Raw` has its part of the JSON as it was sent, whatever that is: for events, settings and payloads whose shape the program does not know, or only later. `json.write` puts it in as it is.
+
+```pep
+struct Event { kind: string, data: json.Raw }
+struct Payment { cents: int }
+
+let event: Event = json.read('{"kind":"paid","data":{"cents":500,"by":["card",1]}}')?
+print(event.data.text)       // -> {"cents":500,"by":["card",1]}
+print(json.write(event))     // -> {"kind":"paid","data":{"cents":500,"by":["card",1]}}
+if event.kind == "paid" {
+    let payment: Payment = json.read(event.data.text)?
+    print(payment.cents)     // -> 500
+}
+print(json.write(Event { kind: "paid", data: json.rawOf(Payment { cents: 5 }) }))   // -> {"kind":"paid","data":{"cents":5}}
+```
+
+- `text` is always right JSON, as only `json.read` and `json.rawOf(value)` make one. For a text from somewhere else, `let data: json.Raw = json.read(text)?` looks whether it is. With spaces between its parts it keeps them.
+- `null` is a value like any other: `{"data":null}` has the `text` `null`. With `json.Raw?` it is `none`.
+- In a row of [MySQL](#mysql) it is a column with JSON.
+
+So the items of a list can also be read one by one, where one that is wrong must not spoil the others:
+
+```pep
+struct Item { id: int, title: string }
+struct Feed { items: list<json.Raw> }
+
+let feed: Feed = json.read('{"items":[{"id":1,"title":"Crab"},{"id":"two"},{"id":3,"title":"Shrimp"}]}')?
+var items: list<Item> = []
+for i, raw in feed.items {
+    let item: Item = json.read(raw.text) catch {
+        json.Invalid { field, problem } -> {
+            print("items[{i}].{field} {problem}")     // -> items[1].id needs a whole number
+            continue
+        }
+    }
+    items.push(item)
+}
+print(items.map(fn(item) { item.title }).join(", "))  // -> Crab, Shrimp
+```
 
 `json.valid(text)` says whether a text is JSON at all, whatever is in it, by the rules of `json.read`: UTF-8, and at most 100 lists and objects inside each other.
 
@@ -2469,6 +2528,19 @@ mysql.use("mysql://user:password@127.0.0.1:3306/shop")
 print(search(100, ["crab", "shrimp"])?.total)
 ```
 
+In JSON such a value is the value itself, so a `list<mysql.Value>` can be a part of a struct that is written and read again, such as the place where a page ended or what a job needs:
+
+```pep
+struct Cursor { sort: string, after: list<mysql.Value> }
+
+let text = json.write(Cursor { sort: "price", after: [9.0, "crab", 5, none] })
+print(text)                                     // -> {"sort":"price","after":[9.0,"crab",5,null]}
+let cursor: Cursor = json.read(text)?
+print(cursor.after == [9.0, "crab", 5, none])   // -> true
+```
+
+A number with a point or an exponent is a `float` there, and any other an `int`. Only an empty list has nothing that says its type, and becomes one of `int`, which is the same for MySQL.
+
 A struct or a map goes in with `json.write`, and a `list<int>` becomes a list of values, each for a `?` of its own, with `ids.map(fn(id): mysql.Value { id })`. For `in (?)` push the plain list, as above.
 
 While a request waits for the database, others go on. Each worker opens up to 10 connections. The connection has no TLS, so the network up to the database has to be trusted.
@@ -2497,7 +2569,7 @@ What people reach for who know other languages, and what to write instead:
 - **`...` anywhere but in a struct.** Lists are joined with `+` and maps with `merged`. An enum is not made from another one.
 - **`async` and `await` before a function or a call, and threads.** Any function can wait, and other requests go on meanwhile. For two things at once in one request there is [`async.start`](#work-that-runs-at-once). It has no way to stop a piece, to take the first of several or to give one a time limit.
 - **Timers and work after the answer.** `time.sleep` waits in the middle of a request. What has to happen every minute or later is another program, started by cron or with a [loop](#a-script-that-runs-until-it-is-told-to-stop) and `time.sleep` in it, that finds in the database what there is to do.
-- **JSON without a type.** `json.valid` says whether a text is any. To look into it, write a struct with the fields that you need, or a `map`.
+- **JSON without a type.** `json.valid` says whether a text is any. To look into it, write a struct with the fields that you need, or a `map`. What is only passed on is a [`json.Raw`](#parts-that-stay-as-they-are).
 - **Pictures**, such as their size. Pep has only their bytes: `byteAt` and `slice`.
 - **Regular expressions.** Use `split`, `indexOf`, `slice` and `match` on a list.
 - **An ORM and migrations.** Write the SQL.

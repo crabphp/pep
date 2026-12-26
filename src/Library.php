@@ -30,7 +30,7 @@ final class Library
     public const array ONLY_GIVE = [
         'crypto.random', 'crypto.same', 'crypto.sha256', 'crypto.sign', 'crypto.token', 'csv.line', 'file.exists', 'file.isFolder', 'file.isLink',
         'http.allValues', 'http.asked', 'http.askedAt', 'http.client', 'http.cookie', 'http.fields', 'http.file', 'http.header', 'http.headerOf', 'http.isOk', 'http.json', 'http.makeHead', 'http.makeRequest', 'http.mistake', 'http.readValues', 'http.redirect', 'http.setCookie', 'http.static', 'http.text', 'http.uploads', 'http.values',
-        'json.changed', 'json.isThere', 'json.valid', 'json.valueOf', 'json.write', 'mysql.inTransaction', 'mysql.raw', 'program.args', 'program.env', 'program.readOptions', 'program.stopping', 'shared.count', 'shared.left', 'shared.text', 'test.output', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text', 'url.origin', 'url.query', 'url.sameOrigin', 'url.text',
+        'json.changed', 'json.isThere', 'json.rawOf', 'json.valid', 'json.valueOf', 'json.write', 'mysql.inTransaction', 'mysql.raw', 'program.args', 'program.env', 'program.readOptions', 'program.stopping', 'shared.count', 'shared.left', 'shared.text', 'test.output', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text', 'url.origin', 'url.query', 'url.sameOrigin', 'url.text',
     ];
 
     /** What had a name of its own before parameters had defaults, and takes the same values under the other one. */
@@ -149,7 +149,7 @@ final class Library
         }
 
         $marks = [...$tests || $isTested ? ['// TEST: '] : [], ...$tests && $isBeside ? ['// BESIDE: '] : [], ...isset($modules['lines']) ? ['// LINES: '] : [], ...in_array('askedAt', $names['http'] ?? [], true) ? ['// SINCE: '] : [], ...in_array('mistake', $names['http'] ?? [], true) ? ['// MISTAKE: '] : [], ...isset($modules['files']) ? ['// FILES: '] : [],
-            ...isset($modules['async']) ? ['// ASYNC: ', ...isset($modules['mysql']) ? ['// ASYNC MYSQL: '] : []] : [], ...self::marksOfAttempts($modules, $names), ...isset($modules['stopping']) ? ['// STOPPING: '] : [], ...isset($modules['rows']) ? ['// ROWS: '] : [], ...isset($modules['each']) ? ['// EACH: '] : []];
+            ...isset($modules['async']) ? ['// ASYNC: ', ...isset($modules['mysql']) ? ['// ASYNC MYSQL: '] : []] : [], ...self::marksOfAttempts($modules, $names), ...isset($modules['stopping']) ? ['// STOPPING: '] : [], ...isset($modules['rows']) ? ['// ROWS: '] : [], ...isset($modules['each']) ? ['// EACH: '] : [], ...in_array('Mode', $names['json'] ?? [], true) ? ['// STRICT: '] : []];
 
         return array_merge(...array_map(static fn(string $module): array => self::statements($module, $marks), array_keys($modules)));
     }

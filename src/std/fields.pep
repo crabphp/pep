@@ -6,7 +6,23 @@ struct json.Read<T> { value: T, problems: list<json.Problem> = [] }
 
 // Reads as much as fits. It fails only where nothing can be read: the text is no JSON, all of it is of another type, or 100
 // things are wrong.
-fn json.readAll<T>(text: string): json.Read<T> fails json.Invalid { @json_read_all(text)? }
+fn json.readAll<T>(text: string // STRICT: , mode: json.Mode = json.Mode.Loose
+): json.Read<T> fails json.Invalid { // STRICT: @json_mode(mode)
+    @json_read_all(text)? }
+
+// The last value of json.read and json.readAll. With `Strict` a name that a struct does not have is a problem like any other.
+enum json.Mode { Loose, Strict }
+
+// What comes after STRICT in a comment is for a program that names `json.Mode`. Word 28 of the runtime has a 1 from here until the reading begins,
+// and a 2 while it goes on.
+fn @json_mode(mode: json.Mode) { @set(28, @load(@word(mode))) }
+
+// A part of JSON as it is, for what a program passes on without a look at it. Only the library makes one, so `text` is always JSON: json.read of
+// a field with this type, or of a whole text, and json.rawOf. The compiler reads and writes it, in Runtime.php.
+struct json.Raw { text: string }
+
+// Any value as such a part.
+fn json.rawOf<T>(value: T): json.Raw { json.Raw { text: json.write(value) } }
 
 // A field that can also be left out: `note: json.Field<string>` for a PATCH, where `null` is to empty it and one that is not there
 // is to stay as it is. The compiler reads and writes it, in Runtime.php, and knows the order of these.

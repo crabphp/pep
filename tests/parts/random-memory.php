@@ -106,6 +106,21 @@ final class RandomMemory
         if old.value.l != [t, ""] || old.problems.len != 3 || old.value.n != 7 || old.value.more[1] != x || read.problems.len != 0 { program.exit(9) }
         if t.len % 2 == 0 { old.value.x } else { read.value.more[0] }
         }
+        struct Sealed { x: json.Raw, more: list<json.Raw>, by: map<string, json.Raw> = [], o: json.Raw? = none, v: list<mysql.Value> }
+        fn sealed<T>(x: T, t: string): T {
+        var s = Sealed { x: json.rawOf(x), more: [json.rawOf(t)], by: ["k": json.rawOf([x, x])], v: [t, 5] }
+        let old = s
+        s.more.push(s.x)
+        s.o = s.more[1]
+        s.x = json.rawOf("gone")
+        s.v.push([t, t])
+        let back: Sealed = json.read(json.write(s), json.Mode.Strict) catch { _ -> program.exit(8) }
+        s = old
+        if back.more != [json.rawOf(t), old.x] || back.o != old.x || back.v != [t, 5, [t, t]] || s.v.len != 2 { program.exit(9) }
+        let all: list<T> = json.read((back.by["k"] ?? s.x).text) catch { _ -> program.exit(8) }
+        let one: T = json.read(if t.len % 2 == 0 { back.more[1].text } else { s.x.text }) catch { _ -> program.exit(8) }
+        if t.len % 3 == 0 { all[1] } else { one }
+        }
         struct Held<T, Z> { work: fn(): T fails Z, seen: list<T> = [], t: string = "held" }
         fn passed<T, Z>(x: T, work: fn(T): T fails Z): T fails Z {
         var all = [x]
@@ -1540,6 +1555,7 @@ final class RandomMemory
             $ways[] = ["gapped({$a}, {$a}, {$o})", "either({$b}, {$b}, {$p} ?? '')"];
             // Once, as it may print something.
             $ways[] = ["partly({$a}, {$c})", "itself({$b})"];
+            $ways[] = ["sealed({$a}, {$c})", "itself({$b})"];
         }
         if ($type === 'L') {
             [$f, $g] = $this->unnamed(['T'], 'T', false, true, $scope);

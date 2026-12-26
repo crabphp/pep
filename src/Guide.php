@@ -16,7 +16,7 @@ final class Guide
 
     /** What the compiler makes itself and no file of the library has. */
     private const array MADE = [
-        'json' => ['json.read(text: string): T fails json.Invalid', 'json.write(value: T): string'],
+        'json' => ['json.read(text: string, mode: json.Mode = json.Mode.Loose): T fails json.Invalid', 'json.write(value: T): string'],
         'math' => ['math.pi: float', 'math.e: float'],
         'mysql' => [
             'mysql.query(statement: mysql.Sql, value, value ...): list<T>', 'mysql.one(statement: mysql.Sql, value, value ...): T fails mysql.NoRow',
@@ -125,7 +125,8 @@ final class Guide
      */
     private static function linesOf(string $file, string $module): array
     {
-        $source = (string) file_get_contents(__DIR__ . "/std/{$file}.pep");
+        // What is there for a program that names `json.Mode` is there for all who ask.
+        $source = str_replace('// STRICT: ', '', (string) file_get_contents(__DIR__ . "/std/{$file}.pep"));
         preg_match_all("/^(fn|struct|error|enum) {$module}\.\w+/m", $source, $found, PREG_OFFSET_CAPTURE);
         $lines = [];
         foreach ($found[0] as $index => [$start, $at]) {

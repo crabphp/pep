@@ -8,13 +8,7 @@
 // row is a text: a letter and a name for each field of a struct, or `=` and the letter of the values where a row is a list, or `-` and the letter where
 // it is one value. The letter v is for a `mysql.Value`. `about` has that text, the codes and the rest of what @mysql_list gets.
 fn @mysql_rows(sql: int, number: int, list: int, about: int): int {
-    if @mysql_find_in(sql, number) > -3 {
-        if @item(about, 3) == 0 && list != 0 {
-            @mysql_called()
-            @mysql_stop(@word("A list of rows stands right behind the word `values`, without parentheses: `insert into users (name, email) values ?`."))
-        }
-        return @mysql_list(sql, number, list, @item(about, 2), @item(about, 3), @item(about, 4))
-    }
+    if @mysql_find_in(sql, number) > -3 { return @mysql_list(sql, number, list, @item(about, 2), @item(about, 3), @item(about, 4)) }
     if list == 0 {
         @mysql_called()
         @mysql_stop(@word("These rows are `none`. Write `?? []` after them, for a list with nothing in it."))

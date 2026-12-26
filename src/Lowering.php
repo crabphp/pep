@@ -2353,21 +2353,15 @@ final class Lowering
             return $code;
         };
         $isUsed = $item->isStruct && $columns !== null ? array_map(static fn(string $name): bool => in_array($name, $columns, true), array_keys($item->fields)) : array_fill(0, count($parts), true);
-        $codes = array_map(fn(Type $part, bool $isUsed): int => $isUsed && Runtime::isTextInColumn($part) && self::hasJson($part) ? $address(Runtime::toColumn($part)) : $this->constant(0), $parts, $isUsed);
+        $codes = array_map(fn(Type $part, bool $isUsed, string $one): int => $isUsed && $one !== 'v' && Runtime::isTextInColumn($part) ? $address(Runtime::toColumn($part)) : $this->constant(0), $parts, $isUsed, $letters);
         $this->add(new Build($all = $this->allocate(Type::int()), true, $codes));
         $isPlain = in_array($item, [Type::int(), Type::float(), Type::bool(), Type::string()], true);
         $this->add(new Build($about = $this->allocate(Type::int()), true, [
             $this->staticText($text), $all, $this->constant($isPlain ? ord($letter($item)) : ($item->isPlainEnum() ? ord('t') : 0)),
-            self::hasJson($type) ? $address(Runtime::toColumn($type)) : $this->constant(0), $item->isPlainEnum() ? $address(Runtime::nameOf($item)) : $this->constant(0),
+            $address(Runtime::toColumn($type)), $item->isPlainEnum() ? $address(Runtime::nameOf($item)) : $this->constant(0),
         ]));
 
         return $about;
-    }
-
-    /** Whether there is code that makes JSON of it. */
-    private static function hasJson(Type $type): bool
-    {
-        return !str_contains($type->name, 'mysql.Value');
     }
 
     /**
@@ -2489,6 +2483,11 @@ final class Lowering
         } elseif (in_array($function, ['mysql.query', 'mysql.one', 'mysql.run', 'mysql.each'], true)) {
             [$function, $arguments] = $this->statementCall($node);
         } elseif ($function === 'json.read' || $function === '@json_read_all') {
+            $arguments = $this->operands($node->arguments);
+            if (count($arguments) === 2) {
+                $this->called['@json_mode'] = true;
+                $this->add(new Ir\Call(null, '@json_mode', [array_pop($arguments)]));
+            }
             $function = $function === 'json.read' ? Runtime::readJson($this->program->types[$node]) : Runtime::readAllJson($this->program->types[$node]);
             $this->read[] = $this->program->types[$node];
         } elseif ($isOwned) {

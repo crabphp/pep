@@ -2435,7 +2435,7 @@ Write: let value: json.Read<int> = json.readAll(...)?
 2:25 `json.readAll` can fail with `json.Invalid`. Pass that on with `?`, or handle it with `catch`.
 Write: json.readAll(...)?
 3:34 `json.readAll` does not work with `T` as a `fn(int): int`. `json.Read<fn(int): int>` has a function in it, which is code and nothing to write down. Leave it out, in a struct of its own.
-4:1 There is no such thing in `json`. It has `read`, `write`, `Problem`, `Invalid`, `valid`, `Read`, `readAll`, `Field`, `changed`, `isThere` and `valueOf`.
+4:1 There is no such thing in `json`. It has `read`, `write`, `Problem`, `Invalid`, `valid`, `Read`, `readAll`, `Mode`, `Raw`, `rawOf`, `Field`, `changed`, `isThere` and `valueOf`.
 ====
 # Fields that can be left out.
 struct Changes { note: json.Field<string>? }
@@ -3498,3 +3498,38 @@ Write: fn(row: Row) { ... }
 15:1 A row cannot become a `list<string>`. It can be a struct with a field for each column.
 17:91 This function has to say that it can fail with `Gone`.
 Write: fails Gone
+====
+# JSON that is kept as it is, and what is strict.
+struct Event { kind: string, data: json.Raw }
+struct Row { id: int, v: mysql.Value }
+let a = json.Raw { text: "[" }
+let b: json.Raw = json.read("[1]")?
+let c = json.Raw { ...b, text: "x" }
+let e = Event { kind: "x", data: "[]" }
+let d: json.Raw = mysql.one("select 1 as text")?
+let f: Row = mysql.one("select 1 as id, 2 as v")?
+let g: Event = json.read("[]", true)?
+let h: Event = json.read("[]", json.Mode.Strict, 5)?
+struct Any { how: fn(int): int }
+let i = json.rawOf(Any { how: fn(x) { x } })
+let j: list<json.Raw> = csv.read("a")?
+----
+3:9 Only `json.read` and `json.rawOf` make a `json.Raw`, so what is in it is always JSON.
+Write: json.rawOf(...)
+5:9 Only `json.read` and `json.rawOf` make a `json.Raw`, so what is in it is always JSON.
+Write: json.rawOf(...)
+6:34 `data` needs `json.Raw`, and this is a `string`.
+7:19 A row has a field for each column, so a `json.Raw` is one of them.
+Write: struct Row { data: json.Raw }
+8:14 What is in the column `v` always has the same type, so its field does too, such as `int` or `string`, and no `mysql.Value`.
+Write: v: string
+9:32 `json.read` needs `json.Mode`, and this is a `bool`.
+10:16 `json.read` takes 1 or 2 values, and got 3.
+12:9 `json.rawOf` does not work with `T` as `Any`. `Any` has a function in it, which is code and nothing to write down. Leave it out, in a struct of its own.
+13:25 `csv.read` takes 2 or 3 values, and got 1.
+====
+struct Event { kind: string }
+let g: Event = json.read("[]", true)?
+----
+2:16 The second value of `json.read` is a `json.Mode`.
+Write: json.read("[]", json.Mode.Strict)
