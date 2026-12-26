@@ -517,6 +517,27 @@ for path in ["/", "/todos/5", "/a/b/c"] {
 
 It looks at an enum, an `int`, a `string`, a `bool` or a list. In a list a name stands for any item, and the length has to be the same. The fields of a variant can get another name: `Square { side: s }`.
 
+An arm can have a condition behind an `if`, which sees what the pattern names. When it is not so, the arms below are asked:
+
+```pep
+fn answer(method: string, path: string): string {
+    match path.split("/") {
+        ["", "links"] if method == "GET" -> "all links"
+        ["", "links"] if method == "POST" -> "a new link"
+        ["", "links", id] if method == "GET" && id.toInt() != none -> "link {id}"
+        _ if method == "DELETE" -> "nothing is deleted here"
+        _ -> "not found"
+    }
+}
+print(answer("POST", "/links"))                // -> a new link
+print(answer("GET", "/links/7"))               // -> link 7
+print(answer("GET", "/links/new"))             // -> not found
+```
+
+- An arm with a condition does not count for "it has to cover everything", so a variant needs one without as well, or `_`.
+- With several patterns, `1 | 2 if isOpen`, it is for all of them. A pattern gives no name to the whole value: `_ if n > 3` uses the one it has.
+- An arm of a [`catch`](#failures) has none. Put an `if` behind its `->`.
+
 ## If
 
 No brackets around the condition. `else` goes on the line of the `}`. An `if` has a value when both sides end in one; there is no `? :`.
@@ -1977,8 +1998,7 @@ What people reach for who know other languages, and what to write instead:
 - **Methods on your own types.** A function takes the value: `fn total(cart: Cart): int`, and `total(cart)`. Also no classes, no inheritance and no interfaces: use an `enum`, or a field with a function in it.
 - **Asking for more of a `T`**, as with traits and `where`. Take [a function](#types-for-any-type) that does what is needed.
 - **Names for the values of a call.** Take a struct, whose fields have names and can have defaults.
-- **A condition on an arm** of a `match`, such as `n if n > 3 ->`. Put an `if` behind the `->`.
-- **A pattern for a struct or for what may be missing.** Use the fields, and `if let` or `??`.
+- **A pattern for a struct or for what may be missing, or that names the whole value**, such as `n if n > 3 ->`. Use the fields, `if let` or `??`, and `_ if n > 3 ->`.
 - **Two values from one function.** Give a struct, or a list.
 - **`null`, exceptions, `try`, `finally` and `throw`.** See [missing values](#missing-values), [failures](#failures) and [`defer`](#cleaning-up).
 - **`? :`, `++`, `;`, `/* */`, `while let` and `0..=3`.** Write an `if` with a value, `i += 1`, nothing, `//`, `?? break` and `0..4`.

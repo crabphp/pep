@@ -1511,11 +1511,26 @@ final class Parser
         return new CatchArm($name->position, $name->text === '_' ? null : $this->own($name->text), $fields, $this->armBody($fields === [] ? $name->text : "{$name->text} { " . implode(', ', array_column($fields, 1)) . ' }'));
     }
 
+    /** `Fixed { from } if sum >= from -> ...` */
+    private function armCondition(): Expression
+    {
+        $this->take();
+        if ($this->atWord('let')) {
+            throw new Problem($this->current()->position, 'The condition of an arm is a `bool`. Behind the `->` an `if let` can take out what may be missing.', 'if note != none ->');
+        }
+        $condition = $this->expression();
+        if ($this->at(TokenKind::Assign)) {
+            throw new Problem($this->current()->position, 'To compare, use `==`.', '==');
+        }
+
+        return $condition;
+    }
+
     /** @param string $pattern What stands before the `->`, for a message. */
     private function armBody(string $pattern): Block
     {
         if ($this->atWord('if')) {
-            throw new Problem($this->current()->position, 'An arm has no condition of its own. Put the `if` behind the `->`, with an `else` for what the other arms would do.', "{$pattern} -> if ... { ... } else { ... }");
+            throw new Problem($this->current()->position, 'Only an arm of a `match` has a condition. In a `catch` put the `if` behind the `->`, with an `else` for the rest.', "{$pattern} -> if ... { ... } else { ... }");
         }
         if ($this->at(TokenKind::Comma)) {
             throw new Problem($this->current()->position, 'Between two patterns for the same arm stands a `|`. In a `catch` each failure has an arm, and `_` is for all others.', '1 | 2 -> ...');
@@ -1581,7 +1596,9 @@ final class Parser
                     $patterns[] = $this->pattern(false);
                 }
 
-                return new MatchArm($patterns[0]->position, $patterns, $this->armBody(self::written($patterns)));
+                $condition = $this->atWord('if') ? $this->armCondition() : null;
+
+                return new MatchArm($patterns[0]->position, $patterns, $this->armBody(self::written($patterns)), $condition);
             });
         });
 
@@ -1653,6 +1670,10 @@ final class Parser
             $this->close($open, TokenKind::CloseList);
 
             return new Pattern($open->position, items: $items);
+        }
+        if (!$inList && $token->kind === TokenKind::Name && $token->text !== '_' && !self::isCapital($token->text) && !$this->isConstant($token->text) && $this->tokens[$this->index + 1]->text === 'if') {
+            // `n if n > 3 -> ...`
+            throw new Problem($token->position, 'A pattern gives no name to the whole value. That can be used by the name it has already, so give it one on a line before if it has none.', '_ if ... ->');
         }
         if ($this->isHidden($token)) {
             $this->ofVariables[$token] = true;

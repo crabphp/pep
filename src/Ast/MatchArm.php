@@ -13,6 +13,8 @@ final readonly class MatchArm extends Node
         /** @var list<Pattern> Any of these. */
         public array $patterns,
         public Block $body,
+        /** What stands after an `if` behind the patterns. */
+        public ?Expression $condition = null,
     ) {
         parent::__construct($position);
     }

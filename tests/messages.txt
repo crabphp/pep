@@ -1031,17 +1031,17 @@ enum Discount { Fixed { from: int, amount: int }, None }
 fn off(d: Discount, sum: int): int {
     match d {
         Fixed { amount, from } if sum >= from -> amount
-        _ -> 0
+        None -> 0
     }
 }
 ----
-4:32 An arm has no condition of its own. Put the `if` behind the `->`, with an `else` for what the other arms would do.
-Write: Fixed { amount, from } -> if ... { ... } else { ... }
+3:5 This `match` does not handle `Fixed`. An arm with a condition does not count, as that may not be so.
+Write: Fixed -> ...
 ====
 print(match 5 { n if n > 3 -> 1, _ -> 0 })
 ----
-1:17 `n` is nothing to compare with. Use a value, a constant, a variant, or `_` for all others.
-Write: _
+1:17 A pattern gives no name to the whole value. That can be used by the name it has already, so give it one on a line before if it has none.
+Write: _ if ... ->
 ====
 print(match 5 { 1, 2 -> "few", _ -> "many" })
 ----
@@ -3252,3 +3252,44 @@ print("after")
 Write: fn usage(): T fails E {
 7:21 A piece of work has to give something, as that is what is waited for, and this one can end without. Give `true` at its end when it only does something.
 9:1 This is never reached.
+====
+# Conditions on arms.
+let n = 5
+print(match n { _ if n > 3 -> 1 })
+----
+2:7 A `match` on an `int` needs an arm for all others. One with a condition does not count, as that may not be so.
+Write: _ -> ...
+====
+let n = 5
+print(match n { 1 if n > 3 -> 1, 1 -> 2, 1 if n > 5 -> 3, _ -> 0 })
+----
+2:42 This is handled already, above.
+====
+let n = 5
+print(match n { _ -> 1, _ if n > 3 -> 2 })
+----
+2:25 This is never reached: everything is handled already.
+====
+let n = 5
+print(match n { 1 | 2 if n -> 1, _ -> 2 })
+print(match n > 2 { true if n > 3 -> 1, false -> 2 })
+----
+2:26 The condition of an arm needs a `bool`, and this is an `int`.
+Write: n != 0
+3:7 This `match` does not handle `true`. An arm with a condition does not count, as that may not be so.
+Write: true -> ...
+====
+print(match 5 { 1 if 2 = 3 -> 1, _ -> 0 })
+----
+1:24 To compare, use `==`.
+Write: ==
+====
+print(match 5 { 1 if let x = 3 -> 1, _ -> 0 })
+----
+1:22 The condition of an arm is a `bool`. Behind the `->` an `if let` can take out what may be missing.
+Write: if note != none ->
+====
+print(file.read("a") catch { file.Problem { path } if path == "a" -> "1", _ -> "2" })
+----
+1:52 Only an arm of a `match` has a condition. In a `catch` put the `if` behind the `->`, with an `else` for the rest.
+Write: file.Problem { path } -> if ... { ... } else { ... }

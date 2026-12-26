@@ -1529,6 +1529,11 @@ final class Lowering
             $this->start($body);
             // Several patterns take no names, so it is only ever about the first.
             $this->take($arm->patterns[0], $subject, $type);
+            if ($arm->condition !== null) {
+                $body = $this->newBlock();
+                $this->condition($arm->condition, $body, $next);
+                $this->start($body);
+            }
             $this->block($arm->body, $result);
             $this->end(new Jump($after));
             $this->start($next);

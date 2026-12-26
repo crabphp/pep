@@ -1822,6 +1822,18 @@ final class RandomMemory
         [$a, $b] = $this->value('T', [...$scope, ...$two[1]], $depth - 1, $functions);
         [$e, $f] = $this->value('T', [...$scope, ...$one[1]], $depth - 1, $functions);
 
+        if (mt_rand(0, 1)) {
+            // With conditions, which see what their arms name. What is not so goes on to an arm below.
+            [$g, $h] = $this->value('T', [...$scope, ...$two[1]], 0, $functions);
+            [$k, $m] = $this->value('T', $scope, 0, $functions);
+            [$inOne, $same] = $this->value('T', [...$scope, ...$one[1]], 0, $functions);
+
+            return [
+                "(match {$v} { {$two[0]} if ({$g}).len % 2 == 0 && ({$k}).len < 9 -> {$a}, {$one[0]} if ({$inOne}).len % 3 == 1 -> {$e}, _ if ({$k}).len > 2 -> {$k}, Two { l: l{$id}x } if false || l{$id}x.len > 1 -> \"two\", _ -> {$c} })",
+                "(\${$v}[0] === 1 && (([, \$t{$id}, \$l{$id}] = \${$v}) ? strlen({$h}) % 2 === 0 && strlen({$m}) < 9 : false) ? {$b} : (\${$v}[0] === 2 && (([, \$s{$id}] = \${$v}) ? strlen({$same}) % 3 === 1 : false) ? {$f} : (strlen({$m}) > 2 ? {$m} : (\${$v}[0] === 1 && count(\${$v}[2]) > 1 ? 'two' : {$d}))))",
+            ];
+        }
+
         return [
             "(match {$v} { {$two[0]} -> {$a}, {$one[0]} -> {$e}, _ -> {$c} })",
             "(\${$v}[0] === 1 ? (([, \$t{$id}, \$l{$id}] = \${$v}) ? {$b} : '') : (\${$v}[0] === 2 ? (([, \$s{$id}] = \${$v}) ? {$f} : '') : {$d}))",

@@ -179,7 +179,7 @@ let area = match shape {
 }
 ```
 
-A `match` must cover every case; `_` covers the rest. `break` and `continue` work in both loops.
+A `match` must cover every case; `_` covers the rest. An arm can have a condition, `Fixed { from } if sum >= from -> ...`, that sees what the pattern names. The arms are asked in order, and one with a condition covers nothing, as only the running program knows whether it is so. An `if` behind the `->` cannot go on to the arms below, which is what method and path of a request need. A pattern still names no whole value: that has a name already. `break` and `continue` work in both loops.
 
 ## Missing values
 

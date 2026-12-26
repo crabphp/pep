@@ -1946,7 +1946,7 @@ class Checker
             throw new Problem($node->subject->position, "`match` looks at a value of an enum, a list, an `int`, a `string` or a `bool`, and this is {$subject->described()}.");
         }
         $before = count($this->problems);
-        $seen = [];
+        $seen = $sometimes = [];
         $isWhole = false;
         $type = null;
         // An empty list or map gets the type of the other arms, so those come first.
@@ -1961,6 +1961,11 @@ class Checker
                     throw new Problem($pattern->position, 'An arm for several patterns cannot take names from one of them.');
                 }
                 $key = $this->pattern($pattern, $subject);
+                if ($arm->condition !== null && ($key === null || !isset($seen[$key]))) {
+                    // It may leave the value to the arms below.
+                    $sometimes[$key ?? ''] = true;
+                    continue;
+                }
                 if ($key === '_') {
                     $isWhole = true;
                 } elseif ($key !== null && isset($seen[$key])) {
@@ -1970,6 +1975,9 @@ class Checker
             }
             $all = $subject->isEnum ? array_keys($subject->variants) : ($subject === Type::bool() ? ['true', 'false'] : null);
             $isWhole = $isWhole || ($all !== null && array_diff($all, array_map(strval(...), array_keys($seen))) === []);
+            if ($arm->condition !== null) {
+                $this->expect($arm->condition, Type::bool(), 'The condition of an arm');
+            }
             $wants || $this->refuseIdle($arm->body, Parser::written($arm->patterns));
             if ($wants && $expected === null && self::isEmpty($arm->body)) {
                 $later[] = [$arm, $this->variables];
@@ -1992,8 +2000,8 @@ class Checker
         if (!$isWhole) {
             $missing = isset($all) ? array_values(array_diff($all, array_map(strval(...), array_keys($seen)))) : [];
             throw new Problem($node->position, $missing === []
-                ? 'A `match` on ' . $subject->described() . ' needs an arm for all others.'
-                : 'This `match` does not handle ' . self::names(array_flip($missing)) . '.', ($missing[0] ?? '_') . ' -> ...');
+                ? 'A `match` on ' . $subject->described() . ' needs an arm for all others.' . (isset($sometimes['_']) ? ' One with a condition does not count, as that may not be so.' : '')
+                : 'This `match` does not handle ' . self::names(array_flip($missing)) . '.' . (array_intersect($missing, array_map(strval(...), array_keys($sometimes))) === [] && !isset($sometimes['_']) ? '' : ' An arm with a condition does not count, as that may not be so.'), ($missing[0] ?? '_') . ' -> ...');
         }
         if ($before !== count($this->problems)) {
             // Already reported, inside.
