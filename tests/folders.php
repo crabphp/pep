@@ -184,11 +184,6 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
             $at = mt_rand(0, strlen($body) - 1);
             $body = [substr_replace($body, chr(mt_rand(0, 255)), $at, 1), substr_replace($body, '', $at, mt_rand(1, 5)), substr_replace($body, ["\r\n", "\r\n--B", '--', '-', ' ', "\r\n--B--", "\r\n\r\n", '"'][mt_rand(0, 7)], $at, 0)][mt_rand(0, 2)];
         }
-        if (stripos($body, "\r\nContent-Type\r\n") !== false) {
-            // Without a folder the type is then read from what comes after the line.
-            $same++;
-            continue;
-        }
         $bytes = $head('/form', "Content-Type: {$multipart}\r\n", strlen($body)) . $body;
         $first = json_decode(ask($bytes, $plain)[2] ?? '', true);
         fwrite($socket = connect($port), $head('/form', "Content-Type: {$multipart}\r\n", strlen($body)));

@@ -347,7 +347,12 @@ fn @http_part(from: int, length: int): int {
         if at + size + 1 >= length || @load_byte(from + at + size + 1) != 10 { return 0 }
         if size == 0 { break }
         let line = from + at
-        let colon = @find_byte(line, 58, size) // BODIES: if colon == size { // BODIES: at += size + 2 // BODIES: continue }
+        let colon = @find_byte(line, 58, size)
+        // One without a colon says nothing, whatever it starts with.
+        if colon == size {
+            at += size + 2
+            continue
+        }
         if colon == 19 && name == 0 && @http_same(line, @word("content-disposition"), 19) {
             name = @http_parameter(line, size, @word("name"))
             file = @http_parameter(line, size, @word("filename"))
