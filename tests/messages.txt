@@ -97,14 +97,9 @@ print("{") && part.endsWith("}")
 1:8 A value in a text does not start with `"`. For a plain brace write `\{`, or put the text in `'`, which takes no values.
 Write: '{'
 ====
-print("{}")
-----
-1:8 There is nothing between these braces. For a plain brace write `\{`, or put the text in `'`, which takes no values.
-Write: '{}'
-====
 print("a{ }")
 ----
-1:9 There is nothing between these braces. For a plain brace write `\{`, or put the text in `'`, which takes no values.
+1:9 There are only spaces between these braces, and no value. Without them `{}` is the two braces. For a plain brace write `\{`, or put the text in `'`, which takes no values.
 Write: 'a{ }'
 ====
 print("[0-9]{3}-[0-9]{ 4 }")
@@ -366,10 +361,10 @@ print("\\d{3}\"")
 1:11 These braces only put a `3` there, and are not in the text themselves. For a plain brace write `\{`, or put the text in `'`, which takes no values.
 Write: '\\d{3}"'
 ====
-print("a\n{}")
+print("a\n{ }")
 ----
-1:11 There is nothing between these braces. For a plain brace write `\{`.
-Write: \{}
+1:11 There are only spaces between these braces, and no value. Without them `{}` is the two braces. For a plain brace write `\{`.
+Write: {}
 ====
 match 5 { 'five' -> 1, _ -> 2 }
 let n: int = 'five'

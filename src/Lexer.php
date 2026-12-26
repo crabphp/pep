@@ -231,7 +231,7 @@ final class Lexer
             array_pop($this->texts);
             return $this->token(TokenKind::Quote, '"', $position);
         }
-        if ($character === '{') {
+        if ($character === '{' && !$this->isTwoBraces()) {
             return $this->openValue($position);
         }
         if ($character === "\n") {
@@ -243,6 +243,11 @@ final class Lexer
             $length = strcspn($this->source, "\\\"{\n", $this->offset);
             $text .= substr($this->source, $this->offset, $length);
             $this->offset += $length;
+            if ($this->isTwoBraces()) {
+                $text .= '{}';
+                $this->offset += 2;
+                continue;
+            }
             if (($this->source[$this->offset] ?? '') !== '\\') {
                 break;
             }
@@ -250,6 +255,12 @@ final class Lexer
         }
 
         return new Token(TokenKind::Chunk, $text, $position);
+    }
+
+    /** `{}` in a text, as for an empty object in JSON. No value is nothing, so these are the two braces. */
+    private function isTwoBraces(): bool
+    {
+        return substr($this->source, $this->offset, 2) === '{}';
     }
 
     private function openValue(Position $position): Token
@@ -338,6 +349,9 @@ final class Lexer
                 $this->offset++;
             } elseif ($character === '\\') {
                 $piece .= $this->escaped();
+            } elseif (!$isRaw && $this->isTwoBraces()) {
+                $piece .= '{}';
+                $this->offset += 2;
             } elseif ($character === "\n") {
                 // The same text, however the file ends its lines.
                 $piece = $this->source[$this->offset - 1] === "\r" ? substr($piece, 0, -1) : $piece;
@@ -500,7 +514,7 @@ final class Lexer
         preg_match('/\G\{[ \t]*([A-Za-z_][A-Za-z0-9_]*|.?)/su', $this->source, $match, 0, $this->offset);
         $first = $match[1] ?? '';
         if ($first === '}') {
-            throw new Problem($position, 'There is nothing between these braces.' . $plain, $raw ?? '\{}');
+            throw new Problem($position, 'There are only spaces between these braces, and no value. Without them `{}` is the two braces.' . $plain, $raw ?? '{}');
         }
         if ($first === '' || $first === "\n" || $first === "\r") {
             if (!$this->texts[count($this->texts) - 1]->isLong() && $this->goesOn('"', $this->offset)) {
@@ -517,7 +531,7 @@ final class Lexer
             : preg_match('/^[A-Za-z0-9_(\[!~$@-]/', $first) !== 1;
         // A method of a text, as in `{"-".repeat(5)}`, cannot come from a brace that was meant as it is: what follows
         // the next `"` in `text.startsWith("{") && text.endsWith("}")` is no point and a name.
-        if ($startsNone && !(($first === '"' || $first === "'") && preg_match('/\G\{[ \t]*(["\'])(?:(?!\1)[^\\\\{\n]|\\\\.)*\1\.[a-z]\w*\(/', $this->source, $match, 0, $this->offset) === 1)) {
+        if ($startsNone && !(($first === '"' || $first === "'") && preg_match('/\G\{[ \t]*(["\'])(?:\{\}|(?!\1)[^\\\\{\n]|\\\\.)*\1\.[a-z]\w*\(/', $this->source, $match, 0, $this->offset) === 1)) {
             throw new Problem($position, "A value in a text does not start with `{$first}`." . $plain, $raw ?? '\{');
         }
         if (preg_match('/\G\{[ \t]*[A-Za-z_][A-Za-z0-9_.]*[ \t]*:([.0-9]?)/', $this->source, $match, 0, $this->offset) === 1) {

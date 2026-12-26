@@ -152,7 +152,7 @@ An `int` next to a `float` becomes one, and so does a whole number that is writt
 
 Text stands in `"`. A value in `{ }` is put in: `int`, `float`, `bool` and `string` can be. `+` joins two texts, and never a text and a number.
 
-**Every `{` in it starts a value.** It is `"{name}"`, and neither `"$name"` nor `"${name}"` nor `"{$name}"`. For a dollar before a variable write `"$" + "{price}"`. A plain `{` is `\{`, and a plain `}` needs nothing. The value in the braces cannot start with a text of its own, but for a method of one, as in `{"-".repeat(5)}`.
+**Every `{` in it starts a value.** It is `"{name}"`, and neither `"$name"` nor `"${name}"` nor `"{$name}"`. For a dollar before a variable write `"$" + "{price}"`. A plain `{` is `\{`, and a plain `}` needs nothing. Only `{}`, with nothing in it, is the two braces: `"{}"` is an empty object in JSON. The value in the braces cannot start with a text of its own, but for a method of one, as in `{"-".repeat(5)}`.
 
 **In `'` a text is raw**, as in PHP: nothing is put in, and only `\'` and `\\` mean something else than what is there. So it is right for a route, for JSON, for HTML, and for a brace alone.
 
@@ -183,6 +183,7 @@ for word in "a b c".split(" ") {
 ```pep
 let id = 5
 print("\{\"id\":{id}}")               // -> {"id":5}
+print("{}")                          // -> {}
 ```
 
 **Over several lines** a text stands between `"""`, with values in `{ }`, or between `'''`, where nothing at all has a meaning of its own, also no `\`. It starts on the line after the first quotes. The last ones stand on a line of their own, and their indentation is taken away from every line. Quotes in it need no `\`.
