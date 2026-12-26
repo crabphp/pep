@@ -53,18 +53,18 @@ fn @stopping_told(signal: int) {
     @syscall(1, @get(24), memory + 128, 8, 0, 0, 0)
 }
 
-// Whether time.sleep comes back early. That is only one of each task: the one that it is in when the signal comes, or else the
-// next one when it has asked before, as the signal can come right after that. All others are meant, and take as long as they say.
+// Whether time.sleep comes back early. That is only one of each task that has asked: the one that it is in when the signal comes, or
+// else the next one, as the signal can come right after it has asked. All others are meant, and take as long as they say.
 fn @stopping_is_new(): bool {
     let task = @get(46)
-    let isNew = @get(23) != 0 && (@load(task + 368) == 1 || @load(task + 376) == 1)
+    let isNew = @get(23) != 0 && @load(task + 368) == 1
     if isNew { @store(task + 368, 0) }
     isNew
 }
 
-// time.sleep of a script that has no loop. False when it was told before.
+// time.sleep of a script that has no loop. False when the signal is nothing to it.
 fn @stopping_sleep(time: int): bool {
-    if @get(23) != 0 { return false }
+    if @load(@get(46) + 368) == 0 { return false }
     let asked = @scratch(8)
     @store(asked, @get(24) + 4294967296)
     // ppoll, with nanoseconds. It ends with the time, with the signal or when that came just before.

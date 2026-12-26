@@ -48,7 +48,11 @@ fn @transaction(work: int, tries: int): int {
         // Those that were in each other's way should not meet again: a few milliseconds, and more each time.
         let random = @scratch(8)
         @call(318, random, 8, 0)
+        // This is no pause of the program, which a signal cuts short.
+        // STOPPING: let asked = @load(@get(46) + 368)
+        // STOPPING: @store(@get(46) + 368, 0)
         time.sleep((1 + (@load(random) & 65535) % (20 * (tries - left))).toFloat() / 1000)
+        // STOPPING: @store(@get(46) + 368, asked)
     }
 }
 

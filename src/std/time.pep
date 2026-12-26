@@ -16,7 +16,7 @@ fn time.milliseconds(): int { @time_of(1) }
 // The same in thousandths of that, for what is over in less.
 fn time.microseconds(): int { @time_nanoseconds(1) / 1000 }
 
-// Goes on after so many seconds, never before, but for a program that hears that it should stop: see stopping.pep. In a server the other requests go on meanwhile.
+// Goes on after so many seconds, never before, but for a task that has asked whether the program should stop: see stopping.pep. In a server the other requests go on meanwhile.
 fn time.sleep(seconds: float) {
     // `nan` is not in between either.
     if !(seconds >= 0 && seconds <= 86400) { @stop(@place(@word("")), @word("time.sleep takes 0 to 86400 seconds, which is a day. This was {seconds}.")) }
@@ -54,9 +54,8 @@ fn @time_wait(time: int, nanoseconds: int) {
     @watch(timer)
     // timerfd_settime, and then read. That works only when it is over, and not when something woke this task for nothing.
     @syscall(286, timer, 0, time, 0, 0, 0)
-    // STOPPING: let wasTold = @get(23)
     // STOPPING: @store(@get(46) + 376, 1)
-    while @call(0, timer, time, 8) != 8 { // STOPPING: if wasTold == 0 && @stopping_is_new() { break }
+    while @call(0, timer, time, 8) != 8 { // STOPPING: if @stopping_is_new() { break }
         @wait_for(timer, 0, 86400)
     }
     // STOPPING: @store(@get(46) + 376, 0)

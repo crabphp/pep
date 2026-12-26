@@ -75,7 +75,7 @@ foreach ([0, 2] as $checking) {
         print("on")
         while !program.stopping() {
             print("sum {work() > 0}")
-            // One sleep comes back early, as it could be that of the loop.
+            // One sleep comes back early, as it could be that of the loop, which has asked.
             time.sleep(20)
             let from = time.milliseconds()
             time.sleep(0.4)
@@ -84,20 +84,28 @@ foreach ([0, 2] as $checking) {
         }
         print("stopping {program.stopping()}")
         PEP, [SIGTERM], checking: $checking, limit: 1.2));
-    same("pieces hear it too ({$checking})", ["on\n5 lanes, 5 jobs, early true, later true\n", 0, true], told(<<<'PEP'
+    // The pause of a job is whole, and so is one of a piece that never asked. The lanes have asked.
+    same("pieces hear it too, and their work does not ({$checking})", ["on\n5 lanes, 5 jobs, whole true, beside true, asked true, later true\n", 0, true], told(<<<'PEP'
         fn lane(i: int): int {
             var jobs = 0
             while !program.stopping() {
-                let text = "job {i}"
-                let outcome = async.attempt(fn() { time.sleep(if i % 2 == 0 { 30 } else { 0.02 })
-                    text.len })
-                match outcome { Done -> jobs = 1, Mistake -> {} }
+                let outcome = async.attempt(fn() {
+                    let from = time.milliseconds()
+                    time.sleep(if i % 2 == 0 { 0.7 } else { 0.02 })
+                    time.milliseconds() - from >= if i % 2 == 0 { 700 } else { 20 } })
+                match outcome { Done { value } -> { if value { jobs = 1 } }, Mistake -> {} }
                 time.sleep(30)
             }
             jobs
         }
-        let from = time.milliseconds()
-        let beside = async.start(fn() { time.sleep(30)
+        let beside = async.start(fn() {
+            let from = time.milliseconds()
+            time.sleep(0.6)
+            time.milliseconds() - from >= 600 })
+        let asked = async.start(fn(): list<bool> {
+            let from = time.milliseconds()
+            if program.stopping() { return [] }
+            time.sleep(30)
             let early = time.milliseconds() - from < 3000
             let next = time.milliseconds()
             time.sleep(0.2)
@@ -105,13 +113,36 @@ foreach ([0, 2] as $checking) {
         async.start(fn() { print("on")
             true })
         let all = async.map([1, 2, 3, 4, 5], lane)
-        let seen = async.wait(beside)
-        print("{all.len} lanes, {all.sum()} jobs, early {seen[0]}, later {seen[1]}")
+        let seen = async.wait(asked)
+        print("{all.len} lanes, {all.sum()} jobs, whole {all.all(fn(jobs) { jobs == 1 })}, beside {async.wait(beside)}, asked {seen[0]}, later {seen[1]}")
         PEP, [SIGTERM], checking: $checking));
 }
 same('a second one ends it at once', ["on\n", 130, true], told("print(\"on\")\nwhile !program.stopping() { time.sleep(0.01) }\nwhile true { }", [SIGTERM, SIGINT]));
 same('also of the same kind, in the middle of a sleep', ["on\nstill here\n", 143, true], told("print(\"on\")\nwhile !program.stopping() { time.sleep(20) }\nprint(\"still here\")\ntime.sleep(20)", [SIGTERM, SIGTERM]));
 same('a sleep that has just begun', ["on\nover\n", 0, true], told("print(\"on\")\nlet from = time.milliseconds()\nif !program.stopping() {\nwhile time.milliseconds() - from < 400 { }\ntime.sleep(20) }\nprint(\"over\")", [SIGTERM]));
+
+// The loop of a worker, whose signal comes in the middle of a job that has pauses, and in the moment before it sleeps itself.
+same('the pauses of an attempt are whole, and the loop ends at once', ["on\npaused true true\nover\n", 0, true], told(<<<'PEP'
+    fn job(): bool {
+        let from = time.milliseconds()
+        time.sleep(0.3)
+        time.sleep(0.3)
+        time.milliseconds() - from >= 600
+    }
+    let first = async.attempt(fn() { true })
+    print("on")
+    while !program.stopping() {
+        match async.attempt(job) { Done { value } -> print("paused {value} {program.args().len == 0}"), Mistake -> {} }
+        time.sleep(20)
+    }
+    print("over")
+    PEP, [SIGTERM]));
+same('a script that names it and has not asked sleeps on', ["on\ntrue true\n", 0, true], told(<<<'PEP'
+    let from = time.milliseconds()
+    print("on")
+    time.sleep(0.5)
+    print("{time.milliseconds() - from >= 500} {program.stopping()}")
+    PEP, [SIGTERM]));
 
 // Signals in the middle of everything else change nothing: the frame of one goes to a stack of its own.
 same('in the middle of deep calls', ["on\n1500000 true\n", 0, true], told(<<<'PEP'
@@ -152,7 +183,10 @@ $folder = files(['worker.pep' => <<<'PEP'
     test "a handler that waits" {
         let server = http.start(fn(request) {
             let from = time.milliseconds()
-            if request.path == "/sleep" { time.sleep(20) }
+            if request.path == "/sleep" {
+                time.sleep(0.4)
+                return http.text("{program.stopping()} {time.milliseconds() - from >= 400}")
+            }
             while !program.stopping() && request.path != "/" { time.sleep(20) }
             http.text("{program.stopping()} {time.milliseconds() - from < 5000}")
         })

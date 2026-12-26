@@ -1445,7 +1445,8 @@ print("Bye")
 ```
 
 - `program.stopping()` is false until the program gets a TERM, INT or HUP signal, and true from then on. In a program that has this name somewhere the first signal ends nothing. The second one ends the program at once. A program without the name ends at the first, as always.
-- `time.sleep` comes back early at that moment, in every [piece of work](#work-that-runs-at-once) that is in one, so the loop above ends right away. Only once: a sleep that begins later takes its time. When the signal comes between `program.stopping()` and the next `time.sleep` of the same piece, it is that one that comes back early. So for a pause that has to be whole look at `time.milliseconds()`.
+- `time.sleep` comes back early for who has asked: at that moment, or right away when the signal came between `program.stopping()` and the sleep. So the loop above ends within a moment. Only once: a sleep that begins later takes its time.
+- **Who has not asked sleeps on.** Each `async.attempt`, `mysql.transaction` and [piece of work](#work-that-runs-at-once) asks for itself, so the pauses of the job in the loop above are whole. A function that the loop calls without one of these is part of the loop.
 - Nothing else is broken off: a query, a call to another service, another program, or reading a line, which waits for the next one. The programs that `program.run` has started get a Ctrl+C too, as they belong to the same terminal, but not a TERM.
 - All pieces see the same. For some jobs at once write `async.map([1, 2, 3], fn(_) { lane() })`, with the loop in `lane`.
 - In a request it is true once the server stops or a new version takes over, for a handler that waits for something to happen. The server finishes requests by itself, so all others need not ask. After `http.serve` it is true as well.
