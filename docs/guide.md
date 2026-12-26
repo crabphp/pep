@@ -32,7 +32,7 @@ print(2 > 1)         // -> true
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.headers`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
-- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`
+- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.End`
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`
@@ -1869,6 +1869,7 @@ http.serve("127.0.0.1:8080", handle, http.Settings { bodyLimit: 20 * 1048576, lo
 - `log: true` prints a line for each answer: the time in UTC, the method, the path, the status, the bytes sent and the milliseconds it took, as in `2026-12-25T05:06:07Z GET /todos 200 312 0.42`. The query is left out, as it may have secrets. A request that could not be read has `-` for what is not known.
 - `stopLimit` is how many seconds requests that have started get when the server [stops](#running-it-for-real): 30, or 1 to 3600.
 - `ready` is a function that gets the address, such as `http://127.0.0.1:8080`, once clients can connect. With the port 0, as in `http.serve("127.0.0.1:0", ...)`, Linux takes a free one, and this and the line that is printed say which: `http.Settings { ready: fn(address) { print(address) } }`. The requests are answered when it is over, so it cannot ask the server itself. `http.start` does not call it, as it gives the address.
+- `ended` is a function that hears of the [end of each `http.stream`](#answers-piece-by-piece), as the handler is over long before.
 - `problem` is a function that gives the answer where the server has to make one itself:
 
 ```pep server
@@ -2082,6 +2083,27 @@ http.serve("127.0.0.1:8080", fn(_) { history() })?
 - Between two `send`s or in `time.sleep` it does not keep its connection to the database, as only 10 streams could run otherwise. In a transaction it does.
 - [Pieces of work](#work-that-runs-at-once) that it starts can `send` too. What one gives to `send` is never mixed with that of another.
 - A client that takes nothing for 30 seconds is left, and so is a stream that sends nothing for an hour.
+
+**How a stream ended** is what `ended` in the [settings](#settings) gets, with the status that it had, once for each. `http.End.Whole` is one that was sent to its end, with `Left` the client went away before that, and with `Broken` a mistake or a failure broke it off:
+
+```pep
+fn line(status: int, end: http.End): string {
+    let request = http.asked()
+    let took = (time.microseconds() - http.askedAt()) / 1000000
+    "{request.method} {request.path} {status} {end} after {took} s"
+}
+
+// For a server: http.Settings { ended: fn(status, end) { print(line(status, end)) } }
+
+test "the log has the end of a stream" {
+    let settings = http.Settings { ended: fn(status, end) { shared.put("log", line(status, end), 60) } }
+    let server = http.start(fn(_) { http.stream([], fn(send) { send("all of it") }) }, settings)
+    assert http.get(server.address)?.body == "all of it"
+    test.until(fn() { shared.text("log") == "GET / 200 Whole after 0 s" })
+}
+```
+
+`http.asked()`, `http.askedAt()`, `http.client()` and, after a mistake, `http.mistake()` work in it, and it may ask a database. The client has the answer by then, and only its next request waits. A mistake before the first `send` is a 500, of which `problem` hears. What the server breaks off when it stops, as the `stopLimit` is over, is not told.
 
 **Events for a browser** are such an answer that never ends. In the page, `new EventSource("/events")` gets them, and asks again when the connection ends:
 

@@ -28,9 +28,13 @@ struct http.Response {
 // `bodyLimit` is the most bytes that a body may have, up to 100 MB. With `log` there is a line for every answer.
 // `problem` gives the answer where the server has to make one itself: it gets the status, which stays as it is, and its
 // name, such as 413 and `Content Too Large`; http.asked and http.mistake say more. `stopLimit` is how many seconds the requests that have started get when it stops.
-// http.serve calls `ready` with its address, such as `http://127.0.0.1:8080`, once clients can connect.
-struct http.Settings { bodyLimit: int = 1048576, log: bool = false, problem: (fn(int, string): http.Response)? = none, stopLimit: int = 30, ready: (fn(string))? = none // BODIES: folder: http.Folder? = none
+// http.serve calls `ready` with its address, such as `http://127.0.0.1:8080`, once clients can connect. `ended` hears of the end of each
+// answer from http.stream, with its status: http.asked and http.askedAt say which one it was and since when.
+struct http.Settings { bodyLimit: int = 1048576, log: bool = false, problem: (fn(int, string): http.Response)? = none, stopLimit: int = 30, ready: (fn(string))? = none, ended: (fn(int, http.End))? = none // BODIES: folder: http.Folder? = none
 }
+// How an answer from http.stream has ended: all of it is sent, the client has left before that, or a mistake or a failure broke it off.
+enum http.End { Whole, Left, Broken }
+
 // A file that a form sent: `name` is that of the field and `file` that of the file, without folders. `type` is
 // what the client says that it is. `size` is how many bytes it has, wherever they are. An http.Call sends the same, and needs no size.
 struct http.Upload { name: string, file: string, type: string = "application/octet-stream", body: string, size: int = 0 // BODIES: path: string = ""
@@ -647,6 +651,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
     @set(40, epoll)
     @set(41, @load(s + 56))
     @set(42, @map_memory(32768)) // STREAM: @set(42, @map_memory(262144))
+    // STREAM: if settings.ended != none { @store(s + 2328, @word(settings)) }
     if settings.problem != none {
         @store(s + 400, @word(settings))
         @store(s + 408, @task_take())
@@ -1645,7 +1650,7 @@ fn @http_answer(s: int) {
     // STREAM: let isStream = address != 0 && !isHead && @stream_is_wanted(@value(address))
     // What the handler still writes to may be for the function of its stream.
     // STREAM WRITING: @store(task + 504, if isStream { 1 } else { 0 })
-    @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 } // STREAM WRITING: @store(task + 504, 0) // STREAM: if address != 0 && isStream { // STREAM: let sent = @stream_answer(s, @value(address)) // STREAM: if sent >= 0 { // STREAM: if @load(s + 120) != 0 { @stream_log(s, @value(address), request, sent, started) } // STREAM: return // STREAM: } // STREAM: address = 0 // STREAM: }
+    @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 } // STREAM WRITING: @store(task + 504, 0) // STREAM: if address != 0 && isStream { // STREAM: let sent = @stream_answer(s, @value(address)) // STREAM: if sent >= 0 { // STREAM: if @load(s + 120) != 0 { @stream_log(s, @value(address), request, sent, started) } // STREAM: if @load(s + 2328) != 0 { @stream_ended(s, @value(address)) } // STREAM: return // STREAM: } // STREAM: address = 0 // STREAM: }
     if address == 0 || !@http_can_send(s, @value(address)) {
         // MISTAKE: if @load(kept + 8) == 0 { @said_keep(kept) }
         // HOLDS: @http_held_over(task, false)

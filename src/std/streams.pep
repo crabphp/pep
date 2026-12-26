@@ -25,7 +25,7 @@
 // only collected: 120 the text so far and 128 for each piece its length and its time, 136 when it began, 152 whose owned memory that is in. A task that waits in a
 // `send` has the next one at 456.
 //
-// Of the worker, 2304 is the stream that has something in the place where it is collected, or 0, 2312 how much, and 2320 that place.
+// Of the worker, 2304 is the stream that has something in the place where it is collected, or 0, 2312 how much, 2320 that place, and 2328 the settings when they have `ended`, or 0.
 
 // One piece of an answer: what it was, and how many milliseconds after the start it came.
 struct http.Piece { text: string, after: int }
@@ -201,6 +201,7 @@ fn @stream_answer(s: int, response: http.Response): int {
     // MISTAKE: if !isRight && @load(r + 24) == 0 { @said_keep(@load(task + 416)) }
     @set(60, 0)
     @task_settle() // ASYNC: if !@async_settle(isRight) { isRight = false }
+    // MISTAKE: if !isRight && @load(r + 24) == 0 && @load(@load(task + 416) + 8) == 0 { @said_keep(@load(task + 416)) }
     @store(task + 448, 0)
     // HOLDS: @http_held_over(task, @load(r + 24) == 0 && isRight)
     if @load(r + 24) == 0 && !isRight && @load(r + 56) == 0 {
@@ -213,6 +214,16 @@ fn @stream_answer(s: int, response: http.Response): int {
         if @load(s + 2304) == r { @stream_flush(s) }
         @store(task + 144, 0)
         if @load(r + 64) == 0 { @stream_reset(r) }
+    }
+    if @load(s + 2328) != 0 {
+        if @load(r + 24) == 0 && isRight {
+            // Until then the client can still leave.
+            @store(task + 448, r)
+            @guarded(@code(@stream_is_sent), r)
+            @store(task + 448, 0)
+        }
+        // Nobody waits in a `send` any more, and this is only for @stream_ended.
+        @store(task + 456, if @load(r + 24) == 1 { 1 } else if isRight { 0 } else { 2 })
     }
     @store(s + 240, @load(task + 144))
     @store(s + 256, @load(task + 152))
@@ -241,6 +252,38 @@ fn @stream_work(stream: int): int {
     // OPEN: return 1
     // OPEN: }
     @invoke(@load(stream + 16), 0)
+    1
+}
+
+fn @stream_is_sent(r: int) {
+    let c = @http_connection(@load(r + 8), @load(r + 16))
+    while @load(r + 24) == 0 && @load(c + 24) != 0 { @stream_wait(r) }
+}
+
+// Tells the program that this answer is over. It may do in there what a handler may.
+fn @stream_ended(s: int, response: http.Response) {
+    let task = @get(46)
+    let told = @scratch(24)
+    @store(told, @load(s + 2328))
+    @store(told + 8, response.status)
+    @store(told + 16, @load(task + 456))
+    let isRight = @guarded(@code(@stream_tell), told) == 1
+    @set(60, 0)
+    @task_settle() // ASYNC: @async_settle(isRight)
+    // HOLDS: @http_held_over(task, isRight)
+    @store(s + 240, @load(task + 144))
+    @store(s + 256, @load(task + 152))
+}
+
+fn @stream_tell(told: int): int {
+    let settings: http.Settings = @value(@load(told))
+    if let ended = settings.ended {
+        ended(@load(told + 8), match @load(told + 16) {
+            0 -> http.End.Whole
+            1 -> http.End.Left
+            _ -> http.End.Broken
+        })
+    }
     1
 }
 

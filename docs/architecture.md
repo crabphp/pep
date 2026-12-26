@@ -136,6 +136,8 @@ On an i5-9400F, 512 MB in chunks through a gateway came out at 1.5 GB/s with the
 
 The loop never ends a stream. When a connection closes, the stream is marked, and the task leaves its function at its next `send` like after a mistake, without a word. When sending fails, only `shutdown` is called, so the socket stays until the loop closes it, and its number is nobody else's meanwhile. What the request has open is closed when the function is over, however that ended.
 
+For a program with `ended` in its settings the task waits, once the function is over, until all that did not fit into the socket is gone, as the client can still leave until then. Then it calls that function, which may do what a handler may.
+
 An answer that broke off ends without its last chunk. HTTP/1.0 has no chunks, and there the end of the connection is the end of the answer. So such a socket is told at the start that closing it is an error (`SO_LINGER` with 0), and only when all is sent that is taken back. So it is right too when the process is killed in the middle.
 
 On an i5-9400F with one processor for the server and one for the client, 20 clients took 500 MB each, generated in pieces of 1 MB, at 1.5 GB/s in all. The worker had at most 22 MB, of which 20 were those pieces, and used 2.7 seconds of its processor for the 10.5 GB, where `http.file` would use 1. Another request waited 0.5 ms at most. A text of 27 KB that each round builds out of 500 lines came out at 630 MB/s, and lines of 50 bytes, each with a `send` of its own, at about 1.1 GB/s. 5,000 connections with an event each second used 7% of one processor.
