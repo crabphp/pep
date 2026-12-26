@@ -272,7 +272,8 @@ final class RandomMemory
         let old = cells
         header.push(s.t + "?")
         let wrong: Flat = csv.read(line, header, s.n) catch { csv.Invalid { problem, record } -> Flat { t: problem, n: record, f: 1, o: s.o } }
-        line = s.t + "\""
+        // A quote in a field without quotes is wrong whatever the text is; the text and then a quote is right CSV when the text is a quote.
+        line = "a\"" + s.t
         let all = csv.fields(line) catch { csv.Invalid { problem } -> [problem] }
         cells.t += "gone"
         cells = Flat { ...old, t: all[0] + s.t }
