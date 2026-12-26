@@ -22,7 +22,7 @@ struct http.Response {
     body: string = ""
     headers: list<http.Header> = []
     tries: int = 0
-    // FILES: file: int = 0
+    // FILES: file: int = 0 // STREAM: stream: int = 0
 }
 
 // `bodyLimit` is the most bytes that a body may have, up to 100 MB. With `log` there is a line for every answer.
@@ -628,7 +628,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
     @store(s + 160, workers)
     @store(s + 480, parent)
     // MISTAKE: @set(33, @map_memory(4096))
-    // FILES: @set(35, 1)
+    // FILES: @set(35, 1) // STREAM: @set(35, 1)
     @store(s + 504, settings.stopLimit)
     // The one before it may have ended with some.
     @http_count(s, 0)
@@ -638,7 +638,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
     @store(s, epoll)
     @set(40, epoll)
     @set(41, @load(s + 56))
-    @set(42, @map_memory(32768))
+    @set(42, @map_memory(32768)) // STREAM: @set(42, @map_memory(262144))
     if settings.problem != none {
         @store(s + 400, @word(settings))
         @store(s + 408, @task_take())
@@ -647,7 +647,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
     @http_events(s, 1, signals, 1)
     @http_tick(s)
     @set(60, 0)
-    while true {
+    while true { // STREAM: if @load(s + 2304) != 0 { @stream_flush(s) }
         @flush()
         if @load(s + 128) != 0 { @http_write_log(s) }
         // At most a second, and not at all when a task only let others go first.
@@ -864,7 +864,7 @@ fn @http_close(s: int, socket: int) {
     @http_forget_input(s, c)
     @http_forget_output(c)
     // A task that still works for this client may ask who it was.
-    if @load(c + 64) != 0 { @store(@load(c + 64) + 216, @load(c + 88)) }
+    if @load(c + 64) != 0 { @store(@load(c + 64) + 216, @load(c + 88)) } // STREAM: if @load(c + 64) != 0 { @stream_left(@load(c + 64)) }
     // FILES: if @load(c + 96) != 0 { @call(3, @load(c + 96) - 1, 0, 0) }
     @fill(c, 0, 128)
     // This takes it out of epoll as well.
@@ -1106,7 +1106,7 @@ fn @http_process(s: int, c: int, socket: int, data: int, length: int) {
             @store(c + 56, 1)
             at = total
         }
-        // FILES: if @load(c + 96) != 0 { sent = @http_send(s, c, socket) }
+        // FILES: if @load(c + 96) != 0 { sent = @http_send(s, c, socket) } // STREAM: if @load(c + 24) != 0 { sent = @http_send(s, c, socket) }
         // Many requests at once: do not let the answers grow without end.
         if @load(s + 48) > 1048576 { sent = @http_send(s, c, socket) }
     }
@@ -1304,7 +1304,7 @@ fn @http_send_rest(s: int, c: int, socket: int) {
     // FILES: if !@files_go_on(s, c, socket) { return }
     @store(c + 72, 0)
     @http_events(s, 3, socket, 1)
-    if @load(c + 64) == 0 { @http_go_on(s, c, socket) } else { @store(c + 48, @load(s + 72) + 3600) }
+    if @load(c + 64) == 0 { @http_go_on(s, c, socket) } else { @store(c + 48, @load(s + 72) + 3600) } // STREAM: if @load(c + 64) != 0 { @stream_goes_on(@load(c + 64)) }
 }
 
 // Reading a request
@@ -1624,7 +1624,7 @@ fn @http_answer(s: int) {
     // It has the body now. While it works, nobody needs a large one twice.
     if @load(s + 232) > 4194304 { @forget(data + @load(s + 224), @load(s + 232)) }
     @store(task + 232, @word(request))
-    let isHead = request.method == "HEAD"
+    let isHead = request.method == "HEAD" // STREAM: @fill(task + 424, 0, 40)
     // STOPPING: @store(task + 368, 0)
     // MISTAKE: let kept = @scratch(4112)
     // MISTAKE: @fill(kept, 0, 16)
@@ -1633,7 +1633,7 @@ fn @http_answer(s: int) {
     // MISTAKE: if address == 0 { @said_keep(kept) }
     // What goes wrong from here on is no mistake of the last line that called the library.
     @set(60, 0)
-    @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 }
+    @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 } // STREAM: if address != 0 && !isHead && @stream_is_wanted(@value(address)) { // STREAM: let sent = @stream_answer(s, @value(address)) // STREAM: if sent >= 0 { // STREAM: if @load(s + 120) != 0 { @stream_log(s, @value(address), request, sent, started) } // STREAM: return // STREAM: } // STREAM: address = 0 // STREAM: }
     if address == 0 || !@http_can_send(s, @value(address)) {
         // MISTAKE: if @load(kept + 8) == 0 { @said_keep(kept) }
         address = @http_ask_program(s, 500)
@@ -1776,7 +1776,7 @@ fn @http_answer_of_program(asked: int): http.Response {
     let settings: http.Settings = @value(@load(asked))
     let status = @load(asked + 8)
     let problem = settings.problem ?? return http.Response { status: status }
-    let given = problem(status, @http_reason(status))
+    let given = problem(status, @http_reason(status)) // STREAM: if given.stream != 0 && given.body == "" { @stop(@word(""), @word("The function in `problem` of http.Settings has to give a whole answer, and no `http.stream`.")) }
     // An `http.json` alone would say that all is well.
     http.Response {
         status: status
@@ -1882,7 +1882,7 @@ fn @http_can_send(s: int, response: http.Response): bool {
         if @load(name + 8) == 0 || !@http_is_name(s + 2048, name + 16, @load(name + 8)) { return @http_wrong("`{header.name}` cannot be the name of a header.") }
         if @http_has_control(@word(header.value)) { return @http_wrong("The header `{header.name}` has a new line or another control character in it.") }
         if @http_is_own(name) { return @http_wrong("The server writes the header `{header.name}` itself.") }
-    }
+    } // STREAM: if response.body == "" && response.stream != 0 && @stream_kept(response.stream) == 0 { return @http_wrong("The stream of this response was made for another request. Call `http.stream` for each answer.") }
     // FILES: if response.body == "" && @files_place(response.file) < 0 { return @http_wrong("The file of this response is closed, as it was opened for another request. Call `http.file` or `http.static` for each answer.") }
     true
 }
@@ -1905,12 +1905,12 @@ fn @http_respond(s: int, response: http.Response, isHead: bool): bool {
     to = @http_put(to, @word("\r\nDate: "))
     @copy(to, s + 512, 29)
     to += 29
-    let hasBody = status != 204 && status != 304
+    let hasBody = status != 204 && status != 304 // STREAM: let isStream = @stream_is_wanted(response)
     if hasBody {
         to = @http_put(to, @word("\r\nContent-Type: "))
-        to = @http_put(to, @word(response.type))
+        to = @http_put(to, @word(response.type)) // STREAM: let end = to
         to = @http_put(to, @word("\r\nContent-Length: "))
-        to = @write_json_int(to, size)
+        to = @write_json_int(to, size) // STREAM: if isStream { to = @stream_length(s, end) }
     }
     for header in response.headers {
         to = @http_put(to, @word("\r\n"))

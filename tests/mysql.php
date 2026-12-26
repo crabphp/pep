@@ -1124,5 +1124,89 @@ for ($try = 0; $try < 1000 && proc_get_status($server)['running']; $try++) {
 }
 same('and nothing is left', [0, false], [$open(), str_contains((string) file_get_contents("{$directory}/transactions"), 'left owned memory')]);
 
+// Streams. A worker has 10 connections, and none is kept by a stream that waits, for its client or in time.sleep. A transaction is.
+$program = build(strtr(<<<'PEP'
+    struct Row { id: int, amount: int }
+    fn handle(request: http.Request): http.Response {
+        http.stream([], fn(send) {
+            if request.path == "/lines" {
+                var after = 0
+                while true {
+                    let rows: list<Row> = mysql.query("select id, amount from pep_stock where id > ? order by id limit 500", after)
+                    if rows.len == 0 { break }
+                    for row in rows { send(csv.line(["{row.id}", "{row.amount}"]) + "\n") }
+                    after = rows[rows.len - 1].id
+                }
+            } else if request.path == "/large" {
+                for i in 0..100 {
+                    let one: int = mysql.one("select 1") catch { _ -> 0 }
+                    send("{one}".repeat(100000))
+                }
+            } else if request.path == "/events" {
+                for i in 0..4 {
+                    let one: int = mysql.one("select ?", i) catch { _ -> 0 }
+                    if i != 1 { send("{one}") }
+                    time.sleep(0.2)
+                }
+            } else if request.path == "/open" {
+                mysql.run("start transaction")
+                while true {
+                    mysql.run("update pep_stock set amount = -1 where id = 1") catch { _ -> return }
+                    send("x")
+                    time.sleep(0.02)
+                }
+            } else if request.path == "/wrong" {
+                let rows: list<Row> = mysql.query("nonsense")
+                send("x")
+            } else if request.path == "/wrong-later" {
+                send("x")
+                let rows: list<Row> = mysql.query("nonsense")
+            } else { send("{shared.count("nothing")}") }
+        })
+    }
+    mysql.use("ADDRESS")
+    http.serve("SERVER", handle)?
+    PEP, ['ADDRESS' => $address, 'SERVER' => '127.0.0.1:' . PORT]), 2);
+$pdo->exec('delete from pep_stock');
+$pdo->exec('insert into pep_stock (id, amount) with recursive all_of (n) as (select 1 union all select n + 1 from all_of where n < 1000) select n, n * 2 from all_of');
+$server = proc_open(['taskset', '-c', '2', $program], [1 => ['file', "{$directory}/streams", 'a'], 2 => ['file', "{$directory}/streams", 'a']], $pipes);
+for ($try = 0; $try < 200 && !@fsockopen('127.0.0.1', PORT); $try++) {
+    usleep(20_000);
+}
+$ask = static function (string $path) {
+    fwrite($socket = connect(), "GET {$path} HTTP/1.0\r\n\r\n");
+
+    return $socket;
+};
+$body = static fn($socket): string => explode("\r\n\r\n", (string) stream_get_contents($socket), 2)[1] ?? '';
+$rows = implode('', array_map(static fn(int $n): string => "{$n}," . $n * 2 . "\n", range(1, 1000)));
+same('a table, page by page', $rows, $body($ask('/lines')));
+$slow = array_map(static fn(): mixed => $ask('/large'), range(1, 30));
+usleep(300_000);
+$start = microtime(true);
+same('30 that wait for their clients leave the database to others', [$rows, true], [$body($ask('/lines')), microtime(true) - $start < 2]);
+same('and get all', [str_repeat('1', 10_000_000)], array_values(array_unique(array_map($body, $slow))));
+$start = microtime(true);
+$events = array_map(static fn(): mixed => $ask('/events'), range(1, 100));
+same('100 that sleep in between', ['023'], array_values(array_unique(array_map($body, $events))));
+same('at the same time', true, microtime(true) - $start < 1.6 ?: microtime(true) - $start);
+$socket = $ask('/open');
+fread($socket, 1000);
+fclose($socket);
+usleep(300_000);
+$pdo->exec('set innodb_lock_wait_timeout = 1');
+same('a transaction of who left is rolled back', [2, 1], [(int) $pdo->query('select amount from pep_stock where id = 1 for update')->fetchColumn(), $pdo->exec('update pep_stock set amount = 5 where id = 1')]);
+fwrite($socket = connect(), request('/wrong'));
+same('a wrong statement before the first piece', "500 Something went wrong here.\n", answer($socket));
+$broken = $ask('/wrong-later');
+for ($text = ''; is_string($part = @fread($broken, 1000)) && $part !== ''; $text .= $part) {
+}
+same('and after it', [true, false], [str_ends_with($text, 'x'), $part]);
+proc_terminate($server);
+for ($try = 0; $try < 1000 && proc_get_status($server)['running']; $try++) {
+    usleep(10_000);
+}
+same('and nothing is left of the streams', [0, false], [$open(), str_contains((string) file_get_contents("{$directory}/streams"), 'left owned memory')]);
+
 echo $failed === 0 ? "{$checks} checks passed (seed {$seed})\n" : "{$failed} of {$checks} checks failed (seed {$seed})\n";
 exit($failed === 0 ? 0 : 1);

@@ -25,7 +25,7 @@ fn file.open(path: string): file.Reader fails file.Problem {
     @store(table + 56, count)
     let reader = file.Reader { id: count * 1048576 + opened }
     @lines_begin(table + opened * 64, reader.id)
-    // ATTEMPT: @async_holds(table + opened * 64 + 48)
+    // ATTEMPT: @async_holds(table + opened * 64 + 48) // STREAM: @stream_holds(reader.id, 0)
     // Linux opens some things that cannot be read, such as a folder, and says so only here.
     let problem = @lines_more(opened)
     if problem < 0 {

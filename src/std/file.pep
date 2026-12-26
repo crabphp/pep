@@ -246,7 +246,7 @@ fn file.lock(path: string) fails file.Problem {
     @copy(lock, about, 16)
     @store(lock + 16, opened)
     @store(locks, count + 1)
-    // ATTEMPT: @async_holds(lock + 24)
+    // ATTEMPT: @async_holds(lock + 24) // STREAM: @stream_holds(0, lock)
 }
 
 // Gives the lock back. Nothing happens when this program does not have it.

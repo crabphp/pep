@@ -2,7 +2,8 @@
 
 declare(strict_types=1);
 
-// Attacks a server written in Pep over real sockets: php tests/http.php [slow]
+// Attacks a server written in Pep over real sockets: php tests/http.php [slow] [streams]
+// With the name of a part, such as `streams`, it runs only that.
 // With `slow` it also waits for the time limits and sends a thousand bodies of 20 MB, which takes some minutes.
 
 use Pep\Compiler;
@@ -12,7 +13,7 @@ ini_set('memory_limit', '1G');
 
 require __DIR__ . '/ports.php';
 define('PORT', free_port());
-$isSlow = ($argv[1] ?? '') === 'slow';
+$isSlow = in_array('slow', $argv, true);
 $checks = $failed = 0;
 
 function same(string $name, mixed $expected, mixed $actual): void
@@ -93,6 +94,12 @@ for ($try = 0; $try < 100 && !@fsockopen('127.0.0.1', PORT); $try++) {
 $workers = static fn(): array => array_map(intval(...), array_filter(explode(' ', trim((string) @file_get_contents("/proc/{$parent}/task/{$parent}/children")))));
 $get = static fn(string $target, string $more = ''): string => "GET {$target} HTTP/1.1\r\nHost: x\r\n{$more}\r\n";
 $post = static fn(string $target, string $body): string => "POST {$target} HTTP/1.1\r\nHost: x\r\nContent-Length: " . strlen($body) . "\r\n\r\n{$body}";
+
+foreach (array_diff(array_slice($argv, 1), ['slow']) as $part) {
+    require __DIR__ . "/{$part}.php";
+    echo $failed === 0 ? "{$checks} checks passed\n" : "{$failed} of {$checks} checks failed\n";
+    exit($failed === 0 ? 0 : 1);
+}
 
 // Requests that are right.
 [$status, $headers, $body] = ask("PUT /a%20b?x=1&y=2?3 HTTP/1.1\r\nHost: x\r\nuser-AGENT: \t me \r\nX-Tab: a\tb\r\nContent-Length: 5\r\n\r\nh\"\n\xC3\xA9");
@@ -443,6 +450,7 @@ require __DIR__ . '/connections.php';
 require __DIR__ . '/routes.php';
 require __DIR__ . '/answers.php';
 require __DIR__ . '/sent-files.php';
+require __DIR__ . '/streams.php';
 require __DIR__ . '/shared.php';
 
 if ($isSlow) {

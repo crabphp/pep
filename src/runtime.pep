@@ -22,6 +22,8 @@
 // 7 and 8 what the hashes of this process are mixed with, 57 the first task that can go on, 60 where the program called
 // the library (a text), 62 the guard.
 //
+// TASKS is how many there can be: 4096, or more in a program with streams, which may wait for hours.
+//
 // CHECKING is 0; or 1 to fill freed memory with junk and not use it again; or
 // 2 to fill it and use it again at once.
 
@@ -2321,7 +2323,7 @@ fn @task_take(): int {
         return free
     }
     let count = @get(43)
-    if count == 4096 { return 0 }
+    if count == TASKS { return 0 }
     let base = @syscall(9, 0, 536870912, 3, 16418, -1, 0)
     if base < 0 { return 0 }
     let task = base + 1048576

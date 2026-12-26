@@ -156,7 +156,7 @@ fn @async_begin(place: int, work: int, given: int, group: int): bool {
     @store(task + 344, root)
     // ATTEMPT: @store(task + 352, if place == group + 48 && @load(group + 16) == 1 { group } else { @load(starter + 352) })
     // ATTEMPT: @store(task + 360, 0)
-    // STOPPING: @store(task + 368, 0)
+    // STOPPING: @store(task + 368, 0) // STREAM: @store(task + 448, 0)
     @store(starter + 264, @load(starter + 264) + 1)
     @store(root + 304, @load(root + 304) + 1)
     @set(20, @get(20) + 1)

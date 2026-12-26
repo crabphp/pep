@@ -32,7 +32,7 @@ print(2 > 1)         // -> true
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
-- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [files](#files) for browsers: `http.file`, `http.static`
+- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`
@@ -1890,6 +1890,86 @@ http.serve("127.0.0.1:8080", handle)?
 `http.static(request, folder)` answers a GET or HEAD with the file that the path asks for: `/css/a.css` is `public/css/a.css`, and a path that ends with `/` asks for the `index.html` there. It gives `none` when there is no such file, so the program can go on. Nothing outside of the folder can be reached, also not through a link, and names that start with a dot are never given. The type comes from the end of the name. A browser that has the file already gets a 304. Files are sent as with `http.file`, so they can have any size.
 
 [examples/pictures.pep](../examples/pictures.pep) puts these together.
+
+### Answers piece by piece
+
+`http.stream(headers, work)` is an answer that is made while it is sent. The server calls the function `work`, and what that gives to `send` goes to the client. So the first line of an export is there at once, and neither the memory nor the disk ever has all of it:
+
+```pep server
+struct Row { id: int, time: int, status: int }
+
+fn history(): http.Response {
+    let headers = ["Content-Type": "text/csv", "Content-Disposition": "attachment; filename=history.csv"]
+    http.stream(headers, fn(send) {
+        send("time,status\n")
+        var after = 0
+        while true {
+            let rows: list<Row> = mysql.query("select id, time, status from samples where id > ? order by id limit 500", after)
+            if rows.len == 0 { break }
+            send(rows.map(fn(row) { csv.line([time.iso(row.time), "{row.status}"]) + "\n" }).join(""))
+            after = rows[rows.len - 1].id
+        }
+    })
+}
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+http.serve("127.0.0.1:8080", fn(_) { history() })?
+```
+
+- It is an `http.Response` like any other, so a function around the handler can change its status and add headers. In a server its `body` is `""`, and a text that is put there is sent in its place. The function runs when the handler and all around it are done. For HEAD, and with the status 204 or 304, it does not run.
+- **What a round of the loop makes is gone at its end**, as in any loop, so memory stays small however much is sent. What grows is only what you let grow, such as a `var` to which each round adds.
+- **`send` waits while the client is slow**, and other requests go on meanwhile. A text can have any length and any bytes. Many small ones leave together: when 64 KB are there, or when the function waits for something. `http.asked()` and `http.client()` work as in the handler.
+- **The head leaves with the first `send`**, and `send("")` sends only that. A mistake before it, such as a wrong statement, is a 500 as always.
+- **After a mistake or a failure later on**, the connection ends without the end of the answer, and the log has the line. Browsers, `curl` and `http.get` see that it is not whole. The function can fail with anything, with a `?`.
+- **When the client goes away**, one of the next `send`s does not come back, and nothing is written to the log. It can take one or two until Linux knows. After that and after a mistake all is given back as after a request: its memory, its connection to the database with what is open there rolled back, and also files from `file.open` and locks from `file.lock`. A `defer` does not run. What has to happen in any case stands behind an [`async.attempt`](#work-that-may-make-a-mistake) in the function, which has the `send`s in it.
+- Between two `send`s or in `time.sleep` it does not keep its connection to the database, as only 10 streams could run otherwise. In a transaction it does.
+- [Pieces of work](#work-that-runs-at-once) that it starts can `send` too. What one gives to `send` is never mixed with that of another.
+- A client that takes nothing for 30 seconds is left, and so is a stream that sends nothing for an hour.
+
+**Events for a browser** are such an answer that never ends. In the page, `new EventSource("/events")` gets them, and asks again when the connection ends:
+
+```pep server
+struct Status { visits: int }
+
+fn events(): http.Response {
+    http.stream(["Content-Type": "text/event-stream", "Cache-Control": "no-store"], fn(send) {
+        while !program.stopping() {
+            send("data: {json.write(Status { visits: shared.count("visits") })}\n\n")
+            time.sleep(1)
+        }
+    })
+}
+
+http.serve("127.0.0.1:8080", fn(request) {
+    if request.path == "/events" { return events() }
+    http.text("visit {shared.add("visits", 1, 86400)}")
+})?
+```
+
+Each event is `data: `, one line of text and an empty line, so what a stranger wrote goes through `json.write`, which has no new lines. [`program.stopping`](#a-script-that-runs-until-it-is-told-to-stop) ends it when the server stops or a new version comes, and the browser is back a few seconds later. Without it the server waits for the `stopLimit` and then breaks it off. A worker can have 32,000 of these open, with about 26 KB of memory for each: 16 in the program, and 10 in Linux. Each needs a file for its connection and one more while it sleeps, so give the server enough of them, as with `LimitNOFILE=100000` in its [unit](#running-it-for-real). A proxy in front must not collect the answer: Caddy does not for this type, and nginx leaves it with the header `X-Accel-Buffering: no`.
+
+In a test that calls the handler, the function runs at once and `body` has all of it. So one that never ends needs a server there. `http.pieces(response)` gives each text that `send` got, as an `http.Piece` with its `text`, and with `after`, how many milliseconds after the start it came:
+
+```pep
+fn count(): http.Response {
+    http.stream(["Content-Type": "text/plain"], fn(send) {
+        for i in 1..4 {
+            send("{i}\n")
+            time.sleep(0.02)
+        }
+    })
+}
+
+test "it counts, one after the other" {
+    let response = count()
+    assert response.body == "1\n2\n3\n"
+    let pieces = http.pieces(response)
+    assert pieces.map(fn(piece) { piece.text }) == ["1\n", "2\n", "3\n"]
+    assert pieces[2].after >= 40
+    let server = http.start(fn(_) { count() })
+    assert http.get(server.address)?.body == "1\n2\n3\n"
+}
+```
 
 ### What all workers share
 
