@@ -9,7 +9,7 @@
 // What to ask for. `query` comes after the `?` of the address, and `form` is a body as an HTML form sends it, also
 // with files in `uploads`. `seconds` is the
 // time for everything, and `connectSeconds` that until the server is there. With `retries` it asks again after `pause` seconds when the
-// server cannot be reached or has a problem of its own. `limit` is how many bytes the body of the answer may have.
+// server cannot be reached or has a problem of its own, or when the server says to, if that is not after `pauseLimit`. `limit` is how many bytes the body of the answer may have.
 struct http.Call {
     url: string
     method: string = "GET"
@@ -26,6 +26,7 @@ struct http.Call {
     connectSeconds: int = 10
     retries: int = 0
     pause: int = 1
+    pauseLimit: int = 60
     follow: bool = false
     limit: int = 10485760
     verify: bool = true
@@ -76,8 +77,28 @@ fn http.send(call: http.Call): http.Response fails http.Failed {
             }
         }
         if isLast || !(answer.status == 429 || answer.status >= 500) { return answer }
-        @client_pause(call.pause)
+        let after = @client_after(answer) ?? call.pause
+        // To ask before that is no use, and longer nobody here wants to wait. The answer says how long it would be.
+        if after > call.pauseLimit && after != call.pause { return answer }
+        @client_pause(after)
     }
+}
+
+// How many seconds the server wants to be left alone, as a number or as a date, where it says so.
+fn @client_after(answer: http.Response): int? {
+    if answer.status != 429 && answer.status != 503 { return none }
+    let text = http.headerOf(answer, "Retry-After") ?? return none
+    let from = @word(text) + 16
+    var digits = 0
+    while digits < text.len && @load_byte(from + digits) >= 48 && @load_byte(from + digits) <= 57 { digits += 1 }
+    if digits > 0 && digits == text.len { return text.toInt() ?? int.max }
+    // `Fri, 25 Dec 2026 05:06:07 GMT`
+    if text.len != 29 || !text.endsWith(" GMT") { return none }
+    var month = 1
+    while month < 13 && @equal(from + 8, @word("JanFebMarAprMayJunJulAugSepOctNovDec") + 13 + month * 3, 3) == 0 { month += 1 }
+    let date = time.Date { year: @http_number(from + 12, 4), month, day: @http_number(from + 5, 2), hour: @http_number(from + 17, 2), minute: @http_number(from + 20, 2), second: @http_number(from + 23, 2) }
+    if month == 13 || date.year < 1970 || date.day < 1 || date.hour < 0 || date.minute < 0 || date.second < 0 { return none }
+    0.max(time.from(date) - time.now())
 }
 
 // The request that a server gets when this call is sent, for a test that gives it to a handler. So the address may also
@@ -168,6 +189,7 @@ fn @client_reason(number: int): http.Reason {
 fn @client_settings(call: http.Call) {
     if call.seconds < 1 || call.seconds > 86400 || call.connectSeconds < 1 { @stop(@place(@word("")), @word("The `seconds` of a call can be 1 to 86400, and `connectSeconds` has to be at least 1.")) }
     if call.retries < 0 || call.pause < 0 || call.pause > 86400 { @stop(@place(@word("")), @word("The `retries` and the `pause` of a call cannot be below 0, and a pause is at most 86400 seconds.")) }
+    if call.pauseLimit < 0 || call.pauseLimit > 86400 { @stop(@place(@word("")), @word("The `pauseLimit` of a call can be 0 to 86400 seconds. This one is {call.pauseLimit}.")) }
     if call.limit < 0 || call.limit > 104857600 { @stop(@place(@word("")), @word("The `limit` of a call can be 0 to 104857600 bytes, which is 100 MB. This one is {call.limit}.")) }
 }
 

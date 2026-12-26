@@ -149,9 +149,9 @@ fn @shared_unlock(lock: int) {
 }
 
 // Thousandths of a second on a clock that only goes forward and is the same for all processes. It is the coarse one, a few of
-// them behind, as Linux needs up to 1 us to read the exact one on some machines.
+// them behind, as Linux needs up to 1 us to read the exact one on some machines. A test can move it, also back, and it stays above 0.
 fn @shared_now(page: int): int {
-    @call(228, 6, page + 160, 0)
+    @call(228, 6, page + 160, 0) // TEST: @store(page + 160, @load(page + 160) + @test_moved() + 4102444800)
     @load(page + 160) * 1000 + @load(page + 168) / 1000000
 }
 

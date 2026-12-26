@@ -9,7 +9,7 @@ require __DIR__ . '/../support.php';
 require __DIR__ . '/../authority.php';
 require __DIR__ . '/../ports.php';
 
-const ALL = ['http', 'watch', 'client', 'tls', 'certificate', 'keys', 'cipher', 'hash', 'program'];
+const ALL = ['http', 'watch', 'client', 'tls', 'certificate', 'keys', 'cipher', 'hash', 'program', 'time'];
 
 // All of a connection that RFC 8448, 3, shows: every secret, and every byte that the client sends.
 $trace = json_decode((string) file_get_contents(__DIR__ . '/../keys/rfc8448.json'), true, flags: JSON_THROW_ON_ERROR);

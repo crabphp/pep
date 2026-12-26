@@ -72,3 +72,12 @@ fn program.exit(status: int) { // ASYNC: @async_exit(status)
     @flush()
     @syscall(231, status, 0, 0, 0, 0, 0)
 }
+
+// For who has used the command wrongly: says what is wrong and how to use it on standard error, and ends with the status 2.
+fn program.wrongUse(problem: string, usage: string): never {
+    program.warn((if problem == "" { "" } else { problem + "\n" }) + @usage_text(usage))
+    program.exit(2)
+}
+
+// More lines than one stand below each other.
+fn @usage_text(usage: string): string { "Usage: " + usage.replace("\n", "\n       ") }

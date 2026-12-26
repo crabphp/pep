@@ -21,12 +21,13 @@ print(2 > 1)         // -> true
 - [Match](#match), [if](#if), [loops](#loops): `match`, `for`, `while`, `break`, `continue`
 - [Functions](#functions): defaults, [as values](#functions-as-values), [`type`](#names-for-types), [`<T>`](#types-for-any-type), [that remember](#functions-that-remember), [`never`](#functions-that-do-not-come-back)
 - [Failures](#failures): `error`, `fail`, `fails`, `catch`, `?`; [passed on](#passing-on-the-failures-of-a-function) with `fails E`; [cleaning up](#cleaning-up): `defer`
-- [Tests](#tests): `test`, `assert`, `pep test`; [of commands](#testing-a-command): `test.run`, `test.start`, `test.output`, `test.wait`, `test.stop`, `test.kill`, `test.Process`
+- [Tests](#tests): `test`, `assert`, `pep test`; [of commands](#testing-a-command): `test.run`, `test.start`, `test.output`, `test.wait`, `test.stop`, `test.kill`, `test.Process`; [the time](#the-time-in-a-test): `test.setTime`, `test.forward`
 - [More than one file](#more-than-one-file): `use`, `pub`
-- [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; `file.lock`, `file.unlock`
+- [Files](#reading-and-writing-files): `file.read`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; `file.lock`, `file.unlock`
+- [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.Invalid`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
-- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.input`, `program.line`, `program.warn`, `program.exit`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`
+- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.input`, `program.line`, `program.warn`, `program.exit`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`
 - [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
@@ -35,6 +36,7 @@ print(2 > 1)         // -> true
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`
+- [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
 - [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`
 - [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [transactions](#transactions), [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
 - [Processes](#processes), [mistakes while running](#mistakes-while-running), and what [Pep does not have](#pep-does-not-have)
@@ -267,7 +269,7 @@ print("a%20b%26c".urlDecode() ?? "wrong")     // -> a b&c
 print("<b>\"Dau\"</b>".escapeHtml())          // -> &lt;b&gt;&quot;Dau&quot;&lt;/b&gt;
 ```
 
-What reads can find something wrong, and is `none` then. `escapeHtml` makes any text safe to put into HTML, also into an attribute in quotes. `urlEncode` is for one value in an address. For all that comes after a `?` there is [`http.values`](#a-web-server), where a `+` is a space.
+What reads can find something wrong, and is `none` then. `escapeHtml` makes any text safe to put into HTML, also into an attribute in quotes. `urlEncode` is for one value in an address. For all that comes after a `?` there is [`http.values`](#a-web-server), where a `+` is a space, and for a whole address [`url.parse`](#addresses).
 
 ## Lists
 
@@ -1140,6 +1142,37 @@ test "a worker that is stopped" {
 - What does not end within 10 seconds lets the test fail. `test.wait(process, 60)` and `test.stop(process, 60)` wait longer.
 - What still runs when the test ends, however it ends, is killed.
 
+### The time in a test
+
+What expires is tested without waiting. `test.forward(seconds)` lets so many seconds pass at once, and `test.setTime(moment)` makes it another moment, also an earlier one:
+
+```pep
+fn isOver(ends: int): bool { ends <= time.now() }
+
+test "a session ends after 30 minutes" {
+    let ends = time.now() + 30 * 60
+    shared.put("session", "Dau", 30 * 60)
+    test.forward(29 * 60)
+    assert !isOver(ends)
+    assert shared.text("session") == "Dau"
+    test.forward(2 * 60)
+    assert isOver(ends)
+    assert shared.text("session") == none
+}
+
+test "at the end of the year" {
+    test.setTime(time.read("2026-12-31T23:59:50Z") ?? 0)
+    assert time.text(time.now()).startsWith("2026-12-31")
+    test.forward(10)
+    assert time.date(time.now()).year == 2027
+}
+```
+
+- The clock goes on from there. It is that of `time.now()`, of all that [`shared`](#what-all-workers-share) keeps for a time, and of a date in a [`Retry-After`](#calling-other-services). The servers that the test started with `http.start` follow it at once. A script that `test.run` or `test.start` starts has the time that the test has at that moment, and goes on from there by itself.
+- All others stay as they are: `time.milliseconds()`, `time.microseconds()` and `http.askedAt()`, the time limits of a server and of a call, the log and the `Date` of an answer, the dates of certificates, and `file.changed`. A `time.sleep` still sleeps, for the real time.
+- MySQL has its own clock: `now()` in a statement does not follow. So give it the time as a value: `where ends > ?` with `time.now()`.
+- The next test starts with the real time. Outside of a test both are a mistake.
+
 ### Many files
 
 `pep test` alone runs the tests of every `.pep` file below this folder, and `pep test shop` of those below `shop`. It ends with one line for all of them, and with status 1 when anything failed. The files are compiled at the same time, on all processors, and run one after the other, as tests of two files may use the same table or folder. Where they do not, `pep test --side-by-side` runs them at the same time as well. The output stays in the order of the files, and there what is written to standard error comes with the rest on standard output.
@@ -1213,6 +1246,24 @@ These can fail with `file.Problem`, which has the `path` and the `problem`. Only
 
 `file.isFolder(path)` is also true for a link to a folder. Such a link can lead back up, so a program that goes through all folders below one leaves out what `file.isLink(path)` says is a link.
 
+### Private files and whole ones
+
+```pep
+let path = "/tmp/pep-guide-settings.json"
+file.write(path, '{}', "600")?                     // only its owner can read it
+file.replace(path, '{"token":"secret"}')?
+print(file.mode(path)? + " " + file.read(path)?)  // -> 600 {"token":"secret"}
+print(time.now() - file.changed(path)? < 60)      // -> true
+file.setMode(path, "644")?
+print(file.mode(path)?)                           // -> 644
+file.delete(path)?
+```
+
+- A mode is a text, as for `chmod`: `"600"` is for the owner alone, `"644"` for all to read and the owner to write, `"755"` for a program. `file.write` and `file.replace` take one as their last value, and the file has it before the first byte is in it. Without one a new file can mostly be read by all, and one that is there keeps its mode. What cannot be a mode is a mistake.
+- `file.replace(path, text)` is for a file that others may read at the same moment, or that must not be lost: they get all of the old one or all of the new one. It writes a file beside it, with a name like `.5f0c.tmp`, waits until that is on the disk, and gives it the name. When something goes wrong, the old one is still there and the new one deleted. Only a program that is killed in the middle leaves it. A link stays a link, and the file it leads to is replaced.
+- `file.replace` does not stop two programs from replacing what the other one wrote: for that there is a [lock](#one-at-a-time).
+- `file.changed(path)` is when the file was last written, as [`time.now()`](#time) gives it, in whole seconds. A file that was written twice in one second looks the same.
+
 ### Line by line
 
 `file.read` has all of a file in memory. A large one is read line by line, which needs only a small part of it at a time:
@@ -1242,7 +1293,7 @@ Two runs of a command that read a file, change it and write it can lose what the
 let path = "/tmp/pep-guide-count.txt"
 file.lock(path)?
 let count = if file.exists(path) { file.read(path)?.toInt() ?? 0 } else { 0 }
-file.write(path, "{count + 1}")?
+file.replace(path, "{count + 1}")?
 file.unlock(path)
 print(file.read(path)?)                           // -> 1
 file.delete(path)?
@@ -1253,6 +1304,50 @@ file.delete(path)?
 - The file does not have to be there, and may be replaced or deleted. The lock is on a file beside it with `.lock` behind its name, `count.txt.lock`, which is made and stays there.
 - To lock a file twice without giving it back is a mistake.
 - It is for commands and for short moments. In a [server](#a-web-server) the whole worker waits meanwhile, with all its requests, and a request that ends without `file.unlock` keeps the lock. There use the database or [`shared`](#what-all-workers-share).
+
+## CSV
+
+`csv.fields` takes a line of comma-separated values apart, and `csv.read` makes a struct of it, by the names of the columns. Both work on one line, so with `file.line` or `program.line` a file of any size needs only little memory:
+
+```pep
+struct Order { product: string, price: float, paid: bool = false }
+
+let path = "/tmp/pep-guide-orders.csv"
+file.write(path, '''
+    day,product,price,paid
+    2026-12-25,"Tea, green",2.50,true
+    2026-12-25,Cup,cheap,
+    2026-12-26,"12"" ruler",3,
+    ''')?
+let orders = file.open(path)?
+let header = csv.fields(file.line(orders) ?? "")?
+var record = 0
+while true {
+    let line = file.line(orders) ?? break
+    record += 1
+    let order: Order = csv.read(line, header, record) catch {
+        csv.Invalid { problem } -> {
+            print("record {record}: {problem}")
+            continue
+        }
+    }
+    print("{order.product} {order.price} {order.paid}")
+}
+file.delete(path)?
+// -> Tea, green 2.5 true
+// -> record 2: price needs a number, and got "cheap"
+// -> 12" ruler 3.0 false
+```
+
+- A wrong line is a failure of its own, `csv.Invalid`, with all that is wrong in its `problem`. The third value is a number that comes back as its `record`, for who passes the failure on.
+- A field in quotes can have commas in it, and quotes that are doubled. What is wrong with quotes is a failure and never guessed. A field that goes over several lines is refused too, so a quote too much never takes the lines after it along.
+- A field of the struct is a `string`, an `int`, a `float`, a `bool`, an enum without data, or one of these with a `?`. What is empty counts as not there, but for a `string`. A line needs as many fields as the header. Columns that the struct does not have are ignored.
+- `header` is only a list of names. A file without one gets `["day", "product"]`, and one with other names than your fields can be changed first.
+- `csv.line(values)` makes a line of a `list<string>`, without its end, and puts in quotes only what needs it.
+
+```pep
+print(csv.line(["Tea, green", "2.50", "12\" ruler"]))    // -> "Tea, green",2.50,"12"" ruler"
+```
 
 ## Time
 
@@ -1311,6 +1406,81 @@ print((signature.fromHex() ?? "").base64().slice(0, 8)) // -> UVquEztD
 - `program.input()` is all that comes in on standard input, or what is left of it after [`program.line()`](#line-by-line), which gives the next line.
 - `program.warn(text)` writes a line to standard error, for messages that are not part of the result. `print` writes to standard output.
 - `program.exit(1)` ends the program with this status. Without it the status is 0, and 1 after a mistake. It counts as leaving, so it can stand in an arm of a `catch`, after a `??` and at the end of a function that gives something. In a request of a [server](#a-web-server) it is a mistake: that request gets the status 500 and the server goes on.
+
+### Options of a command
+
+`program.options` reads what stands after the name of a command into a struct with a field for each option. The second value is how the command is written, with its words:
+
+```pep
+enum State { Open = "open", Done = "done" }
+struct Options { tag: string?, state: State?, top: int = 10, where: list<string> = [], dryRun: bool = false }
+
+let args = ["notes.txt", "--tag", "home", "--top=5", "--where", "a=1", "--where", "b=2"]
+let given: program.Options<Options> = program.options(args, "show FILE")    // mostly program.args()
+print(json.write(given.value))   // -> {"tag":"home","state":null,"top":5,"where":["a=1","b=2"],"dryRun":false}
+print(given.words[0])            // -> notes.txt
+print(given.usage)               // -> show FILE [--tag TEXT] [--state open|done] [--top NUMBER] [--where TEXT]... [--dry-run]
+```
+
+When something is wrong it says all of it on standard error, and ends the program with the status 2:
+
+```
+There is no --tga. Did you mean --tag?
+--top needs a whole number, and got "x".
+Usage: show FILE [--tag TEXT] [--state open|done] [--top NUMBER] [--where TEXT]... [--dry-run]
+```
+
+- A field is a `string`, an `int`, a `float`, a `bool`, an enum without data, or a `list` of one of these but `bool`, also with a `?` or a default. `dryRun` is `--dry-run`. A field with a name of one letter is a short option: `n: int` is `-n 5`. There are no two names for one option.
+- `--top 5` and `--top=5` are the same. A value that starts with `--` needs the `=`. Options and words can stand in any order, and after a `--` all are words, as are `-` and `-5` everywhere.
+- A `bool` is there or not, and is `false` without a default. `--no-color` makes one `false` whose default is `true`.
+- A list gets all values, and any other field the last one. Who leaves out a field without a default, a `?` or a list hears that it `is missing`.
+- In the usage, words in capitals say how many words there may be: `FILE` is one, `[FILE]` one or none, `ID...` one or more, and `[ID]...` any number. Without any the command takes none. So `given.words[0]` is there when the usage has a `FILE`. Where anything else stands behind the command, such as `count|sum`, look at `given.words` yourself, best with a [`match`](#match).
+- `--help` and `-h` print the usage and end with 0, unless the struct has a field for them.
+- `program.wrongUse(problem, usage)` is for checks of your own. It ends the program in the same way, and counts as leaving, like `program.exit`.
+- `program.readOptions(args, usage)` gives the same `program.Options`, and never ends the program: `problems` is a list of what is wrong, a sentence for each, and `help` says that somebody asked for it.
+
+A command with commands in it, each with options of its own, is a `match`:
+
+```pep notes
+struct Add { tag: list<string>, due: string? }
+struct List { tag: string?, done: bool = false, top: int = 10 }
+struct Remove { force: bool = false }
+
+fn list(options: List) { print("the first {options.top}") }
+
+let args = program.args()
+let rest = args.slice(1)
+match args.first() ?? "" {
+    "add" -> {
+        let given: program.Options<Add> = program.options(rest, "notes add TEXT")
+        if let due = given.value.due {
+            if time.read(due) == none { program.wrongUse("--due needs a day, such as 2026-12-25.", given.usage) }
+        }
+        print("added {given.words[0]}")
+    }
+    "list" -> {
+        let given: program.Options<List> = program.options(rest, "notes list")
+        list(given.value)
+    }
+    "remove" -> {
+        let given: program.Options<Remove> = program.options(rest, "notes remove ID...")
+        for id in given.words { print("removed {id}") }
+    }
+    _ -> program.wrongUse("", "notes add TEXT\nnotes list\nnotes remove ID...")
+}
+
+test "add" {
+    assert test.run(["add", "milk", "--tag", "home"]).output == "added milk\n"
+    let wrong = test.run(["add", "milk", "--due=soon"])
+    assert wrong.status == 2
+    assert wrong.errors.startsWith("--due needs a day, such as 2026-12-25.\nUsage: notes add TEXT [--tag TEXT]...")
+}
+
+test "list takes no words" {
+    assert test.run(["list", "--top", "5"]).output == "the first 5\n"
+    assert test.run(["list", "milk"]).errors.startsWith("There is no place for \"milk\".")
+}
+```
 
 ### Other programs
 
@@ -1827,7 +1997,8 @@ print(answer.body)                                         // -> [2]
 | `user`, `password` | | for `Authorization: Basic` |
 | `connectSeconds` | 10 | until the server is there, with its certificate |
 | `seconds` | 30 | for all of it |
-| `retries`, `pause` | 0, 1 | asks again so many times, with so many seconds in between, when the host cannot be found or reached, the time is over, or the status is 429 or from 500 on. Also a `POST`, so the service has to be fine with getting it twice. `tries` of the answer or the failure says how often it asked. To do something between two tries, write the loop yourself, with [`time.sleep`](#time) |
+| `retries`, `pause` | 0, 1 | asks again so many times, with so many seconds in between, when the host cannot be found or reached, the time is over, or the status is 429 or from 500 on. Without `retries` nothing is asked twice, and with it also a `POST`, so the service has to be fine with getting it twice. `tries` of the answer or the failure says how often it asked. To do something between two tries, write the loop yourself, with [`time.sleep`](#time) |
+| `pauseLimit` | 60 | a 429 or 503 with a `Retry-After`, in seconds or as a date, sets the pause itself. When that would be longer than so many seconds, the call does not wait and gives you that answer |
 | `follow` | `false` | goes where a redirect leads, up to 5 times. Never from `https` to `http`, and headers, token and password are not for another host |
 | `limit` | 10 MB | how large the body of the answer may be, up to 100 MB |
 | `trust` | | a file with certificates to trust besides those of the machine, such as one of your own |
@@ -1851,11 +2022,45 @@ let answer = http.send(http.Call {
 print(answer.body)                                         // -> Crab: crab.png, 10 bytes
 ```
 
-An address from a stranger can lead to services inside of your own network. Check its host first.
+An address from a stranger can lead to services inside of your own network. Check its host first, with [`url.parse`](#addresses).
 
 **HTTPS.** Pep speaks TLS 1.3 only: a server that knows nothing newer than 1.2 is refused, and says so. The certificate has to lead to a root that this machine trusts, count today and be for this host. TLS is written in Pep itself, is new, and nobody else has checked it. It keeps secrets from those who read or change what goes over the network. It does not look at whether a certificate was revoked, and does not protect against programs on the same machine that measure its time and memory, although its ciphers and keys take the same steps for every secret. Where much depends on it, call through a proxy with a TLS that others have checked.
 
 [examples/prices.pep](../examples/prices.pep) puts these together.
+
+## Addresses
+
+`url.parse` takes an address of the web apart:
+
+```pep
+let link = url.parse("https://Example.com/orders/5?tag=red+crab&page=2#total")?
+print("{link.scheme} {link.host} {link.port}")       // -> https example.com 443
+print("{link.path} {link.query} {link.fragment}")    // -> /orders/5 tag=red+crab&page=2 total
+print(http.values(link.query)["tag"] ?? "")          // -> red crab
+print(url.origin(link))                              // -> https://example.com
+
+let next = url.Parts { ...link, query: url.query(["tag": "a&b", "page": "3"]), fragment: "" }
+print(url.text(next))                                // -> https://example.com/orders/5?tag=a%26b&page=3
+print(url.sameOrigin("https://example.com:443/x", url.text(link)))    // -> true
+print(url.sameOrigin("https://example.com@evil.example/", url.text(link))) // -> false
+let wrong = url.parse("example.com") catch {
+    url.Invalid { problem } -> {
+        print("The address {problem}")               // -> The address does not start like https://
+        url.Parts { host: "example.com" }
+    }
+}
+print(url.text(wrong))                               // -> https://example.com/
+```
+
+- A `url.Parts` has `scheme`, `user`, `password`, `host`, `port`, `path`, `query` and `fragment`. What is not there is `""`, but for the path, which is `/`, and the port, which is the usual one of `https`, `http`, `wss` and `ws`, and 0 for any other scheme.
+- `url.origin(parts)` is the scheme, the host and the port, where that is not the usual one. `url.sameOrigin(a, b)` takes two texts and is `false` when one of them is no whole address. So ask it before a token goes along or a redirect is followed.
+- Any scheme with `://` is read, so say which you want: `link.scheme == "https"`. A path alone, `/login`, is no address.
+- Scheme and host get small letters. `user` and `password` are decoded. `path`, `query` and `fragment` stay as they are, also with a `..` in them, but letters such as `é` and signs such as `"` become `%C3%A9` and `%22`, so the parts can go into a header.
+- An IPv6 address is in brackets, in its shortest form: `[::1]`. An IPv4 address is four plain numbers. `http://2130706433` and `http://127.1`, which many programs take for `127.0.0.1`, are refused.
+- Refused is also what programs read differently: a space, a new line or a `\` anywhere, a second `@` before the path, a dot at the end of the host, a `%` without two digits, and a host with letters such as `é`, which DNS has under a name with `xn--`.
+- `url.text(parts)` makes an address, and encodes in path, query and fragment what cannot stand there. `url.query(values)` makes a query of a map. A host or a port that cannot be one is a mistake, so let what a stranger sent go through `url.parse` first.
+
+It says nothing about where a host leads: a name can stand for `127.0.0.1` as well.
 
 ## Work that runs at once
 

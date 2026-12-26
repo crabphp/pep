@@ -249,6 +249,55 @@ final class RandomMemory
 
         PEP;
 
+    /** The same by way of the options of a command, of a line of CSV and of an address. */
+    private const string TEXTS = <<<'PEP'
+        fn placed(s: S): S {
+        var text = "http://" + s.t.urlEncode() + "@h{s.l.len}.x:{s.t.len + 1}/" + s.t.urlEncode() + "?" + url.query([s.t: s.l.join("&")])
+        var parts = url.parse(text) catch { _ -> program.exit(9) }
+        let old = parts
+        parts.path += s.t + "é"
+        parts.host = "[::{s.t.len}]"
+        text = url.text(parts)
+        let why = url.parse(text + s.t + " ") catch { url.Invalid { problem } -> url.Parts { host: problem } }
+        parts = url.parse(text) catch { _ -> program.exit(9) }
+        if why.host.len < 9 || parts.user != s.t || !old.host.startsWith("h") || url.sameOrigin(text, url.text(old)) || (http.values(old.query)[s.t] ?? "") != s.l.join("&") { program.exit(9) }
+        S { ...s, t: old.path.slice(1).urlDecode() ?? "wrong" }
+        }
+        struct Flat { t: string, o: string?, n: int, f: float }
+        fn lined(s: S): S {
+        var line = csv.line([s.t, "{s.n}", s.o ?? "", "x", "{s.f}"] + s.l)
+        var header = ["t", "n", "o", "", "f"]
+        for x in s.l { header.push(x + "?") }
+        var cells: Flat = csv.read(line, header, s.n) catch { _ -> program.exit(9) }
+        let old = cells
+        header.push(s.t + "?")
+        let wrong: Flat = csv.read(line, header, s.n) catch { csv.Invalid { problem, record } -> Flat { t: problem, n: record, f: 1, o: s.o } }
+        line = s.t + "\""
+        let all = csv.fields(line) catch { csv.Invalid { problem } -> [problem] }
+        cells.t += "gone"
+        cells = Flat { ...old, t: all[0] + s.t }
+        if !cells.t.contains("field ") || !wrong.t.contains("and the header {header.len}") || wrong.n != s.n || (s.o != "" && old.o != s.o) { program.exit(9) }
+        placed(S { t: old.t, n: old.n, f: old.f, l: s.l, o: s.o })
+        }
+        fn opted(s: S): S {
+        var args = ["one", "-t=" + s.t + "!", "--n", "5", "-n={s.n}", "-f", "{s.f}"]
+        for x in s.l { args += ["-l=" + x, "w" + s.t] }
+        if let o = s.o { args.push("-o=" + o) }
+        var read: program.Options<S> = program.readOptions(args + ["--", "-t"], "any")
+        let old = read
+        args = ["--tt", "w" + s.t, "-n", "x", "-t"]
+        read = program.readOptions(args, s.t.upper())
+        if read.problems.len != 3 || read.value != S { t: "" } || !read.usage.startsWith(s.t.upper()) { program.exit(9) }
+        read.words.push("gone")
+        read = old
+        args = []
+        read.words.push(s.t)
+        if old.problems != ["There is no --n. Did you mean -n?"] || old.words != ["one", "5"] + s.l.map(fn(x) { "w" + s.t }) + ["-t"] || (s.o != "" && old.value.o != s.o) || old.value.l != s.l { program.exit(9) }
+        lined(S { ...old.value, o: s.o, t: read.value.t.slice(0, -1) })
+        }
+
+        PEP;
+
     /**
      * Work that runs at once, in pieces that take turns, wait for each other and change what they were made from. All give back what
      * they get. Only some programs have it, as a script has another loop then.
@@ -320,6 +369,8 @@ final class RandomMemory
 
     private bool $hasValues = false;
 
+    private bool $hasTexts = false;
+
     private bool $hasPieces = false;
 
     private bool $hasForms = false;
@@ -349,6 +400,8 @@ final class RandomMemory
         $php .= $this->hasValues ? self::VALUES_PHP : '';
         $this->hasForms = mt_rand(0, 2) === 0;
         $pep .= $this->hasForms ? self::FORMS : '';
+        $this->hasTexts = mt_rand(0, 2) === 0;
+        $pep .= $this->hasTexts ? self::TEXTS : '';
         $this->hasPieces = mt_rand(0, 2) === 0;
         $pep .= $this->hasPieces ? self::PIECES : '';
         // Names for types, fields that are only named, and ways that end the program, which nothing takes.
@@ -1369,7 +1422,7 @@ final class RandomMemory
                 5 => ["makeS({$a}, {$c}, {$number})", "makeS({$b}, {$d}, {$same})"],
                 0 => ["S { t: {$a} }", "['t' => {$b}, 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0]"],
                 3 => ["S { t: {$a}, f: {$r} }", "['t' => {$b}, 'l' => [], 'n' => 7, 'o' => null, 'f' => {$s}]"],
-                4 => [($this->hasForms ? 'sent' : 'again') . "(S { f: {$r}, t: {$a}, o: {$e}, l: {$c} })", "['f' => {$s}, 't' => {$b}, 'o' => {$f}, 'l' => {$d}, 'n' => 7]"],
+                4 => [($this->hasTexts ? 'opted' : ($this->hasForms ? 'sent' : 'again')) . "(S { f: {$r}, t: {$a}, o: {$e}, l: {$c} })", "['f' => {$s}, 't' => {$b}, 'o' => {$f}, 'l' => {$d}, 'n' => 7]"],
                 1 => ["S { l: {$c}, t: {$a}, n: {$number} }", "['l' => {$d}, 't' => {$b}, 'n' => {$same}, 'o' => null, 'f' => 1.0]"],
                 2 => ["S { o: {$e}, t: {$a}, n: {$number} }", "['o' => {$f}, 't' => {$b}, 'n' => {$same}, 'l' => [], 'f' => 1.0]"],
             };

@@ -35,7 +35,7 @@ Write: User { ...user, name: "Dau" }
 # What is called almost like that, or like it with more behind it.
 let a = file.readAll("x")
 ----
-1:9 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `list`, `lock`, `unlock`, `Reader`, `open`, `line` and `close`.
+1:9 There is no such thing in `file`. It has `Problem`, `read`, `write`, `replace`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `changed`, `mode`, `setMode`, `list`, `lock`, `unlock`, `Reader`, `open`, `line` and `close`.
 Write: file.read
 ====
 fn handle(r: http.Request): http.Response { http.text("") }
@@ -184,7 +184,7 @@ Write: '/users/{id}'
 let time = 5
 print("/{file}")
 ----
-2:10 There is no such thing in `file`. It has `Problem`, `read`, `write`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `list`, `lock`, `unlock`, `Reader`, `open`, `line` and `close`. If this `{` is meant as it is, write `\{`, or put the text in `'`.
+2:10 There is no such thing in `file`. It has `Problem`, `read`, `write`, `replace`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `changed`, `mode`, `setMode`, `list`, `lock`, `unlock`, `Reader`, `open`, `line` and `close`. If this `{` is meant as it is, write `\{`, or put the text in `'`.
 Write: '/{file}'
 ====
 print("{name(1)}")
@@ -2891,7 +2891,7 @@ Write: fn(string): (fn(int): int) fails Lost
 # Running programs and the script.
 let a = program.exec("ls")
 ----
-1:9 There is no such thing in `program`. It has `args`, `env`, `input`, `warn`, `exit`, `line`, `Result`, `Problem` and `run`.
+1:9 There is no such thing in `program`. It has `args`, `env`, `input`, `warn`, `exit`, `wrongUse`, `line`, `Result`, `Problem`, `run`, `Options`, `options` and `readOptions`.
 ====
 let a = program.run("ls")
 print(a.output)
@@ -2906,7 +2906,7 @@ Write: file.lock(...)?
 ====
 test "a" { assert test.runn().status == 0 }
 ----
-1:19 There is no such thing in `test`. It has `run`, `Process`, `start`, `output`, `wait`, `stop` and `kill`.
+1:19 There is no such thing in `test`. It has `run`, `Process`, `start`, `output`, `wait`, `stop`, `kill`, `setTime` and `forward`.
 Write: test.run
 ====
 # A `$` before a name, as in PHP, where there is such a variable.
@@ -3030,6 +3030,79 @@ Write: struct Filter { search: string?, page: int = 1 }
 Write: let value: json.Read<int> = http.readValues(...)
 3:14 Nothing here says what `T` of `http.readValues` is. Write the type on the `let`.
 Write: let value: json.Read<int> = http.readValues(...)
+====
+# Options of a command.
+struct F { p: list<bool>, m: map<string, int> }
+let read: program.Options<F> = program.options([], "x")
+----
+2:32 `program.options` does not work with `T` as `F`. The field `p` is a `list<bool>`, and an option is only a text. A field can be a `string`, an `int`, a `float`, a `bool`, an enum without data or a list of one of these but `bool`, also with a `?`.
+====
+let read: program.Options<int> = program.options([], "x")
+let nobody = program.readOptions([])
+program.readOptions(["a"])
+----
+1:34 `program.options` does not work with `T` as an `int`. Options have names, so they become a struct with a field for each, and not an `int`.
+Write: struct Options { json: bool = false, top: int = 10 }
+2:14 Nothing here says what `T` of `program.readOptions` is. Write the type on the `let`.
+Write: let value: program.Options<int> = program.readOptions(...)
+3:1 Nothing here says what `T` of `program.readOptions` is. Write the type on the `let`.
+Write: let value: program.Options<int> = program.readOptions(...)
+====
+getopt("ab:")
+----
+1:1 There is no function `getopt`.
+Write: program.options(program.args(), "show FILE")
+====
+struct F { n: int, p: list<string> }
+let read: F = csv.read("a,b", ["n", "p"])?
+let all: list<string> = csv.read("a,b", ["n", "p"])?
+csv.line(["a"])
+let row = csv.read("a,b", ["n", "p"])
+fputcsv(["a"])
+csv.parse("a,b")
+----
+2:15 `csv.read` does not work with `T` as `F`. The field `p` is a `list<string>`, and a line of CSV has only texts. A field can be a `string`, an `int`, a `float`, a `bool` or an enum without data, also with a `?`.
+3:25 `csv.read` does not work with `T` as a `list<string>`. A line of CSV becomes a struct with a field for each column that you need, and not a `list<string>`. `csv.fields` gives all of them as texts.
+Write: struct Order { product: string, price: float }
+4:1 `csv.line` changes nothing, and what it gives is not used.
+Write: let other = csv.line((...))
+5:11 Nothing here says what `T` of `csv.read` is. Write the type on the `let`.
+Write: let value: int = csv.read(...)?
+6:1 There is no function `fputcsv`.
+Write: print(csv.line(...))
+7:1 There is no such thing in `csv`. It has `Invalid`, `fields`, `read` and `line`.
+====
+let link = url.parse("https://a")
+url.text(url.parse("https://a")?)
+parse_url("https://a")
+let url = "https://a"
+print(url.parse(url).host)
+----
+1:12 `url.parse` can fail with `url.Invalid`. Pass that on with `?`, or handle it with `catch`.
+Write: url.parse(...)?
+2:1 `url.text` changes nothing, and what it gives is not used.
+Write: let other = url.text(url.parse(...)?)
+3:1 There is no function `parse_url`.
+Write: url.parse("https://a")?
+5:7 `url` is your variable here, so `url.parse` is not that of Pep. Give the variable another name.
+Write: let other = ...
+====
+chmod("a", 600)
+file.write("a", "b", 600)?
+filemtime("a")
+----
+1:1 There is no function `chmod`.
+Write: file.setMode("a", "600")?
+2:22 `file.write` needs a `string`, and this is an `int`.
+Write: "600"
+3:1 There is no function `filemtime`.
+Write: file.changed("a")?
+====
+test "a" { test.setTime("2026-12-25") }
+test "b" { test.advance(5) }
+----
+1:25 `test.setTime` needs an `int`, and this is a `string`.
+2:12 There is no such thing in `test`. It has `run`, `Process`, `start`, `output`, `wait`, `stop`, `kill`, `setTime` and `forward`.
 ====
 # The scripts that tests run.
 fn go(script: string) { test.start(script) }

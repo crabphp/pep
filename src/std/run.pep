@@ -26,7 +26,7 @@ fn program.run(command: string, arguments: list<string> = [], input: string = ""
 fn test.run(arguments: list<string> = [], input: string = "", env: map<string, string> = [], script: string = ""): program.Result {
     if @get(29) == 0 { @stop(@place(@word("")), @word("`test.run` works only in a test. Elsewhere `program.run` runs another program.")) }
     let opened = @test_program(script)
-    let result = @run([@test_place(opened)], @test_name(script), arguments, input, env, 104857600) catch {
+    let result = @run([@test_place(opened)], @test_name(script), arguments, input, @test_env(env), 104857600) catch {
         program.Problem { problem } -> {
             @stop(@place(@word("")), @word("The script did not run: {problem}."))
             program.Result { status: 1, output: "", errors: "" }
@@ -35,6 +35,9 @@ fn test.run(arguments: list<string> = [], input: string = "", env: map<string, s
     if opened >= 0 { @call(3, opened, 0, 0) }
     result
 }
+
+// With the time that this test has, for @test_moved in the script.
+fn @test_env(env: map<string, string>): map<string, string> { if @test_moved() == 0 { env } else { env.merged(["PEP_TEST_MOVED": "{@test_moved()}"]) } }
 
 // A script that runs beside the test. `files` are the numbers of two files in memory, with its output and its errors.
 struct test.Process { id: int, files: list<int> }
@@ -47,7 +50,7 @@ fn test.start(script: string, arguments: list<string> = [], env: map<string, str
     let places = @scratch(8)
     @store(places, @file_path(@test_place(opened)))
     let given = @run_arguments([@test_name(script)] + arguments)
-    let around = @run_environment(env)
+    let around = @run_environment(@test_env(env))
     if given == 0 || around == 0 { @stop(@place(@word("")), @word("The script did not run: there is a byte 0 in an argument or in `env`, or a name in `env` is empty or has a `=`.")) }
     let from = @memory_file(@word(input) + 16, input.len)
     // lseek: it reads from the start.

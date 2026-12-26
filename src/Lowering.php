@@ -2010,11 +2010,18 @@ final class Lowering
             $this->writeJson($node, $result);
             return;
         }
-        if ($node->function === '@http_read_values') {
+        if ($node->function === '@http_read_values' || $node->function === '@read_texts') {
             $type = $this->type($node);
+            $function = $node->function === '@read_texts' ? Runtime::readTexts($type) : Runtime::readForm($type);
             $this->read[] = $type;
-            $this->called[Runtime::readForm($type)] = true;
-            $this->add(new Ir\Call($result ?? $this->allocate($type), Runtime::readForm($type), $this->operands($node->arguments)));
+            $this->called[$function] = true;
+            $this->add(new Ir\Call($result ?? $this->allocate($type), $function, $this->operands($node->arguments)));
+            return;
+        }
+        if ($node->function === '@fields_of') {
+            // Only its type counts.
+            $type = $this->program->types[$node->arguments[0]];
+            $this->add(new StaticText($result ?? $this->allocate(Type::string()), Runtime::fieldsAsText($type->inner ?? $type)));
             return;
         }
         if ($node->function === 'mysql.run') {
@@ -2084,7 +2091,7 @@ final class Lowering
         $arguments = $this->arguments($node);
         $this->sayCaller($node);
         $this->add(new Ir\Call($result, $function, $arguments));
-        if ($function === 'program.exit' || ($this->program->functions[$function] ?? null)?->result === Type::never()) {
+        if (in_array($function, Library::ENDS, true) || ($this->program->functions[$function] ?? null)?->result === Type::never()) {
             $this->end(new Over());
         }
     }
