@@ -357,3 +357,32 @@ foreach ([
     exec("{$directory}/wrong 2>&1", $wrongLines, $status);
     same('a folder that cannot be', [strtr("a.pep:2:1  {$message}", ['DIRECTORY' => $directory]), 1], [array_pop($wrongLines), $status]);
 }
+
+// Two workers that save to the same place at once, without a folder. What stands there is always all of one of them.
+$port = free_port();
+file_put_contents("{$directory}/both", (new Pep\Compiler("fn h(r: http.Request): http.Response {\n    http.saveBody(r, \"{$directory}\" + r.path) catch { file.Problem { path, problem } -> return http.text(path + \" \" + problem) }\n    http.text(\"saved\")\n}\nhttp.serve(\"127.0.0.1:{$port}\", h)?", 'a.pep'))->compile());
+chmod("{$directory}/both", 0o700);
+$both = proc_open(['taskset', '-c', processors(2), "{$directory}/both"], [1 => ['file', '/dev/null', 'a'], 2 => ['file', '/dev/null', 'a']], $pipes);
+register_shutdown_function(static fn(): bool => proc_get_status($both)['running'] && proc_terminate($both));
+for ($try = 0; $try < 100 && !@fsockopen('127.0.0.1', $port); $try++) {
+    usleep(20_000);
+}
+$bodies = array_map(static fn(string $letter, int $size): string => str_repeat($letter, $size), ['a', 'b', 'c', 'd'], [900_000, 500_000, 700_000, 10]);
+$sockets = array_map(static fn(): mixed => connect($port), $bodies);
+$seen = [];
+for ($i = 0; $i < 300; $i++) {
+    foreach ($sockets as $j => $socket) {
+        fwrite($socket, "POST /one HTTP/1.1\r\nHost: x\r\nContent-Length: " . strlen($bodies[$j]) . "\r\n\r\n{$bodies[$j]}");
+    }
+    $seen[] = (string) @file_get_contents("{$directory}/one");
+    foreach ($sockets as $socket) {
+        $seen[] = response($socket)[2] ?? null;
+        $seen[] = (string) file_get_contents("{$directory}/one");
+    }
+    $seen = array_values(array_unique(array_map(static fn(?string $text): ?string => $text === null || strlen($text) < 100 ? $text : (in_array($text, $bodies, true) ? 'one of them' : 'a mix of ' . strlen($text)), $seen)));
+}
+same('two that save to the same place', [], array_diff($seen, ['', 'saved', 'one of them', $bodies[3]]));
+same('and one for which there is no folder', "{$directory}/no/where there is no such file", ask($get('/no/where'), $port)[2]);
+proc_terminate($both);
+usleep(300_000);
+same('nothing is left beside it', ['one'], array_values(array_filter(scandir($directory) ?: [], static fn(string $name): bool => str_starts_with($name, 'one'))));

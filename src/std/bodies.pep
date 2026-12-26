@@ -32,7 +32,8 @@
 // other body with more than `from`. When less than `free` bytes would be left on the disk, they are refused. It has to be on the same disk as where the files go later.
 struct http.Folder { path: string, fileLimit: int = 0, from: int = 1048576, free: int = 104857600 }
 
-// Puts a file that a form sent at its place, whether it is in memory or in a file already. One that is there with this name is replaced.
+// Puts a file that a form sent at its place, whether it is in memory or in a file already. One that is there with this name is replaced, and
+// who reads that at this moment gets the old one or the new one.
 fn http.saveUpload(upload: http.Upload, path: string) fails file.Problem { @bodies_save(upload.path, upload.body, path)? }
 
 // The same with the whole body of a request.
@@ -40,7 +41,23 @@ fn http.saveBody(request: http.Request, path: string) fails file.Problem { @bodi
 
 fn @bodies_save(from: string, body: string, path: string) fails file.Problem {
     if from == "" {
-        file.write(path, body)?
+        // Two requests can save to the same place at once, in two workers, and somebody may read there. So it gets its name when all is
+        // written, as one that is in a file already.
+        let chance = @scratch(16)
+        @call(318, chance, 16, 0)
+        let beside: string = @value(@join(@word(path + ".part-"), @hex_text(chance, 16)))
+        file.write(beside, body) catch {
+            file.Problem { problem } -> {
+                file.delete(beside) catch { _ -> {} }
+                fail file.Problem { path, problem }
+            }
+        }
+        file.rename(beside, path) catch {
+            file.Problem { problem } -> {
+                file.delete(beside) catch { _ -> {} }
+                fail file.Problem { path, problem }
+            }
+        }
         return
     }
     // As file.write makes a new one: umask, which can only be asked by setting it, and chmod.
