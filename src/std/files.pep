@@ -8,7 +8,8 @@
 //
 // Words of the runtime: 35 is 1 in a worker of a server, 36 how many files were ever opened here. The table of open files,
 // word 41, has for each of these: 0 a 3, 8 the number that `file` of the response has, which is never used twice, 16 how
-// long it was when it was opened, 24 the place of the next one of this request. While it is sent, 64 is how many files and locks its request has left to it, as
+// long it was when it was opened, 24 the place of the next one of this request, 32 from where on it is sent and 40 how much of it, 48 and 56 when it was
+// changed, in seconds and the nanoseconds after those, 72 whether a client may ask for a part of it, and 80 whether the server writes an ETag. While it is sent, 64 is how many files and locks its request has left to it, as
 // @http_held_by counts them. A task has at 400 the place of its first
 // one, and at 408 that of the one that is its answer, if it is large. A connection has that from 96 on.
 
@@ -28,7 +29,7 @@ fn http.file(path: string, headers: map<string, string> = []): http.Response fai
     var type = @http_type_of(@value(@http_ending(@file_path(path))))
     var others: list<http.Header> = []
     for name, value in headers { if name.lower() == "content-type" { type = value } else { others.push(http.Header { name, value }) } }
-    @files_answer(opened, @load(about + 48), type, others)
+    @files_answer(opened, about, type, others)
 }
 
 // The file in this folder that the path asks for, or `none` so that the handler goes on. A path that ends with
@@ -67,7 +68,7 @@ fn http.static(request: http.Request, folder: string): http.Response? {
         @call(3, file, 0, 0)
         @stop(@place(@word("")), @word("http.static cannot open a file: too many are open."))
     }
-    @files_answer(file, @load(about + 48), @http_type_of(@value(@http_ending(path))), headers)
+    @files_answer(file, about, @http_type_of(@value(@http_ending(path))), headers)
 }
 
 // The place of a file inside of a folder, with a 0 after it for Linux, or 0 for a path that cannot be one. What
@@ -181,8 +182,9 @@ fn @http_moment(text: int): int {
     ((((year * 12 + month) * 32 + day) * 24 + hour) * 60 + minute) * 61 + second
 }
 
-// Whoever has the file open. In a server it stays open until the request is over, or the answer is sent.
-fn @files_answer(opened: int, size: int, type: string, headers: list<http.Header>): http.Response {
+// Whoever has the file open, and what fstat says about it. In a server it stays open until the request is over, or the answer is sent.
+fn @files_answer(opened: int, about: int, type: string, headers: list<http.Header>): http.Response {
+    let size = @load(about + 48)
     if @get(35) == 0 {
         let text = @files_text(opened, size)
         // One copy with `return`.
@@ -197,6 +199,8 @@ fn @files_answer(opened: int, size: int, type: string, headers: list<http.Header
     @store(place + 8, @get(36) * 65536 + opened)
     @store(place + 16, size)
     @store(place + 24, @load(task + 400))
+    @store(place + 40, size)
+    @copy(place + 48, about + 88, 16)
     @store(task + 400, place)
     http.Response { type, headers, file: @load(place + 8) }
 }
@@ -227,6 +231,81 @@ fn @files_place(id: int): int {
     if id > 0 && @load(place) == 3 && @load(place + 8) == id { place } else { -1 }
 }
 
+// Which part of its file this answer with the status 200 has: that is what the client asks for with `Range`, when it is one part and right. Gives the status: 206
+// for a part, 416 for one that is not there, and else 200 for all of it. A program that has a header about parts itself does all of this itself.
+fn @files_range(place: int, response: http.Response, isHead: bool): int {
+    let request: http.Request = @value(@load(@get(46) + 232))
+    if request.method != "GET" && !isHead { return 200 }
+    // By what the client can know the file again.
+    var tag = ""
+    var changed = ""
+    for header in response.headers {
+        match header.name.lower() {
+            "accept-ranges" | "content-range" -> { return 200 }
+            "etag" -> { tag = header.value }
+            "last-modified" -> { changed = header.value }
+            _ -> {}
+        }
+    }
+    @store(place + 72, 1)
+    if tag == "" && changed == "" {
+        tag = @files_tag(place)
+        @store(place + 80, 1)
+    }
+    if isHead || http.header(request, "Range") == none { return 200 }
+    var asked: list<string> = []
+    for header in http.headers(request) { if header.name.lower() == "range" { asked.push(header.value) } }
+    if asked.len != 1 || !asked[0].slice(0, 6).lower().startsWith("bytes=") { return 200 }
+    // The part that is missing of a file that was another one then would be of no use.
+    if let known = http.header(request, "If-Range") { if known != changed && (known != tag || known.startsWith("W/")) { return 200 } }
+    let range = asked[0].slice(6)
+    let middle = range.indexOf("-") ?? return 200
+    let size = @load(place + 16)
+    var from = @files_number(range.slice(0, middle))
+    var to = @files_number(range.slice(middle + 1))
+    if from == -1 || to == -1 || (from == -2 && to == -2) || (to >= 0 && to < from) { return 200 }
+    if from == -2 {
+        // The last bytes. Of nothing that is all of it, for which there is no part.
+        if to > 0 && size == 0 { return 200 }
+        from = if to == 0 { size } else { (size - to).max(0) }
+        to = size
+    }
+    if from >= size {
+        @store(place + 40, 0)
+        return 416
+    }
+    @store(place + 32, from)
+    @store(place + 40, (if to == -2 { size } else { size.min(to + 1) }) - from)
+    206
+}
+
+// Digits as a number, which is at most 2^62, however many there are. -2 for nothing, and -1 for anything else.
+fn @files_number(text: string): int {
+    if text == "" { return -2 }
+    var number = 0
+    for i in 0..text.len {
+        let digit = text.byteAt(i) - 48
+        if digit < 0 || digit > 9 { return -1 }
+        number = if number > 400000000000000000 { 4611686018427387904 } else { number * 10 + digit }
+    }
+    number
+}
+
+// Another one for each time that the file was changed. As it is no date, no browser guesses from it how long it may keep the answer.
+fn @files_tag(place: int): string { "\"{@load(place + 48)}-{@load(place + 56)}-{@load(place + 16)}\"" }
+
+// The headers about parts.
+fn @files_say(place: int, status: int, start: int): int {
+    if @load(place + 72) == 0 { return start }
+    var to = @http_put(start, @word("\r\nAccept-Ranges: bytes"))
+    if @load(place + 80) == 1 { to = @http_put(to, @word("\r\nETag: " + @files_tag(place))) }
+    let from = @load(place + 32)
+    let size = @load(place + 16)
+    if status == 206 { to = @http_put(to, @word("\r\nContent-Range: bytes {from}-{from + @load(place + 40) - 1}/{size}")) }
+    if status == 416 { to = @http_put(to, @word("\r\nContent-Range: bytes */{size}")) }
+    to
+}
+
 // The body of an answer. A small file goes right behind the head, and 0 says that it is not that long any more. A large one
 // follows when all before it is sent.
 fn @files_put(place: int, to: int, size: int): int {
@@ -237,7 +316,7 @@ fn @files_put(place: int, to: int, size: int): int {
     var at = 0
     while at < size {
         // pread64
-        let count = @syscall(17, (place - @get(41)) / 128, to + at, size - at, at, 0, 0)
+        let count = @syscall(17, (place - @get(41)) / 128, to + at, size - at, @load(place + 32) + at, 0, 0)
         if count == -4 { continue }
         if count <= 0 { return 0 }
         at += count
@@ -245,8 +324,8 @@ fn @files_put(place: int, to: int, size: int): int {
     to + size
 }
 
-// How long the file is that comes after the head, for the log.
-fn @files_chosen(task: int): int { if @load(task + 408) == 0 { 0 } else { @load(@load(task + 408) + 16) } }
+// How much of the file comes after the head, for the log.
+fn @files_chosen(task: int): int { if @load(task + 408) == 0 { 0 } else { @load(@load(task + 408) + 40) } }
 
 // A request is over: the connection gets the file that is its answer, and all others that it opened are closed.
 fn @files_over(s: int, task: int) {
@@ -263,8 +342,8 @@ fn @files_over(s: int, task: int) {
         let opened = (place - @get(41)) / 128
         if place == chosen && isThere {
             @store(c + 96, opened + 1)
-            @store(c + 104, 0)
-            @store(c + 112, @load(place + 16))
+            @store(c + 104, @load(place + 32))
+            @store(c + 112, @load(place + 32) + @load(place + 40))
             @fill(place, 0, 128)
             // What the request has locked and not given back may be about this file.
             if @load(task + 496) != 0 { @http_held_by(task, place + 64 - 496) }

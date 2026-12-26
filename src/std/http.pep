@@ -1909,6 +1909,7 @@ fn @http_reason(status: int): string {
     if status == 200 { return "OK" }
     if status == 201 { return "Created" }
     if status == 204 { return "No Content" }
+    if status == 206 { return "Partial Content" }
     if status == 301 { return "Moved Permanently" }
     if status == 302 { return "Found" }
     if status == 303 { return "See Other" }
@@ -1923,6 +1924,7 @@ fn @http_reason(status: int): string {
     if status == 409 { return "Conflict" }
     if status == 413 { return "Content Too Large" }
     if status == 414 { return "URI Too Long" }
+    if status == 416 { return "Range Not Satisfiable" }
     if status == 417 { return "Expectation Failed" }
     if status == 422 { return "Unprocessable Content" }
     if status == 429 { return "Too Many Requests" }
@@ -1951,12 +1953,13 @@ fn @http_can_send(s: int, response: http.Response): bool {
 
 // Adds a response to what is to be sent. False when there is no room for it.
 fn @http_respond(s: int, response: http.Response, isHead: bool): bool {
-    let status = response.status
+    var status = response.status
     let body = @word(response.body)
     var size = @load(body + 8)
     if @load(s + 48) + size > 4000000000 { return @http_wrong("This response is too large.") }
     // FILES: let file = if size == 0 { @files_place(response.file) } else { 0 }
-    // FILES: if file > 0 { size = @load(file + 16) }
+    // FILES: if file > 0 && status == 200 { status = @files_range(file, response, isHead) }
+    // FILES: if file > 0 { size = @load(file + 40) }
     @store(s + 368, status)
     let start = @load(s + 40) + @load(s + 48)
     var to = start
@@ -1980,6 +1983,7 @@ fn @http_respond(s: int, response: http.Response, isHead: bool): bool {
         to = @http_put(to, @word(": "))
         to = @http_put(to, @word(header.value))
     }
+    // FILES: if file > 0 { to = @files_say(file, status, to) }
     if @load(s + 240) == 0 || @load(s + 96) == 1 {
         to = @http_put(to, @word("\r\nConnection: close"))
     } else if @load(s + 256) == 0 {

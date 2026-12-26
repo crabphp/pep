@@ -2031,7 +2031,7 @@ test "only who may gets the export" {
 - Without a `Content-Type` in `headers` the type comes from the end of the name.
 - It is an `http.Response` like any other, so a function around the handler can change its status and add headers. In a server its `body` is `""`, and a text that is put there is sent in place of the file. In a test that calls the handler, `body` has all of the file.
 - A file that is replaced or deleted meanwhile is sent as it was, so write a new one beside it and use `file.rename`. When it becomes shorter, the connection is closed before the end, and the client sees that something is missing.
-- Parts of a file, for which a client asks with `Range`, are not there: it always gets all of it.
+- **A part of the file** is what a client gets that asks for one with `Range`, as browsers do for video and for a download that goes on after a break: `bytes=0-99`, `bytes=100-` or the last ones with `bytes=-100`. The server does that by itself for GET and an answer with the status 200, and makes it a 206, or a 416 when the file is not that long. Who asks for several parts at once, or in a way that is not right, gets all of it. With `If-Range` there is a part only while the file is the same: that goes by the `ETag` of the answer, which the server writes itself, or by the `ETag` or `Last-Modified` in your `headers`. `"Accept-Ranges": "none"` in there turns all of this off. In a test that calls the handler there is always the whole file.
 
 `http.static` is for a whole folder:
 
@@ -2044,7 +2044,7 @@ fn handle(request: http.Request): http.Response {
 http.serve("127.0.0.1:8080", handle)?
 ```
 
-`http.static(request, folder)` answers a GET or HEAD with the file that the path asks for: `/css/a.css` is `public/css/a.css`, and a path that ends with `/` asks for the `index.html` there. It gives `none` when there is no such file, so the program can go on. Nothing outside of the folder can be reached, also not through a link, and names that start with a dot are never given. The type comes from the end of the name. A browser that has the file already gets a 304. Files are sent as with `http.file`, so they can have any size.
+`http.static(request, folder)` answers a GET or HEAD with the file that the path asks for: `/css/a.css` is `public/css/a.css`, and a path that ends with `/` asks for the `index.html` there. It gives `none` when there is no such file, so the program can go on. Nothing outside of the folder can be reached, also not through a link, and names that start with a dot are never given. The type comes from the end of the name. A browser that has the file already gets a 304. Files are sent as with `http.file`, so they can have any size, and a client can ask for a part of one.
 
 [examples/pictures.pep](../examples/pictures.pep) puts these together.
 
