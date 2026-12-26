@@ -111,9 +111,10 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     $before = $files();
     /** Sends this in pieces of random or of these sizes. */
     $send = static function ($socket, string $bytes, int $size = 0): void {
-        for ($at = 0; $at < strlen($bytes); $at += strlen($piece)) {
-            $piece = substr($bytes, $at, $size === 0 ? mt_rand(1, 100_000) : $size);
-            if (@fwrite($socket, $piece) === false) {
+        for ($at = 0; $at < strlen($bytes); $at += $count) {
+            // When all processors are busy, Linux may hold back a socket of the same machine for seconds, whoever reads there.
+            $count = @fwrite($socket, substr($bytes, $at, $size === 0 ? mt_rand(1, 100_000) : $size));
+            if ($count === false) {
                 return;
             }
             $size < 100 && usleep(mt_rand(0, 200));
@@ -126,7 +127,7 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
         $body = $some($size);
         $expected = [200, $size <= 1000 ? $size : 0, $size <= 1000 ? '' : $told($body), '/hello'];
         foreach (['at once' => false, 'in chunks' => true] as $way => $isChunked) {
-            fwrite($socket = connect($port), $head('/put', '', $isChunked ? null : $size));
+            fwrite($socket = connect($port, 60), $head('/put', '', $isChunked ? null : $size));
             $send($socket, ($isChunked ? $cut($body, [1, 7000, 200_000, 13]) . "0\r\n\r\n" : $body) . $get('/hello'));
             $r = response($socket);
             $seen = json_decode($r[2] ?? '');
@@ -155,7 +156,7 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
             }
             $bytes = $way === 'with something around it' ? "before\r\n--Bold\r\n{$body}after\r\n--B\r\n" : $body;
             $isChunked = $way === 'in chunks';
-            fwrite($socket = connect($port), $head(match ($way) { 'late' => '/form?late', 'piece' => '/form?piece', default => '/form' }, "Content-Type: {$multipart}\r\n", $isChunked ? null : strlen($bytes)));
+            fwrite($socket = connect($port, 60), $head(match ($way) { 'late' => '/form?late', 'piece' => '/form?piece', default => '/form' }, "Content-Type: {$multipart}\r\n", $isChunked ? null : strlen($bytes)));
             $send($socket, ($isChunked ? $cut($bytes, [1, 5, 70_000, 2, 300_000]) . "0\r\n\r\n" : $bytes) . $get('/hello'), $way === 'whole' ? 10_000_000 : ($way === 'byte by byte' ? 1 : 0));
             $r = response($socket);
             $seen = json_decode($r[2] ?? '', true);

@@ -72,6 +72,7 @@ modes('answers piece by piece', strtr(<<<'PEP'
     print(http.open(http.Call { url: "http://127.0.0.1:1/" }) catch { http.Failed { reason, tries } -> { http.text("{reason} {tries}") } }.body)
     print(crypto.sha256(all(http.open(http.Call { url: base + "/file" })?)?) == "SUM")
     // A mistake ends an attempt, and closes what that has open.
+    let before = (file.list("/proc/self/fd") catch { _ -> [] }).len
     for i in 0..30 {
         let outcome = async.attempt(fn() {
             let open = http.open(http.Call { url: base + "/count?1000" }) catch { _ -> return 0 }
@@ -89,7 +90,7 @@ modes('answers piece by piece', strtr(<<<'PEP'
         Done { value } -> print(all(value)?)
         Mistake { message } -> print(message)
     }
-    print((file.list("/proc/self/fd") catch { _ -> [] }).len < 12)
+    print((file.list("/proc/self/fd") catch { _ -> [] }).len <= before + 2)
 
     // Into a file.
     let call = http.Call { url: base + "/file" }
