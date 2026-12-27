@@ -42,8 +42,8 @@ struct http.Upload { name: string, file: string, type: string = "application/oct
 // Who is at the other end of a connection. Behind a proxy that is the proxy.
 struct http.Client { address: string = "127.0.0.1", port: int = 0 }
 
-// A mistake in a handler, with the place that the log has. A response that cannot be sent has none: then `file` is "" and `line` 0.
-struct http.Mistake { file: string, line: int, message: string }
+// A mistake in a handler, with the place that the log has. A response that cannot be sent has none: then `file` is "", and `line` and `column` are 0.
+struct http.Mistake { file: string, line: int, column: int = 0, message: string }
 
 error http.CannotListen { address: string, problem: string }
 
@@ -122,7 +122,7 @@ fn http.mistake(): http.Mistake? {
     // ASYNC: if @async_is_in_request() { task = @async_request() }
     if @get(33) == 0 || task == @get(45) || @load(task + 416) == 0 || @load(@load(task + 416) + 8) == 0 { return none }
     let said = @said_parts(@value(@load(task + 416)))
-    http.Mistake { file: said[0], line: said[1].toInt() ?? 0, message: said[3] }
+    http.Mistake { file: said[0], line: said[1].toInt() ?? 0, column: said[2].toInt() ?? 0, message: said[3] }
 }
 
 // What the client said in a header, or `none` when it is not there.

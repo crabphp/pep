@@ -1904,7 +1904,7 @@ test "it says what went wrong" {
 }
 ```
 
-It is an `http.Mistake` with the `file`, the `line` and the `message`, the same as in the log, or `none` when the handler made no mistake. A response that cannot be sent, such as one with the status 99, has no place: then `file` is `""` and `line` is 0. Do not show it to strangers.
+It is an `http.Mistake` with the `file`, the `line`, the `column` and the `message`, the same as in the log, or `none` when the handler made no mistake. A response that cannot be sent, such as one with the status 99, has no place: then `file` is `""`, and `line` and `column` are 0. Do not show it to strangers.
 
 `http.askedAt()` is when the server had all of the request, for a log of your own: `time.microseconds() - http.askedAt()` is how long it took so far. It works in every handler and in `problem`. Outside of a server, as in a test that calls the handler, it is the moment of the call.
 

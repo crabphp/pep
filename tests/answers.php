@@ -297,11 +297,11 @@ same('outside of a request it is now', true, str_starts_with($stop($answers), "o
 
 // What a mistake was. The function that is told waits first, while others make mistakes of their own.
 $source = <<<'PEP'
-    struct Wrong { status: int, reason: string, file: string, line: int, message: string }
+    struct Wrong { status: int, reason: string, file: string, line: int, column: int, message: string }
     fn wrong(status: int, reason: string): http.Response {
         time.sleep(0.03)
         let mistake = http.mistake() ?? http.Mistake { file: "none", line: -1, message: "" }
-        http.json(json.write(Wrong { status, reason, file: mistake.file, line: mistake.line, message: mistake.message }))
+        http.json(json.write(Wrong { status, reason, file: mistake.file, line: mistake.line, column: mistake.column, message: mistake.message }))
     }
     fn deep(n: int): int { deep(n + 1) + 1 }
     fn handle(request: http.Request): http.Response {
@@ -325,15 +325,15 @@ $line = static fn(string $path): int => substr_count((string) strstr($source, "\
 foreach (['as it is' => 0, 'with junk in freed memory' => 2] as $kind => $checking) {
     [$answers, $port] = $start($source, $checking);
     $cases = [
-        '/zero' => ['answers.pep', $line('/zero'), 'Division by zero.'],
-        '/place?-3' => ['answers.pep', $line('/zero') + 1, 'There is no place -3 in this list, whose `len` is 2.'],
-        '/library' => ['answers.pep', $line('/library'), 'crypto.random needs the smaller number first.'],
-        '/deep' => ['answers.pep', 7, 'Too many calls inside each other.'],
-        '/status?99' => ['', 0, 'The status 99 is not one of 200 to 599.'],
-        '/long?3' => ['answers.pep', $line('/long'), '`aééé` cannot be the name of a cookie. Use letters, digits, - and _.'],
+        '/zero' => ['answers.pep', $line('/zero'), 34, 'Division by zero.'],
+        '/place?-3' => ['answers.pep', $line('/zero') + 1, 49, 'There is no place -3 in this list, whose `len` is 2.'],
+        '/library' => ['answers.pep', $line('/library'), 35, 'crypto.random needs the smaller number first.'],
+        '/deep' => ['answers.pep', 7, 4, 'Too many calls inside each other.'],
+        '/status?99' => ['', 0, 0, 'The status 99 is not one of 200 to 599.'],
+        '/long?3' => ['answers.pep', $line('/long'), 46, '`aééé` cannot be the name of a cookie. Use letters, digits, - and _.'],
     ];
     foreach ($cases as $target => $expected) {
-        same("the mistake of {$target}, {$kind}", [500, ['status' => 500, 'reason' => 'Internal Server Error', 'file' => $expected[0], 'line' => $expected[1], 'message' => $expected[2]]], [($r = ask($get($target), $port))[0], json_decode($r[2], true)]);
+        same("the mistake of {$target}, {$kind}", [500, ['status' => 500, 'reason' => 'Internal Server Error', 'file' => $expected[0], 'line' => $expected[1], 'column' => $expected[2], 'message' => $expected[3]]], [($r = ask($get($target), $port))[0], json_decode($r[2], true)]);
     }
     $long = json_decode(ask($get('/long?5000'), $port)[2], true)['message'];
     same("a long one is cut, {$kind}", [true, true], [strlen($long) > 4000 && strlen($long) < 4096, str_starts_with($long, '`a??')]);
