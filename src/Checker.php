@@ -700,7 +700,7 @@ class Checker
             }
             $key = $this->type($name->of[0]);
             if ($key !== Type::string() && $key !== Type::int() && !$key->isParameter) {
-                throw new Problem($name->of[0]->position, "A key is a `string` or an `int`, and not {$key->described()}.", $key === Type::float() ? 'map<string, ...>' : null);
+                throw new Problem($name->of[0]->position, "A key is a `string` or an `int`, and not {$key->described()}.", $key === Type::float() ? "map<string, {$name->of[1]->written()}>" : null);
             }
 
             return Type::map($key, $this->type($name->of[1]));

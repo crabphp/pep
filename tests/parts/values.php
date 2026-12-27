@@ -142,7 +142,7 @@ same('random texts', [$expected, '', 0], program($source));
 
 // What is refused.
 foreach ([
-    'let a = none' => '1:9 `none` alone does not tell what is missing. Write the type. Write: let note: string? = none',
+    'let a = none' => '1:9 `none` alone does not tell what is missing. Write the type. Write: let a: ...? = none',
     "let a: string? = none\nprint(a)" => '2:7 This may be missing: it is a `string?`. Say what to show then. Write: a ?? ...',
     "let a: string? = none\nprint(a.len)" => '2:7 This may be missing: it is a `string?`. Use `if let`, or give another value with `??`. Write: if let value = a {',
     "let a: int? = 1\nprint(a + 1)" => '2:7 `+` needs an `int`, and this is an `int?`. Write: a ?? ...',
@@ -195,8 +195,8 @@ let p = P { x: 1 y: 2 }' => '2:18 Expected `}`, found `y`.',
     "let m = [\"a\": 1, \"b\": \"c\"]" => '1:23 This map has an `int` for a key, and this is a `string`.',
     'let m = [true: 1]' => '1:10 A key is a `string` or an `int`, and not a `bool`.',
     'let m: map<bool, int> = []' => '1:12 A key is a `string` or an `int`, and not a `bool`.',
-    'let m: map<int> = []' => '1:8 A map needs the types of its keys and of its values. Write: map<string, int>',
-    'let m = []' => '1:9 An empty list or map does not tell what goes in it. Write the type. Write: let names: list<string> = []',
+    'let m: map<int> = []' => '1:8 A map needs the types of its keys and of its values. Write: map<string, ...>',
+    'let m = []' => '1:9 An empty list or map does not tell what goes in it. Write the type. Write: let m: list<...> = []',
     "var m = [\"a\": 1]\nm.set(\"a\", 1)" => '2:3 A `map<string, int>` has no `set(...)`. Write: m["a"] = 1',
     "var m = [\"a\": 1]\nprint(m.get(\"a\"))" => '2:9 A `map<string, int>` has no `get(...)`. Write: m["a"]',
     "var m = [\"a\": 1]\nprint(m)" => '2:7 `print` can show `string`, `int`, `float`, `bool` and an enum without data, and this is a `map<string, int>`.',
