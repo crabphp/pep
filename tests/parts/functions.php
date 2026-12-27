@@ -193,7 +193,7 @@ foreach ([
     // Lists.
     "{$l}let a = l.map(risky)" => '2:15 The function for `map` cannot fail, and this one can with `Bad`. Handle it in the function with `catch`, or write a `for`. Write: for item in l {',
     "{$l}let a = l.map(fn(x) { risky(x)? })" => '2:31 Where this function goes, nothing handles `Bad`. Handle it here with `catch`. Write: Bad -> ...',
-    "{$l}let a = l.map(fn(x) { go() })" => '2:15 This function has to give a value, and can end without one.',
+    "{$l}let a = l.map(fn(x) { go() })" => '2:15 This function gives nothing, and has to give a value here. Its last line is what it gives: `true` is enough when it only does something.',
     "fn show(x: int) { print(x) }\n{$l}let a = l.map(show)" => '3:15 The function for `map` has to give a value. To only do something with each item, write a `for`. Write: for item in l {',
     "{$users}let a = users.map(double)" => '2:19 `map` gives its function `User`, and this is a `fn(int): int`. Write: map(fn(x) { x })',
     "{$l}let a = l.map(fn(x) { if x > 1 { return 2 }\n \"x\" })" => '2:41 This function gives back a `string`, not an `int`.',

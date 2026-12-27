@@ -63,9 +63,9 @@ final class Library
     }
 
     /** @return list<string> */
-    private static function namesIn(string $file, string $module): array
+    private static function namesIn(string $file, string $module, string $kinds = 'fn|struct|error|enum'): array
     {
-        preg_match_all("/^(?:fn|struct|error|enum) {$module}\.(\w+)/m", (string) file_get_contents(__DIR__ . "/std/{$file}.pep"), $found);
+        preg_match_all("/^(?:{$kinds}) {$module}\.(\w+)/m", (string) file_get_contents(__DIR__ . "/std/{$file}.pep"), $found);
 
         return $found[1];
     }
@@ -102,10 +102,39 @@ final class Library
 
     public static function noSuch(string $module): string
     {
-        $names = array_map(static fn(string $name): string => "`{$name}`", self::names($module));
+        return "There is no such thing in `{$module}`. It has " . self::listed(self::names($module)) . '.';
+    }
+
+    /** @param non-empty-list<string> $names */
+    private static function listed(array $names): string
+    {
+        $names = array_map(static fn(string $name): string => "`{$name}`", $names);
         $last = array_pop($names);
 
-        return "There is no such thing in `{$module}`. It has " . ($names === [] ? '' : implode(', ', $names) . ' and ') . "{$last}.";
+        return ($names === [] ? '' : implode(', ', $names) . ' and ') . $last;
+    }
+
+    /** `http.Nothing` where a type stands, or the name of an error. */
+    public static function noType(Position $position, string $module, string $name, bool $isError): Problem
+    {
+        [$types, $what] = [self::types($module, $isError), $isError ? 'error' : 'type'];
+        if ($types === []) {
+            return new Problem($position, "There is no {$what} `{$name}` in `{$module}`, which has " . ($isError ? 'no errors.' : 'no types.'));
+        }
+        if ($name === '') {
+            return new Problem($position, "After `{$module}.` comes the name of one of its {$what}s. It has " . self::listed($types) . '.');
+        }
+        $near = Program::nearest($name, $types) ?? (count($types) === 1 ? $types[0] : null);
+
+        return new Problem($position, "There is no {$what} `{$name}` in `{$module}`. It has " . self::listed($types) . '.', $near === null ? null : "{$module}.{$near}");
+    }
+
+    /** @return list<string> The names in a part that are types, or only its errors. */
+    public static function types(string $module, bool $isError = false): array
+    {
+        $kinds = $isError ? 'error' : 'struct|error|enum';
+
+        return [...!$isError && $module === 'mysql' ? ['Sql'] : [], ...array_merge(...array_map(static fn(string $file): array => self::namesIn($file, $module, $kinds), self::files($module)))];
     }
 
     /**

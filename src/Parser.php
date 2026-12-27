@@ -147,11 +147,13 @@ final class Parser
      * @param non-empty-list<Token> $tokens
      * @param array<string, string> $own What the functions and types of this file are called in the whole program.
      * @param array<string, int> $files The files that it uses, by the name that each has here.
+     * @param ?\Closure(string): ?string $package What to write at the top for a file that the project has in a package with this name.
      */
     public function __construct(
         private array $tokens,
         private readonly array $own = [],
         private readonly array $files = [],
+        private readonly ?\Closure $package = null,
     ) {
         $this->ofVariables = new \SplObjectStorage();
     }
@@ -423,7 +425,7 @@ final class Parser
         }
         $name = $this->name('the name of an error');
         if ($this->at(TokenKind::Dot)) {
-            throw self::unknownFile($name);
+            throw $this->unknownFile($name, true);
         }
         if ($this->at(TokenKind::OpenBlock) || $this->at(TokenKind::Comma)) {
             throw new Problem($this->current()->position, '`fails` takes the name of one error. To look at what is in it, use `catch`.', "let left = take(9) catch { {$name->text} { left } -> left }");
@@ -750,6 +752,9 @@ final class Parser
         $fails = [];
         do {
             $name = $this->name('the name of an error');
+            if ($this->at(TokenKind::Dot)) {
+                throw $this->unknownFile($name, true);
+            }
             $fails[] = [$name->position, $this->own($name->text)];
             // A `|` says the same, as in a `type` with several errors.
             $more = $this->at(TokenKind::Pipe) || ($this->at(TokenKind::Comma) && (!$isType || $this->errorFollows()));
@@ -1049,7 +1054,8 @@ final class Parser
         }
         $name = $this->name('a type');
         if ($this->at(TokenKind::Dot)) {
-            throw self::unknownFile($name);
+            // A set of errors has a `|` on one side or the other.
+            throw $this->unknownFile($name, in_array(TokenKind::Pipe, [($this->tokens[$this->index - 2] ?? null)?->kind, ($this->tokens[$this->index + 2] ?? null)?->kind], true));
         }
         $of = [];
         if ($this->at(TokenKind::Less)) {
@@ -1204,17 +1210,28 @@ final class Parser
         return $name;
     }
 
-    /** `users.User` without a `use "users"`. With it that is one name: see Program. */
-    private static function unknownFile(Token $name): Problem
+    /**
+     * `users.User` without a `use "users"`, or `http.Nothing`. With the `use`, and with a name that is there, that is one name: see Program and Lexer.
+     *
+     * @param bool $isError Whether only an error can stand there.
+     */
+    private function unknownFile(Token $name, bool $isError = false): Problem
     {
+        $next = $this->tokens[$this->index + 1];
+        $wanted = in_array($next->kind, [TokenKind::Name, TokenKind::Keyword], true) ? $next->text : '';
         if (in_array($name->text, Lexer::MODULES, true)) {
-            $names = implode(', ', array_map(static fn(string $one): string => "`{$one}`", Library::names($name->text)));
-
-            return new Problem($name->position, "There is no such thing in `{$name->text}`. It has {$names}.");
+            return Library::noType($name->position, $name->text, $wanted, $isError);
         }
-
         if ($name->text === 'int') {
             return new Problem($name->position, 'The largest `int` is `int.max`, and the smallest `int.min`.', 'int.max');
+        }
+        $package = $this->package === null ? null : ($this->package)($name->text);
+        if ($package !== null) {
+            return new Problem($name->position, "There is no file `{$name->text}` here. Name it at the top.", $package);
+        }
+        $near = Program::nearest($name->text, Lexer::MODULES);
+        if ($near !== null && in_array($wanted, Library::types($near, $isError), true)) {
+            return new Problem($name->position, "There is no file `{$name->text}` here, and the library has no `{$name->text}` either.", "{$near}.{$wanted}");
         }
 
         return new Problem($name->position, "There is no file `{$name->text}` here. Name it at the top.", "use \"{$name->text}\"");
@@ -1537,7 +1554,7 @@ final class Parser
     {
         $name = $this->name('the name of an error');
         if ($this->at(TokenKind::Dot)) {
-            throw self::unknownFile($name);
+            throw $this->unknownFile($name, true);
         }
         $fields = $this->at(TokenKind::OpenBlock) ? $this->boundFields($name->text) : [];
 
@@ -1992,7 +2009,7 @@ final class Parser
             return new Call($name->position, $this->own($name->text), $this->arguments(), $name->text);
         }
         if (!self::isCapital($name->text) && $this->at(TokenKind::Dot) && $this->tokens[$this->index + 1]->kind === TokenKind::Name && self::isCapital($this->tokens[$this->index + 1]->text)) {
-            throw self::unknownFile($name);
+            throw $this->unknownFile($name, ($this->tokens[$this->index - 2] ?? null)?->text === 'fail');
         }
         if (self::isCapital($name->text) && $this->at(TokenKind::Dot)) {
             $this->take();

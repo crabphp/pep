@@ -644,6 +644,10 @@ class Checker
                 : new Problem($position, "`{$name}` is a type, not an error.", "type {$name} = NotFound | ...");
         }
         if ($type === null || $type->error === 0) {
+            $module = strstr($name, '.', true);
+            if (in_array($module, Lexer::MODULES, true)) {
+                throw Library::noType($position, $module, substr($name, strlen($module) + 1), true);
+            }
             throw new Problem($position, $type === null ? "There is no error `{$name}`." : "`{$name}` is a struct, not an error.", $this->program?->elsewhere($name, $position) ?? "error {$name}");
         }
 
@@ -725,6 +729,10 @@ class Checker
         if ($type !== null) {
             return $type;
 
+        }
+        $module = strstr($name->name, '.', true);
+        if (in_array($module, Lexer::MODULES, true)) {
+            throw Library::noType($name->position, $module, substr($name->name, strlen($module) + 1), false);
         }
         $write = match (strtolower($name->name)) {
             'int', 'integer', 'i64' => 'int',
@@ -928,7 +936,9 @@ class Checker
                 if ($before === count($this->problems)) {
                     $result = $given?->hasValue() === true ? $given : throw new Problem($node->position, $this->isPiece
                         ? 'A piece of work has to give something, as that is what is waited for, and this one can end without. Give `true` at its end when it only does something.'
-                        : 'This function has to give a value, and can end without one.');
+                        : ($given === Type::never()
+                            ? 'This function has to give a value, and never comes to an end that does.'
+                            : 'This function gives nothing, and has to give a value here. Its last line is what it gives: `true` is enough when it only does something.'));
                 }
             } else {
                 $this->body($node->body, $result, 'This function', $node->position);

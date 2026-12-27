@@ -89,7 +89,7 @@ final class Program
                 $own[$name] = $name === 'print' ? $name : self::MARK . "{$file->number}.{$name}";
             }
             $wrong = new \SplObjectStorage();
-            $parser = new Parser($isOne ? $file->tokens : $this->joined($file, $wrong), $own, $file->uses);
+            $parser = new Parser($isOne ? $file->tokens : $this->joined($file, $wrong), $own, $file->uses, fn(string $name): ?string => $this->project->offered("/{$name}/{$name}", $file->package));
             $script = $parser->script();
             foreach ($wrong as $token) {
                 // It is about a variable, or stands in what the parser could not read.

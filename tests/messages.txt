@@ -1986,7 +1986,7 @@ let x: Loaded<int> = Loaded.Fund { value: 1 }
 fn change<T, U>(items: list<T>, how: fn(T): U): list<U> { items.map(how) }
 print(change([1], fn(x) { print(x) }).len)
 ----
-2:19 This function has to give a value, and can end without one.
+2:19 This function gives nothing, and has to give a value here. Its last line is what it gives: `true` is enough when it only does something.
 ====
 # A T can be anything, so nothing is known of it.
 fn name<T>(x: T): string { x.name }
@@ -3780,3 +3780,73 @@ Write: g(...) catch {
 Write: find(1) catch {
 10:1 `catch` goes right after a call.
 Write: find(1) catch {
+====
+# Names that a part of the library does not have, where only an error or a type can stand.
+fn a(): int fails json.Wrong { 1 }
+fn b(): int fails file.Problem | http.Problem { 1 }
+fn c(): int fails time.Late { 1 }
+fn d(): int fails json.Read { 1 }
+----
+1:19 There is no error `Wrong` in `json`. It has `Invalid`.
+Write: json.Invalid
+2:34 There is no error `Problem` in `http`. It has `CannotListen` and `Failed`.
+3:19 There is no error `Late` in `time`, which has no errors.
+====
+type Problems = file.Problem | json.Wrong
+----
+1:32 There is no error `Wrong` in `json`. It has `Invalid`.
+Write: json.Invalid
+====
+fn a(b: http.Nothing): int { 1 }
+fn b(): http.requests { 1 }
+let c: http.get = 1
+----
+1:9 There is no type `Nothing` in `http`. It has `Request`, `Header`, `Response`, `Settings`, `End`, `Upload`, `Client`, `Mistake`, `CannotListen`, `Piece`, `Folder`, `Call`, `Reason`, `Failed` and `Server`.
+2:9 There is no type `requests` in `http`. It has `Request`, `Header`, `Response`, `Settings`, `End`, `Upload`, `Client`, `Mistake`, `CannotListen`, `Piece`, `Folder`, `Call`, `Reason`, `Failed` and `Server`.
+Write: http.Request
+====
+let a = file.read("a") catch { file.Wrong -> "" }
+fail json.Wrong
+----
+1:32 There is no error `Wrong` in `file`. It has `Problem`.
+Write: file.Problem
+2:6 There is no error `Wrong` in `json`. It has `Invalid`.
+Write: json.Invalid
+====
+# A part that is not there, but almost.
+fn a(b: htp.Request): int { 1 }
+fn b(): int fails jsn.Invalid { 1 }
+fn c(): int fails money.Wrong { 1 }
+----
+1:9 There is no file `htp` here, and the library has no `htp` either.
+Write: http.Request
+2:19 There is no file `jsn` here, and the library has no `jsn` either.
+Write: json.Invalid
+3:19 There is no file `money` here. Name it at the top.
+Write: use "money"
+====
+let a: http.
+----
+1:8 After `http.` comes the name of one of its types. It has `Request`, `Header`, `Response`, `Settings`, `End`, `Upload`, `Client`, `Mistake`, `CannotListen`, `Piece`, `Folder`, `Call`, `Reason`, `Failed` and `Server`.
+====
+# A function that gives nothing where a value is wanted.
+fn same<T>(work: fn(): T): T { work() }
+same(fn() { print("a") })
+same(fn() { program.exit(1) })
+----
+2:6 This function gives nothing, and has to give a value here. Its last line is what it gives: `true` is enough when it only does something.
+3:6 This function has to give a value, and never comes to an end that does.
+====
+# A type of the library that is no error, and a function that is no type.
+fn d(): int fails json.Read { 1 }
+fn e(): int fails http.get { 1 }
+fn f(): int fails http.Request { 1 }
+----
+1:19 There is no error `Read` in `json`. It has `Invalid`.
+Write: json.Invalid
+2:19 There is no error `get` in `http`. It has `CannotListen` and `Failed`.
+3:19 There is no error `Request` in `http`. It has `CannotListen` and `Failed`.
+====
+let c: http.get = 1
+----
+1:8 There is no type `get` in `http`. It has `Request`, `Header`, `Response`, `Settings`, `End`, `Upload`, `Client`, `Mistake`, `CannotListen`, `Piece`, `Folder`, `Call`, `Reason`, `Failed` and `Server`.
