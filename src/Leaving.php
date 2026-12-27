@@ -44,6 +44,12 @@ final class Leaving
     /** Those that make nothing, or a number that may be missing. */
     private const array MAKE_NOTHING = ['@get_item' => true, '@get_place' => true, '@map_get' => true, '@map_find' => true, '@maybe_place' => true];
 
+    /**
+     * The one function for the database whose result can stay. All in its list is new, as what comes is copied out of the memory of the
+     * connection. Beside it there are only the shorter lists that it had before, which together are no longer than the list itself.
+     */
+    private const string ROWS = '@mysql_query';
+
     /** @var array<int, true> The values that may point into a variable, or that came from where nobody knows. */
     private array $isUnsure = [];
 
@@ -115,7 +121,7 @@ final class Leaving
     private function isFromUnsure(Step $step): bool
     {
         return match (true) {
-            $step instanceof Duplicate => false,
+            $step instanceof Duplicate, $step instanceof Call && $step->function === self::ROWS => false,
             // A number that became an address.
             $step instanceof Copy => !$this->isInMemory($step->value) || isset($this->isUnsure[$step->value]),
             // What a function remembers is there as long as the function.
@@ -130,10 +136,13 @@ final class Leaving
         return $this->routine->types[$value]->isInMemory();
     }
 
-    /** These are written in Pep and still take back nothing of their own. */
+    /**
+     * These are written in Pep and still take back nothing of their own. `mysql.one` may have read more rows than the first, and what makes
+     * enums, lists and structs of the texts in a column leaves those texts behind.
+     */
     private static function isOfDatabase(Call $step): bool
     {
-        return str_starts_with($step->function, '@mysql_');
+        return str_starts_with($step->function, '@mysql_') && $step->function !== self::ROWS;
     }
 
     /** One way out, which begins at a step of this block. */
@@ -387,6 +396,9 @@ final class Leaving
         }
         if ($step instanceof Call && $step->function[0] === '@') {
             if (isset(self::MAKE_NOTHING[$step->function]) || str_starts_with($step->function, '@name:')) {
+                return 0;
+            }
+            if ($step->function === self::ROWS && $isIn) {
                 return 0;
             }
             if (isset(self::MAKE_ONLY_THAT[$step->function]) && $isIn) {

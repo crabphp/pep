@@ -132,7 +132,7 @@ fn @mysql_number(from: int, length: int): int {
 // with @mysql_size, and after what has a fixed size comes a look whether the packet was that long. A few bytes behind its end belong to the
 // connection in any case.
 // From 1024 on are the statements, 32 bytes each: 0 the text, 8 its length, 16
-// its number, 24 how many values it takes. From 64 KB on are texts that are not
+// its number, 24 how many values it takes. From 12 KB on is what @mysql_read knows of the columns. From 64 KB on are texts that are not
 // part of the program, from 1 MB on what is to be sent, and from 24 MB on what came.
 
 fn @mysql_connection(): int {
@@ -161,7 +161,9 @@ fn @mysql_connection(): int {
             }
         } else if @load(d + 32) < 10 || task == @get(45) {
             @store(d + 32, @load(d + 32) + 1)
+            let mark = @get(0)
             c = @mysql_open(d)
+            @release(mark)
         } else {
             c = @mysql_wait_for_one(d, task)
         }
@@ -1159,7 +1161,8 @@ fn @mysql_read(sql: int, kinds: int, values: int, fields: int, tries: int): int 
     let isPlain = @load_byte(fields + 16) == 61
     let size = if isPlain { 1 } else { @mysql_lines(fields) }
     // For each column: 0 the field it is for or -1, 8 the letter, 16 its type, 24 whether it is without sign, 32 how long its name is, 40 that, 48 how many digits come after the point, 56 whether the field may be missing.
-    let map = @scratch(columns * 64)
+    // Not in scratch memory, where it would stay behind beside the rows: see Leaving.php. A table with more columns is rare.
+    let map = if columns > 800 { @scratch(columns * 64) } else { c + 12288 }
     var found = 0
     for i in 0..columns { found += @mysql_column(c, map + i * 64, fields, isPlain && i == 0, isPlain) }
     if @load(c + 32) == 1 { @mysql_packet(c) }

@@ -31,7 +31,7 @@ register_shutdown_function(static function () use (&$server, $directory, $pdo): 
     }
     array_map(unlink(...), glob("{$directory}/*") ?: []);
     rmdir($directory);
-    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random, pep_floats, pep_lists, pep_chosen, pep_accounts, pep_stock, pep_many, pep_each, pep_alone');
+    $pdo->exec('drop table if exists pep_types, pep_rows, pep_random, pep_floats, pep_lists, pep_chosen, pep_accounts, pep_stock, pep_many, pep_each, pep_back, pep_alone');
 });
 
 function same(string $name, mixed $expected, mixed $actual): void
@@ -1247,6 +1247,7 @@ for ($try = 0; $try < 1000 && proc_get_status($server)['running']; $try++) {
 same('and nothing is left of the streams', [0, false], [$open(), str_contains((string) file_get_contents("{$directory}/streams"), 'left owned memory')]);
 
 require __DIR__ . '/rows-one-by-one.php';
+require __DIR__ . '/rows-given-back.php';
 
 echo $failed === 0 ? "{$checks} checks passed (seed {$seed})\n" : "{$failed} of {$checks} checks failed (seed {$seed})\n";
 exit($failed === 0 ? 0 : 1);

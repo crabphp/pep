@@ -37,6 +37,8 @@ Most results need not even that, and one more function around a call costs only 
 - Nothing in the result is in a `var` of the function. Then it is in what the function was given, a part of the program, or new. What the function was given belongs to a caller, who sees the result as coming from there: see [below](#when-a-value-is-copied). A part that is read from a `var` only for this result, as `headers` in `http.Response { ...response, headers }`, is copied where it is read, and the rest stays.
 - What the function has made in scratch memory is the result, but for at most 128 bytes, such as a struct that was only an argument. So `fn title(n: int): string { page(n).title }` still copies the title: the page would stay until the caller ends. Memory of a loop is given back by each round, so it does not count.
 
+A list from `mysql.query` stays too: its rows are copied out of the memory of the connection as they come, and beside it are only the shorter lists that it had while it grew. With 100 rows of four columns, `fn all(): list<Row> { mysql.query("select ...") }` through one more function took 9 us of the program's own time and 86 in all, and 12 and 90 when it was copied. What `mysql.one` gives is copied, as there may have been more rows than the first, and so are rows with an enum, a list or a struct in them, whose texts are left behind.
+
 Where several ways meet at the end, as after the arms of a `catch`, each is looked at by itself. `Leaving.php` does this after the copies of the next section are decided, and leaves out all functions of the library that make addresses out of numbers.
 
 Measured on 2026-12-27 on an i5-9400F, for each call that makes an `http.Response` out of a text it was given, or a struct with a new map of two texts:
