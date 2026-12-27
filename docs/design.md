@@ -19,7 +19,7 @@ count += 1
 
 `const day = 24 * 60 * 60` at the top level of a file is for what never changes and all functions need. It is a number, a text or a `bool`, and the compiler puts it in where its name stands. So there is no order in which files start, nothing runs because of it, and it is free. A list or a struct is refused, as it would be made anew at each use, and a function that gives it says so. Nothing else around a function with a name can be seen in it.
 
-There is no `$` and there are no semicolons: a statement ends with its line. A line continues while a `(` or `[` is open, after an operator or comma, or when the next line starts with `.`, `??`, `&&` or `||`. `else` and `catch` go on the line of the closing `}` or value before them.
+There is no `$` and there are no semicolons: a statement ends with its line. A line continues while a `(` or `[` is open, after an operator or comma, or when the next line starts with `.`, `??`, `&&`, `||` or `catch`. `else` goes on the line of the closing `}` before it.
 
 Types are inferred for variables, and may be written where there is nothing to infer from: `let names: list<string> = []`. They are always written for function parameters, results and struct fields.
 

@@ -2,7 +2,7 @@
 
 This is all of Pep that works in this version. Every example runs as written, and `// ->` shows what it prints.
 
-A program runs from top to bottom. A statement ends with its line: no semicolons, no `$`. A line goes on after an operator, a comma, or inside `( )` and `[ ]`, and when the next one starts with `.`, `&&`, `||` or `??`. No line starts with a `+`: put it at the end of the one before.
+A program runs from top to bottom. A statement ends with its line: no semicolons, no `$`. A line goes on after an operator, a comma, or inside `( )` and `[ ]`, and when the next one starts with `.`, `&&`, `||`, `??` or `catch`. No line starts with a `+`: put it at the end of the one before.
 
 ```pep
 print(1 + 2 * 3)     // -> 7
