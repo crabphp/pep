@@ -20,7 +20,8 @@
 // Each process has a page of its own, in word 13: 0 what Linux looks at when the process ends, which is [itself][0][the lock
 // that it takes or has], 24 its number, 32 word 59 when it told Linux, 40 the region, 48 its size, 56 how many sets of counters - 1,
 // 64 to 95 for the two hashes, 96 the first part for texts, 104 the size of one, 112 how many sets its index has - 1, 120 where
-// its ring starts, 128 the size of that, 136 whether it was used, 144 how long to sleep at most, 160 for the time. What comes from 176 on is in waiting.pep.
+// its ring starts, 128 the size of that, 136 whether it was used, 144 how long to sleep at most, 160 for the time. What comes from 176 on is in waiting.pep, and
+// from 1000 on in join.pep.
 
 // The bytes for all of it, instead of 16 MB. Before anything is in it, and before the server starts.
 fn shared.reserve(bytes: int) { // ASYNC: @async_finish()
@@ -77,7 +78,10 @@ fn @shared_start() {
 fn @shared_map(size: int) {
     let page = @get(13)
     // mmap: read and write; shared with the processes that this one makes, without a file, not counted, all zero.
-    let region = @syscall(9, 0, size, 3, 16417, -1, 0)
+    @shared_lay(page, @syscall(9, 0, size, 3, 16417, -1, 0), size)
+}
+
+fn @shared_lay(page: int, region: int, size: int) {
     if region < 0 { @no_memory() }
     let sets = @double(1, @log2(size / 2048))
     let part = (size - sets * 512) / 512 * 64

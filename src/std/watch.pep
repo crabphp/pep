@@ -57,7 +57,7 @@ fn @http_watch(listener: int, handle: int, settings: http.Settings, first: int) 
     }
     // What the script does after http.serve is up to the version that serves last.
     if @load(memory + 544) == 1 {
-        @flush()
+        @flush() // JOIN: @shared_part_with()
         @call(231, @load(memory + 552), 0, 0)
     }
 }

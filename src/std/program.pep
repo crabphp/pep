@@ -72,7 +72,7 @@ fn program.exit(status: int): never { // ASYNC: @async_exit(status)
     if @get(46) != @get(45) {
         @stop(@place(@word("")), @word("`program.exit` inside a request would end those of others too. Give a response with a status such as 500. A server is stopped from outside, with Ctrl+C or a TERM signal."))
     }
-    @flush() // WRITES: @writes_end()
+    @flush() // WRITES: @writes_end() // JOIN: @shared_part_with()
     // It does not come back from there, which the compiler cannot know.
     while true { @syscall(231, status, 0, 0, 0, 0, 0) }
 }

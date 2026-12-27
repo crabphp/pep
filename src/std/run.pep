@@ -38,8 +38,11 @@ fn test.run(arguments: list<string> = [], input: string = "", env: map<string, s
     result
 }
 
-// With the time that this test has, for @test_moved in the script.
-fn @test_env(env: map<string, string>): map<string, string> { if @test_moved() == 0 { env } else { env.merged(["PEP_TEST_MOVED": "{@test_moved()}"]) } }
+// With the time that this test has, for @test_moved in the script, and what @test_shared is there.
+fn @test_env(env: map<string, string>): map<string, string> {
+    let shared = env.merged(["PEP_TEST_SHARED": @test_shared()])
+    if @test_moved() == 0 { shared } else { shared.merged(["PEP_TEST_MOVED": "{@test_moved()}"]) }
+}
 
 // A script that runs beside the test. `files` are the numbers of two files in memory, with its output and its errors.
 struct test.Process { id: int, files: list<int> }

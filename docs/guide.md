@@ -36,7 +36,7 @@ print(2 > 1)         // -> true
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
 - [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`, `http.part`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.isStream`; [events](#events-for-a-browser): `http.event`, `http.eventRetry`, `http.eventComment`; [when an answer has ended](#when-an-answer-has-ended): `http.ended`, `http.End`
-- [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.wait`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
+- [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.wait`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`, `shared.join`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.cookiesOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`
 - [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
@@ -2466,6 +2466,34 @@ All of it has a fixed size, 16 MB, of which Linux gives only what was used. `sha
 
 It is gone when the server stops, a [new version](#running-it-for-real) starts with nothing in it, and so does each `test`.
 
+**Several programs**, such as a server and a script that does the slow work, have one `shared` together when each calls `shared.join` with the same name at its start, before anything else of `shared` but `shared.reserve`. So what the script changes wakes the pages that the server keeps open:
+
+```pep server
+shared.join("shop")
+
+fn handle(request: http.Request): http.Response {
+    let seen = request.query.toInt() ?? 0
+    http.text("{shared.wait("orders", seen, 20)}")
+}
+
+http.serve("127.0.0.1:8080", handle)?
+```
+
+```pep server
+shared.join("shop")
+
+// ... the work, and then:
+shared.add("orders", 1, 86400)
+```
+
+- All of `shared` works between them as between workers: numbers, texts and `shared.wait`, which came back 0.05 milliseconds after the `shared.add` of another program.
+- It lasts as long as one of the programs runs, so a new version of the server, or one that was started again while the script ran, goes on with what is there. When the last one has ended, however it did, the next one starts with nothing in it.
+- The name has 1 to 100 letters, digits, `-` and `_`. It is one for all programs of this user on this machine, and no other user can join it. Two copies of an application need two names, such as `shop` and `shop-staging`.
+- The first program says with `shared.reserve` how large it is, and the others take that.
+- Build all of them with the same version of Pep. When a program finds that another one has laid it out in another way, it says so and ends.
+- In a `test` nothing outside is there: the test has it together with the scripts that it starts with `test.run` and `test.start`, and it is empty again for the next test.
+- It is the file `/dev/shm/pep-shared-`, the number of the user, `-` and the name, which is in memory and takes as much of it as was used. The last program takes it away when it ends by itself. After a mistake or a signal that ends it at once, the file stays until the next program joins or the machine starts again. In containers the programs need the same `/dev/shm`, the same processes and the same network.
+
 ### Running it for real
 
 Build the program with `pep build shop.pep`, and run the file that comes out. It needs nothing else on the server.
@@ -2485,7 +2513,7 @@ The server starts the program once more, and hands it the socket on which it lis
 - Use `mv`, or `install`: Linux does not let `cp` write into a program that runs. `pep run` has no file, so it cannot do this.
 - When the new version ends before it reaches `http.serve`, such as with a mistake in its script, the old one goes on and the log says so. So look there, or ask the server for its version.
 - The new version has the arguments, the environment and the folder of the first one. To change those, or the address, stop the server and start it again. A client that comes in between waits for a second and tries again, or is refused.
-- For a moment both versions answer, so the database has to fit both. Each has a `shared` of its own: the new one starts with nothing in it, so limits count from 0 again, and it cannot see what the old one still puts there.
+- For a moment both versions answer, so the database has to fit both. Each has a `shared` of its own: the new one starts with nothing in it, so limits count from 0 again, and it cannot see what the old one still puts there. With [`shared.join`](#what-all-workers-share) both have the same.
 - What stands after `http.serve` runs when the server stops, in the version that is there then. When the first one was replaced before, it ends without that.
 
 **With systemd**, in `/etc/systemd/system/shop.service`:

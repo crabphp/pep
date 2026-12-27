@@ -307,6 +307,10 @@ final class Lowering
             $this->called['@writes_end'] = true;
             $this->add(new Ir\Call(null, '@writes_end', []));
         }
+        if (($name === self::SCRIPT || $name === self::TESTED) && isset($this->program->functions['@shared_part_with'])) {
+            $this->called['@shared_part_with'] = true;
+            $this->add(new Ir\Call(null, '@shared_part_with', []));
+        }
         $this->leave($result);
         $this->failingTest();
 

@@ -560,7 +560,7 @@ fn @async_goes_on(task: int): bool {
 fn @async_exit(status: int) {
     let task = @get(46)
     if task == 17592186044416 && @get(21) == 1 {
-        @flush() // WRITES: @writes_end()
+        @flush() // WRITES: @writes_end() // JOIN: @shared_part_with()
         @call(231, status, 0, 0)
     }
     if @get(21) == 1 { @async_stop(@word("`program.exit` inside a piece of work would end the others in the middle. Give back what is wrong, and call it in the script.")) }
