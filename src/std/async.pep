@@ -577,7 +577,7 @@ fn @async_open() {
     @set(45, loop)
     @set(21, 1)
     // STOPPING: @watch(@get(24))
-    // ASYNC MYSQL: @mysql_watch() // ASYNC OPEN: @opens_watch()
+    // ASYNC MYSQL: @mysql_watch() // ASYNC OPEN: @opens_watch() // ASYNC WAIT: @shared_watch()
 }
 
 // The connections to the database that the script has already: see mysql.pep. From now on the loop says when something has come.
@@ -631,7 +631,7 @@ fn @async_loop(loop: int) {
         let count = @syscall(232, @get(40), room, 256, if isReady { 0 } else { 1000 }, 0, 0)
         @async_clock()
         for i in 0..count {
-            let file = @get(41) + @load(room + i * 12 + 4) * 128 // STOPPING: if @load(room + i * 12 + 4) == @get(24) { @async_wake() }
+            let file = @get(41) + @load(room + i * 12 + 4) * 128 // STOPPING: if @load(room + i * 12 + 4) == @get(24) { @async_wake() } // WAIT: if @shared_is_bell(@load(room + i * 12 + 4)) { @shared_ring() }
             if @load(file) != 2 { continue }
             if @load(file + 8) == 0 { @store(file + 16, 1) } else { @async_resume(@load(file + 8), 1) }
         }

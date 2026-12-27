@@ -27,15 +27,15 @@ print(2 > 1)         // -> true
 - [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.Invalid`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
-- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.input`, `program.line`, `program.warn`, `program.exit`; [stopping](#a-script-that-runs-until-it-is-told-to-stop): `program.stopping`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`
+- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.processId`, `program.input`, `program.line`, `program.warn`, `program.exit`; [stopping](#a-script-that-runs-until-it-is-told-to-stop): `program.stopping`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`
 - [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`; [strict](#names-that-nobody-knows): `json.Mode`; [parts as they are](#parts-that-stay-as-they-are): `json.Raw`, `json.rawOf`
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.headers`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
-- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`, `http.part`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.isStream`; [when an answer has ended](#when-an-answer-has-ended): `http.ended`, `http.End`
-- [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
+- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`, `http.part`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.isStream`; [events](#events-for-a-browser): `http.event`, `http.eventRetry`, `http.eventComment`; [when an answer has ended](#when-an-answer-has-ended): `http.ended`, `http.End`
+- [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.wait`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
-- [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`
+- [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.cookiesOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`
 - [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
 - [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`; [when a mistake must not end the rest](#work-that-may-make-a-mistake): `async.attempt`, `async.Outcome`
 - [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [many rows](#many-rows): `values ?`, [large results](#large-results): `mysql.each`, [transactions](#transactions): `mysql.transaction`, `mysql.inTransaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
@@ -1446,6 +1446,7 @@ print((signature.fromHex() ?? "").base64().slice(0, 8)) // -> UVquEztD
 
 - `program.args()` is a list of what stands after the file: `pep run hello.pep Dau`.
 - `program.env("DATABASE_URL")` is a variable of the environment, as a `string?`. Passwords belong there and not in the source.
+- `program.processId()` is the number that Linux gave this process, in a request that of the [worker](#testing-a-handler) which answers it.
 - `program.input()` is all that comes in on standard input, or what is left of it after [`program.line()`](#line-by-line), which gives the next line.
 - `program.warn(text)` writes a line to standard error, for messages that are not part of the result. `print` writes to standard output.
 - `program.exit(1)` ends the program with this status. Without it the status is 0, and 1 after a mistake. It counts as leaving, so it can stand in an arm of a `catch`, after a `??` and at the end of a function that gives something. In a request of a [server](#a-web-server) it is a mistake: that request gets the status 500 and the server goes on.
@@ -1853,9 +1854,51 @@ test "what the server answers itself" {
 
 - It is ready when `http.start` returns, and gone when the test ends, however it ends. `http.stop(server)` stops it earlier: what has started still gets its answer, for up to two seconds.
 - What it prints, with its log and the mistakes in the handler, is shown only when the test fails.
-- It has one worker. `http.start(handle, settings, 4)` starts four.
+- It has one worker. `http.start(handle, settings, 4)` starts four, and 64 are the most.
+- Its [settings](#settings) and their limits are those of `http.serve`: a body can have 1 MB, or the `bodyLimit`, which goes up to 100 MB, and with a [`folder`](#large-bodies) to 1 TB. Only `stopLimit` counts up to two seconds here, and `ready` is not called.
+- An answer that the test asks for with `http.get` or `http.send` can have 10 MB, or the `limit` of the call. For more there is [`http.download`](#large-answers-and-files), and an upload from a file is there too.
+- `processes` of the `http.Server` is a list with the number of each worker, as Linux has it. `program.processId()` in a handler is that of the worker which answers.
 - It is a process of its own, with a copy of what the test had when it started: so call `mysql.use` before it, and the test does not see what the handler changes in memory, but for what is in `shared`.
 - In a script it works too, until the end of the program. There it prints like the rest of the program.
+
+**Who is logged in** sends a cookie back. `http.cookiesOf(answer, before)` is what a client has to send after this answer, as the text of a `Cookie` header, for the next call or for `http.makeHead`. `before` is what it sent so far, when there was something: new cookies are added to it, and those that the answer takes away are gone.
+
+```pep
+fn handle(request: http.Request): http.Response {
+    if request.path == "/login" { return http.Response { headers: [http.setCookie("user", "Dau B", 60)] } }
+    http.text("Hello {http.cookie(request, "user") ?? "stranger"}")
+}
+
+test "it knows who has logged in" {
+    let server = http.start(handle)
+    let cookies = http.cookiesOf(http.get(server.address + "/login")?)
+    let headers = [http.Header { name: "Cookie", value: cookies }]
+    assert http.send(http.Call { url: server.address, headers })?.body == "Hello Dau B"
+}
+```
+
+**How much memory a server needs** is in `/proc`, for each of its processes. `VmRSS` is what it has now, and `VmHWM` the most that it ever had:
+
+```pep
+// In KB, for all workers together.
+fn memoryOf(server: http.Server, field: string): int {
+    var all = 0
+    for id in server.processes {
+        let status = file.read("/proc/{id}/status") catch { _ -> "" }
+        let line = status.lines().find(fn(line) { line.startsWith(field + ":") }) ?? ""
+        all += line.slice(field.len + 1).replace("kB", "").trim().toInt() ?? 0
+    }
+    all
+}
+
+test "a hundred answers of 1 MB need little" {
+    let server = http.start(fn(_) { http.text("x".repeat(1000000)) }, http.Settings {}, 2)
+    for i in 0..100 { http.get(server.address)? }
+    assert memoryOf(server, "VmHWM") < 30000
+}
+```
+
+What the workers share, such as the code, counts in each of them, and what Linux keeps for the connections in none.
 
 ### Settings
 
@@ -2079,6 +2122,7 @@ http.serve("127.0.0.1:8080", fn(_) { history() })?
 - It is an `http.Response` like any other, so a function around the handler can change its status and add headers. In a server its `body` is `""`, and a text that is put there is sent in its place. The function runs when the handler and all around it are done. For HEAD, and with the status 204 or 304, it does not run.
 - **What a round of the loop makes is gone at its end**, as in any loop, so memory stays small however much is sent. What grows is only what you let grow, such as a `var` to which each round adds.
 - **`send` waits while the client is slow**, and other requests go on meanwhile. A text can have any length and any bytes. Many small ones leave together: when 64 KB are there, or when the function waits for something. `http.asked()` and `http.client()` work as in the handler.
+- **The server writes `Content-Length`, `Transfer-Encoding`, `Connection` and `Date` itself**, here and in every other answer, as two that disagree would break the connection. A program that puts one of these in the headers gets a 500, and the log says `The server writes the header` with its name. So a stream has no length in its head, also when the program knows it, and a browser shows no progress. A file has one: for a download use [`http.file`](#files), which also answers a `Range`. The `Content-Type` is `type` in an `http.Response`, and stands in `headers` only in the calls that make one, as here.
 - **The head leaves with the first `send`**, and `send("")` sends only that. A mistake before it, such as a wrong statement, is a 500 as always.
 - **After a mistake or a failure later on**, the connection ends without the end of the answer, and the log has the line. Browsers, `curl` and `http.get` see that it is not whole. The function can fail with anything, with a `?`.
 - **When the client goes away**, one of the next `send`s does not come back, and nothing is written to the log. It can take one or two until Linux knows. All is given back then as after any [request](#a-web-server), and what is open in the database is rolled back. A `defer` does not run. What has to happen in any case stands behind an [`async.attempt`](#work-that-may-make-a-mistake) in the function, which has the `send`s in it.
@@ -2125,28 +2169,6 @@ test "a stream has its line later" {
 
 In a server `http.isStream` is `false` for HEAD, for the status 204 or 304 and when the `body` was replaced, as the function does not run then and `ended` hears nothing. When the function makes a mistake before its first `send`, `problem` hears of it and `ended` does not.
 
-**Events for a browser** are such an answer that never ends. In the page, `new EventSource("/events")` gets them, and asks again when the connection ends:
-
-```pep server
-struct Status { visits: int }
-
-fn events(): http.Response {
-    http.stream(["Content-Type": "text/event-stream", "Cache-Control": "no-store"], fn(send) {
-        while !program.stopping() {
-            send("data: {json.write(Status { visits: shared.count("visits") })}\n\n")
-            time.sleep(1)
-        }
-    })
-}
-
-http.serve("127.0.0.1:8080", fn(request) {
-    if request.path == "/events" { return events() }
-    http.text("visit {shared.add("visits", 1, 86400)}")
-})?
-```
-
-Each event is `data: `, one line of text and an empty line, so what a stranger wrote goes through `json.write`, which has no new lines. [`program.stopping`](#a-script-that-runs-until-it-is-told-to-stop) ends it when the server stops or a new version comes, and the browser is back a few seconds later. Without it the server waits for the `stopLimit` and then breaks it off. A worker can have 32,000 of these open, with about 26 KB of memory for each: 16 in the program, and 10 in Linux. Each needs a file for its connection and one more while it sleeps, so give the server enough of them, as with `LimitNOFILE=100000` in its [unit](#running-it-for-real). A proxy in front must not collect the answer: Caddy does not for this type, and nginx leaves it with the header `X-Accel-Buffering: no`.
-
 In a test that calls the handler, the function runs at once and `body` has all of it. So one that never ends needs a server there. `http.pieces(response)` gives each text that `send` got, as an `http.Piece` with its `text`, and with `after`, how many milliseconds after the start it came:
 
 ```pep
@@ -2167,6 +2189,87 @@ test "it counts, one after the other" {
     assert pieces[2].after >= 40
     let server = http.start(fn(_) { count() })
     assert http.get(server.address)?.body == "1\n2\n3\n"
+}
+```
+
+### Events for a browser
+
+Events are an [`http.stream`](#answers-piece-by-piece) that never ends. In the page, `new EventSource("/events")` gets them, and asks again when the connection ends. [`shared.wait`](#what-all-workers-share) waits until something has changed, whichever worker did it:
+
+```pep server
+struct Message { id: int, text: string }
+
+fn events(request: http.Request): http.Response {
+    http.stream(["Content-Type": "text/event-stream", "Cache-Control": "no-store"], fn(send) {
+        send(http.eventRetry(2000))
+        // What the page had last, when it asks again.
+        var last = (http.header(request, "Last-Event-ID") ?? "").toInt() ?? 0
+        while !program.stopping() {
+            // Before the query, so nothing that comes after that is missed.
+            let seen = shared.count("messages")
+            let new: list<Message> = mysql.query("select id, text from messages where id > ? order by id", last)
+            for message in new {
+                send(http.event(json.write(message), "{message.id}"))
+                last = message.id
+            }
+            if shared.wait("messages", seen, 20) == seen { send(http.eventComment()) }
+        }
+    })
+}
+
+fn handle(request: http.Request): http.Response {
+    if request.path == "/events" { return events(request) }
+    mysql.run("insert into messages (text) values (?)", http.fields(request)["text"] ?? "") catch { _ -> return http.Response { status: 500 } }
+    // Once the row is there for others: in a transaction that is after it.
+    shared.add("messages", 1, 86400)
+    http.redirect("/")
+}
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+http.serve("127.0.0.1:8080", handle)?
+```
+
+```html
+<ul id="list"></ul>
+<script>
+const source = new EventSource('/events')
+source.onmessage = event => {
+    const item = document.createElement('li')
+    item.textContent = JSON.parse(event.data).text
+    document.getElementById('list').append(item)
+}
+</script>
+```
+
+- `http.event(data, id, name)` is the text of one event. `data` can be any text: each of its lines goes in a line of its own, and the page gets them as one again, with a `\n` between them. `id` and `name` can be left out. A new line in one of these is a mistake, as what a stranger wrote could be an event of its own there.
+- **With an `id` nothing is lost** while the page is away: the browser sends the last one that it got as `Last-Event-ID` when it asks again, and the handler goes on from there. So what is sent has to be somewhere that lasts, such as the database. Where only the newest state counts, send that at the start, and leave out the `id`.
+- With a `name` the page hears it with `source.addEventListener("closed", ...)` and not in `onmessage`.
+- `http.eventRetry(milliseconds)` says when the browser asks again after the connection has ended. Else it waits for some seconds, as it likes. As the first thing that is sent it also opens the connection at once.
+- `http.eventComment(text)` is nothing for the page. Send one every 20 seconds or so when nothing happens: a proxy may close a connection that is silent for longer, and only by sending does the server learn that a client has left.
+- [`program.stopping`](#a-script-that-runs-until-it-is-told-to-stop) ends the loop when the server stops or a new version comes, and `shared.wait` comes back at once then. The page asks again and gets the new version. Without it the server waits for the `stopLimit` and then breaks it off.
+- **A worker can have 32,000 of these open**, with about 26 KB of memory for each: 16 in the program, and 10 in Linux. Each needs a file for its connection, and one more while it is in `time.sleep`, but not in `shared.wait`. So give the server enough of them, as with `LimitNOFILE=100000` in its [unit](#running-it-for-real).
+- A proxy in front must not collect the answer: Caddy does not for this type, and nginx leaves it with the header `X-Accel-Buffering: no`.
+
+A test asks a server, and reads what comes with [`http.open`](#large-answers-and-files):
+
+```pep
+fn events(): http.Response {
+    http.stream(["Content-Type": "text/event-stream"], fn(send) {
+        var seen = shared.count("visits")
+        send(http.event("{seen}"))
+        while !program.stopping() {
+            seen = shared.wait("visits", seen, 20)
+            send(http.event("{seen}"))
+        }
+    })
+}
+
+test "each visit is told" {
+    let server = http.start(fn(_) { events() }, http.Settings {}, 2)
+    let page = http.open(http.Call { url: server.address })?
+    assert http.read(page)? == "data: 0\n\n"
+    shared.add("visits", 1, 60)
+    assert http.read(page)? == "data: 1\n\n"
 }
 ```
 
@@ -2235,6 +2338,7 @@ print(shared.text("page") ?? "none") // -> none
 ```
 
 - `shared.add(key, amount, seconds)` adds to the number of this key and gives the new one. The number is forgotten so many seconds after its *first* `add`; later ones do not change that. `shared.count(key)` only reads it, and is 0 when there is none. `shared.left(key)` is how many seconds it has left, rounded up, and 0 when there is none.
+- `shared.wait(key, seen, seconds)` waits until the number of this key is another one than `seen`, and gives the new one: at once when it is another one already, and when so many seconds are over the same one. So start with what `shared.count` gave, and go on with what this gave. Whichever process changes the number, all that wait for it go on within a millisecond or so, and until then they cost nothing: with 5,000 that waited for 10 seconds the server used 0.01 seconds of the processor, where a loop with `shared.count` and `time.sleep(0.15)` used 3. Several changes that come together can be one for who waits. A number that is forgotten has changed to 0. In a server the time can be up to a second longer than `seconds`, which can be 0 to 86400. In a program that asks [`program.stopping()`](#a-script-that-runs-until-it-is-told-to-stop) somewhere it comes back at once when that is told to stop: once for each request or piece of work, whether that has asked yet or not. One that begins later takes its time, so ask after it.
 - `shared.put(key, text, seconds)` keeps a text, in place of what the key had, and `shared.text(key)` gives a copy of it as a `string?`. A text can be any bytes, and `json.write` makes one of any value.
 - `shared.forget(key)` takes away the number and the text of this key. The two know nothing of each other.
 
@@ -2506,7 +2610,7 @@ test "a request and its answer go through" {
 - `http.passOn(headers)` leaves out what is about one connection only: `Connection` and all that it names, `Keep-Alive`, `Proxy-Connection`, `Proxy-Authenticate`, `Proxy-Authorization`, `TE`, `Trailer`, `Transfer-Encoding` and `Upgrade`. Also `Host`, `Content-Length` and `Expect`, which Pep writes itself. All others stay in their order, also those that are there twice. The `headers` of an answer have been through it already.
 - What was a `Content-Length` stays one, and anything else goes on in chunks. When the other server breaks off in the middle, the client sees that too, and the log says so.
 - When the client leaves, the call is closed at once, also when it waits. A client that closes only its own side and still listens counts as one that has left.
-- After the head, `seconds` is how long the other server may be silent. For [events](#answers-piece-by-piece) give it more, such as 3600.
+- After the head, `seconds` is how long the other server may be silent. For [events](#events-for-a-browser) give it more, such as 3600.
 - The body of the request is there as a whole before the handler starts. With an [`http.Folder`](#large-bodies) in the settings a large one is in a file: add `file: request.file` to the call, and it goes on from there.
 - WebSockets do not go through.
 
@@ -3003,7 +3107,7 @@ What people reach for who know other languages, and what to write instead:
 - **`...` anywhere but in a struct.** Lists are joined with `+` and maps with `merged`. An enum is not made from another one.
 - **`async` and `await` before a function or a call, and threads.** Any function can wait, and other requests go on meanwhile. For two things at once in one request there is [`async.start`](#work-that-runs-at-once). It has no way to stop a piece, to take the first of several or to give one a time limit.
 - **Timers and work after the answer.** `time.sleep` waits in the middle of a request. What has to happen every minute or later is another program, started by cron or with a [loop](#a-script-that-runs-until-it-is-told-to-stop) and `time.sleep` in it, that finds in the database what there is to do.
-- **WebSockets, HTTP/2 and HTTPS in the server.** What a server has to tell a browser goes through [events](#answers-piece-by-piece), and a proxy in front speaks the others.
+- **WebSockets, HTTP/2 and HTTPS in the server.** What a server has to tell a browser goes through [events](#events-for-a-browser), and a proxy in front speaks the others.
 - **A handler that starts before the body of its request is there.** A large one is [in a file](#large-bodies) by then, and what is too much is refused while it comes in.
 - **JSON without a type.** `json.valid` says whether a text is any. To look into it, write a struct with the fields that you need, or a `map`. What is only passed on is a [`json.Raw`](#parts-that-stay-as-they-are).
 - **Pictures**, such as their size. Pep has only their bytes: `byteAt` and `slice`.

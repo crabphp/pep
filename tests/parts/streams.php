@@ -106,6 +106,16 @@ modes('a stream without a server', <<<'PEP'
 same('a mistake is one', [1, "test.pep:3:13  Division by zero.\n"], [$status, $errors]);
 [, $errors, $status] = program('print(http.pieces(http.text("a")).len)');
 same('pieces of another answer', [1, "test.pep:1:7  `http.pieces` takes the answer of `http.stream` that a test got by calling the handler. What a server answers comes in the pieces that the network makes of it.\n"], [$status, $errors]);
+modes('events for a browser', <<<'PEP'
+    print(http.event("one") + http.event("a\nb\r\nc\rd\n", "7", "news") + http.event("") + http.eventRetry(1500) + http.eventComment() + http.eventComment("a\nb") + ".")
+    PEP, "data: one\n\nid: 7\nevent: news\ndata: a\ndata: b\ndata: c\ndata: d\ndata: \n\ndata: \n\nretry: 1500\n\n: \n\n: a\n: b\n\n.\n");
+foreach ([
+    'http.event("a", "1\n2")' => 'The `id` of an event has a new line or another control character in it.',
+    'http.event("a", "", "b\r")' => 'The `name` of an event has a new line or another control character in it.',
+    'http.eventRetry(-1)' => 'http.eventRetry takes 0 milliseconds or more. This was -1.',
+] as $source => $problem) {
+    same($source, [1, "test.pep:1:7  {$problem}\n"], array_reverse(array_slice(program("print({$source})"), 1)));
+}
 modes('the end of an answer without a server', <<<'PEP'
     error Bad { at: int }
     fn told(answer: http.Response, name: string): http.Response { http.ended(answer, fn(end, sent) { print("{name} {end} {sent}") }) }

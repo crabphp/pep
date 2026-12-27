@@ -595,6 +595,11 @@ same('and it ends', [true, 0], [$ends($server) !== null, proc_get_status($server
 $source = <<<'PEP'
     fn handle(request: http.Request): http.Response {
         while request.path == "/until" && !program.stopping() { time.sleep(20) }
+        // A change that never comes. It hears that also when it has not asked before.
+        while request.path == "/change" {
+            shared.wait("never", 0, 20)
+            if program.stopping() { break }
+        }
         if request.path == "/long" { time.sleep(request.query.toFloat() ?? 0.0) }
         http.text("VERSION {program.stopping()}")
     }
@@ -609,13 +614,13 @@ foreach ([SIGTERM, SIGINT, SIGUSR2] as $signal) {
     $server = $start($file, $log);
     same("nobody has told it to stop ({$signal})", '200 one false', $answer($ask('/')));
     $asked = microtime(true);
-    $waiting = [$ask('/until'), $ask('/long?2'), $ask('/until')];
+    $waiting = [$ask('/until'), $ask('/long?2'), $ask('/until'), $ask('/change')];
     usleep(100_000);
     put($of('two'), $file);
     $from = microtime(true);
     proc_terminate($server, $signal);
-    same("requests hear it ({$signal})", ['200 one true', true, '200 one true', '200 one true', true, true], [
-        $answer($waiting[0]), microtime(true) - $from < 0.5, $answer($waiting[1]), $answer($waiting[2]), microtime(true) - $asked >= 2, microtime(true) - $from < 3,
+    same("requests hear it ({$signal})", ['200 one true', '200 one true', true, '200 one true', '200 one true', true, true], [
+        $answer($waiting[0]), $answer($waiting[3]), microtime(true) - $from < 0.5, $answer($waiting[1]), $answer($waiting[2]), microtime(true) - $asked >= 2, microtime(true) - $from < 3,
     ]);
     if ($signal === SIGUSR2) {
         same('and not the new version', '200 two false', $answer($ask('/')));

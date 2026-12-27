@@ -693,7 +693,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
                 @http_accept(s, 1 + count / 16)
             } else if socket == signals {
                 @http_stop(s) // STOPPING: if @load(s + 96) == 1 && @get(23) == 0 { @http_wake(s) }
-            } else if @load(@http_connection(s, socket)) == 2 {
+            } else if @load(@http_connection(s, socket)) == 2 { // WAIT: if @shared_is_bell(socket) { @shared_ring() }
                 @http_waited(s, socket)
             } else {
                 @http_ready(s, socket, @load(event) % 4294967296)

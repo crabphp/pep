@@ -1165,9 +1165,23 @@ same('and nothing is left', [0, false], [$open(), str_contains((string) file_get
 // Streams. A worker has 10 connections, and none is kept by a stream that waits, for its client or in time.sleep. A transaction is.
 $program = build(strtr(<<<'PEP'
     struct Row { id: int, amount: int }
+    // The end of an answer has a connection too, and what it leaves open is rolled back.
+    fn told(): http.Response {
+        http.ended(http.text("told"), fn(end, sent) {
+            mysql.run("update pep_stock set amount = amount + ? where id = 2", sent)?
+            mysql.run("start transaction")
+            mysql.run("update pep_stock set amount = 0 where id = 3")?
+        })
+    }
     fn handle(request: http.Request): http.Response {
+        if request.path == "/told" { return told() }
+        if request.path == "/change" { return http.text("{shared.add("changes", 1, 60)}") }
         http.stream([], fn(send) {
-            if request.path == "/lines" {
+            if request.path == "/listen" {
+                let one: int = mysql.one("select 7") catch { _ -> 0 }
+                send("{one}")
+                send("{shared.wait("changes", 0, 60)}")
+            } else if request.path == "/lines" {
                 var after = 0
                 while true {
                     let rows: list<Row> = mysql.query("select id, amount from pep_stock where id > ? order by id limit 500", after)
@@ -1228,6 +1242,16 @@ $start = microtime(true);
 $events = array_map(static fn(): mixed => $ask('/events'), range(1, 100));
 same('100 that sleep in between', ['023'], array_values(array_unique(array_map($body, $events))));
 same('at the same time', true, microtime(true) - $start < 1.6 ?: microtime(true) - $start);
+$listening = array_map(static fn(): mixed => $ask('/listen'), range(1, 100));
+$start = microtime(true);
+same('100 that wait for a change leave the database to others', [$rows, true], [$body($ask('/lines')), microtime(true) - $start < 2]);
+same('and all hear it', ['1', ['71']], [$body($ask('/change')), array_values(array_unique(array_map($body, $listening)))]);
+$told = array_map(static fn(): mixed => $ask('/told'), range(1, 100));
+same('100 answers whose end goes into the database', ['told'], array_values(array_unique(array_map($body, $told))));
+for ($try = 0; $try < 300 && ($sum = (int) $pdo->query('select amount from pep_stock where id = 2')->fetchColumn()) !== 404; $try++) {
+    usleep(10_000);
+}
+same('each once, and what they left open is rolled back', [404, 6], [$sum, (int) $pdo->query('select amount from pep_stock where id = 3')->fetchColumn()]);
 $socket = $ask('/open');
 fread($socket, 1000);
 fclose($socket);

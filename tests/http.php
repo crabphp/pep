@@ -482,6 +482,7 @@ require __DIR__ . '/gateway.php';
 require __DIR__ . '/held.php';
 require __DIR__ . '/endings.php';
 require __DIR__ . '/shared.php';
+require __DIR__ . '/waiting.php';
 
 if ($isSlow) {
     [$idle, $part] = [connect(), connect()];

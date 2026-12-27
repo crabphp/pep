@@ -98,6 +98,63 @@ foreach ([
     same("shared: {$source}", ['', "test.pep:{$line}:1  {$message}\n", 1], program($source));
 }
 
+modes('shared: waiting for a change', <<<'PEP'
+    fn took(from: int, least: int, most: int): string {
+        let now = time.milliseconds() - from
+        if now >= least && now < most { "in time" } else { "after {now}" }
+    }
+    // A script that has no loop yet. Nobody else is there, so only what it sees at once or the time ends it.
+    var from = time.milliseconds()
+    print("{shared.wait("a", 1, 60)} {shared.wait("a", 0, 0)} {took(from, 0, 500)}")
+    print("{shared.wait("a", 0, 1)} {took(from, 1000, 1800)}")
+    shared.add("short", 3, 1)
+    from = time.milliseconds()
+    print("forgotten {shared.wait("short", 3, 60)} {took(from, 900, 2500)}")
+
+    // Pieces, of which one changes what others wait for. Another key of these changes too.
+    let waiting = (0..50).map(fn(i) { async.start(fn() { shared.wait("key {i % 5}", 0, 60) }) })
+    from = time.milliseconds()
+    async.start(fn() {
+        for i in 0..5 {
+            time.sleep(0.02)
+            shared.add("key {i}", i + 1, 60)
+            shared.add("other {i}", 1, 60)
+        }
+        true
+    })
+    print("{waiting.map(fn(one) { "{async.wait(one)}" }).slice(0, 7).join(" ")} {took(from, 100, 1500)}")
+    print("the time of a piece {async.wait(async.start(fn() { shared.wait("b", 0, 1) }))}")
+
+    // All workers of a server and this process, each way.
+    fn handle(request: http.Request): http.Response {
+        let seen = request.query.toInt() ?? 0
+        match request.path {
+            "/wait" -> http.text("{shared.wait("n", seen, 60)}")
+            "/forget" -> {
+                shared.forget("n")
+                http.text("")
+            }
+            _ -> http.text("{shared.add("n", 1, 60)}")
+        }
+    }
+    let server = http.start(handle, http.Settings {}, 3)
+    for round in 0..3 {
+        let all = (0..12).map(fn(_) { async.start(fn() { (http.get(server.address + "/wait?{round}") catch { _ -> http.text("wrong") }).body }) })
+        time.sleep(0.1)
+        from = time.milliseconds()
+        if round == 1 { shared.add("n", 1, 60) } else { http.get(server.address + "/add")? }
+        print("{all.map(fn(one) { async.wait(one) }).join("")} {took(from, 0, 1500)}")
+    }
+    from = time.milliseconds()
+    async.start(fn() {
+        time.sleep(0.05)
+        (http.get(server.address + "/forget") catch { _ -> http.text("") }).status
+    })
+    print("{shared.wait("n", 3, 60)} {took(from, 50, 1500)}")
+    PEP, "0 0 in time\n0 in time\nforgotten 0 in time\n1 2 3 4 5 1 2 in time\nthe time of a piece 0\n111111111111 in time\n222222222222 in time\n333333333333 in time\n0 in time\n");
+[$output, $errors, $status] = program('shared.wait("a", 0, -1)');
+same('shared: a wait that ends before it begins', [1, "test.pep:1:1  shared.wait takes 0 to 86400 seconds, which is a day. This was -1.\n"], [$status, $errors]);
+
 // Each test starts with nothing in it.
 [$output, , $status] = execute([(string) realpath(__DIR__ . '/../../bin/pep'), 'test', files(['a.pep' => "test \"a\" { assert shared.add(\"n\", 1, 9) == 1 }\ntest \"b\" { assert shared.add(\"n\", 1, 9) == 1 && shared.text(\"n\") == none }\n"]) . '/a.pep']);
 same('shared: in tests', ["ok      a\nok      b\n2 of 2 tests passed\n", 0], [$output, $status]);

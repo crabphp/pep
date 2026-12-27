@@ -1,15 +1,15 @@
 // A program that hears that it should stop. A program gets this file when it names program.stopping.
 //
 // Words of the runtime: 23 whether it was told, 24 a file of Linux that can be read from then on, which wakes whoever sleeps,
-// 25 some memory for the function that Linux calls. A task has at 368 whether it has asked and was told no, and at 376 whether it
-// is in time.sleep.
+// 25 some memory for the function that Linux calls. A task has at 368 whether it has asked and was told no (1) or
+// knows already (2), and at 376 whether it is in time.sleep or shared.wait. The second of these comes back early also when nobody has asked yet.
 //
 // What follows STOPPING in a comment of a library file is a line of its own in a program with this file.
 
 // Whether TERM, INT (Ctrl+C) or HUP came. In a request: whether the server stops, or a new version takes over.
 fn program.stopping(): bool {
     let isStopping = @get(23) != 0
-    @store(@get(46) + 368, if isStopping { 0 } else { 1 })
+    @store(@get(46) + 368, if isStopping { 2 } else { 1 })
     isStopping
 }
 
@@ -58,17 +58,17 @@ fn @stopping_told(signal: int) {
 fn @stopping_is_new(): bool {
     let task = @get(46)
     let isNew = @get(23) != 0 && @load(task + 368) == 1
-    if isNew { @store(task + 368, 0) }
+    if isNew { @store(task + 368, 2) }
     isNew
 }
 
 // time.sleep of a script that has no loop. False when the signal is nothing to it.
 fn @stopping_sleep(time: int): bool {
-    if @load(@get(46) + 368) == 0 { return false }
+    if @load(@get(46) + 368) != 1 { return false }
     let asked = @scratch(8)
     @store(asked, @get(24) + 4294967296)
     // ppoll, with nanoseconds. It ends with the time, with the signal or when that came just before.
     while @syscall(271, asked, 1, time, 0, 8, 0) == -4 && @get(23) == 0 { }
-    if @get(23) != 0 { @store(@get(46) + 368, 0) }
+    if @get(23) != 0 { @store(@get(46) + 368, 2) }
     true
 }

@@ -1,6 +1,6 @@
 // Counters and texts that all workers of a server see, as they lie in memory that was mapped before the workers were made.
 //
-// The region starts with the counters, in sets of 512 bytes: [lock], and from 32 on 15 rows of
+// The region starts with the counters, in sets of 512 bytes: [lock], from 8 on the bits of waiting.pep, and from 32 on 15 rows of
 // [hash][another hash][when it ends, or 0][number]. The key itself is not kept: two that are not the same agree in both
 // hashes once in 2^120, and nobody outside knows what they are mixed with.
 //
@@ -20,7 +20,7 @@
 // Each process has a page of its own, in word 13: 0 what Linux looks at when the process ends, which is [itself][0][the lock
 // that it takes or has], 24 its number, 32 word 59 when it told Linux, 40 the region, 48 its size, 56 how many sets of counters - 1,
 // 64 to 95 for the two hashes, 96 the first part for texts, 104 the size of one, 112 how many sets its index has - 1, 120 where
-// its ring starts, 128 the size of that, 136 whether it was used, 144 how long to sleep at most, 160 for the time.
+// its ring starts, 128 the size of that, 136 whether it was used, 144 how long to sleep at most, 160 for the time. What comes from 176 on is in waiting.pep.
 
 // The bytes for all of it, instead of 16 MB. Before anything is in it, and before the server starts.
 fn shared.reserve(bytes: int) { // ASYNC: @async_finish()
@@ -68,7 +68,7 @@ fn @shared_start() {
     @set(13, page)
     // getrandom, which cannot fail for so little.
     @call(318, page + 64, 32, 0)
-    @store(page + 152, 100000000)
+    @store(page + 152, 100000000) // WAIT: @shared_sender(page)
     @shared_register(page)
     @shared_map(16777216)
 }
@@ -208,8 +208,8 @@ fn @shared_add(key: int, amount: int, seconds: int): int {
                 @shared_unlock(set)
                 @stop(@place(@word("")), @word("A shared number does not fit in an int any more."))
             }
-            @store(row + 24, before + amount)
-            @shared_unlock(set)
+            @store(row + 24, before + amount) // WAIT: @shared_take(set)
+            @shared_unlock(set) // WAIT: @shared_tell()
             return before + amount
         } else if ends < soonest {
             place = row
@@ -222,8 +222,8 @@ fn @shared_add(key: int, amount: int, seconds: int): int {
     @store(place + 8, second)
     @store(place + 24, amount)
     // From here on it is there.
-    @store(place + 16, end)
-    @shared_unlock(set)
+    @store(place + 16, end) // WAIT: @shared_take(set)
+    @shared_unlock(set) // WAIT: @shared_tell()
     amount
 }
 
@@ -279,7 +279,8 @@ fn @shared_forget_number(key: int) {
         if @load(row) == first && @load(row + 8) == second { @store(row + 16, 0) }
         row += 32
     }
-    @shared_unlock(set)
+    // WAIT: @shared_take(set)
+    @shared_unlock(set) // WAIT: @shared_tell()
 }
 
 // Texts

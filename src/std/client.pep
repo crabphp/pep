@@ -59,6 +59,24 @@ fn http.headerOf(answer: http.Response, name: string): string? {
     none
 }
 
+// What a client has to send back as the header `Cookie` after this answer, with `before` as what it has sent so far. A cookie that was taken away, as
+// http.setCookie does with 0 seconds, is not in it any more. Paths, hosts and dates are not looked at.
+fn http.cookiesOf(answer: http.Response, before: string = ""): string {
+    var cookies: map<string, string> = []
+    for cookie in before.split(";") { if let at = cookie.indexOf("=") { cookies[cookie.slice(0, at).trim()] = cookie.slice(at + 1).trim() } }
+    for header in answer.headers {
+        if header.name.lower() != "set-cookie" { continue }
+        let parts = header.value.split(";").map(fn(part) { part.trim() })
+        let at = parts[0].indexOf("=") ?? continue
+        let name = parts[0].slice(0, at).trim()
+        let isGone = parts.any(fn(part) { part.lower().startsWith("max-age=") && (part.slice(8).toInt() ?? 1) <= 0 })
+        if isGone { cookies.remove(name) } else { cookies[name] = parts[0].slice(at + 1).trim() }
+    }
+    var all: list<string> = []
+    for name, value in cookies { all.push(name + "=" + value) }
+    all.join("; ")
+}
+
 fn http.send(call: http.Call): http.Response fails http.Failed {
     @client_settings(call)
     let problem: string = @value(@client_problem(call))

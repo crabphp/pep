@@ -51,6 +51,17 @@ $folder = files(['a.pep' => $handle . <<<'PEP'
         assert http.send(http.Call { url: server.address, headers: [long] })?.status == 431
         assert http.get(server.address)?.status == 200
     }
+    test "cookies and the process" {
+        let give = fn(cookies: list<http.Header>): http.Response { http.Response { headers: [http.Header { name: "X-A", value: "a=1" }] + cookies } }
+        let first = http.cookiesOf(give([http.setCookie("a", "x y;", 60), http.setCookie("b", "2", 60), http.Header { name: "set-cookie", value: "c = d=e ; Path=/" }]))
+        assert first == "a=x%20y%3B; b=2; c=d=e"
+        assert http.cookie(http.Request { head: http.makeHead(["Cookie": first]) }, "a") == "x y;"
+        assert http.cookiesOf(give([http.setCookie("b", "", 0), http.setCookie("a", "3", 60), http.Header { name: "Set-Cookie", value: "broken" }]), first) == "a=3; c=d=e"
+        assert http.cookiesOf(give([])) == "" && http.cookiesOf(give([]), first) == first
+        let server = http.start(fn(_) { http.text("{program.processId()}") }, http.Settings {}, 2)
+        assert server.processes.contains(http.get(server.address)?.body.toInt() ?? 0)
+        assert !server.processes.contains(program.processId())
+    }
     test "a file" {
         file.write(program.args()[0], "0123456789".repeat(100_000))?
         let send = fn(request: http.Request): http.Response { http.file(program.args()[0]) catch { _ -> http.Response { status: 404 } } }
@@ -88,7 +99,7 @@ $folder = files(['a.pep' => $handle . <<<'PEP'
         assert seen.len > 1
     }
     PEP]);
-same('a server in a test, whose words nobody needs', ["ok      what it answers itself\nok      a file\nok      two, and one that is stopped\nok      what is shared\nok      many workers\n5 of 5 tests passed\n", '', 0], execute([$pep, 'test', "{$folder}/a.pep", "{$folder}/sent"]));
+same('a server in a test, whose words nobody needs', ["ok      what it answers itself\nok      cookies and the process\nok      a file\nok      two, and one that is stopped\nok      what is shared\nok      many workers\n6 of 6 tests passed\n", '', 0], execute([$pep, 'test', "{$folder}/a.pep", "{$folder}/sent"]));
 
 // Nothing is left, however the test ends.
 

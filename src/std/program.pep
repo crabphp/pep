@@ -31,6 +31,9 @@ fn program.env(name: string): string? {
     none
 }
 
+// The number that Linux gave this process. In a request it is that of the worker which answers it.
+fn program.processId(): int { @call(39, 0, 0, 0) }
+
 // All that comes in on standard input, up to its end, whatever bytes it has.
 fn program.input(): string {
     let text = @scratch(16)
