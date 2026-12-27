@@ -446,10 +446,7 @@ fn @http_unquoted(from: int, start: int, end: int): int {
 fn http.serve(address: string, handle: fn(http.Request): http.Response, settings: http.Settings = http.Settings {}) fails http.CannotListen { @http_serve(address, @word(handle), settings)? }
 
 fn @http_serve(address: string, handle: int, settings: http.Settings) fails http.CannotListen { // ASYNC: @async_is_no_server() // ASYNC: @async_end()
-    if settings.bodyLimit < 0 || settings.bodyLimit > 104857600 { // BODIES: if !@bodies_fit(settings) {
-        @stop(@place(@word("")), @word("The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is {settings.bodyLimit}.")) // BODIES: }
-    }
-    @http_check_stop_limit(settings)
+    @http_check(settings)
     let place = @http_address(@word(address))
     if place < 0 { fail http.CannotListen { address: address, problem: "write it like 127.0.0.1:8080" } }
     let given = @http_given(place)
@@ -470,7 +467,11 @@ fn @http_serve(address: string, handle: int, settings: http.Settings) fails http
     @http_watch(listener, handle, settings, if given > 0 { @call(110, 0, 0, 0) } else { 0 })
 }
 
-fn @http_check_stop_limit(settings: http.Settings) { // BODIES: @bodies_check(settings)
+// The same for http.serve and http.start.
+fn @http_check(settings: http.Settings) { // BODIES: @bodies_check(settings)
+    if settings.bodyLimit < 0 || settings.bodyLimit > 104857600 { // BODIES: if !@bodies_fit(settings) {
+        @stop(@place(@word("")), @word("The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is {settings.bodyLimit}.")) // BODIES: }
+    }
     if settings.stopLimit < 1 || settings.stopLimit > 3600 {
         @stop(@place(@word("")), @word("The stopLimit of a server can be 1 to 3600 seconds. This one is {settings.stopLimit}."))
     }

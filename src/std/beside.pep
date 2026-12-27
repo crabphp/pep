@@ -12,10 +12,7 @@ struct http.Server { address: string, processes: list<int> }
 fn http.start(handle: fn(http.Request): http.Response, settings: http.Settings = http.Settings {}, workers: int = 1): http.Server { // ASYNC: @async_finish()
     if @get(46) != @get(45) { @stop(@place(@word("")), @word("A request cannot start a server. Start it in the script or in the test.")) }
     if workers < 1 || workers > 64 { @stop(@place(@word("")), @word("A server beside a program can have 1 to 64 workers. This one has {workers}.")) }
-    if settings.bodyLimit < 0 || settings.bodyLimit > 104857600 {
-        @stop(@place(@word("")), @word("The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is {settings.bodyLimit}."))
-    }
-    @http_check_stop_limit(settings)
+    @http_check(settings)
     // 127.0.0.1 and the port 0, for which Linux takes a free one.
     let listener = @http_listen(2130706433 * 65536)
     if listener < 0 { @stop(@place(@word("")), @word("Linux gives no port for a server, with error {-listener}.")) }
