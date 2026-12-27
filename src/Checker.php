@@ -105,6 +105,9 @@ class Checker
     /** @var array<string, array<string, Type>> What each function without a name remembers, by the name of the function, if it is anything. */
     protected array $remembering = [];
 
+    /** @var ?\Closure(): list<Node> The statements behind the one that is looked at, in the same block. */
+    private ?\Closure $after = null;
+
     /** The variable whose first value this is. */
     private ?string $declaring = null;
 
@@ -693,11 +696,11 @@ class Checker
         }
         if ($name->name === 'map') {
             if (count($name->of) !== 2) {
-                throw new Problem($name->position, 'A map needs the types of its keys and of its values.', 'map<string, int>');
+                throw new Problem($name->position, 'A map needs the types of its keys and of its values.', 'map<string, ...>');
             }
             $key = $this->type($name->of[0]);
             if ($key !== Type::string() && $key !== Type::int() && !$key->isParameter) {
-                throw new Problem($name->of[0]->position, "A key is a `string` or an `int`, and not {$key->described()}.", $key === Type::float() ? 'map<string, int>' : null);
+                throw new Problem($name->of[0]->position, "A key is a `string` or an `int`, and not {$key->described()}.", $key === Type::float() ? 'map<string, ...>' : null);
             }
 
             return Type::map($key, $this->type($name->of[1]));
@@ -728,8 +731,8 @@ class Checker
             'float', 'double', 'real', 'decimal', 'number', 'f64' => 'float',
             'bool', 'boolean' => 'bool',
             'string', 'str' => 'string',
-            'list', 'array', 'vec' => 'list<int>',
-            'dict', 'hash', 'object', 'hashmap' => 'map<string, int>',
+            'list', 'array', 'vec' => 'list<...>',
+            'dict', 'hash', 'object', 'hashmap' => 'map<string, ...>',
             'function', 'func', 'callable', 'closure' => 'fn(int): string',
             'never', 'noreturn' => 'fn usage(): never {',
             default => $this->program?->elsewhere($name->name, $name->position),
@@ -953,17 +956,17 @@ class Checker
     }
 
     /**
-     * What to write as the type of a parameter, from what is asked of it: the one struct with these fields, three dots where
-     * it can be no number, and else an `int`.
+     * What to write as the type of a parameter or a variable, from what is asked of it: the one struct with these fields, and
+     * else three dots.
+     *
+     * @param bool $isOwn Whether only a struct of the program can be meant, and none of the library.
      */
-    protected function guessed(string $name, Block $body): string
+    protected function guessed(string $name, Block $body, bool $isOwn = false): string
     {
-        $fields = $methods = [];
-        $look = static function (mixed $node) use (&$look, &$fields, &$methods, $name): void {
+        $fields = [];
+        $look = static function (mixed $node) use (&$look, &$fields, $name): void {
             if ($node instanceof Field && $node->object instanceof Name && $node->object->name === $name) {
                 $fields[$node->name] = true;
-            } elseif ($node instanceof MethodCall && $node->object instanceof Name && $node->object->name === $name) {
-                $methods[$node->method] = true;
             }
             foreach (is_array($node) ? $node : ($node instanceof Node ? get_object_vars($node) : []) as $part) {
                 $look($part);
@@ -971,9 +974,10 @@ class Checker
         };
         $look($body);
         if ($fields === []) {
-            return $methods === [] ? 'int' : '...';
+            return '...';
         }
-        $fitting = array_filter($this->structs, static fn(?Type $type): bool => $type !== null && array_diff_key($fields, $type->fields) === []);
+        // Names of the library start with a small letter, as `http.Header`.
+        $fitting = array_filter($this->structs, static fn(?Type $type): bool => $type !== null && !($isOwn && $type->name[0] >= 'a') && array_diff_key($fields, $type->fields) === []);
 
         return count($fitting) === 1 ? array_key_first($fitting) : '...';
     }
@@ -1031,6 +1035,7 @@ class Checker
                 $this->problems[] = new Problem($statement->position, 'This is never reached.');
                 break;
             }
+            $this->after = static fn(): array => array_slice($block->statements, $index + 1);
             try {
                 $given = $this->statement($statement, $wants && $index === $last, $expected);
                 $type = $type !== Type::never() || ($runs && !$isOver) ? $given : $type;
@@ -1241,6 +1246,8 @@ class Checker
         $outside = $this->declaring;
         $this->declaring = $node->name;
         $before = count($this->problems);
+        $after = $this->after;
+        $guessed = fn(): string => $this->guessed($node->name, new Block($node->position, $after()), true);
         try {
             $given = $node->type === null ? null : $this->type($node->type);
             $type = $given;
@@ -1248,10 +1255,12 @@ class Checker
             if ($given !== null && $given !== $type) {
                 throw new Problem($node->value->position, "`{$node->name}` is {$given->described()}, but this is {$type->described()}.", self::convert($given, $type, $node->value));
             }
-            $this->problems = [...array_slice($this->problems, 0, $before), ...array_map(static fn(Problem $problem): Problem => Habits::typeOfVariable($node, $problem), array_slice($this->problems, $before))];
         } catch (Problem $problem) {
-            throw Habits::typeOfVariable($node, $problem);
+            throw Habits::typeOfVariable($node, $problem, $guessed);
         } finally {
+            foreach (array_slice($this->problems, $before, null, true) as $index => $problem) {
+                $this->problems[$index] = Habits::typeOfVariable($node, $problem, $guessed);
+            }
             $this->declaring = $outside;
             $this->declare($node->name, $node->position, $type, $node->changes, $node);
         }
@@ -2316,13 +2325,29 @@ class Checker
             $type = Type::nothing();
         } else {
             if ($node instanceof MatchOn) {
-                throw new Problem($position ?? $node->position, "This arm gives {$else->described()}, and those before it {$then->described()}.", $then->isNumber() && $else->isNumber() ? 'let x: float = match ... {' : (self::areSqlAndText($then, $else) ? 'let x: mysql.Sql = match ... {' : null));
+                throw new Problem($position ?? $node->position, "This arm gives {$else->described()}, and those before it {$then->described()}.", ...self::typeOfBoth($node, $then, $else));
             }
-            throw new Problem($node->position, "One side of this `if` is `{$then->name}` and the other `{$else->name}`.", self::areSqlAndText($then, $else) ? 'let x: mysql.Sql = if ... {' : $this->floatOf($then === Type::int() ? $node->then : $node->else, $then, $else));
+            throw new Problem($node->position, "One side of this `if` is `{$then->name}` and the other `{$else->name}`.", ...self::areSqlAndText($then, $else) ? self::typeOfBoth($node, $then, $else) : [$this->floatOf($then === Type::int() ? $node->then : $node->else, $then, $else)]);
         }
         $this->types[$node] = $type;
 
         return $type;
+    }
+
+    /**
+     * The type to write for what gives one of these two, if there is one that takes both.
+     *
+     * @return array{write?: string, type?: string, of?: Position}
+     */
+    private static function typeOfBoth(IfElse|IfLet|MatchOn $node, Type $then, Type $else): array
+    {
+        $type = match (true) {
+            $then->isNumber() && $else->isNumber() => 'float',
+            self::areSqlAndText($then, $else) => 'mysql.Sql',
+            default => null,
+        };
+
+        return $type === null ? [] : ['write' => "let value: {$type} = " . ($node instanceof MatchOn ? 'match' : 'if') . ' ... {', 'type' => $type, 'of' => $node->position];
     }
 
     /** What to write in the side of an `if` that is an int, when the other is a float. */
@@ -2358,7 +2383,7 @@ class Checker
             $node instanceof OrElse => $this->orElse($node, $expected),
             $node instanceof Nothing && $this->isSqlValue($expected) => Type::maybe(Type::string()),
             $node instanceof Nothing => $expected?->inner !== null ? $expected : throw ($expected === null || !$expected->hasValue() || $expected === Type::anything()
-                ? new Problem($node->position, '`none` alone does not tell what is missing. Write the type.', 'let note: string? = none')
+                ? new Problem($node->position, '`none` alone does not tell what is missing. Write the type.', 'let value: ...? = none', type: '...?')
                 : new Problem($node->position, "Here has to be {$expected->described()}, and `none` is only for a type with a `?`.")),
             $node instanceof VariantOf => $this->variantOf($node, $expected),
             $node instanceof Propagate => $this->propagate($node, $expected),
@@ -2655,11 +2680,13 @@ class Checker
                 throw self::severalTypes($node, $item, $type->described());
             }
             if ($type !== $item) {
-                throw new Problem($value->position, "This list has {$item->described()} in it, and this is {$type->described()}.", $expected === null && self::areSqlAndText($item, $type) ? 'let parts: list<mysql.Sql> = [...]' : self::convert($item, $type, $value));
+                throw new Problem($value->position, "This list has {$item->described()} in it, and this is {$type->described()}.", ...$expected === null && self::areSqlAndText($item, $type)
+                    ? ['write' => 'let parts: list<mysql.Sql> = [...]', 'type' => 'list<mysql.Sql>', 'of' => $node->position]
+                    : [self::convert($item, $type, $value)]);
             }
         }
         if ($item === null) {
-            throw new Problem($node->position, 'An empty list or map does not tell what goes in it. Write the type.', 'let names: list<string> = []');
+            throw new Problem($node->position, 'An empty list or map does not tell what goes in it. Write the type.', 'let value: list<...> = []', type: 'list<...>');
         }
 
         return Type::list($item);
@@ -3613,7 +3640,7 @@ class Checker
             }
         }
         if ($result === Type::anything()) {
-            $result = $expected ?? throw new Problem($node->position, "`{$node->function}` has to know what to give. Write the type.", "let value: User = {$node->function}(...)" . ($signature->fails === [] ? '' : '?'));
+            $result = $expected ?? throw new Problem($node->position, "`{$node->function}` has to know what to give. Write the type.", "let value: ... = {$node->function}(...)" . ($signature->fails === [] ? '' : '?'), type: '...');
             if ($node->function === 'json.read' || $node->function === '@json_read_all') {
                 $this->needJson($result, $node->position);
             }

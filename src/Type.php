@@ -104,6 +104,12 @@ final class Type
         return self::$simple['any failure'] ??= new self('?', failures: []);
     }
 
+    /** What a message writes for a type that only the author knows. */
+    public static function unknown(): self
+    {
+        return self::$simple['...'] ??= new self('...', isParameter: true);
+    }
+
     /** @return array<string, self> The errors that this stands for, or the `E` itself where that can be any. */
     public function errors(): array
     {

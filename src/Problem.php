@@ -13,6 +13,10 @@ final class Problem extends \Exception
         public readonly ?string $write = null,
         /** Whether it only comes from another mistake, which is told as well. */
         public readonly bool $isFollowUp = false,
+        /** The type that has to be written on a `let`, with `...` for what nobody but the author knows. */
+        public readonly ?string $type = null,
+        /** For which value that is, if it is not what is at this place. */
+        public readonly ?Position $of = null,
     ) {
         parent::__construct($message);
     }

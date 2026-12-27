@@ -252,7 +252,7 @@ let x: list<int> = mysql.query("select id from t where id = {id}")' => [2, 32, '
 let x: list<int> = mysql.query("select ?", E.A)' => [2, 44, '`E` is an enum with data, which has no usual form in JSON. Put it into a struct of your own.', null],
     'let x: list<list<int>> = mysql.query("select 1")' => [1, 26, 'A row cannot become a `list<int>`. It can be a struct with a field for each column.', null],
     'let x: int = mysql.query("select 1")' => [1, 14, '`mysql.query` gives a list, and this is to be an `int`.', 'list<int>'],
-    'let x = mysql.query("select 1")' => [1, 9, '`mysql.query` has to know what to give. Write the type.', 'let value: User = mysql.query(...)'],
+    'let x = mysql.query("select 1")' => [1, 9, '`mysql.query` has to know what to give. Write the type.', 'let x: ... = mysql.query("select 1")'],
     'let x: int = mysql.one("select 1")' => [1, 14, '`mysql.one` can fail with `mysql.NoRow`. Pass that on with `?`, or handle it with `catch`.', 'mysql.one(...)?'],
 ];
 foreach ($refusals as $source => $expected) {

@@ -312,7 +312,7 @@ modes('all problems and memory', "struct P { t: string, l: list<int> = [] }\nvar
 modes('JSON and memory', "struct P { t: string, l: list<string> = [\"d\"] }\nvar all: list<P> = []\nfor i in 0..50 { let p: P = json.read(\"\\{\\\"t\\\":\\\"a{i}\\\\n\\\"\\}\") catch { _ -> P { t: \"\" } }\n all.push(p) }\nvar text = json.write(all)\nall = []\nlet again: list<P> = json.read(text)?\ntext = \"\"\nprint(json.write(again[49]) + again[7].t)", "{\"t\":\"a49\\n\",\"l\":[\"d\"]}a7\n\n");
 same('names', ["1 ab\n", '', 0], program("let error = 1\nlet ok = error == 2\n    || error == 1\n    && true\nprint(\"{error} \" + if ok { \"ab\" } else { \"\" })"));
 foreach ([
-    'let x = json.read("1")?' => [[1, 9, '`json.read` has to know what to give. Write the type.', 'let value: User = json.read(...)?']],
+    'let x = json.read("1")?' => [[1, 9, '`json.read` has to know what to give. Write the type.', 'let x: ... = json.read("1")?']],
     'let x: int = json.read("1")' => [[1, 14, '`json.read` can fail with `json.Invalid`. Pass that on with `?`, or handle it with `catch`.', 'json.read(...)?']],
     'let json = 1' => [],
     "fn h(r: http.Request): string { \"\" }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[2, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is a `fn(http.Request): string`.', 'fn h(request: http.Request): http.Response {']],

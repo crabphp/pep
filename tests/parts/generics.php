@@ -381,8 +381,8 @@ $folder = files(['bad.pep' => $bad] + $files);
 same('mistakes over several files', [
     '3: `db.Index` does not work with `K` as `Link`. In line 6 of db.pep: A key is a `string` or an `int`, and not `Link`.',
     '4: `db.save` does not work with `T` as a `list<Link>`. In line 13 of db.pep: A `list<Link>` has a function in it, which is code and nothing to write down. Leave it out, in a struct of its own.',
-    '5: `db.Page` takes 1 type in `< >`. Write: db.Page<int>',
-    '6: Nothing here says what `T` of `db.Loaded` is. Write the type on the `let`. Write: let value: db.Loaded<int> = db.Loaded...',
+    '5: `db.Page` takes 1 type in `< >`. Write: db.Page<...>',
+    '6: Nothing here says what `T` of `db.Loaded` is. Write the type on the `let`. Write: let y: db.Loaded<...> = db.Loaded.Missing',
 ], array_map(
     static fn(Pep\Problem $p): string => str_replace("{$folder}/", '', "{$p->position->line}: {$p->getMessage()}" . ($p->write === null ? '' : " Write: {$p->write}")),
     (new Compiler($bad, "{$folder}/bad.pep"))->check(),

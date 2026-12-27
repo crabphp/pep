@@ -170,7 +170,7 @@ foreach ([
     'let f: fn(int): int fails User = double' => '1:27 `User` is a struct, not an error. Write: error User',
     'fn a(): fn(int): int fails Bad { risky }' => '1:9 This `fails` could be of either function. Put the type of the one that is given back in parentheses: with the `fails` if that one can fail, and without it if this function does. Write: fn a(): (fn(int): int fails Bad) {',
     // Without a name.
-    'let f = fn(x) { x }' => '1:12 Nothing here says what `x` is, so it needs a type. Write: x: int',
+    'let f = fn(x) { x }' => '1:12 Nothing here says what `x` is, so it needs a type. Write: x: ...',
     'let f = fn(x: int) { x }' => '1:22 This value is not used. To give it back, the function needs a result type. Write: ): int {',
     'let f = fn(x: int): string { x }' => '1:30 This function gives back a `string`, not an `int`.',
     'let f = fn(x: int): int { print(x) }' => '1:27 This function must give back an `int`, but it can end here without one.',
@@ -200,7 +200,7 @@ foreach ([
     "{$l}let a = l.map(fn(x) { if x > 1 { return }\n 3 })" => '2:34 This function must give back an `int`.',
     "{$l}let a = l.map(fn(x) { if x > 1 { return }\n print(x) })" => '2:34 This function has to give a value, and here it ends without one. Write: return ...',
     "{$l}let a = l.map(fn(x) { if x > 1 { return 3 }\n print(x) })" => '3:2 This function must give back an `int`, but it can end here without one.',
-    "{$l}let a = l.map(fn(x) { return [] })" => '2:30 An empty list or map does not tell what goes in it. Write the type. Write: let names: list<string> = []',
+    "{$l}let a = l.map(fn(x) { return [] })" => '2:30 An empty list or map does not tell what goes in it. Write the type. Write: let value: list<...> = []',
     "{$l}async.start(fn() { if l.len > 1 { return }\n print(1) })" => '2:35 A piece of work has to give something, as that is what is waited for. Give `true` when it only does something, here and at its end. Write: return true',
     "{$l}let a = l.filter(double)" => '2:18 The function for `filter` gives a `bool`, and this is a `fn(int): int`. Write: filter(fn(x) { x == ... })',
     "{$l}let a = l.filter(fn(x) { x })" => '2:26 This function gives back a `bool`, not an `int`.',
