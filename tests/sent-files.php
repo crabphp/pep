@@ -153,6 +153,27 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     same("{$how}: several at once", ['Hello', true, '<b>small</b>', (string) strlen($large), 204, '', true, 65537, 'Hello', null], $all);
     same("{$how}: HTTP/1.0 closes after it", true, (static function () use ($port, $large): bool { fwrite($s = connect($port), "GET /large HTTP/1.0\r\n\r\n"); return str_ends_with((string) stream_get_contents($s), "\r\n\r\n{$large}"); })());
 
+    // Behind a large file one that waits, and then another file: that goes on when there is room for it, whatever the first one has left behind.
+    $socket = connect($port);
+    stream_set_timeout($socket, 3);
+    fwrite($socket, $get('/large') . $get('/small.html?late') . $get('/large') . $get('/hello', "Connection: close\r\n"));
+    same("{$how}: a file, one that waits, and a file", [true, '<b>small</b>', true, 'Hello'], [response($socket)[2] === $large, (response($socket) ?? [2 => null])[2], (response($socket) ?? [2 => null])[2] === $large, (response($socket) ?? [2 => null])[2]]);
+    // Or answers for which there is no room, while the next request waits already. The client takes a little at a time and the
+    // last piece of the file is half a megabyte, so the room is small when that is gone.
+    $right = 0;
+    for ($i = 0; $i < 10; $i++) {
+        $socket = connect($port);
+        stream_set_timeout($socket, 3);
+        fwrite($socket, $get('/large', 'Range: bytes=0-' . (16 << 20) - 1 . "\r\n") . str_repeat($get('/65536'), 15) . $get('/small.html?late') . $get('/hello', "Connection: close\r\n"));
+        for ($length = 0, $end = ''; ($more = (string) fread($socket, 65_536)) !== ''; $end = substr($end . $more, -20)) {
+            $length += strlen($more);
+            usleep($length > 8 << 20 ? 300 : 0);
+        }
+        $right += $length > (16 << 20) + 15 * 65_536 && str_ends_with($end, "\r\n\r\nHello") ? 1 : 0;
+        fclose($socket);
+    }
+    same("{$how}: a file, small ones without room, and one that waits", 10, $right);
+
     // Clients that read slowly are in nobody's way, and those that leave take nothing with them.
     $slow = [];
     for ($i = 0; $i < 20; $i++) {

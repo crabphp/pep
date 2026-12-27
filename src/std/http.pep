@@ -1015,8 +1015,13 @@ fn @http_ready(s: int, socket: int, events: int) {
         @http_send_rest(s, c, socket)
         return
     }
-    // FILES: if @load(c + 96) != 0 { @http_send_rest(s, c, socket) }
-    // FILES: if @load(c) == 0 || @load(c + 96) != 0 { return } // OPEN: if @load(c + 64) != 0 && @open_is_left(s, @load(c + 64), socket) { // OPEN: @http_close(s, socket) // OPEN: return }
+    // The same for a file. When that was the last of it, the next requests may be at work by now, or wait for room themselves. This event says
+    // nothing about those.
+    // FILES: if @load(c + 96) != 0 {
+    // FILES: @http_send_rest(s, c, socket)
+    // FILES: return
+    // FILES: }
+    // OPEN: if @load(c + 64) != 0 && @open_is_left(s, @load(c + 64), socket) { // OPEN: @http_close(s, socket) // OPEN: return }
     if @load(c + 64) != 0 {
         // Its request is not answered yet. When the client is gone, nobody wants the answer any more;
         // else there is the next request already, and Linux would say so again and again.
@@ -1242,7 +1247,8 @@ fn @http_go_on(s: int, c: int, socket: int) {
     } else {
         @store(c + 48, @load(s + 72) + 60)
     } // BODIES: if @load(s + 2400) != 0 { @bodies_go_on(s, c, socket) }
-    // It may be closed by now, or wait again.
+    // It may be closed by now, or wait again, also for room for the next file.
+    // FILES: if @load(c + 96) != 0 { return }
     if @load(c + 72) == 1 && @load(c + 64) == 0 && @load(c + 24) == 0 {
         @store(c + 72, 0)
         @http_events(s, 3, socket, 1)
