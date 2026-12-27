@@ -56,6 +56,31 @@ modes('each use has types of its own', <<<'PEP'
 
     TEXT);
 
+// On the left of a `??` it is what all of it has to be, or else what stands on the right.
+modes('what may be missing', <<<'PEP'
+    struct Link { url: string, n: int = 5 }
+    fn first<T>(text: string): T? { json.read(text) catch { _ -> none } }
+    fn given<T, E>(text: string, or: fn(): int fails E): T? fails E { if text == "" { or()? }
+    first(text) }
+    fn link(text: string): Link { first(text) ?? Link { url: "none" } }
+    fn links(text: string): list<Link> { first(text) ?? [] }
+    fn early(text: string): int {
+        let found: int = first(text) ?? return -1
+        found
+    }
+    let a: int = first("5") ?? 0
+    let b = first("x") ?? 7
+    let c = first("x") ?? first("8") ?? 0
+    let d: float = first("x") ?? first("2") ?? 0.5
+    let e: string? = first("x") ?? none
+    let f: int = given("9", fn() { 1 }) ?? 0
+    print("{a} {b} {c} {d} {e ?? "none"} {f} {first("1.5") ?? 0.5} {(first("3") ?? 0) + 1}")
+    print("{link("x").url} {link('{"url":"/a"}').n} {links("x").len} {links('[{"url":"/a"}]').len} {early("6")} {early("x")}")
+    let g: int = json.read("null")? ?? 4
+    let h = json.read("4") catch { _ -> none } ?? 0
+    print(g == h)
+    PEP, "5 7 8 2.0 none 9 1.5 4\nnone 5 0 1 6 -1\ntrue\n");
+
 // Each calls itself or others, and gets what it needs from what is expected or from the other values.
 modes('what the types are', <<<'PEP'
     struct Tree<T> { value: T, below: list<Tree<T>> = [] }

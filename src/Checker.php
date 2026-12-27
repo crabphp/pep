@@ -2137,7 +2137,7 @@ class Checker
 
     private function orElse(OrElse $node, ?Type $expected): Type
     {
-        $type = $this->value($node->value, $node->value instanceof OrElse ? $expected : null);
+        $type = $this->value($node->value, $this->expectedBefore($node, $expected));
         if ($type->inner === null) {
             $fails = $this->failsOf($node->value);
             throw new Problem($node->position, $fails === [] ? "This is {$type->described()}, and always there. Remove the `??`." : 'A failure is handled with `catch`. `??` is for what may be missing.');
@@ -2161,6 +2161,43 @@ class Checker
         }
 
         return $type;
+    }
+
+    /**
+     * What is expected on the left of a `??`, where nothing but that can say what is there: what all of it has to be, or else what stands on
+     * the right. Null for all others, whose type would only be taken for one that may be missing.
+     */
+    private function expectedBefore(OrElse $node, ?Type $expected): ?Type
+    {
+        for ($first = $node->value; $first instanceof OrElse; $first = $first->value);
+        $last = $node->other->statements[0] ?? null;
+        if (($expected === null || !$expected->hasValue() || $expected === Type::anything()) && $last instanceof Expression && count($node->other->statements) === 1 && $this->isToldByResult($first)) {
+            $before = count($this->problems);
+            try {
+                $expected = $this->value($last);
+            } catch (Problem) {
+                // It is told when its turn comes.
+            }
+            array_splice($this->problems, $before);
+        }
+        if ($node->value instanceof OrElse || $expected === null || !$expected->hasValue() || $expected === Type::anything()) {
+            return $node->value instanceof OrElse ? $expected : null;
+        }
+
+        return match (true) {
+            !$this->isToldByResult($first) => null,
+            $expected->inner !== null => $expected,
+            default => Type::maybe($expected),
+        };
+    }
+
+    /** Whether it gives whatever is expected, as `json.read` does, and nothing in the call says what that is. */
+    protected function isToldByResult(Expression $node): bool
+    {
+        return match (true) {
+            $node instanceof Propagate, $node instanceof CatchFailures => $this->isToldByResult($node->call),
+            default => $node instanceof Call && in_array($node->function, ['json.read', 'mysql.one'], true),
+        };
     }
 
     private function match(MatchOn $node, bool $wants, ?Type $expected): Type

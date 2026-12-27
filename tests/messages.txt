@@ -3850,3 +3850,21 @@ Write: json.Invalid
 let c: http.get = 1
 ----
 1:8 There is no type `get` in `http`. It has `Request`, `Header`, `Response`, `Settings`, `End`, `Upload`, `Client`, `Mistake`, `CannotListen`, `Piece`, `Folder`, `Call`, `Reason`, `Failed` and `Server`.
+====
+# On the left of a `??`, where neither side says it, and where they differ.
+fn first<T>(text: string): T? { json.read(text) catch { _ -> none } }
+fn same<T>(x: T): T { x }
+fn a() { let a = first("5") ?? return }
+let b = first("5") ?? []
+let c: string = first("5") ?? 0
+let d: int = same(5) ?? 0
+let e: int = json.read("5") ?? 0
+----
+3:18 Nothing here says what `T` of `first` is. Write the type on the `let`.
+Write: let value: ...? = first(...)
+4:9 Nothing here says what `T` of `first` is. Write the type on the `let`.
+Write: let value: ...? = first(...)
+5:31 On the left of `??` is a `string?`, and this is an `int`.
+6:22 This is an `int`, and always there. Remove the `??`.
+7:14 `json.read` can fail with `json.Invalid`. Pass that on with `?`, or handle it with `catch`.
+Write: json.read(...)?

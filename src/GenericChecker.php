@@ -273,6 +273,11 @@ final class GenericChecker extends Checker
         return isset($this->chosen[$call]) && !isset($this->callees[$call]) ? $this->functions[$this->chosen[$call]]->fails : parent::failsOf($call);
     }
 
+    protected function isToldByResult(Expression $node): bool
+    {
+        return parent::isToldByResult($node) || ($node instanceof Call && $this->isGeneric($node) && $this->generics->needsExpected($node->function));
+    }
+
     protected function isWritten(Expression $node): bool
     {
         return parent::isWritten($node) || (($node instanceof VariantOf || $node instanceof StructOf) && $this->generics->canBeOther($node));

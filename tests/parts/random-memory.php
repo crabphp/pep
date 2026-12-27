@@ -78,7 +78,13 @@ final class RandomMemory
         last
         } } }
         fn levels<T>(w: Way<T>): list<Way<T>> { match w { Many { of } -> of, _ -> [w, Way.Gone] } }
-        fn reread<T>(x: T): T { json.read(json.write(x)) catch { _ -> program.exit(7) } }
+        fn rest<T>(t: string): T? { json.read(t) catch { _ -> none } }
+        fn reread<T>(x: T): T {
+            let once = rest(json.write(x)) ?? x
+            let twice: T = rest("no") ?? rest(json.write(once)) ?? x
+            if once != twice { program.exit(7) }
+            json.read(json.write(twice)) catch { _ -> program.exit(7) }
+        }
         struct Gaps<T> { a: json.Field<T>, b: json.Field<T>, c: json.Field<list<T>>, o: string? }
         fn gapped<T>(x: T, y: T, o: string?): T {
         var g = Gaps { a: json.Field.Value { value: x }, b: json.Field.Missing, c: json.Field.Value { value: [y, x] }, o }
