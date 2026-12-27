@@ -28,7 +28,7 @@ final class Library
      * passwords are not here: a login takes as long for a name that is not there when it calls one for nothing.
      */
     public const array ONLY_GIVE = [
-        'crypto.random', 'crypto.same', 'crypto.sha256', 'crypto.sign', 'crypto.token', 'csv.line', 'file.exists', 'file.isFolder', 'file.isLink',
+        'crypto.code', 'crypto.random', 'crypto.same', 'crypto.sha256', 'crypto.sign', 'crypto.token', 'csv.asText', 'csv.line', 'file.exists', 'file.isFolder', 'file.isLink',
         'http.allValues', 'http.asked', 'http.askedAt', 'http.client', 'http.cookie', 'http.fields', 'http.file', 'http.header', 'http.headerOf', 'http.headers', 'http.isOk', 'http.isStream', 'http.json', 'http.makeHead', 'http.makeRequest', 'http.mistake', 'http.passOn', 'http.pieces', 'http.readValues', 'http.redirect', 'http.setCookie', 'http.static', 'http.stream', 'http.text', 'http.uploads', 'http.values',
         'json.changed', 'json.isThere', 'json.rawOf', 'json.valid', 'json.valueOf', 'json.write', 'mysql.inTransaction', 'mysql.raw', 'program.args', 'program.env', 'program.readOptions', 'program.stopping', 'shared.count', 'shared.left', 'shared.text', 'test.output', 'time.date', 'time.from', 'time.iso', 'time.microseconds', 'time.milliseconds', 'time.now', 'time.read', 'time.text', 'url.origin', 'url.query', 'url.sameOrigin', 'url.text',
     ];

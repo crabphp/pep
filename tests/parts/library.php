@@ -561,6 +561,8 @@ foreach ([
     'print(http.makeRequest(http.Call { url: "nowhere" }).path)' => 'test.pep:1:7  An address starts with https:// or http://, and this one is `nowhere`.',
     'print(http.makeRequest(http.Call { url: "/", uploads: [http.Upload { name: "a", file: "b", body: "" }] }).path)' => 'test.pep:1:7  A call with `uploads` needs a `method` that sends a body, such as "POST".',
     'print(http.redirect("/", 200).status)' => 'test.pep:1:7  200 is no status of a redirect. Use 301, 302, 303, 307 or 308.',
+    'print(crypto.code(0))' => 'test.pep:1:7  The length of `crypto.code` can be 1 to 1000. This one is 0.',
+    'print(crypto.code(8, "a"))' => 'test.pep:1:7  `crypto.code` chooses from the letters that it gets, and needs at least two.',
     'print(crypto.random(6, 1))' => 'test.pep:1:7  crypto.random needs the smaller number first.',
     "let n = 1\nprint(crypto.random(-9223372036854775807, 9223372036854775807))" => 'test.pep:2:7  This result does not fit in an int.',
     "var a = [1]\nlet n = time.now()\na.insert(5, n)" => 'test.pep:3:3  There is no place 5 in this list, whose `len` is 1.',

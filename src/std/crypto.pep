@@ -36,6 +36,15 @@ fn crypto.random(first: int, last: int): int {
     }
 }
 
+// So many characters by chance, each of `letters` as likely as any other: for a short link, a voucher or a code in a mail. A short one can be found
+// by trying, which a crypto.token cannot.
+fn crypto.code(length: int, letters: string = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"): string {
+    let all = letters.chars()
+    if length < 1 || length > 1000 { @stop(@place(@word("")), @word("The length of `crypto.code` can be 1 to 1000. This one is {length}.")) }
+    if all.len < 2 { @stop(@place(@word("")), @word("`crypto.code` chooses from the letters that it gets, and needs at least two.")) }
+    (0..length).map(fn(_) { all[crypto.random(0, all.len - 1)] }).join("")
+}
+
 // 64 hexadecimal digits.
 fn crypto.sha256(text: string): string { @crypto_hex(@sha256(@word(text) + 16, text.len), 32) }
 

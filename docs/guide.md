@@ -11,6 +11,8 @@ print(-7 % 3)        // -> -1
 print(2 > 1)         // -> true
 ```
 
+**Your first web app:** read [text](#text), [structs](#structs), [missing values](#missing-values), [functions as values](#functions-as-values) and [failures](#failures), then [a web server](#a-web-server) with its [settings](#settings) and [forms](#forms-and-uploads), [MySQL](#mysql), [transactions](#transactions) and [passwords](#passwords-and-tokens), then [tests](#tests) and [testing a handler](#testing-a-handler), and at last [running it for real](#running-it-for-real). Look up the rest when you need it.
+
 ## Where to find what
 
 - [Types](#types), [variables](#variables), [operators](#operators): `let`, `var`, `const`, `==`, `&&`, `??`
@@ -24,9 +26,9 @@ print(2 > 1)         // -> true
 - [Tests](#tests): `test`, `assert`, `pep test`; [of commands](#testing-a-command): `test.run`, `test.start`, `test.output`, `test.wait`, `test.stop`, `test.kill`, `test.Process`; [waiting](#waiting-in-a-test): `test.until`; [the time](#the-time-in-a-test): `test.setTime`, `test.forward`
 - [More than one file](#more-than-one-file): `use`, `pub`
 - [Files](#reading-and-writing-files): `file.read`, `file.part`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; [piece by piece](#piece-by-piece): `file.create`, `file.put`, `file.finish`, `file.Writer`; `file.lock`, `file.unlock`
-- [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.Invalid`
+- [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.asText`, `csv.Invalid`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
-- [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
+- [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.code`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
 - [The program itself](#the-program-itself): `program.args`, `program.env`, `program.input`, `program.line`, `program.warn`, `program.exit`; [stopping](#a-script-that-runs-until-it-is-told-to-stop): `program.stopping`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`
 - [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`; [strict](#names-that-nobody-knows): `json.Mode`; [parts as they are](#parts-that-stay-as-they-are): `json.Raw`, `json.rawOf`
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.headers`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
@@ -1164,7 +1166,14 @@ test "the worker writes its file" {
 }
 ```
 
-The question can fail, such as with a `?` after `mysql.one` or `http.get`. That ends the waiting, and `test.until` fails with the same.
+The question can fail, such as with a `?` after `mysql.one` or `http.get`. That ends the waiting, and `test.until` fails with the same. So a second `?` stands behind `test.until`:
+
+```pep
+test "the third answer" {
+    let server = http.start(fn(_) { http.text("{shared.add("asked", 1, 60)}") })
+    test.until(fn() { http.get(server.address)?.body == "3" })?
+}
+```
 
 ### The time in a test
 
@@ -1392,6 +1401,12 @@ file.delete(path)?
 print(csv.line(["Tea, green", "2.50", "12\" ruler"]))    // -> "Tea, green",2.50,"12"" ruler"
 ```
 
+**A file that people open in a spreadsheet** can do something there: a cell that starts with `=`, `+`, `-`, `@`, a tab or the end of a line is a formula. `csv.asText(value)` puts a `'` before such a value, and leaves all others as they are. Use it for what strangers have written, such as a name, and not for your own numbers. `csv.line` does not do it by itself, as a program that reads the file gets the `'` too:
+
+```pep
+print(csv.line([csv.asText("=1+1"), csv.asText("Ada"), "-5"]))    // -> '=1+1,Ada,-5
+```
+
 ## Time
 
 A moment is an `int`: the seconds since the start of 1970, in UTC. So a difference is a plain `-`, and tomorrow is `+ 86400`.
@@ -1421,6 +1436,7 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 - A login that is quick for a name that does not exist tells which names do. So do the same work there and throw the result away: `crypto.hashPassword(given)`, and then the same failure as for a wrong password. In a test that is cheap as well, which checking against a fixed hash in the source is not.
 - `crypto.token()` is a text that nobody can guess, for a session or a link in a mail. Keep only its `crypto.sha256(token)` in the database.
 - `crypto.random(1, 6)` is any of these numbers.
+- `crypto.code(8)` is a short text of letters and digits for a link such as `/f/aB3xK9pQ`, and `crypto.code(6, "0123456789")` one of the letters that you give. Each comes as often as any other. Two can be the same, so let the column be `unique` and take another one after a `mysql.Duplicate`. Who tries long enough finds a short one: what has to stay secret is a `crypto.token()`.
 - `crypto.sign(text, key)` is an HMAC with SHA-256, for example of a webhook. Compare it with `crypto.same(a, b)`.
 
 | | Gives |
@@ -1428,6 +1444,7 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 | `crypto.sha256(text)` | 64 digits in hexadecimal, as `hash('sha256', $text)` in PHP |
 | `crypto.sign(text, key)` | the same, as `hash_hmac('sha256', $text, $key)` in PHP |
 | `crypto.token()` | 43 letters, digits, `-` and `_`: 32 random bytes in the base64 for addresses |
+| `crypto.code(length, letters)` | so many of the letters, 1 to 1000 |
 | `crypto.hashPassword(password)` | 60 characters that start with `$2y$` |
 | `crypto.random(first, last)` | an `int` |
 | `crypto.checkPassword(password, hash)`, `crypto.same(a, b)` | a `bool` |

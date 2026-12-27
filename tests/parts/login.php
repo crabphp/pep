@@ -121,6 +121,21 @@ same('a hash of another kind', ['', "test.pep:1:1  This hash was made with Argon
     print("{crypto.same("ab", "ab")} {crypto.same("ab", "ac")} {crypto.same("ab", "abc")} {crypto.same("", "")}")
     PEP);
 same('chance', "2000 43\ntrue\n5\ntrue false false true\n", $output);
+// A code: every letter comes as often as any other, also when there are 62 of them, and with letters of more than one byte.
+[$output, $errors, $status] = program(<<<'PEP'
+    fn most(count: int, letters: int, code: string): string {
+        var counts: map<string, int> = []
+        for letter in code.chars() { (counts[letter] ?? 0) += 1 }
+        let mean = count / letters
+        "{counts.len} {counts.values().all(fn(n) { n > mean * 8 / 10 && n < mean * 12 / 10 })}"
+    }
+    print(most(124000, 62, (0..124).map(fn(_) { crypto.code(1000) }).join("")))
+    print(most(20000, 4, (0..20).map(fn(_) { crypto.code(1000, "aé7-") }).join("")))
+    var seen: map<string, bool> = []
+    for i in 0..2000 { seen[crypto.code(8)] = true }
+    print("{seen.len} {crypto.code(8).len} {crypto.code(1).len} {crypto.code(6, "0123456789").toInt() != none}")
+    PEP);
+same('codes', ["62 true\n4 true\n2000 8 1 true\n", '', 0], [$output, $errors, $status]);
 modes('memory of all this', str_replace('HASH', $hash, <<<'PEP'
     var all: list<string> = []
     for i in 0..5 { all.push(crypto.sha256("a{i}") + crypto.sign("{i}", "k") + time.text(i * 86400)) }

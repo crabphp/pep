@@ -1619,7 +1619,7 @@ assert json.read("5") fails json.Invalid
 9:22 There is no error `Missing`.
 Write: error Missing
 10:8 `json.read` has to know what to give, and an `assert` does not say it. Call it in a function that does.
-Write: fn read(text: string): User fails json.Invalid { json.read(text)? }
+Write: fn read(text: string): ... fails json.Invalid { json.read(text)? }
 ====
 error NotFound
 fn find(id: int): int fails NotFound { fail NotFound }
@@ -3065,7 +3065,7 @@ Write: let other = csv.line((...))
 Write: let row: ... = csv.read("a,b", ["n", "p"])?
 6:1 There is no function `fputcsv`.
 Write: print(csv.line(...))
-7:1 There is no such thing in `csv`. It has `Invalid`, `fields`, `read` and `line`.
+7:1 There is no such thing in `csv`. It has `Invalid`, `fields`, `read`, `line` and `asText`.
 ====
 let link = url.parse("https://a")
 url.text(url.parse("https://a")?)
