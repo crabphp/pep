@@ -188,7 +188,9 @@ if (count($all) > 1) {
 proc_terminate($process);
 proc_close($process);
 
-// What a peak needed goes back to Linux: 200 requests at the same time, each with 1.9 MB of text while it waits.
+// What a peak needed goes back to Linux: 200 requests at the same time, 120 of them with 1.9 MB of text each while they wait, and the others with a
+// tenth of that. While it grows such a text takes 2.9 MB, so with 200 of them the worker had 570 MB.
+$isLarge = static fn(int $i): bool => $i % 5 < 3;
 [$port, $process] = $start('', "{$directory}/peak", ['taskset', '-c', processors()]);
 $sockets = [];
 for ($i = 0; $i < 200; $i++) {
@@ -197,12 +199,12 @@ for ($i = 0; $i < 200; $i++) {
 fwrite($sockets[0], $get('/peak?10'));
 response($sockets[0]);
 $atFirst = $memoryOf($process);
-foreach ($sockets as $socket) {
-    fwrite($socket, $get('/peak?30000'));
+foreach ($sockets as $i => $socket) {
+    fwrite($socket, $get($isLarge($i) ? '/peak?30000' : '/peak?3000'));
 }
 $right = $atPeak = 0;
 foreach ($sockets as $i => $socket) {
-    $right += (response($socket)[2] ?? '') === 'turned 1920000' ? 1 : 0;
+    $right += (response($socket)[2] ?? '') === ($isLarge($i) ? 'turned 1920000' : 'turned 192000') ? 1 : 0;
     if ($i % 20 === 0) {
         $atPeak = max($atPeak, $memoryOf($process));
     }

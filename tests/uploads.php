@@ -161,9 +161,19 @@ unset($stalled);
 usleep(50_000);
 // The largest that is possible, in files that are the worst for memory.
 $third = str_repeat("0123456789\n", 3_100_000);
-$body = "--B\r\nContent-Disposition: form-data; name=\"a\"; filename=\"a\"\r\n\r\n{$third}\r\n--B\r\nContent-Disposition: form-data; name=\"b\"; filename=\"b\"\r\n\r\n{$third}\r\n" . $form($third);
-same('100 MB in three files', [3, true, true, true], [count(json_decode(ask($bytes('/form?100', $multipart, $body), $port)[2] ?? '', true)['files'] ?? []), $isKept('100', $third), $isKept('100', $third, 1), $isKept('100', $third, 2)]);
-unset($body, $third);
+// Sent in pieces, as this test needs no 100 MB for it.
+$pieces = [];
+foreach (['a', 'b', 'c'] as $name) {
+    array_push($pieces, "--B\r\nContent-Disposition: form-data; name=\"{$name}\"; filename=\"{$name}\"\r\n\r\n", $third, "\r\n");
+}
+$pieces[] = "--B--\r\n";
+$socket = connect($port);
+fwrite($socket, "POST /form?100 HTTP/1.1\r\nHost: x\r\nContent-Type: {$multipart}\r\nContent-Length: " . array_sum(array_map(strlen(...), $pieces)) . "\r\n\r\n");
+foreach ($pieces as $piece) {
+    fwrite($socket, $piece);
+}
+same('100 MB in three files', [3, true, true, true], [count(json_decode(response($socket)[2] ?? '', true)['files'] ?? []), $isKept('100', $third), $isKept('100', $third, 1), $isKept('100', $third, 2)]);
+unset($pieces, $piece, $third, $socket);
 same('and their memory is gone too', true, $memoryOf($process) - $atFirst < 6_000);
 
 // Forms, against PHP. Its own server gets the same bytes.
