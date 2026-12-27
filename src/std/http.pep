@@ -609,7 +609,7 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
 // writes, and from 2048 on which bytes a name can have.
 //
 // What the task of a request knows: 136 the file of its connection, 144 whether
-// that stays, 152 the minor version, 200 how long its body is, 208 whether it has
+// that stays, or 2 when the head of its stream has told the client so, 152 the minor version, 200 how long its body is, 208 whether it has
 // waited, 216 the address of the client once that has left, or 0, 224 the status with which
 // a request is refused that cannot be read, 232 the request for http.asked, 240 the time for http.askedAt, 416 a text for http.mistake or 0, 496 how many files and locks
 // it has that are open: see @http_held_over, 504 whether what it writes to stays open for its stream. What is in between is for mysql.pep.
@@ -1207,8 +1207,9 @@ fn @http_resume(s: int, task: int, reason: int) {
         return
     }
     @store(c + 64, 0)
-    // After a refusal it is known already what comes next.
-    if @load(c + 56) == 0 && (stays == 0 || @load(s + 96) == 1) { @store(c + 56, if @load(c + 8) == 0 { 1 } else { 2 }) }
+    // After a refusal it is known already what comes next. A stream whose head went out before the server was told to stop has not said that it
+    // is the last answer. So what the client has sent behind it still gets one, and that says so.
+    if @load(c + 56) == 0 && (stays == 0 || (stays == 1 && @load(s + 96) == 1)) { @store(c + 56, if @load(c + 8) == 0 { 1 } else { 2 }) }
     let sent = @http_send(s, c, socket)
     if sent < 0 {
         @http_close(s, socket)

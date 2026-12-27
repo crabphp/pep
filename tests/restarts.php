@@ -233,6 +233,13 @@ $source = <<<'PEP'
                 }
             })
         }
+        if request.path == "/begun-stream" {
+            return http.stream([], fn(send) {
+                send("VERSION begins ")
+                time.sleep(0.8)
+                send("and ends")
+            })
+        }
         if request.path == "/big-stream" {
             return http.stream([], fn(send) {
                 send("VERSION {request.query} ")
@@ -432,6 +439,25 @@ fwrite($half, 'cd');
 same('what has started gets its answer', ['200 one 1 ', '200 one half abcd', ''], [$answer($sleeping), $answer($half), fgets($idle) ?: '']);
 same('it ends then', [true, 0], [$ends($server) !== null, proc_get_status($server)['exitcode']]);
 same('also what nobody waits for any more, and the script goes on', [1, 1], [$lines($log, 'slept 1.2'), $lines($log, 'after one')]);
+
+// A stream that has begun has told its client that the connection stays. So what came behind it in the same go gets its answer too, and that is the last one.
+foreach (['a right request' => ["GET /?behind HTTP/1.1\r\nHost: x\r\n\r\n", '200', 'one behind '], 'nonsense' => ["nonsense\r\n\r\n", '400', "Bad Request\n"], 'nothing' => ['', '', '']] as $name => [$behind, $status, $body]) {
+    $server = $start($file, $log);
+    $socket = stream_socket_client("tcp://127.0.0.1:{$port}");
+    stream_set_timeout($socket, 15);
+    fwrite($socket, "GET /begun-stream HTTP/1.1\r\nHost: x\r\n\r\n{$behind}");
+    for ($head = ''; !str_ends_with($head, "\r\n\r\n") && ($line = fgets($socket)) !== false; $head .= $line) {
+    }
+    proc_terminate($server);
+    $all = (string) stream_get_contents($socket);
+    $end = strpos($all, "\r\n0\r\n\r\n");
+    $rest = $end === false ? 'no end' : substr($all, $end + 7);
+    same("a stream that has begun before the stop, and {$name} behind it", [false, 'one begins and ends', $status, $status !== '', $body, false], [
+        str_contains($head, 'Connection: close'), whole(substr($all, 0, $end + 7)), substr($rest, 9, 3), str_contains($rest, "\r\nConnection: close\r\n"), explode("\r\n\r\n", $rest, 2)[1] ?? '', stream_get_meta_data($socket)['timed_out'],
+    ]);
+    fclose($socket);
+    same("and it ends ({$name})", [true, 0], [$ends($server) !== null, proc_get_status($server)['exitcode']]);
+}
 
 // Clients that stay connected and say nothing, before the first request or after it, do not hold it up.
 $server = $start($file, $log);
