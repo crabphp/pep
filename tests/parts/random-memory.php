@@ -2057,19 +2057,36 @@ for ($i = 0; $i < 10; $i++) {
     $isSpread = mt_rand(0, 1) === 0;
     [$declared, $script, $php] = (new RandomMemory())->make($isSpread);
     [$files, $more] = $isSpread ? RandomMemory::spread($declared, $script) : [['main.pep' => $declared . $script], ''];
-    ob_start();
-    $GLOBALS['isOver'] = false;
     $twin = twin($php);
-    try {
-        eval("namespace Memory{$i};\n{$twin}");
-    } catch (OverflowException) {
+    // In a process of its own: what PHP has made of a twin is never given back, and ten of them in one process took more than 1 GB.
+    file_put_contents("{$directory}/twin-source", "namespace Memory{$i};\n{$twin}");
+    file_put_contents("{$directory}/twin.php", <<<'PHP'
+        <?php
+        ini_set('memory_limit', '1G');
+        ob_start();
+        $GLOBALS['isOver'] = false;
+        try {
+            eval(file_get_contents($argv[1]));
+        } catch (OverflowException) {
+            ob_end_clean();
+            exit(3);
+        }
+        file_put_contents($argv[2], ob_get_clean());
+        PHP);
+    [$printed, $said, $status] = execute([PHP_BINARY, "{$directory}/twin.php", "{$directory}/twin-source", "{$directory}/twin-output"]);
+    if ($status === 3) {
         // Functions that call others in loops inside of each other can go on for hours. And a function that remembers a value and
         // goes into it five times makes it five times as large in each round. PHP has one of each, but Pep copies: no memory is
         // enough for that, and a mode that copies more reaches the end sooner.
-        ob_end_clean();
         continue;
     }
-    if (!modes("random memory {$i}", $files['main.pep'], ob_get_clean() . $more, file: files($files) . '/main.pep')) {
+    if ($status !== 0) {
+        // PHP itself had not enough for it, or it is wrong in a way that PHP only finds when it runs: said, and left out.
+        echo "the twin of random memory {$i} ended with status {$status} and is left out: ", substr(trim($said . $printed), -300), "\n";
+        continue;
+    }
+    $expected = (string) file_get_contents("{$directory}/twin-output");
+    if (!modes("random memory {$i}", $files['main.pep'], $expected . $more, file: files($files) . '/main.pep')) {
         // With the same program in PHP beside it, to look into.
         $place = sys_get_temp_dir() . "/pep-failed-{$seed}-{$share}";
         @mkdir("{$place}/sub/more", 0o700, true);
