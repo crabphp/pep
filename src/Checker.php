@@ -117,6 +117,12 @@ class Checker
     /** @var ?array<string, Type> What this function has failed with so far, where the place it is for takes any failure. */
     private ?array $found = null;
 
+    /** @var list<array{Problem, Signature}> Where a function without a result type has a value to give, and which function that is. */
+    private array $withoutResult = [];
+
+    /** @var array<string, Type> For the name of each such function that is given away as a value, the type that is wanted there. */
+    private array $wantedOf = [];
+
     /** Whether this is a copy of something with an `E`, which was looked at with any `E` before. Here that can be nothing, and then a `?` has nothing to do. */
     protected bool $isCopy = false;
 
@@ -275,6 +281,7 @@ class Checker
             }
         }
         $script = $this->withCopies($script);
+        $this->sayWantedResults();
         usort($this->problems, static fn(Problem $a, Problem $b): int =>
             [$a->position->line, $a->position->column] <=> [$b->position->line, $b->position->column]);
         $this->problems = Problem::told($this->problems);
@@ -1186,7 +1193,7 @@ class Checker
                     => new Problem($node->position, 'This only compares, and nothing uses the answer. To give a variable a value write `=`.', Habits::text($node->left) . ' = ...'),
                 $this->isDeferred => new Problem($node->position, 'This value is not used, and a `defer` gives none. Put it in a variable, show it with `print`, or remove it.'),
                 $this->function !== null && $this->function->result === Type::nothing()
-                    => new Problem($node->position, 'This value is not used. To give it back, the function needs a result type.', "): {$type->name} {"),
+                    => $this->withoutResult(new Problem($node->position, 'This value is not used. To give it back, the function needs a result type.', "): {$type->name} {")),
                 $this->function !== null && $this->function->result === $type
                     => new Problem($node->position, 'This value is not used. To give it back from here, write `return`.', 'return ' . Habits::text($node)),
                 default => new Problem($node->position, 'This value is not used. Put it in a variable, show it with `print`, or remove it.'),
@@ -1207,6 +1214,25 @@ class Checker
         }
 
         return Type::nothing();
+    }
+
+    private function withoutResult(Problem $problem): Problem
+    {
+        $this->withoutResult[] = [$problem, $this->function];
+
+        return $problem;
+    }
+
+    /** Where the function is given away as a value, its result is what that place wants, and not what its last line happens to be. */
+    private function sayWantedResults(): void
+    {
+        foreach ($this->withoutResult as [$problem, $function]) {
+            $wanted = $this->wantedOf[array_search($function, $this->functions, true)] ?? null;
+            $index = array_search($problem, $this->problems, true);
+            if ($wanted !== null && $index !== false) {
+                $this->problems[$index] = new Problem($problem->position, $problem->getMessage(), ')' . Habits::behind($wanted) . ' {');
+            }
+        }
     }
 
     private function declaration(Declaration $node): void
@@ -1478,7 +1504,7 @@ class Checker
         }
         $type = $this->value($node->value, $result);
         if ($result === Type::nothing()) {
-            throw new Problem($node->value->position, 'This function has no result type.', "): {$type->name} {");
+            throw $this->withoutResult(new Problem($node->value->position, 'This function has no result type.', "): {$type->name} {"));
         }
         if ($type !== $result) {
             throw new Problem($node->value->position, "This function gives back {$result->described()}, not {$type->described()}.", self::failOr($type, $node->value, self::convert($result, $type, $node->value)));
@@ -1888,6 +1914,9 @@ class Checker
         if ($type->function !== null && $function?->function !== null && $type !== $function && $type->function->parameters === $function->function->parameters && $type->function->result === $function->function->result) {
             $more = array_diff_key($type->function->fails, $function->function->fails);
             throw new Problem($node->position, 'This function can fail with ' . self::names($more) . ', and here it may ' . ($function->function->fails === [] ? 'not fail' : 'only fail with ' . self::names($function->function->fails)) . '. Handle it in the function with `catch`.', self::armFor($more) . ' -> ...');
+        }
+        if ($type->function?->result === Type::nothing() && isset($this->names[$node]) && $function?->function?->result->hasValue() === true && $function->function->result !== Type::anything()) {
+            $this->wantedOf[$this->names[$node]] ??= $function;
         }
         $this->types[$node] = $type;
         if ($wanted?->inner === null || $type !== $wanted->inner) {

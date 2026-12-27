@@ -3683,3 +3683,24 @@ let all = [up(fn(link) { link.id })]
 ----
 4:18 Nothing here says what `link` is, so it needs a type.
 Write: link: Link
+====
+# What a function without a result type should give is what the place wants that it is for, and not what its last line is.
+struct Request { path: string }
+struct Response { body: string }
+error Bad
+fn get(path: string, handle: fn(Request): Response fails Bad) { print(path) }
+fn show(request: Request) { "x" }
+fn home(request: Request) { return "x" }
+fn plain(request: Request) { "x" }
+get("/", show)
+let other: (fn(Request): Response)? = home
+----
+5:29 This value is not used. To give it back, the function needs a result type.
+Write: ): Response fails Bad {
+6:36 This function has no result type.
+Write: ): Response {
+7:30 This value is not used. To give it back, the function needs a result type.
+Write: ): string {
+8:10 `get` needs a `fn(Request): Response fails Bad`, and this is a `fn(Request)`.
+Write: fn show(request: Request): Response fails Bad {
+9:39 `other` is a `(fn(Request): Response)?`, but this is a `fn(Request)`.

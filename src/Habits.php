@@ -197,13 +197,19 @@ final class Habits
             return 'fn(' . implode(', ', array_keys($parameters)) . ') { ... }';
         }
 
+        return "fn {$name}(" . implode(', ', $parameters) . ')' . self::behind($function) . ' {';
+    }
+
+    /** What stands behind the `)` of a function of this type: `: int fails Problems`. */
+    public static function behind(Type $function): string
+    {
         $rest = substr($function->name, strlen('fn(' . implode(', ', array_map(static fn(Type $type): string => $type->name, $function->function->parameters ?? [])) . ')'));
         if (isset(Type::$failing[$function->name])) {
             // `fails Problems`, and not all that are in it.
             $rest = substr($rest, 0, -strlen(implode(', ', array_keys($function->function->fails ?? [])))) . Type::$failing[$function->name];
         }
 
-        return "fn {$name}(" . implode(', ', $parameters) . "){$rest} {";
+        return $rest;
     }
 
     /**
