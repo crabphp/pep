@@ -1295,12 +1295,13 @@ What the project uses is in its `pep.json`, which `pep add` writes:
 | `pep install` | gets what `pep.lock` says: for a new checkout, on a server, and after somebody else has changed the packages |
 | `pep update`, `pep update NAME` | goes to the newest version of all packages in `pep.json`, or of one |
 | `pep remove NAME` | takes a package away, with those that only it needed |
-| `pep verify` | looks whether the files of all packages are those of `pep.lock`, without the network. Ends with status 1 when not |
+| `pep verify` | looks whether the files of all packages are those of `pep.lock`, without the network, and names up to ten that are others now. Ends with status 1 when not |
 | `pep guide @NAME`, `pep guide @NAME WORD` | what a package says about itself, or only what is about a word such as `money.show`; `pep guide @NAME reference` has one line for each name |
 
 - The address is one that `git` knows, with `https://` or `ssh://` or like `git@github.com:dau/money`, or the path of a repository on this machine that starts with `/`, `./` or `../`. For a private one `git` needs its key or password beforehand, as it cannot ask.
 - The files are in `packages/NAME`, in the folder of your `pep.json`. That folder belongs to these commands. Commit `pep.json` and `pep.lock`. Leave `packages` out with a line `/packages/` in `.gitignore`, or commit it as well for a build that needs no network.
 - **`pep.lock`** has the exact commit of each package and a checksum of its files. So everybody gets the same files, also when a tag has moved. Do not change what is in `packages`: `pep verify` and `pep install` notice it, and no command writes over it.
+- All files of the repository are fetched. Those that are no Pep files do nothing, and `pep add` says how many there are.
 - Only `add`, `install`, `update` and `remove` use the network. `pep build`, `run`, `check` and `test` say `Run pep install` when a package is not there, or is not the version of `pep.lock`.
 - `pep test` runs your tests, and not those of the packages. `pep test packages/money` runs those.
 - Two packages may both have a file `users`, and so may you: give one another name with `as`, as in `use "@shop/users" as buyers`.

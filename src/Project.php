@@ -73,7 +73,7 @@ final class Project
                 ? "The `pep.json` of this project does not name a package `{$name}`. `pep add <git address>` gets one."
                 : "The package `{$user}` uses `{$name}`, and its `pep.json` does not name it.");
         }
-        $this->needInstalled($name);
+        $this->needInstalled($name, $position);
         $target = $this->target($name, $file);
         if ($file === '' || !is_file($target)) {
             $names = $this->files($name);
@@ -138,18 +138,18 @@ final class Project
         return $this->manifests[$package ?? ''] ??= Manifest::read("{$this->folder}/{$inside}pep.json", "{$inside}pep.json");
     }
 
-    /** This is no mistake in the source, and one message is enough for all files and packages. */
-    public function needInstalled(string $name): void
+    /** @param ?Position $position Where a file names it. */
+    public function needInstalled(string $name, ?Position $position = null): void
     {
         $lock = "{$this->folder}/" . self::LOCK;
         $this->isInstalled = $this->isInstalled || (is_file($lock) && file_get_contents($lock) === @file_get_contents("{$this->folder}/" . self::PACKAGES . '/' . self::LOCK));
         if (!$this->isInstalled) {
-            throw new \RuntimeException(is_dir($this->folderOf($name))
+            throw new NotInstalled(is_dir($this->folderOf($name))
                 ? 'The packages in `packages` are not those that `pep.lock` names. Run `pep install`.'
-                : "The package `{$name}` is not in the folder `packages`. Run `pep install`.");
+                : "The package `{$name}` is not in the folder `packages`. Run `pep install`.", $position);
         }
         if (!is_file($this->folderOf($name) . '/pep.json')) {
-            throw new \RuntimeException("The package `{$name}` is not in the folder `packages`. Run `pep install`.");
+            throw new NotInstalled("The package `{$name}` is not in the folder `packages`. Run `pep install`.", $position);
         }
     }
 

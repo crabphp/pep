@@ -73,7 +73,7 @@ same('add', ["money v1.0.0 is in packages/money\nA file uses it with `use \"@mon
 same('pep.json', "{\n    \"packages\": {\n        \"money\": \"../money@v1.0.0\"\n    }\n}\n", file_get_contents("{$app}/pep.json"));
 $lock = $json('pep.lock');
 same('pep.lock', [['money'], ['from', 'commit', 'content'], '../money@v1.0.0', $first], [array_keys($lock), array_keys($lock['money']), $lock['money']['from'], $lock['money']['commit']]);
-same('what is there', ['.', '..', 'money', 'pep.lock'], scandir("{$app}/packages"));
+same('what is there', ['.', '..', '.files', 'money', 'pep.lock'], scandir("{$app}/packages"));
 same('no repository in it', ['.', '..', 'README.md', 'example.pep', 'pep.json', 'src', 'tests'], scandir("{$app}/packages/money"));
 $expected = ["5.12!\n", '', 0];
 same('run', $expected, $at('run main.pep'));
@@ -138,6 +138,9 @@ foreach (['run main.pep', 'build main.pep', 'check main.pep', 'test main.pep', '
     same("not there: {$command}", $missing, $at($command));
 }
 $put($app, ['other.pep' => "use \"@money/money\"\nuse \"@money/deep/two\"\ntest \"a\" { }"]);
+same('not there: check --json', ['[{"file":"main.pep","line":1,"column":5,"message":"The package `money` is not in the folder `packages`. Run `pep install`.","write":null}]' . "\n", '', 1], $at('check main.pep --json'));
+same('for a file of another one: check --json', ['[{"file":"sub/part.pep","line":1,"column":5,"message":"The package `money` is not in the folder `packages`. Run `pep install`.","write":null}]' . "\n", '', 1], $at('check --json sub/part.pep'));
+same('no such file: check --json', ['[{"file":"lost.pep","line":1,"column":1,"message":"Cannot read lost.pep.","write":null}]' . "\n", '', 1], $at('check lost.pep --json'));
 same('not there, for many files', $missing, $at('test'));
 unlink("{$app}/other.pep");
 execute(['git', '-C', "{$folder}/money", 'tag', '-d', 'v1.0.0']);
@@ -167,21 +170,32 @@ $inApp('rm -r pep.lock packages before after packages.before out');
 $at('add ../money@v1.10');
 
 // A changed file is noticed, and nobody loses it.
-$changed = "packages/money is not what `pep.lock` says: a file in it was changed, added or deleted. Delete the folder and run `pep install`.\n";
-$kept = "packages/money is not what `pep` has put there: a file in it was changed, added or deleted. Keep what you need of it, delete the folder and run `pep install`.\n";
+$changed = static fn(string $what): string => "packages/money is not what `pep.lock` says: {$what}. Delete the folder and run `pep install`.\n";
+$kept = static fn(string $what): string => "packages/money is not what `pep` has put there: {$what}. Keep what you need of it, delete the folder and run `pep install`.\n";
+$list = (string) file_get_contents("{$app}/packages/.files");
+$many = array_map(static fn(int $i): string => "{$app}/packages/money/more/{$i}.pep", range(10, 20));
 $two = "{$app}/packages/money/src/deep/two.pep";
 $good = (string) file_get_contents($two);
 foreach ([
-    'changed' => [static fn() => file_put_contents($two, "{$good} "), static fn() => file_put_contents($two, $good)],
-    'added' => [static fn() => touch("{$app}/packages/money/.new"), static fn() => unlink("{$app}/packages/money/.new")],
-    'deleted' => [static fn() => unlink($two), static fn() => file_put_contents($two, $good)],
-    'a link to the same' => [static fn() => rename($two, "{$folder}/two.pep") && symlink("{$folder}/two.pep", $two), static fn() => unlink($two) && file_put_contents($two, $good)],
-    'the whole folder a link to the same' => [static fn() => rename("{$app}/packages/money", "{$folder}/moved") && symlink("{$folder}/moved", "{$app}/packages/money"), static fn() => unlink("{$app}/packages/money") && rename("{$folder}/moved", "{$app}/packages/money")],
-] as $name => [$do, $undo]) {
+    ['changed `src/deep/two.pep`', static fn() => file_put_contents($two, "{$good} "), static fn() => file_put_contents($two, $good)],
+    ['added `.new`', static fn() => touch("{$app}/packages/money/.new"), static fn() => unlink("{$app}/packages/money/.new")],
+    ['deleted `src/deep/two.pep`', static fn() => unlink($two), static fn() => file_put_contents($two, $good)],
+    ['added `src/deep/one.pep`, deleted `src/deep/two.pep`', static fn() => rename($two, dirname($two) . '/one.pep'), static fn() => rename(dirname($two) . '/one.pep', $two)],
+    ['added ' . implode(', added ', array_map(static fn(int $i): string => "`more/{$i}.pep`", range(10, 19))) . ' and 2 more',
+        static fn() => mkdir(dirname($many[0])) && array_map(touch(...), $many) && unlink($two),
+        static fn() => array_map(unlink(...), $many) && rmdir(dirname($many[0])) && file_put_contents($two, $good),
+    ],
+    // Without the list, or with one that somebody has changed, it knows no more than that.
+    ['a file in it was changed, added or deleted', static fn() => unlink("{$app}/packages/.files") && touch("{$app}/packages/money/.new"), static fn() => unlink("{$app}/packages/money/.new")],
+    ['a file in it was changed, added or deleted', static fn() => file_put_contents("{$app}/packages/.files", substr($list, 1)) && unlink($two), static fn() => file_put_contents($two, $good)],
+    // The same text in a link is another thing.
+    ['changed `src/deep/two.pep`', static fn() => file_put_contents("{$app}/packages/.files", $list) && rename($two, "{$folder}/two.pep") && symlink("{$folder}/two.pep", $two), static fn() => unlink($two) && file_put_contents($two, $good)],
+    ['it is a link', static fn() => rename("{$app}/packages/money", "{$folder}/moved") && symlink("{$folder}/moved", "{$app}/packages/money"), static fn() => unlink("{$app}/packages/money") && rename("{$folder}/moved", "{$app}/packages/money")],
+] as [$name, $do, $undo]) {
     $do();
-    same("{$name}: verify", ['', $changed, 1], $at('verify'));
+    same("{$name}: verify", ['', $changed($name), 1], $at('verify'));
     foreach (['install', 'update', 'add ../money@v1.0.0', 'remove money'] as $command) {
-        same("{$name}: {$command}", ['', $kept, 1], $at($command));
+        same("{$name}: {$command}", ['', $kept($name), 1], $at($command));
     }
     $undo();
     same("{$name}: put back", ["1 package is what `pep.lock` says.\n", '', 0], $at('verify'));
@@ -227,7 +241,7 @@ $inApp('rm -r packages both.pep');
 same('install of all', [3, 0], [substr_count($at('install')[0], ' is in packages/'), $at('verify')[2]]);
 $note = "shop asks for money as ../money@v1.0.0, and gets the one that `pep.json` names: ../money@v1.9.0\n";
 same('remove', ["{$note}bank is gone.\n", '', 0], $at('remove bank'));
-same('it is gone', [['money', 'shop'], ['.', '..', 'money', 'pep.lock', 'shop']], [array_keys($json('pep.lock')), scandir("{$app}/packages")]);
+same('it is gone', [['money', 'shop'], ['.', '..', '.files', 'money', 'pep.lock', 'shop']], [array_keys($json('pep.lock')), scandir("{$app}/packages")]);
 $at('add ../money@v1.0.0');
 same('remove one that another needs', ["money stays, as shop needs it. `pep.json` does not name it any more.\n", '', 0], $at('remove money'));
 same('remove the last, with what it needed', ["money is gone.\nshop is gone.\n", '', 0], $at('remove shop'));
@@ -267,6 +281,21 @@ file_put_contents("{$app}/wrong.pep", "use \"@money/money\"\nuse \"@one/one\"\nm
 same('mistakes with what is in it', [
     "wrong.pep:3:1  There is no `shw` in packages/money/src/money.pep. It has `show`, `Money`, `Kind`, `Bad`, `Shown`, `sign`.\nWrite: money.show\n"
     . "wrong.pep:4:1  `hidden` is private to its file. Put `pub` before it in packages/money/src/money.pep, line 15.\nWrite: pub fn hidden\n", 1], array_slice($at('check wrong.pep'), 1));
+file_put_contents("{$app}/wrong.pep", "use \"@money/money\"\nfn a(): int fails money.Wrong { 1 }\nfn b(m: money.Mony) { }");
+same('no such error or type in it', ['', "wrong.pep:2:19  There is no `Wrong` in packages/money/src/money.pep. It has `Money`, `Kind`, `Bad`, `Shown`, `sign`, `show`.\n"
+    . "wrong.pep:3:9  There is no `Mony` in packages/money/src/money.pep. It has `Money`, `Kind`, `Bad`, `Shown`, `sign`, `show`.\nWrite: money.Money\n", 1], $at('check wrong.pep'));
+file_put_contents("{$app}/wrong.pep", "fn a(): int fails money.Bad { 1 }\nfn b(m: money.Money) { }");
+$top = '  There is no file `money` here. Name it at the top.' . "\nWrite: use \"@money/money\"\n";
+same('without its use', ['', "wrong.pep:1:19{$top}wrong.pep:2:9{$top}", 1], $at('check wrong.pep'));
+// What a program cannot use is told, as it came too.
+$put($folder, ['other/pep.json' => '{"name": "other"}', 'other/README.md' => '# Other', 'other/other.pep' => 'pub const a = 1', 'other/LICENSE' => 'x']);
+$commit("{$folder}/other", 'v1');
+$uses = "A file uses it with `use \"@other/other\"`, and `pep guide @other` says what it has.\n";
+same('add with a file that is no Pep file', ["other v1 is in packages/other\n{$uses}1 file of it is no Pep file: `LICENSE`. Pep has put that into packages/other too, and does nothing with it.\n", '', 0], $at('add ../other'));
+$put($folder, ['other/img/a.png' => 'x', 'other/docs/README.md' => 'x']);
+$commit("{$folder}/other", 'v2');
+same('add with some', ["other v1 -> v2\n{$uses}3 files of it are no Pep files, such as `LICENSE`. Pep has put that into packages/other too, and does nothing with it.\n", '', 0], $at('add ../other'));
+$at('remove other');
 // A package has only its own files, wherever it is.
 $put($folder, ['spy/pep.json' => '{"name": "spy"}', 'spy/a.pep' => "use \"../../main\"\nuse \"../money/src/money\"\nuse \"/sub/part\"\nuse \"/packages/money/src/money\" as m\nuse \"@money/money\" as n\nuse \"../spy/b\"", 'spy/b.pep' => '']);
 $commit("{$folder}/spy");

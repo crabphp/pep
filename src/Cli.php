@@ -143,7 +143,12 @@ final class Cli
         if (count($files) !== 1) {
             return $this->usage(STDERR, 2);
         }
-        $problems = Compiler::ofFile($files[0])->check();
+        try {
+            $problems = Compiler::ofFile($files[0])->check();
+        } catch (\RuntimeException $error) {
+            // Whoever reads JSON gets it also when the program could not be looked at.
+            $problems = $json ? [new Problem($error instanceof NotInstalled && $error->position !== null ? $error->position : new Position(1, 1), $error->getMessage())] : throw $error;
+        }
         if (!$json) {
             return $problems === [] ? 0 : $this->report($files[0], $problems);
         }

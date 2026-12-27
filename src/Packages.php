@@ -12,6 +12,12 @@ namespace Pep;
  */
 final class Packages
 {
+    /** What is in each file of the packages, in lines as `sha256sum` writes them. It is only for saying which file is another one now. */
+    private const string FILES = Project::PACKAGES . '/.files';
+
+    /** How many of those a message names. */
+    private const int SHOWN = 10;
+
     private readonly string $folder;
     private readonly string $packages;
     private readonly string $workspace;
@@ -63,6 +69,10 @@ final class Packages
             $lines[] = $files === []
                 ? "It has no file that others can use."
                 : 'A file uses it with `use "@' . $name . '/' . (in_array($name, $files, true) ? $name : $files[0]) . '"`, and `pep guide @' . $name . '` says what it has.';
+            $others = array_values(array_filter(array_keys(self::sums("{$this->packages}/{$name}")), static fn(int|string $path): bool => !str_ends_with((string) $path, '.pep') && $path !== 'pep.json' && $path !== 'README.md'));
+            if ($others !== []) {
+                $lines[] = (count($others) === 1 ? "1 file of it is no Pep file: `{$others[0]}`." : count($others) . " files of it are no Pep files, such as `{$others[0]}`.") . " Pep has put that into packages/{$name} too, and does nothing with it.";
+            }
 
             return self::text($lines);
         });
@@ -145,7 +155,7 @@ final class Packages
             if ($content !== $one['content']) {
                 $wrong[] = $content === null ? "packages/{$name} is missing. Run `pep install`."
                     : ($content === ($this->installed[$name]['content'] ?? null) ? "packages/{$name} is another version than the one in `pep.lock`. Run `pep install`."
-                    : "packages/{$name} is not what `pep.lock` says: a file in it was changed, added or deleted. Delete the folder and run `pep install`.");
+                    : "packages/{$name} is not what `pep.lock` says{$this->differences($name)} Delete the folder and run `pep install`.");
             }
         }
         if ($wrong !== []) {
@@ -162,26 +172,67 @@ final class Packages
      */
     public static function contentOf(string $folder): string
     {
-        $lines = [];
-        $look = static function (string $below) use (&$look, &$lines, $folder): void {
+        return self::contentOfAll(self::sums($folder));
+    }
+
+    /** @param array<string, string> $sums */
+    private static function contentOfAll(array $sums): string
+    {
+        $lines = array_map(static fn(int|string $path, string $sum): string => "{$path}\0{$sum}\n", array_keys($sums), $sums);
+        sort($lines, SORT_STRING);
+
+        return hash('sha256', implode('', $lines));
+    }
+
+    /** @return array<string, string> The SHA-256 of each file below a folder, by its path. */
+    private static function sums(string $folder): array
+    {
+        $sums = [];
+        $look = static function (string $below) use (&$look, &$sums, $folder): void {
             foreach (@scandir("{$folder}/{$below}") ?: [] as $name) {
                 $path = "{$below}{$name}";
                 if ($name === '.' || $name === '..') {
                     continue;
                 }
                 if (is_link("{$folder}/{$path}")) {
-                    $lines[] = "{$path}\0link\n";
+                    $sums[$path] = 'link';
                 } elseif (is_dir("{$folder}/{$path}")) {
                     $look("{$path}/");
                 } else {
-                    $lines[] = "{$path}\0" . (@hash_file('sha256', "{$folder}/{$path}") ?: 'unreadable') . "\n";
+                    $sums[$path] = @hash_file('sha256', "{$folder}/{$path}") ?: 'unreadable';
                 }
             }
         };
         $look('');
-        sort($lines, SORT_STRING);
+        ksort($sums, SORT_STRING);
 
-        return hash('sha256', implode('', $lines));
+        return $sums;
+    }
+
+    /** What is not as it was put there, as the middle of a message: `: changed `a.pep`, added `b.pep`.` */
+    private function differences(string $name): string
+    {
+        $folder = "{$this->packages}/{$name}";
+        if (is_link($this->packages) || is_link($folder)) {
+            return ': it is a link.';
+        }
+        preg_match_all('~^([0-9a-f]{64})  ' . $name . '/(.+)$~m', (string) @file_get_contents("{$this->folder}/" . self::FILES), $found);
+        $before = array_combine($found[2], $found[1]);
+        // One that somebody has changed, or of another version of `pep`, says nothing.
+        if (self::contentOfAll($before) !== ($this->installed[$name]['content'] ?? null)) {
+            return ': a file in it was changed, added or deleted.';
+        }
+        $now = self::sums($folder);
+        $all = [];
+        foreach ($before + $now as $path => $_) {
+            if (($before[$path] ?? null) !== ($now[$path] ?? null)) {
+                $all[$path] = (!isset($before[$path]) ? 'added' : (isset($now[$path]) ? 'changed' : 'deleted')) . " `{$path}`";
+            }
+        }
+        ksort($all, SORT_STRING);
+        $more = count($all) - self::SHOWN;
+
+        return ': ' . implode(', ', array_slice($all, 0, self::SHOWN)) . ($more > 0 ? " and {$more} more." : '.');
     }
 
     /** @return array<string, string> */
@@ -280,7 +331,7 @@ final class Packages
     private function refuseChanged(string $name, ?string $content = null): void
     {
         if (($content ?? $this->content($name)) !== ($this->installed[$name]['content'] ?? null)) {
-            throw new \RuntimeException("packages/{$name} is not what `pep` has put there: a file in it was changed, added or deleted. Keep what you need of it, delete the folder and run `pep install`.");
+            throw new \RuntimeException("packages/{$name} is not what `pep` has put there{$this->differences($name)} Keep what you need of it, delete the folder and run `pep install`.");
         }
     }
 
@@ -377,6 +428,7 @@ final class Packages
                 $this->move($new, $folder);
             }
         }
+        $this->writeFiles(array_keys($lock));
         $this->writeLock(Project::PACKAGES . '/' . Project::LOCK, $lock);
 
         return $lines;
@@ -387,6 +439,20 @@ final class Packages
         if (!@rename($from, $to)) {
             throw new \RuntimeException("Cannot move {$from} to {$to}. Run `pep install` when that is possible.");
         }
+    }
+
+    /** @param list<string> $names */
+    private function writeFiles(array $names): void
+    {
+        $path = "{$this->folder}/" . self::FILES;
+        $text = '';
+        foreach ($names as $name) {
+            foreach (self::sums("{$this->packages}/{$name}") as $file => $sum) {
+                $text .= "{$sum}  {$name}/{$file}\n";
+            }
+        }
+        // The packages are right without it.
+        $text === '' ? @unlink($path) : @file_put_contents($path, $text);
     }
 
     /** @param array<string, array{from: string, commit: string, content: string}> $lock */
