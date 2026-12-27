@@ -27,7 +27,10 @@ $source = <<<'PEP'
     fn isWhole(call: http.Call): bool {
         let request = http.makeRequest(call)
         // What came in has its size, which nobody has to give for one that is sent.
-        let given = call.uploads.filter(fn(upload) { upload.file != "" }).map(fn(upload) { http.Upload { ...upload, size: upload.body.len } })
+        let given = call.uploads.filter(fn(upload) { upload.file != "" }).map(fn(upload) {
+            let body = if upload.path == "" { upload.body } else { file.read(upload.path) catch { _ -> "nothing" } }
+            http.Upload { ...upload, body, path: "", size: body.len }
+        })
         request.path == "/form" && http.fields(request) == call.form && http.uploads(request) == given
     }
 
@@ -66,7 +69,10 @@ for ($i = 0; $i < 60; $i++) {
         $type = ['image/png', 'text/plain; charset=x', 'application/octet-stream'][mt_rand(0, 2)];
         // Of a type with more to it Pep keeps the first part.
         $type = strtok($type, ';');
-        $uploads[] = 'http.Upload { name: text("' . bin2hex($key) . '"), file: text("' . bin2hex($file) . '"), type: "' . $type . '", body: text("' . bin2hex($body) . "\").repeat({$many}) }";
+        // Some are in memory and some in a file, also in the same form.
+        $isInFile = mt_rand(0, 1) === 1;
+        $isInFile && file_put_contents("{$directory}/form-{$i}-{$j}", str_repeat($body, $many));
+        $uploads[] = 'http.Upload { name: text("' . bin2hex($key) . '"), file: text("' . bin2hex($file) . '"), type: "' . $type . '", ' . ($isInFile ? "path: \"{$directory}/form-{$i}-{$j}\" }" : 'body: text("' . bin2hex($body) . "\").repeat({$many}) }");
         $files[] = [bin2hex($key), bin2hex($file), $file === '' ? '' : $type, $file === '' ? 4 : 0, sha1(str_repeat($body, $many))];
     }
     $source .= "check(http.Call { url: \"http://127.0.0.1:{$phpPort}/form\", method: \"POST\", " . ($fields === [] ? '' : 'form: [' . implode(', ', $fields) . '], ') . 'uploads: [' . implode(', ', $uploads) . "] })\n";
@@ -76,5 +82,42 @@ $output = explode("\n", rtrim((string) shell_exec(build($source, 'forms.pep') . 
 foreach ($expected as $i => $line) {
     same("a random form {$i}", $line, $output[$i] ?? null);
 }
+
+// A large one, which neither side ever has in memory. A server beside a program takes more than 100 MB with a folder too. The file that is
+// sent has no blocks, but for its end.
+$large = fopen("{$directory}/large-upload", 'w');
+ftruncate($large, 105_000_000);
+fseek($large, 104_999_990);
+fwrite($large, '0123456789');
+fclose($large);
+mkdir("{$directory}/incoming");
+$output = (string) shell_exec(build(<<<PEP
+    fn most(id: string): int {
+        let status = file.read("/proc/{id}/status") catch { _ -> "" }
+        (status.split("VmHWM:").get(1) ?? "").split("kB")[0].trim().toInt() ?? 0
+    }
+    fn handle(request: http.Request): http.Response {
+        let upload = http.uploads(request).first() ?? return http.text("nothing")
+        http.text("{upload.size} {http.part(upload, upload.size - 12, 12) catch { _ -> "" }} {http.fields(request)["name"] ?? ""}")
+    }
+    let server = http.start(handle, http.Settings { bodyLimit: 200000000, folder: http.Folder { path: "{$directory}/incoming" } })
+    let call = http.Call { url: server.address, method: "POST", form: ["name": "crab"], uploads: [http.Upload { name: "film", file: "film", path: "{$directory}/large-upload" }] }
+    print(http.send(call)?.body)
+    let opened = http.open(call)?
+    print((http.read(opened)? ?? "").slice(0, 9))
+    print("{most("self") < 8000} {most("{server.processes[0]}") < 8000}")
+    // Only a file that can be read, and one of two.
+    for wrong in [http.Upload { name: "a", file: "a", path: "{$directory}/nothing" }, http.Upload { name: "a", file: "a", path: "{$directory}" }, http.Upload { name: "a", file: "a", path: "{$directory}/large-upload", body: "b" }] {
+        http.send(http.Call { ...call, uploads: [wrong] }) catch { http.Failed { reason, problem } -> {
+            print("{reason} {problem}")
+            continue
+        } }
+        print("sent")
+    }
+    // A server that takes no more has answered.
+    let small = http.start(handle, http.Settings { bodyLimit: 1000 })
+    print(http.send(http.Call { ...call, url: small.address })?.status)
+    PEP, 'large.pep') . ' 2>&1');
+same('a large file in a form, and what cannot be sent', "105000000 \0\0" . "0123456789 crab\n105000000\ntrue true\nCall The file `{$directory}/nothing` of an upload cannot be read: there is no such file.\nCall The file `{$directory}` of an upload is no file, but a folder, a device or a pipe.\nCall An upload of a call has a `path` or a `body`, and not both.\n413\n", $output);
 proc_terminate($php);
 proc_close($php);

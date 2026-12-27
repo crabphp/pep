@@ -121,7 +121,7 @@ fn @client_after(answer: http.Response): int? {
 
 // The request that a server gets when this call is sent, for a test that gives it to a handler. So the address may also
 // be only a path.
-fn http.makeRequest(call: http.Call): http.Request { // OPEN: if call.file != "" { return http.makeRequest(http.Call { ...call, file: "", type: if call.type == "application/json" { "application/octet-stream" } else { call.type }, body: file.read(call.file) catch { _ -> "" } }) }
+fn http.makeRequest(call: http.Call): http.Request { // OPEN: if call.file != "" { return http.makeRequest(http.Call { ...call, file: "", type: if call.type == "application/json" { "application/octet-stream" } else { call.type }, body: file.read(call.file) catch { _ -> "" } }) } // UPLOADS: if @parts_has_file(call) { return http.makeRequest(@parts_read(call)) }
     let problem: string = @value(@client_problem(call))
     if problem != "" { @stop(@place(@word("")), @word(problem)) }
     let place = @client_place(@word(if call.url.startsWith("/") { "http://localhost" + call.url } else { call.url }))
@@ -229,7 +229,7 @@ fn @client_problem(call: http.Call): int {
         for name, value in call.form {
             if @http_has_control(@word(name)) { return @word("The name of a field in the `form` of a call has a new line or another control character in it.") }
         }
-        for upload in call.uploads { // BODIES: if upload.path != "" { return @word("An upload of this call is in a file, and all of a form that is sent has to be in memory. Read it into its `body` with `file.read`, and leave out the `path`.") }
+        for upload in call.uploads { // UPLOADS: if @parts_problem(upload) != "" { return @word(@parts_problem(upload)) }
             if @http_has_control(@word(upload.name)) || @http_has_control(@word(upload.file)) || @http_has_control(@word(upload.type)) {
                 return @word("The `name`, the `file` or the `type` of an upload has a new line or another control character in it.")
             }
@@ -393,12 +393,16 @@ fn @client_parts(to: int, call: http.Call, boundary: string): int {
     var at = 0
     for name, value in call.form { at = @client_part(to, at, "--{boundary}\r\nContent-Disposition: form-data; name={@client_quoted(name)}\r\n\r\n", value) }
     for upload in call.uploads {
-        let type = if upload.type == "" { "" } else { "\r\nContent-Type: " + upload.type }
-        at = @client_part(to, at, "--{boundary}\r\nContent-Disposition: form-data; name={@client_quoted(upload.name)}; filename={@client_quoted(upload.file)}{type}\r\n\r\n", upload.body)
+        at = @client_part(to, at, "--{boundary}\r\n{@client_file_head(upload)}\r\n\r\n", upload.body)
     }
     let end = "--{boundary}--\r\n"
     if to != 0 { @http_put(to + at, @word(end)) }
     at + end.len
+}
+
+fn @client_file_head(upload: http.Upload): string {
+    let type = if upload.type == "" { "" } else { "\r\nContent-Type: " + upload.type }
+    "Content-Disposition: form-data; name={@client_quoted(upload.name)}; filename={@client_quoted(upload.file)}{type}"
 }
 
 fn @client_part(to: int, at: int, head: string, value: string): int {
@@ -440,7 +444,7 @@ fn @client_joined(place: int, location: int): int {
 
 // The request
 
-fn @client_request(call: http.Call, place: int, method: string, hasBody: bool, isSame: bool): int { // OPEN: @store(@get(46) + 480, 0)
+fn @client_request(call: http.Call, place: int, method: string, hasBody: bool, isSame: bool): int { // OPEN: @store(@get(46) + 480, 0) // UPLOADS: @store(@get(46) + 1048, 0)
     let target: string = @value(@load(place + 24))
     let host: string = @value(@load(place + 32))
     var text = "{method} {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n"
@@ -461,6 +465,7 @@ fn @client_request(call: http.Call, place: int, method: string, hasBody: bool, i
         if call.user != "" { text += "Authorization: Basic " + (call.user + ":" + call.password).base64() + "\r\n" }
     }
     if !hasAgent { text += "User-Agent: Pep\r\n" } // OPEN: if hasBody && call.file != "" { return @open_request(call, text, hasType) }
+    // UPLOADS: if hasBody && @parts_has_file(call) { return @parts_request(call, text) }
     if hasBody && call.uploads.len > 0 {
         let boundary = @client_boundary(call)
         let size = @client_parts(0, call, boundary)
@@ -600,7 +605,7 @@ fn @client_talk(c: int, call: http.Call, place: int, request: int, isHead: bool)
         if isSecure || @load(c + 32) != 3 { return }
         // It may have answered already, and not want the rest.
         @store(c + 24, 0)
-    } // OPEN: if @load(@get(46) + 480) != 0 && !@open_give_file(c, isSecure) { return }
+    } // OPEN: if @load(@get(46) + 480) != 0 && !@open_give_file(c, isSecure) { return } // UPLOADS: if @load(@get(46) + 1048) != 0 && !@parts_send(c, isSecure, call, request) { return }
     @client_read(c, isSecure, @scratch(room), room, call.limit, isHead)
 }
 

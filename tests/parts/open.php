@@ -187,3 +187,18 @@ modes('answers piece by piece', strtr(<<<'PEP'
     PEP, ['THERE' => $there]));
 $broken = 'The connection ended before the answer was complete.';
 same('an answer that breaks off', ["some\n{$broken}\nnone\n{$broken}\n65536 empty large new old\n", str_repeat("test.pep:5:19  Division by zero.\n", 2), 0], [$output, $errors, $status]);
+
+// A file in a call, in programs that name nothing else about files. `path` of a request is another one, so an upload has none there.
+file_put_contents("{$there}/some", 'some bytes');
+[$output, $errors, $status] = program("let server = http.start(fn(request) { http.text(request.body) })\nprint(http.send(http.Call { url: server.address, method: \"PUT\", file: \"{$there}/some\" })?.body)");
+same('a call with a file, and no other word of it', ["some bytes\n", '', 0], [$output, $errors, $status]);
+[$output, $errors, $status] = program(<<<PEP
+    let call = http.Call { url: "/", method: "POST", form: ["a": "b"], uploads: [http.Upload { name: "x", file: "y", path: "{$there}/some" }, http.Upload { name: "z", file: "y", body: "more" }] }
+    let request = http.makeRequest(call)
+    print(http.uploads(request).map(fn(one) { "{one.name} {one.body} {one.size}" }).join(", ") + " " + (http.fields(request)["a"] ?? ""))
+    let server = http.start(fn(asked) { http.text(http.uploads(asked).map(fn(one) { one.body }).join(", ")) })
+    print(http.send(http.Call { ...call, url: server.address })?.body)
+    print(http.makeRequest(http.Call { ...call, uploads: [http.Upload { name: "x", file: "y", path: "{$there}/gone" }] }).body)
+    PEP);
+same('an upload from a file', ["x some bytes 10, z more 4 b\nsome bytes, more\n", "test.pep:6:7  The file `{$there}/gone` of an upload cannot be read: there is no such file.\n", 1], [$output, $errors, $status]);
+same('and a request with a path beside one', "\"size\":1}\n", substr(program('print(json.write(http.uploads(http.makeRequest(http.Call { url: "/", method: "POST", uploads: [http.Upload { name: "x", file: "y", body: "a" }] }))[0]))' . "\nprint(http.Request { path: \"/\" }.path)")[0], -12, 10));

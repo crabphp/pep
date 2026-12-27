@@ -1755,7 +1755,7 @@ http.serve("127.0.0.1:8080", handle)?
 
 `http.serve` calls the function for each request, until Ctrl+C or a TERM signal, and then [finishes](#running-it-for-real) what has started. It fails with `http.CannotListen`, which has the `address` and the `problem`, when it cannot start, such as when something else uses the port. A function around it lists that: `fn start() fails http.CannotListen`. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
 
-**What a request had is given back when its answer is done**, however it ended: its memory, its connection to the database, what it has opened with `file.open` or `file.create`, and its locks from `file.lock`. An answer that is [sent later](#answers-piece-by-piece) is done when the function of its `http.stream` is over, and one from [`http.file`](#files) when the file is sent or the client has left. A function that waits for [the end of an answer](#when-an-answer-has-ended) still has all of it.
+**What a request had is given back when its answer is done**, however it ended: its memory, its connection to the database, what it has opened with `file.open` or `file.create`, and its locks from `file.lock`. An answer that is [sent later](#answers-piece-by-piece) is done when the function of its `http.stream` is over, and one from [`http.file`](#files) when the file is sent or the client has left. A function that waits for [the end of an answer](#when-an-answer-has-ended) comes before that.
 
 - `http.Request` has `method`, `path`, `query` (what comes after the `?`), `head` (all headers, as they were sent) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, the first one with that name. `http.headers(request)` is a `list<http.Header>` of all, in their order, and `http.cookie(request, "session")` a cookie.
 - `http.client()` says who sent the request that is being answered: an `http.Client` with `address`, such as `192.0.2.5`, and `port`. Behind a proxy that is the proxy. What a proxy says about the client is in a header such as `X-Forwarded-For`, which anybody can send, so read it only when the address is that of your own proxy. In the script it is `127.0.0.1` with the port 0, and in a test as well until [http.setClient](#testing-a-handler) says otherwise.
@@ -1856,7 +1856,7 @@ test "what the server answers itself" {
 - What it prints, with its log and the mistakes in the handler, is shown only when the test fails.
 - It has one worker. `http.start(handle, settings, 4)` starts four, and 64 are the most.
 - Its [settings](#settings) and their limits are those of `http.serve`: a body can have 1 MB, or the `bodyLimit`, which goes up to 100 MB, and with a [`folder`](#large-bodies) to 1 TB. Only `stopLimit` counts up to two seconds here, and `ready` is not called.
-- An answer that the test asks for with `http.get` or `http.send` can have 10 MB, or the `limit` of the call. For more there is [`http.download`](#large-answers-and-files), and an upload from a file is there too.
+- An answer that the test asks for with `http.get` or `http.send` can have 10 MB, or the `limit` of the call. For more there is [`http.download`](#large-answers-and-files), and an [upload](#calling-other-services) can come from a file.
 - `processes` of the `http.Server` is a list with the number of each worker, as Linux has it. `program.processId()` in a handler is that of the worker which answers.
 - It is a process of its own, with a copy of what the test had when it started: so call `mysql.use` before it, and the test does not see what the handler changes in memory, but for what is in `shared`.
 - In a script it works too, until the end of the program. There it prints like the rest of the program.
@@ -1987,7 +1987,7 @@ http.serve("127.0.0.1:8080", handle)?
 ```
 
 - `http.fields(request)` is a `map<string, string>` of the text fields of a form, whichever way it was sent. Of a name that is there twice the last counts.
-- `http.uploads(request)` is a `list<http.Upload>` of the files in a form with `enctype="multipart/form-data"`. `name` is the field, `file` the name of the file without folders, `type` what the client says it is, `body` its bytes, exactly as they were sent, and `size` how many those are. In one that you make yourself, for a call or a test, `size` can be left out: nobody looks at it. A field in which nobody chose a file is not there.
+- `http.uploads(request)` is a `list<http.Upload>` of the files in a form with `enctype="multipart/form-data"`. `name` is the field, `file` the name of the file without folders, `type` what the client says it is, `body` its bytes, exactly as they were sent, and `size` how many those are. In one that you make yourself, for a call or a test, `size` can be left out: nobody looks at it, and a `path` can stand [in place of `body`](#calling-other-services). A field in which nobody chose a file is not there.
 - Do not use `file` as the name to store it under: a stranger chose it. It has no `/` and no `\` in it and is not `..`, but it can be `.htaccess`, have a new line or a zero byte in it, or be the name of another file.
 - The `body` of a file may be no text, and neither may what else a form or a query has in it. `isUtf8()` says so, before JSON stops the request.
 - A part of a form that is broken or cut off is left out.
@@ -2297,7 +2297,7 @@ mysql.use("mysql://user:password@127.0.0.1:3306/shop")
 http.serve("127.0.0.1:8080", handle)?
 ```
 
-- The function [remembers](#functions-that-remember) what it needs, here the `id` of the row. It is a part of the request: `http.asked()`, `http.askedAt()` and `http.client()` work in it, it can ask the database, and the files and locks that the handler has left open are given back after it. Only the next request of the same client waits for it.
+- The function [remembers](#functions-that-remember) what it needs, here the `id` of the row. It is a part of the request: `http.asked()`, `http.askedAt()` and `http.client()` work in it, it can ask the database, and the files that the handler has open to read and its locks are given back after it. Only the next request of the same client waits for it.
 - **`sent` is how many bytes of the body Linux has taken to send them.** The head does not count, and neither does what is around the pieces of a stream. For a client that asked for a part with `Range` it is the bytes of that part, and for HEAD, a 204 and a 304 it is 0.
 - **`http.End.Whole` is an answer whose last byte Linux has taken**, for a `Range` the last one of the part. With `http.End.Left` the client went away before that, or took nothing for 30 seconds. With `http.End.Broken` it broke off here: the function of a stream made a mistake or failed, or the file became shorter.
 - **Neither says what the client has.** Linux keeps what the client has not taken yet, usually up to 4 MB, and sends it on its own. So a small file is `Whole` at once, also when the client goes away right then, and of one that has `Left`, up to so much of `sent` may never have arrived. Behind a proxy the client is the proxy. What must have arrived needs an answer from who got it, such as a request that says so.
@@ -2513,7 +2513,24 @@ let answer = http.send(http.Call {
 print(answer.body)                                         // -> Crab: crab.png, 10 bytes
 ```
 
-A form with files is sent out of memory, all of it. For one large file there is `file`, see below.
+With a `path` in place of the `body`, the file is sent from the disk, with 64 KB of it in memory at a time. So a test can send a film to a server that has a [folder](#large-bodies) for it:
+
+```pep
+test "a large film" {
+    file.write("/tmp/pep-guide-film", "0123456789".repeat(300000))?
+    file.makeFolder("/tmp/pep-guide-films")?
+    defer {
+        file.delete("/tmp/pep-guide-film") catch { _ -> {} }
+        file.deleteFolder("/tmp/pep-guide-films") catch { _ -> {} }
+    }
+    let settings = http.Settings { bodyLimit: 500 * 1048576, folder: http.Folder { path: "/tmp/pep-guide-films" } }
+    let server = http.start(fn(request) { http.text("{http.uploads(request)[0].size} bytes") }, settings)
+    let film = http.Upload { name: "film", file: "film.mp4", path: "/tmp/pep-guide-film" }
+    assert http.send(http.Call { url: server.address, method: "POST", uploads: [film] })?.body == "3000000 bytes"
+}
+```
+
+A file that cannot be read, or an upload with both, fails with `http.Reason.Call` before anything is sent. `seconds` of the call is for all of it, so give a large file more. `http.makeRequest` reads the file into the `body`, as its request has all in memory. A body that is one file and no form is sent with `file`, see below.
 
 An address from a stranger can lead to services inside of your own network. Check its host first, with [`url.parse`](#addresses).
 

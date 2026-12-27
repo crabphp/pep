@@ -295,6 +295,7 @@ fn @open_talk(o: int): int {
         @store(c + 24, 0)
     }
     if @load(@get(46) + 480) != 0 && !@open_give_file(c, isSecure) { return 1 }
+    // UPLOADS: if @load(@get(46) + 1048) != 0 && !@parts_send(c, isSecure, call, request) { return 1 }
     // Whoever closes this answer later may be another task.
     @open_end_file()
     @open_head(o)

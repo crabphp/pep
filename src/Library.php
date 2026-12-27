@@ -137,6 +137,12 @@ final class Library
                 }
             }
         }
+        // `http.Upload { path: ... }` and `http.Call { file: ... }`, when none of the functions with such a file is named.
+        $modules += self::isSet($tokens, 'http.Upload', 'path') ? ['bodies' => true] : [];
+        $modules += self::isSet($tokens, 'http.Call', 'file') ? ['open' => true] : [];
+        if (isset($modules['bodies'], $modules['client'])) {
+            $modules['parts'] = true;
+        }
         // A name says nothing about these: see Rows.
         if (isset($modules['mysql']) && array_any($tokens, static fn(Token $token): bool => $token->kind === TokenKind::Chunk && Rows::isIn($token->text))) {
             $modules['rows'] = true;
@@ -149,9 +155,39 @@ final class Library
         }
 
         $marks = [...$tests || $isTested ? ['// TEST: '] : [], ...$tests && $isBeside ? ['// BESIDE: '] : [], ...isset($modules['lines']) ? ['// LINES: '] : [], ...in_array('askedAt', $names['http'] ?? [], true) ? ['// SINCE: '] : [], ...in_array('mistake', $names['http'] ?? [], true) ? ['// MISTAKE: '] : [], ...isset($modules['files']) ? ['// FILES: '] : [],
-            ...isset($modules['async']) ? ['// ASYNC: ', ...isset($modules['mysql']) ? ['// ASYNC MYSQL: '] : []] : [], ...self::marksOfStreams($modules), ...isset($modules['ended']) ? ['// ENDED: '] : [], ...isset($modules['bodies']) ? ['// BODIES: ', ...isset($modules['async']) ? ['// BODIES ASYNC: '] : []] : [], ...isset($modules['open']) ? ['// OPEN: ', ...isset($modules['async']) ? ['// ASYNC OPEN: '] : [], ...in_array('attempt', $names['async'] ?? [], true) ? ['// ATTEMPT OPEN: '] : []] : [], ...isset($modules['client']) && (isset($modules['open']) || in_array('passOn', $names['http'] ?? [], true)) ? ['// PASSING: '] : [], ...self::marksOfAttempts($modules, $names), ...self::marksOfHeld($modules, $names), ...isset($modules['stopping']) ? ['// STOPPING: '] : [], ...isset($modules['waiting']) ? ['// WAIT: ', ...isset($modules['async']) ? ['// ASYNC WAIT: '] : []] : [], ...isset($modules['rows']) ? ['// ROWS: '] : [], ...isset($modules['each']) ? ['// EACH: '] : [], ...isset($modules['writing']) ? ['// WRITES: '] : [], ...in_array('Mode', $names['json'] ?? [], true) ? ['// STRICT: '] : []];
+            ...isset($modules['async']) ? ['// ASYNC: ', ...isset($modules['mysql']) ? ['// ASYNC MYSQL: '] : []] : [], ...self::marksOfStreams($modules), ...isset($modules['ended']) ? ['// ENDED: '] : [], ...isset($modules['parts']) ? ['// UPLOADS: '] : [], ...isset($modules['bodies']) ? ['// BODIES: ', ...isset($modules['async']) ? ['// BODIES ASYNC: '] : []] : [], ...isset($modules['open']) ? ['// OPEN: ', ...isset($modules['async']) ? ['// ASYNC OPEN: '] : [], ...in_array('attempt', $names['async'] ?? [], true) ? ['// ATTEMPT OPEN: '] : []] : [], ...isset($modules['client']) && (isset($modules['open']) || in_array('passOn', $names['http'] ?? [], true)) ? ['// PASSING: '] : [], ...self::marksOfAttempts($modules, $names), ...self::marksOfHeld($modules, $names), ...isset($modules['stopping']) ? ['// STOPPING: '] : [], ...isset($modules['waiting']) ? ['// WAIT: ', ...isset($modules['async']) ? ['// ASYNC WAIT: '] : []] : [], ...isset($modules['rows']) ? ['// ROWS: '] : [], ...isset($modules['each']) ? ['// EACH: '] : [], ...isset($modules['writing']) ? ['// WRITES: '] : [], ...in_array('Mode', $names['json'] ?? [], true) ? ['// STRICT: '] : []];
 
         return array_merge(...array_map(static fn(string $module): array => self::statements($module, $marks), array_keys($modules)));
+    }
+
+    /**
+     * Whether a struct such as `http.Upload { ... }` is made somewhere with this field.
+     *
+     * @param list<Token> $tokens
+     */
+    private static function isSet(array $tokens, string $struct, string $field): bool
+    {
+        foreach ($tokens as $start => $token) {
+            if ($token->text !== $struct || ($tokens[$start + 1] ?? null)?->kind !== TokenKind::OpenBlock) {
+                continue;
+            }
+            $depth = 0;
+            for ($i = $start + 1; isset($tokens[$i]); $i++) {
+                $depth += match ($tokens[$i]->kind) {
+                    TokenKind::OpenBlock => 1,
+                    TokenKind::CloseBlock => -1,
+                    default => 0,
+                };
+                if ($depth === 0) {
+                    break;
+                }
+                if ($depth === 1 && $tokens[$i]->text === $field && ($tokens[$i + 1] ?? null)?->kind === TokenKind::Colon) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -37,7 +37,7 @@ enum http.End { Whole, Left, Broken }
 
 // A file that a form sent: `name` is that of the field and `file` that of the file, without folders. `type` is
 // what the client says that it is. `size` is how many bytes it has, wherever they are. An http.Call sends the same, and needs no size.
-struct http.Upload { name: string, file: string, type: string = "application/octet-stream", body: string, size: int = 0 // BODIES: path: string = ""
+struct http.Upload { name: string, file: string, type: string = "application/octet-stream", body: string = "", size: int = 0 // BODIES: path: string = ""
 }
 // Who is at the other end of a connection. Behind a proxy that is the proxy.
 struct http.Client { address: string = "127.0.0.1", port: int = 0 }
