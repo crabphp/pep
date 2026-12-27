@@ -775,7 +775,7 @@ let empty: Loaded<int> = Loaded.Missing
 print(empty == Loaded.Found { value: 1 })                       // -> false
 ```
 
-- In a type the types are written, `Page<Link>`, and with a value or a call never: `Page { ... }` and `first(names)`. What each `T` is follows from the values and from the type that is expected. A type that one function in the call says for its parameter counts for the functions before it too. When both do not tell, as with `read` above, write the type on the `let`.
+- In a type the types are written, `Page<Link>`, and with a value or a call never: `Page { ... }` and `first(names)`. What each `T` is follows from the values and from the type that is expected. A type that one function in the call says for its parameter counts for the functions before it too. When both do not tell, as with `read` above, write the type on the `let`. It also counts on the left of a `??`, and without one there what stands on the right does: with `fn setting<T>(name: string): T?`, both `let limit: int = setting("limit") ?? 10` and `let limit = setting("limit") ?? 10` say that `T` is `int`.
 - Nothing is known of a `T`. It can be stored, passed on, given back and compared with `==`, and it can go into a text, `json.write`, `json.read` and MySQL. For all else take a function, as `find` does, or `less: fn(T, T): bool`.
 - Some types cannot do what a function does with its `T`, such as a function in `json.write` or a `bool` as the key of a `map<K, int>`. The message names the line that chose the type, and the line that it does not work in.
 - A function like this is a value where the type says which one: `let f: fn(list<int>): int? = first`.
@@ -2654,7 +2654,7 @@ test "a large film" {
 }
 ```
 
-A file that cannot be read, or an upload with both, fails with `http.Reason.Call` before anything is sent. `seconds` of the call is for all of it, so give a large file more. `http.makeRequest` reads the file into the `body`, as its request has all in memory. A body that is one file and no form is sent with `file`, see below.
+A file that cannot be read, or an upload with both, fails with `http.Reason.Call` before anything is sent. `seconds` of the call is for all of it, so give a large file more. `http.makeRequest` reads the file into the `body`, as its request has all in memory, and one that cannot be read is a mistake with the same words. A body that is one file and no form is sent with `file`, see below.
 
 An address from a stranger can lead to services inside of your own network. Check its host first, with [`url.parse`](#addresses).
 

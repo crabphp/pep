@@ -511,6 +511,13 @@ fn @open_file_problem(call: http.Call): string {
     if verb == "GET" || verb == "HEAD" { "A call with a `file` needs a `method` that sends a body, such as \"PUT\"." } else { "" }
 }
 
+// For a test that gives the request to a handler, where all of it is in memory.
+fn @open_read(call: http.Call): http.Call {
+    let problem = @open_file_problem(call)
+    if problem != "" { @stop(@place(@word("")), @word(problem)) }
+    http.Call { ...call, file: "", type: if call.type == "application/json" { "application/octet-stream" } else { call.type }, body: file.read(call.file) catch { _ -> "" } }
+}
+
 // Sends it. When the server takes no more, it may have answered already, and that counts.
 fn @open_give_file(c: int, isSecure: bool): bool {
     let task = @get(46)

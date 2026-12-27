@@ -201,4 +201,11 @@ same('a call with a file, and no other word of it', ["some bytes\n", '', 0], [$o
     print(http.makeRequest(http.Call { ...call, uploads: [http.Upload { name: "x", file: "y", path: "{$there}/gone" }] }).body)
     PEP);
 same('an upload from a file', ["x some bytes 10, z more 4 b\nsome bytes, more\n", "test.pep:6:7  The file `{$there}/gone` of an upload cannot be read: there is no such file.\n", 1], [$output, $errors, $status]);
+foreach ([
+    "file: \"{$there}/gone\"" => 'The `file` of a call cannot be read: there is no such file.',
+    "file: \"{$there}\"" => 'The `file` of a call is no file, but a folder, a device or a pipe.',
+    "file: \"{$there}/some\", body: \"a\"" => 'A call has a `file` or a `body`, a `form` or `uploads`, and only one of them.',
+] as $given => $said) {
+    same("a request with {$given}", ['', "test.pep:1:7  {$said}\n", 1], program("print(http.makeRequest(http.Call { url: \"/\", method: \"POST\", {$given} }).body)"));
+}
 same('and a request with a path beside one', "\"size\":1}\n", substr(program('print(json.write(http.uploads(http.makeRequest(http.Call { url: "/", method: "POST", uploads: [http.Upload { name: "x", file: "y", body: "a" }] }))[0]))' . "\nprint(http.Request { path: \"/\" }.path)")[0], -12, 10));

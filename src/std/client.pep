@@ -121,7 +121,7 @@ fn @client_after(answer: http.Response): int? {
 
 // The request that a server gets when this call is sent, for a test that gives it to a handler. So the address may also
 // be only a path.
-fn http.makeRequest(call: http.Call): http.Request { // OPEN: if call.file != "" { return http.makeRequest(http.Call { ...call, file: "", type: if call.type == "application/json" { "application/octet-stream" } else { call.type }, body: file.read(call.file) catch { _ -> "" } }) } // UPLOADS: if @parts_has_file(call) { return http.makeRequest(@parts_read(call)) }
+fn http.makeRequest(call: http.Call): http.Request { // OPEN: if call.file != "" { return http.makeRequest(@open_read(call)) } // UPLOADS: if @parts_has_file(call) { return http.makeRequest(@parts_read(call)) }
     let problem: string = @value(@client_problem(call))
     if problem != "" { @stop(@place(@word("")), @word(problem)) }
     let place = @client_place(@word(if call.url.startsWith("/") { "http://localhost" + call.url } else { call.url }))
