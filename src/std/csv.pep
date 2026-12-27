@@ -136,3 +136,9 @@ fn csv.line(values: list<string>): string {
     if values.len == 1 && values[0] == "" { return "\"\"" }
     values.map(fn(value) { if value.contains(",") || value.contains("\"") || value.contains("\n") || value.contains("\r") { "\"" + value.replace("\"", "\"\"") + "\"" } else { value } }).join(",")
 }
+
+// The value for a file that people open in a spreadsheet, which takes what starts with one of these signs for a formula and works it out. With a `'`
+// before it, it is a text there. Whoever reads the file gets that sign too, so it is only for what strangers have written, and not for numbers.
+fn csv.asText(value: string): string {
+    if ["=", "+", "-", "@", "\t", "\r", "\n"].any(fn(sign) { value.startsWith(sign) }) { "'" + value } else { value }
+}

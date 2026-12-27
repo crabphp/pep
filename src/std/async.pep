@@ -40,7 +40,8 @@
 // Whoever calls async.attempt or mysql.transaction waits for one piece, with this in its owned memory or in the scratch memory of the call: 0 whether it
 // runs, 8 whether it has failed, as for async.map, 16 which of the two it is (1 or 2), 24 whether a transaction has to begin
 // again, 32 how many files and locks it has that are open, or how many tries are left, 40 the async.attempt around it, or 0, 48 the place for the result, and
-// from 72 on, only for async.attempt, a text with what the mistake said. Behind that, at 4184, is what transaction.pep has to know.
+// from 72 on, only for async.attempt, a text with what the mistake said. Behind that, at 4184, is what transaction.pep has to know, and at 4208 whether
+// the database was not available: see mysql.pep.
 
 // `id` means something only here, and the checker lets nobody else make one.
 struct async.Task<T, fails E> { id: int }
@@ -90,7 +91,12 @@ fn async.map<T, R, E>(items: list<T>, work: fn(T): R fails E, limit: int = 10): 
 }
 
 // What came of async.attempt. `file`, `line` and `column` are where the mistake was, or "" and 0 when that is not known.
-enum async.Outcome<T> { Done { value: T }, Mistake { message: string, file: string, line: int, column: int } }
+// `cause` says whether to try again later makes sense.
+enum async.Outcome<T> { Done { value: T }, Mistake { message: string, file: string, line: int, column: int, cause: async.Cause = async.Cause.Wrong } }
+
+// Of a mistake: something is wrong in the program, in a statement or in how it is set up, or the database could not be reached, did not answer in
+// time, or all connections stayed busy too long.
+enum async.Cause { Wrong, Unavailable }
 
 // Runs `work` as a piece and waits for it. A mistake ends only that, and is a value here, in place of a line on standard error. It
 // fails with what `work` fails with. What `work` gave stays where it is, as this function takes back no scratch memory: see
@@ -104,8 +110,9 @@ fn async.attempt<T, E>(work: fn(): T fails E): async.Outcome<T> fails E {
     }))
     if @load(attempt + 56) == 3 {
         let said = @said_parts(@value(attempt + 72))
-        @disown(attempt, 4208)
-        return async.Outcome.Mistake { message: said[3], file: said[0], line: said[1].toInt() ?? 0, column: said[2].toInt() ?? 0 }
+        let cause = if @load(attempt + 4208) == 1 { async.Cause.Unavailable } else { async.Cause.Wrong }
+        @disown(attempt, 4216)
+        return async.Outcome.Mistake { message: said[3], file: said[0], line: said[1].toInt() ?? 0, column: said[2].toInt() ?? 0, cause }
     }
     let outcome: fn(int): T fails E = @value(@word(@async_attempted))
     async.Outcome.Done { value: outcome(attempt)? }
@@ -158,6 +165,7 @@ fn @async_begin(place: int, work: int, given: int, group: int): bool {
     @store(task + 344, root)
     // ATTEMPT: @store(task + 352, if place == group + 48 && @load(group + 16) == 1 { group } else { @load(starter + 352) })
     // MOMENT: @store(task + 360, 0)
+    // ASYNC MYSQL: @store(task + 160, 0)
     // STOPPING: @store(task + 368, 0) // STREAM: @store(task + 448, 0) // OPEN: @store(task + 472, 0)
     @store(starter + 264, @load(starter + 264) + 1)
     @store(root + 304, @load(root + 304) + 1)
@@ -204,6 +212,7 @@ fn @async_piece(place: int) {
     @set(1, task + 512)
     // MOMENT: if @load(place + 8) == 1 { @async_drop_open(task) }
     // ATTEMPT: if @load(place + 8) == 1 { @async_mistake(task) }
+    // ASYNC MYSQL: if @load(place + 8) == 1 && @load(task + 160) == 0 { @store(task + 160, 2) }
     // Its connection to the database first, as its own pieces may wait for one.
     if @load(task + 112) != 0 || @get(39) != 0 { @task_settle() }
     let isWhole = @async_settle(@load(place + 8) == 2)
@@ -219,7 +228,11 @@ fn @async_piece(place: int) {
     @store(root + 304, @load(root + 304) - 1)
     @set(20, @get(20) - 1)
     if group != 0 { @store(group, @load(group) - 1) }
+    // ASYNC MYSQL: let wasAway = @load(starter + 160)
+    // The first mistake says what the starter ends with.
+    // ASYNC MYSQL: if !isRight && @load(starter + 280) == 0 && @load(starter + 160) == 0 { @store(starter + 160, @load(task + 160)) }
     if !isRight { @store(starter + 280, 1) } // ALONE: if !isRight && place == group + 48 && (@load(group + 16) == 1 || @load(group + 24) == 1) { @store(starter + 280, wasWrong) }
+    // ASYNC MYSQL: if !isRight && @load(starter + 280) == 0 { @store(starter + 160, wasAway) }
     // async.map starts no more.
     if group != 0 && @load(place + 8) > 3 { @store(group + 8, 1) }
     if @load(starter + 272) == 1 {
@@ -305,7 +318,7 @@ fn @async_outcome(place: int): int {
 // The same for async.attempt, which needs its place no more.
 fn @async_attempted(attempt: int): int {
     let result = @async_outcome(attempt + 48)
-    @disown(attempt, 4208)
+    @disown(attempt, 4216)
     result
 }
 
@@ -351,7 +364,7 @@ fn @async_attempt(work: int): int {
     // Where the machine code puts what a mistake says, for the whole process.
     if @get(33) == 0 { @set(33, @map_memory(4096)) }
     let task = @get(46)
-    let attempt = @own(4208)
+    let attempt = @own(4216)
     @store(attempt, 0)
     @store(attempt + 8, 0)
     @store(attempt + 16, 1)
@@ -363,6 +376,7 @@ fn @async_attempt(work: int): int {
     @store(attempt + 64, 0)
     @store(attempt + 72, 0)
     @store(attempt + 80, 0)
+    @store(attempt + 4208, 0)
     // ATTEMPT AGAIN: @store(attempt + 4184, if @load(task + 384) != 0 || @transaction_lends(task) { 1 } else { 0 })
     // The connection of a script stays its own, with all that belongs to it. Those of others have to do for many.
     if task != 17592186044416 && @load(task + 168) != 0 { @async_lend() }
@@ -392,7 +406,10 @@ fn @async_mistake(task: int) {
     // What it has set there, and its locks, are no business of who gets the connection next.
     // ASYNC MYSQL: if @load(task + 168) != 0 { @store(@load(task + 168) + 112, 1) }
     // One of its own pieces has told it already.
-    if @load(attempt + 80) == 0 { @said_keep(attempt + 72) }
+    if @load(attempt + 80) == 0 {
+        @said_keep(attempt + 72)
+        // ASYNC MYSQL: if @load(task + 160) == 1 { @store(attempt + 4208, 1) }
+    }
 }
 
 // The files that were opened and the locks that were taken in an async.attempt: `place` is where the table of those has whose it is.

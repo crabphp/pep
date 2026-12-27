@@ -5,18 +5,28 @@ declare(strict_types=1);
 namespace Pep;
 
 use Pep\Ast\Binary;
+use Pep\Ast\Block;
 use Pep\Ast\Boolean;
 use Pep\Ast\Call;
+use Pep\Ast\CallValue;
+use Pep\Ast\CatchFailures;
 use Pep\Ast\Decimal;
 use Pep\Ast\Declaration;
 use Pep\Ast\Expression;
 use Pep\Ast\Field;
 use Pep\Ast\FunctionOf;
+use Pep\Ast\IfElse;
+use Pep\Ast\IfLet;
 use Pep\Ast\Integer;
 use Pep\Ast\Item;
+use Pep\Ast\ListOf;
+use Pep\Ast\MatchArm;
+use Pep\Ast\MatchOn;
 use Pep\Ast\MethodCall;
 use Pep\Ast\Name;
 use Pep\Ast\Negate;
+use Pep\Ast\Node;
+use Pep\Ast\Nothing;
 use Pep\Ast\Parameter;
 use Pep\Ast\Propagate;
 use Pep\Ast\Range;
@@ -536,17 +546,63 @@ final class Habits
         };
     }
 
+    /** @return list<Position> Where the values stand that this one can be: what is written as its type is that of each. */
+    private static function givers(?Node $value): array
+    {
+        $last = static fn(?Block $block): ?Node => $block?->statements[count($block->statements) - 1] ?? null;
+
+        return $value === null ? [] : [$value->position, ...match (true) {
+            $value instanceof Propagate, $value instanceof CatchFailures => self::givers($value->call),
+            $value instanceof IfElse, $value instanceof IfLet => [...self::givers($last($value->then)), ...self::givers($last($value->else))],
+            $value instanceof MatchOn => array_merge(...array_map(static fn(MatchArm $arm): array => self::givers($last($arm->body)), $value->arms)),
+            default => [],
+        }];
+    }
+
+    /** All of a value, with what a call gets, unless that is long. */
+    private static function whole(Expression $node): string
+    {
+        $values = static function (array $values): string {
+            $all = implode(', ', array_map(static fn(Expression $one): string => $one instanceof Call || $one instanceof MethodCall || $one instanceof ListOf ? self::whole($one) : (str_contains($text = self::calculatedAlone($one), '(...)') ? '...' : $text), $values));
+
+            return strlen($all) > 60 ? '...' : $all;
+        };
+
+        return match (true) {
+            $node instanceof Propagate => self::whole($node->call) . '?',
+            $node instanceof CatchFailures => self::whole($node->call) . ' catch { ... }' . ($node->passesOn === null ? '' : '?'),
+            $node instanceof Call => ($node->name ?? $node->function) . "({$values($node->arguments)})",
+            $node instanceof MethodCall => self::owner($node->object) . ".{$node->method}({$values($node->arguments)})",
+            $node instanceof IfElse, $node instanceof IfLet => 'if ... {',
+            $node instanceof MatchOn => 'match ... {',
+            $node instanceof Nothing => 'none',
+            $node instanceof ListOf => "[{$values($node->items)}]",
+            default => self::calculatedAlone($node),
+        };
+    }
+
     private const string UNTYPED = ' is, so it needs a type, or what this is a part of does.';
 
     /** A parameter of a function without a name, where nothing around that says what it gets. */
-    public static function untyped(Parameter $parameter, string $type = 'int', bool $isPart = false): Problem
+    public static function untyped(Parameter $parameter, string $type = '...', bool $isPart = false): Problem
     {
         return new Problem($parameter->position, "Nothing here says what `{$parameter->name}`" . ($isPart ? self::UNTYPED : ' is, so it needs a type.'), "{$parameter->name}: {$type}");
     }
 
-    /** The same in a part of what a variable gets: when the type of that is written, all in it follows. */
-    public static function typeOfVariable(Declaration $node, Problem $problem): Problem
+    /**
+     * The same in a part of what a variable gets: when the type of that is written, all in it follows. And where its own type
+     * has to be written, what to write is this line, with the name and the value that it has.
+     *
+     * @param \Closure(): string $guessed Its type, if what is asked of it later tells, or three dots.
+     */
+    public static function typeOfVariable(Declaration $node, Problem $problem, \Closure $guessed): Problem
     {
+        if ($node->type === null && $problem->type !== null && in_array($problem->of ?? $problem->position, self::givers($node->value), true)) {
+            $value = self::whole($node->value);
+            $value .= str_ends_with((string) $problem->write, '?') && ($node->value instanceof Call || $node->value instanceof MethodCall) ? '?' : '';
+            $type = $problem->type === '...' ? $guessed() : $problem->type;
+            return new Problem($problem->position, $problem->getMessage(), ($node->changes ? 'var ' : 'let ') . "{$node->name}: {$type} = {$value}");
+        }
         if ($node->type !== null || !str_ends_with($problem->getMessage(), self::UNTYPED)) {
             return $problem;
         }

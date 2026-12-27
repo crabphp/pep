@@ -2,7 +2,7 @@
 
 This is all of Pep that works in this version. Every example runs as written, and `// ->` shows what it prints.
 
-A program runs from top to bottom. A statement ends with its line: no semicolons, no `$`. A line goes on after an operator, a comma, or inside `( )` and `[ ]`, and when the next one starts with `.`, `&&`, `||` or `??`. No line starts with a `+`: put it at the end of the one before.
+A program runs from top to bottom. A statement ends with its line: no semicolons, no `$`. A line goes on after an operator, a comma, or inside `( )` and `[ ]`, and when the next one starts with `.`, `&&`, `||`, `??` or `catch`. No line starts with a `+`: put it at the end of the one before.
 
 ```pep
 print(1 + 2 * 3)     // -> 7
@@ -10,6 +10,8 @@ print(7 / 2)         // -> 3
 print(-7 % 3)        // -> -1
 print(2 > 1)         // -> true
 ```
+
+**Your first web app:** read [text](#text), [structs](#structs), [missing values](#missing-values), [functions as values](#functions-as-values) and [failures](#failures), then [a web server](#a-web-server) with its [settings](#settings) and [forms](#forms-and-uploads), [MySQL](#mysql), [transactions](#transactions) and [passwords](#passwords-and-tokens), then [tests](#tests) and [testing a handler](#testing-a-handler), and at last [running it for real](#running-it-for-real). Look up the rest when you need it.
 
 ## Where to find what
 
@@ -24,9 +26,9 @@ print(2 > 1)         // -> true
 - [Tests](#tests): `test`, `assert`, `pep test`; [of commands](#testing-a-command): `test.run`, `test.start`, `test.output`, `test.wait`, `test.stop`, `test.kill`, `test.Process`; [waiting](#waiting-in-a-test): `test.until`; [the time](#the-time-in-a-test): `test.setTime`, `test.forward`
 - [More than one file](#more-than-one-file): `use`, `pub`
 - [Files](#reading-and-writing-files): `file.read`, `file.part`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; [piece by piece](#piece-by-piece): `file.create`, `file.put`, `file.finish`, `file.Writer`; `file.lock`, `file.unlock`
-- [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.Invalid`
+- [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.asText`, `csv.Invalid`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
-- [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
+- [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.code`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
 - [The program itself](#the-program-itself): `program.args`, `program.env`, `program.processId`, `program.input`, `program.line`, `program.warn`, `program.exit`; [stopping](#a-script-that-runs-until-it-is-told-to-stop): `program.stopping`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`
 - [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`; [strict](#names-that-nobody-knows): `json.Mode`; [parts as they are](#parts-that-stay-as-they-are): `json.Raw`, `json.rawOf`
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.headers`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
@@ -37,8 +39,8 @@ print(2 > 1)         // -> true
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.cookiesOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`
 - [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
-- [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`; [when a mistake must not end the rest](#work-that-may-make-a-mistake): `async.attempt`, `async.Outcome`
-- [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [many rows](#many-rows): `values ?`, [large results](#large-results): `mysql.each`, [transactions](#transactions): `mysql.transaction`, `mysql.inTransaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
+- [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`; [when a mistake must not end the rest](#work-that-may-make-a-mistake): `async.attempt`, `async.Outcome`, `async.Cause`
+- [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [a database that is not there](#a-database-that-is-not-there), [how many connections](#connections): `mysql.connections`, `mysql.Connections`, [many rows](#many-rows): `values ?`, [large results](#large-results): `mysql.each`, [transactions](#transactions): `mysql.transaction`, `mysql.inTransaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
 - [Processes](#processes), [mistakes while running](#mistakes-while-running), and what [Pep does not have](#pep-does-not-have)
 
 ## Types
@@ -1164,7 +1166,14 @@ test "the worker writes its file" {
 }
 ```
 
-The question can fail, such as with a `?` after `mysql.one` or `http.get`. That ends the waiting, and `test.until` fails with the same.
+The question can fail, such as with a `?` after `mysql.one` or `http.get`. That ends the waiting, and `test.until` fails with the same. So a second `?` stands behind `test.until`:
+
+```pep
+test "the third answer" {
+    let server = http.start(fn(_) { http.text("{shared.add("asked", 1, 60)}") })
+    test.until(fn() { http.get(server.address)?.body == "3" })?
+}
+```
 
 ### The time in a test
 
@@ -1392,6 +1401,12 @@ file.delete(path)?
 print(csv.line(["Tea, green", "2.50", "12\" ruler"]))    // -> "Tea, green",2.50,"12"" ruler"
 ```
 
+**A file that people open in a spreadsheet** can do something there: a cell that starts with `=`, `+`, `-`, `@`, a tab or the end of a line is a formula. `csv.asText(value)` puts a `'` before such a value, and leaves all others as they are. Use it for what strangers have written, such as a name, and not for your own numbers. `csv.line` does not do it by itself, as a program that reads the file gets the `'` too:
+
+```pep
+print(csv.line([csv.asText("=1+1"), csv.asText("Ada"), "-5"]))    // -> '=1+1,Ada,-5
+```
+
 ## Time
 
 A moment is an `int`: the seconds since the start of 1970, in UTC. So a difference is a plain `-`, and tomorrow is `+ 86400`.
@@ -1408,7 +1423,7 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 ```
 
 - `time.now()` is this moment. `time.milliseconds()` and `time.microseconds()` are only for how long something took.
-- `time.sleep(0.2)` goes on after so many seconds, 0 to 86400, and never too early, but when the program [is told to stop](#a-script-that-runs-until-it-is-told-to-stop) and asks for that. What was printed before is shown first. A request of a server sleeps alone: others go on meanwhile. If it has asked MySQL before, it keeps its connection until it is over, or waits for [pieces of work](#work-that-runs-at-once), and a worker has 10. For an `int` write `time.sleep(pause.toFloat())`.
+- `time.sleep(0.2)` goes on after so many seconds, 0 to 86400, and never too early, but when the program [is told to stop](#a-script-that-runs-until-it-is-told-to-stop) and asks for that. What was printed before is shown first. A request of a server sleeps alone: others go on meanwhile. If it has asked MySQL before, it keeps its connection until it is over, or waits for [pieces of work](#work-that-runs-at-once), and a worker has [10](#connections). For an `int` write `time.sleep(pause.toFloat())`.
 - `time.read` takes what `time.text` and `time.iso` give, also without a time of day or with a zone, and gives an `int?`.
 - `weekday` is 1 for Monday to 7 for Sunday.
 - To show the time of a zone, add its seconds: `time.text(time.now() + 7 * 3600)`.
@@ -1421,6 +1436,7 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 - A login that is quick for a name that does not exist tells which names do. So do the same work there and throw the result away: `crypto.hashPassword(given)`, and then the same failure as for a wrong password. In a test that is cheap as well, which checking against a fixed hash in the source is not.
 - `crypto.token()` is a text that nobody can guess, for a session or a link in a mail. Keep only its `crypto.sha256(token)` in the database.
 - `crypto.random(1, 6)` is any of these numbers.
+- `crypto.code(8)` is a short text of letters and digits for a link such as `/f/aB3xK9pQ`, and `crypto.code(6, "0123456789")` one of the letters that you give. Each comes as often as any other. Two can be the same, so let the column be `unique` and take another one after a `mysql.Duplicate`. Who tries long enough finds a short one: what has to stay secret is a `crypto.token()`.
 - `crypto.sign(text, key)` is an HMAC with SHA-256, for example of a webhook. Compare it with `crypto.same(a, b)`.
 
 | | Gives |
@@ -1428,6 +1444,7 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 | `crypto.sha256(text)` | 64 digits in hexadecimal, as `hash('sha256', $text)` in PHP |
 | `crypto.sign(text, key)` | the same, as `hash_hmac('sha256', $text, $key)` in PHP |
 | `crypto.token()` | 43 letters, digits, `-` and `_`: 32 random bytes in the base64 for addresses |
+| `crypto.code(length, letters)` | so many of the letters, 1 to 1000 |
 | `crypto.hashPassword(password)` | 60 characters that start with `$2y$` |
 | `crypto.random(first, last)` | an `int` |
 | `crypto.checkPassword(password, hash)`, `crypto.same(a, b)` | a `bool` |
@@ -1753,7 +1770,7 @@ fn handle(request: http.Request): http.Response {
 http.serve("127.0.0.1:8080", handle)?
 ```
 
-`http.serve` calls the function for each request, until Ctrl+C or a TERM signal, and then [finishes](#running-it-for-real) what has started. It fails with `http.CannotListen`, which has the `address` and the `problem`, when it cannot start, such as when something else uses the port. A function around it lists that: `fn start() fails http.CannotListen`. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
+`http.serve` calls the function for each request, until Ctrl+C or a TERM signal, and then [finishes](#running-it-for-real) what has started. It fails with `http.CannotListen`, which has the `address` and the `problem`, when it cannot start, such as when something else uses the port. A function around it lists that: `fn start() fails http.CannotListen`. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500, and a [database that is not there](#a-database-that-is-not-there) the status 503.
 
 **What a request had is given back when its answer is done**, however it ended: its memory, its connection to the database, what it has opened with `file.open` or `file.create`, and its locks from `file.lock`. An answer that is [sent later](#answers-piece-by-piece) is done when the function of its `http.stream` is over, and one from [`http.file`](#files) when the file is sent or the client has left. A function that waits for [the end of an answer](#when-an-answer-has-ended) comes before that.
 
@@ -1929,9 +1946,9 @@ fn handle(request: http.Request): http.Response { http.text("Hello") }
 http.serve("127.0.0.1:8080", handle, http.Settings { problem: wrong })?
 ```
 
-It gets the status and its name, such as 413 and `Content Too Large`. That is the case after a mistake in the handler (500), for a request that cannot be read or is too large (400, 413, 414, 417, 431, 501, 505, 507), and when a worker has no room for one more (503). The status stays what it was, whatever the response says. `http.client()` works in it, and `http.asked()` gives the request, as far as it is known, for example to look up the `Origin` in its `head`. After a mistake in the handler (500) that is all of it. Else `body` is always `""`, and so are `method`, `path` and `query` when the first line was wrong. `head` has the lines that came whole and right, up to the first that did not or that is too much: so also after too many cookies (431) the `Origin` is there when it came before them. In a test all of it is `""`. It may ask a database. After a mistake in it the client gets the plain text that it would have got without it.
+It gets the status and its name, such as 413 and `Content Too Large`. That is the case after a mistake in the handler (500), for a request that cannot be read or is too large (400, 413, 414, 417, 431, 501, 505, 507), and when a worker has no room for one more or the [database is not there](#a-database-that-is-not-there) (503). The status stays what it was, whatever the response says. A 503 of the server has `Retry-After: 5`, unless the response has a `Retry-After` of its own. `http.client()` works in it, and `http.asked()` gives the request, as far as it is known, for example to look up the `Origin` in its `head`. After a mistake in the handler (500, or 503 for the database) that is all of it. Else `body` is always `""`, and so are `method`, `path` and `query` when the first line was wrong. `head` has the lines that came whole and right, up to the first that did not or that is too much: so also after too many cookies (431) the `Origin` is there when it came before them. In a test all of it is `""`. It may ask a database. After a mistake in it the client gets the plain text that it would have got without it.
 
-After a mistake in the handler `http.mistake()` says which one, for a report or an answer while you develop:
+After a mistake in the handler, also one with the database, `http.mistake()` says which one, for a report or an answer while you develop:
 
 ```pep
 struct Report { status: int, message: string, at: string? = none }
@@ -2734,7 +2751,7 @@ print(json.write(all))                                            // -> ["/gone"
 - **It has copies** of the variables that it uses, as every function without a name, so nothing that changes is shared. What it finds out is what it gives back.
 - **Nothing outlives its starter.** A request waits for all of its pieces before its answer is sent, also for those that nobody asked, and so do a script and a test at their end. `program.exit` ends all at once. A piece that starts others waits for them in the same way, and only it and its pieces can ask for their results.
 - **A mistake in a piece**, such as a division by zero, is one of the whole request: the log has the line of the piece, the other pieces are finished, `async.map` starts no more, and the answer has the status 500. A script ends with status 1. In [`async.attempt`](#work-that-may-make-a-mistake) it ends only that.
-- Each piece has a connection to MySQL of its own, and a worker has 10. More pieces wait for their turn, up to 10 seconds. Whoever waits for pieces lends its own connection to others meanwhile, so what belongs to a connection, such as a temporary table, may be gone after it.
+- Each piece has a connection to MySQL of its own, and a worker has [10](#connections). More pieces wait for their turn, up to 10 seconds. Whoever waits for pieces lends its own connection to others meanwhile, so what belongs to a connection, such as a temporary table, may be gone after it.
 - **A [transaction](#transactions) belongs to who began it.** A piece that is started in one is not in it, and does not see what it has changed. Do not wait inside a transaction for pieces that use the database: it keeps its connection, and enough such requests wait for each other until the 10 seconds are over. What a piece leaves open is rolled back at its end.
 - A request or a script can have 1000 pieces at once, and all requests of a worker together 3000. More is a mistake. `async.map` with a small number is the way through a long list.
 - What `async.start` gave is kept until its starter is over. A script that runs for days takes `async.map`, which keeps nothing.
@@ -2769,6 +2786,7 @@ print(attempted(3, 1))                           // -> there is no job 3
 ```
 
 - It gives an `async.Outcome`: `Done` with the `value`, or `Mistake` with the `message`, the `file`, the `line` and the `column`, the same as in the log. Without a place, as when memory is used up, `line` and `column` are 0. After a wrong statement `message` has the words of MySQL.
+- Its `cause` is an `async.Cause`: `Unavailable` when the [database is not there](#a-database-that-is-not-there), so that trying again later makes sense, and `Wrong` for all else.
 - What the function fails with is no mistake. It comes out as always, with a `?` or a `catch`.
 - It works in a script, a test and a request, which then goes on. A function that gives nothing gives `true` here, and leaves early with a bare `return`.
 - Nothing is written to standard error, as the `Mistake` says it all. So an `async.attempt` alone on a line is refused: take the outcome, and look at it with `match`. Who really wants nothing of it says so with `let _ = async.attempt(...)`. A program that wants the line in its log writes it, as others have it there: `Mistake { message, file, line, column } -> program.warn("{file}:{line}:{column}  {message}")`. When several pieces of the same attempt make a mistake, the first one is told.
@@ -2838,9 +2856,56 @@ print(show(1).status)
 - A value inside the text of a statement, `"... where id = {id}"`, is refused. That is how strangers get to write statements of their own.
 - A statement is a [`mysql.Sql`](#statements-in-parts) and no `string`, also in a variable or as the parameter of a function. When it is put together while running, the number of `?` is only checked then.
 - MySQL has 30 seconds for the first row, and then for each one. After that the connection is closed with a mistake.
-- A wrong statement or a database that is gone is not a failure to handle. It ends the request with the status 500 and says why, with the line. In [`async.attempt`](#work-that-may-make-a-mistake) the `message` has what MySQL said.
+- A wrong statement is not a failure to handle. It ends the request with the status 500 and says why, with the line. In [`async.attempt`](#work-that-may-make-a-mistake) the `message` has what MySQL said.
 - A field cannot start with a capital, and a column can. Give it another name in the statement: `select Name as name from countries`. What `show ...` gives has names that cannot be changed, so ask `information_schema` for the same.
 - A `?` that goes into a function of MySQL that wants JSON, as in `json_valid(?)`, is made JSON before the function sees it. So a broken text is a mistake of the statement, with the status 500. Write `json_valid(cast(? as char))`, or ask [`json.valid`](#json) without the database.
+
+### A database that is not there
+
+A database that cannot be reached, closes the connection, does not answer in time or has no room for one more is no failure to handle either, and so is one whose connections all stay busy for 10 seconds. But nothing is wrong with the program, so the client gets the status 503 with `Retry-After: 5`, and not 500. The log says why, with the line. A wrong password, a user or a database that does not exist, and an address where something else answers are mistakes of who has set it up: they get a 500, as a wrong statement does.
+
+Who wants to say something else handles it once, around the work, or in the `problem` of the [settings](#settings), which gets the 503 as well. In `async.attempt` the `cause` tells the two apart:
+
+```pep server
+fn work(request: http.Request): http.Response {
+    let count: int = mysql.one("select count(*) from products") catch { mysql.NoRow -> 0 }
+    http.text("{count} products")
+}
+
+fn handle(request: http.Request): http.Response {
+    match async.attempt(fn() { work(request) }) {
+        Done { value } -> value
+        Mistake { cause, message, line } -> {
+            program.warn("line {line}: {message}")
+            if cause == async.Cause.Unavailable {
+                http.Response { status: 503, body: "We are back in a minute." }
+            } else {
+                http.Response { status: 500, body: "Something is broken here." }
+            }
+        }
+    }
+}
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+http.serve("127.0.0.1:8080", handle)?
+```
+
+An `insert` that got no answer may have happened all the same.
+
+### Connections
+
+While a request waits for the database, others go on. Each worker opens up to 10 connections, when it needs them, and keeps them. The second value of `mysql.use` is another number, from 1 to 1000:
+
+```pep server
+mysql.use("mysql://user:password@127.0.0.1:3306/shop", 4)
+let all = mysql.connections()
+print("{all.busy} of {all.open} are busy, and there can be {all.most}")
+```
+
+- MySQL has to have room for as many as all workers together can open, 151 if you have not set its `max_connections`. When a [new version](#running-it-for-real) takes over, there are twice as many workers for a moment.
+- When all are busy, a request waits for the next one, up to 10 seconds. One that asks in the function of a [`mysql.each`](#large-results) needs two, so with 1 it would wait in vain.
+- `mysql.connections()` tells what this worker has now: `open`, `busy`, which are those that a request or a piece of work has, and `most`. Others have their own.
+- A connection has no TLS, so the network up to the database has to be trusted.
 
 ### Many rows
 
@@ -2913,7 +2978,7 @@ firstBad(5)
 ```
 
 - The function comes last, after the values. What a row becomes stands at its parameter: a struct or one value, as for `mysql.query`. The call gives how many rows there were.
-- In [`http.stream`](#answers-piece-by-piece) the rows go to the client as they come, as in `history`. While that is slow, so is the reading, and the connection is not free for others: a worker can have 10 of these at the same time. The way with a `limit` for each page, as shown there, keeps none.
+- In [`http.stream`](#answers-piece-by-piece) the rows go to the client as they come, as in `history`. While that is slow, so is the reading, and the connection is not free for others: a worker can have as many of these at the same time as it has [connections](#connections), which is 10. The way with a `limit` for each page, as shown there, keeps none.
 - **It ends early when the function fails**, and fails with the same. For who only wants no more rows that is an error of its own, as `Enough` here. The function gives nothing back. As it has [copies](#functions-that-remember) of its variables, a sum is better made by MySQL: `select sum(...)`.
 - **The connection is busy** until the last row was read. What the function asks goes over another connection of the worker, so it does not see what was set on this one, and each such request needs two of the 10. What a transaction there has not committed at the end of the function is rolled back.
 - **In a transaction** `mysql.each` works, and sees what that has changed. But there is only one connection, so a statement in the function is a mistake. Put it into the first one with a `join`, or read the rows with `mysql.query`.
@@ -3098,8 +3163,6 @@ print(sent.map(fn(value) { "{isOne(value)}" }).join(" "))     // -> true false
 
 A struct or a map goes in with `json.write`, and a `list<int>` becomes a list of values, each for a `?` of its own, with `ids.map(fn(id): mysql.Value { id })`. For `in (?)` push the plain list, as above.
 
-While a request waits for the database, others go on. Each worker opens up to 10 connections. The connection has no TLS, so the network up to the database has to be trusted.
-
 ## Processes
 
 One process runs for each processor that the program may use, and requests share nothing but the database and [`shared`](#what-all-workers-share). How to say another number, and what to put in front, is under [running it for real](#running-it-for-real).
@@ -3130,4 +3193,4 @@ What people reach for who know other languages, and what to write instead:
 - **Pictures**, such as their size. Pep has only their bytes: `byteAt` and `slice`.
 - **Regular expressions.** Use `split`, `indexOf`, `slice` and `match` on a list.
 - **An ORM and migrations.** Write the SQL.
-- **A `catch` for a lost database.** It ends the request with the status 500, so whoever asks has to ask again. A script goes on with [`async.attempt`](#work-that-may-make-a-mistake). After a deadlock [`mysql.transaction`](#transactions) begins again.
+- **A `catch` for a lost database.** It ends the request with the [status 503](#a-database-that-is-not-there), so whoever asks has to ask again. A script goes on with [`async.attempt`](#work-that-may-make-a-mistake). After a deadlock [`mysql.transaction`](#transactions) begins again.

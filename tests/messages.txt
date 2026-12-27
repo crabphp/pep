@@ -1019,7 +1019,7 @@ let x = none
 2:3 Here has to be an `int`, and `none` is only for a type with a `?`.
 3:14 Here has to be an `int`, and `none` is only for a type with a `?`.
 4:9 `none` alone does not tell what is missing. Write the type.
-Write: let note: string? = none
+Write: let x: ...? = none
 ====
 # Arms.
 enum Discount { Fixed { from: int, amount: int }, None }
@@ -1619,7 +1619,7 @@ assert json.read("5") fails json.Invalid
 9:22 There is no error `Missing`.
 Write: error Missing
 10:8 `json.read` has to know what to give, and an `assert` does not say it. Call it in a function that does.
-Write: fn read(text: string): User fails json.Invalid { json.read(text)? }
+Write: fn read(text: string): ... fails json.Invalid { json.read(text)? }
 ====
 error NotFound
 fn find(id: int): int fails NotFound { fail NotFound }
@@ -1873,7 +1873,7 @@ struct Box<T> { value: T }
 let b: Box = Box { value: 1 }
 ----
 2:8 `Box` takes 1 type in `< >`.
-Write: Box<int>
+Write: Box<...>
 ====
 struct Box<T> { value: T }
 let b: Box<int, string> = Box { value: 1 }
@@ -1885,7 +1885,7 @@ struct Pair<A, B> { a: A, b: B }
 fn f(p: Pair<int>) {}
 ----
 2:9 `Pair` takes 2 types in `< >`, and got 1.
-Write: Pair<int, string>
+Write: Pair<int, ...>
 ====
 struct Box { value: int }
 let b: Box<int> = Box { value: 1 }
@@ -1897,7 +1897,7 @@ fn body<T>(text: string): T fails json.Invalid { json.read(text)? }
 let x = body("1")?
 ----
 2:9 Nothing here says what `T` of `body` is. Write the type on the `let`.
-Write: let value: int = body(...)?
+Write: let x: ... = body("1")?
 ====
 fn body<T>(text: string): T fails json.Invalid { json.read(text)? }
 test "a" { assert body("1") fails json.Invalid }
@@ -1908,19 +1908,19 @@ enum Loaded<T> { Missing, Found { value: T } }
 let x = Loaded.Missing
 ----
 2:9 Nothing here says what `T` of `Loaded` is. Write the type on the `let`.
-Write: let value: Loaded<int> = Loaded...
+Write: let x: Loaded<...> = Loaded.Missing
 ====
 struct Box<T> { items: list<T> = [] }
 let x = Box {}
 ----
 2:9 Nothing here says what `T` of `Box` is. Write the type on the `let`.
-Write: let value: Box<int> = Box { ... }
+Write: let x: Box<...> = Box { }
 ====
 fn first<T>(items: list<T>): T? { items.get(0) }
 let f = first
 ----
 2:9 `first` is a function for any type, and nothing here says for which. Write the type on the `let`.
-Write: let value: fn(list<int>): int? = first
+Write: let f: fn(list<...>): ...? = first
 ====
 fn first<T>(items: list<T>): T? { items.get(0) }
 let f: fn(int): int = first
@@ -1931,13 +1931,13 @@ fn first<T>(items: list<T>): T? { items.get(0) }
 print(first([]) ?? 1)
 ----
 2:13 An empty list or map does not tell what goes in it. Write the type.
-Write: let names: list<string> = []
+Write: let value: list<...> = []
 ====
 fn change<T, U>(items: list<T>, how: fn(T): U): list<U> { items.map(how) }
 let x = change([], fn(x) { 1 })
 ----
 2:23 Nothing here says what `x` is, so it needs a type.
-Write: x: int
+Write: x: ...
 ====
 # What does not fit.
 fn first<T>(items: list<T>): T? { items.get(0) }
@@ -2212,7 +2212,7 @@ f(1)
 let g = f
 ----
 3:9 `f` is a function for any type, and nothing here says for which. Write the type on the `let`.
-Write: let value: fn(int): int = f
+Write: let g: fn(...): ... = f
 ====
 fn f(x: T): T { x }
 ----
@@ -2260,7 +2260,7 @@ fn body<T>(text: string): T { json.read(text) catch { _ -> program.exit(1) } }
 print(body("1") + 1)
 ----
 2:7 Nothing here says what `T` of `body` is. Write the type on the `let`.
-Write: let value: int = body(...)
+Write: let value: ... = body(...)
 ====
 struct P<T> { a: P<map<string, T>>?, b: P<list<T>>?, v: T }
 let p: P<int>? = none
@@ -2294,7 +2294,7 @@ fn id<T>(x: T): T { x }
 fn a<T>(x: T): T { id }
 ----
 2:20 `id` is a function for any type, and nothing here says for which. Write the type on the `let`.
-Write: let value: fn(int): int = id
+Write: let value: fn(...): ... = id
 ====
 fn f<T>(x: T): T { let y: T = x
 let y: T = x
@@ -2431,7 +2431,7 @@ let z: json.Read<fn(int): int> = json.readAll("1")?
 json.nothing()
 ----
 1:9 Nothing here says what `T` of `json.readAll` is. Write the type on the `let`.
-Write: let value: json.Read<int> = json.readAll(...)?
+Write: let x: json.Read<...> = json.readAll("1")?
 2:25 `json.readAll` can fail with `json.Invalid`. Pass that on with `?`, or handle it with `catch`.
 Write: json.readAll(...)?
 3:34 `json.readAll` does not work with `T` as a `fn(int): int`. `json.Read<fn(int): int>` has a function in it, which is code and nothing to write down. Leave it out, in a struct of its own.
@@ -2553,11 +2553,11 @@ Write: "{where}".contains("a")
 5:17 `c` is a `string`, but this is a `mysql.Sql`.
 Write: "{where}"
 6:9 One side of this `if` is `mysql.Sql` and the other `string`.
-Write: let x: mysql.Sql = if ... {
+Write: let d: mysql.Sql = if ... {
 7:38 This arm gives a `string`, and those before it a `mysql.Sql`.
-Write: let x: mysql.Sql = match ... {
+Write: let e: mysql.Sql = match ... {
 8:19 This list has a `string` in it, and this is a `mysql.Sql`.
-Write: let parts: list<mysql.Sql> = [...]
+Write: let f: list<mysql.Sql> = ["b = ?", where]
 9:15 `==` compares two of the same type, not `mysql.Sql` and `string`.
 11:6 `sort` is a `string`, which can be anything, and a statement is only what the source says. Give `sort` the type `mysql.Sql` in line 2. If it is a value, write `?` and give it after the statement.
 Write: let sort: mysql.Sql = "new"
@@ -2973,11 +2973,11 @@ let two = match known.len { 5 -> [], 6 -> known, _ -> [1] }
 let gone = if known.len == 5 { [] } else { program.exit(1) }
 ----
 6:35 An empty list or map does not tell what goes in it. Write the type.
-Write: let names: list<string> = []
+Write: let nothing: list<...> = if ... {
 7:45 There is nothing called `unknown`.
 8:50 This arm gives a `list<int>`, and those before it a `list<string>`.
 9:32 An empty list or map does not tell what goes in it. Write the type.
-Write: let names: list<string> = []
+Write: let gone: list<...> = if ... {
 ====
 # A query or a form has only names and texts.
 struct P { x: int }
@@ -3022,9 +3022,9 @@ let nobody = http.readValues("a=b")
 1:28 `http.readValues` does not work with `T` as an `int`. A query and a form have a name for each value, so they become a struct with a field for each, and not an `int`.
 Write: struct Filter { search: string?, page: int = 1 }
 2:32 Nothing here says what `T` of `http.readValues` is. Write the type on the `let`.
-Write: let value: json.Read<int> = http.readValues(...)
+Write: let value: json.Read<...> = http.readValues(...)
 3:14 Nothing here says what `T` of `http.readValues` is. Write the type on the `let`.
-Write: let value: json.Read<int> = http.readValues(...)
+Write: let nobody: json.Read<...> = http.readValues("a=b")
 ====
 # Options of a command.
 struct F { p: list<bool>, m: map<string, int> }
@@ -3039,9 +3039,9 @@ program.readOptions(["a"])
 1:34 `program.options` does not work with `T` as an `int`. Options have names, so they become a struct with a field for each, and not an `int`.
 Write: struct Options { json: bool = false, top: int = 10 }
 2:14 Nothing here says what `T` of `program.readOptions` is. Write the type on the `let`.
-Write: let value: program.Options<int> = program.readOptions(...)
+Write: let nobody: program.Options<...> = program.readOptions([])
 3:1 Nothing here says what `T` of `program.readOptions` is. Write the type on the `let`.
-Write: let value: program.Options<int> = program.readOptions(...)
+Write: let value: program.Options<...> = program.readOptions(...)
 ====
 getopt("ab:")
 ----
@@ -3062,10 +3062,10 @@ Write: struct Order { product: string, price: float }
 4:1 `csv.line` changes nothing, and what it gives is not used.
 Write: let other = csv.line((...))
 5:11 Nothing here says what `T` of `csv.read` is. Write the type on the `let`.
-Write: let value: int = csv.read(...)?
+Write: let row: ... = csv.read("a,b", ["n", "p"])?
 6:1 There is no function `fputcsv`.
 Write: print(csv.line(...))
-7:1 There is no such thing in `csv`. It has `Invalid`, `fields`, `read` and `line`.
+7:1 There is no such thing in `csv`. It has `Invalid`, `fields`, `read`, `line` and `asText`.
 ====
 let link = url.parse("https://a")
 url.text(url.parse("https://a")?)
@@ -3183,9 +3183,9 @@ Write: file.Problem -> ...
 Write: error Lost
 6:50 `x` is `async.Task<string, Gone | file.Problem>`, but this is `async.Task<string, file.Problem>`.
 7:8 `async.Task` takes 1 type in `< >`, and then what it fails with if it can.
-Write: async.Task<int>
+Write: async.Task<...>
 8:8 `async.Task` takes 1 type in `< >`, and then what it fails with if it can, and got 3.
-Write: async.Task<int>
+Write: async.Task<string>
 ====
 # A function that fails with what the one that it gets fails with.
 fn twice<T, E>(work: fn(): T fails E): T fails E { work()? }
@@ -3548,9 +3548,9 @@ Write: let by: ... =
 4:30 Nothing here says what `t` is. Write the type of `one`, and it follows from that.
 Write: let one: ... =
 5:12 Nothing here says what `t` is, so it needs a type.
-Write: t: int
+Write: t: ...
 7:10 Nothing here says what `t` is, so it needs a type.
-Write: t: int
+Write: t: ...
 ====
 # A set of errors is named before what is in it.
 error A
@@ -3663,7 +3663,7 @@ Write: t: ...
 5:12 Nothing here says what `t` is, so it needs a type.
 Write: t: ...
 6:12 Nothing here says what `t` is, so it needs a type.
-Write: t: int
+Write: t: ...
 ====
 # An empty list or map is what the other side is, whatever way there is to it.
 struct Response { headers: map<string, string> }
@@ -3704,3 +3704,79 @@ Write: ): string {
 8:10 `get` needs a `fn(Request): Response fails Bad`, and this is a `fn(Request)`.
 Write: fn show(request: Request): Response fails Bad {
 9:39 `other` is a `(fn(Request): Response)?`, but this is a `fn(Request)`.
+====
+# What to write keeps the names and the call, and says with three dots what only the author knows.
+struct Body { seats: int, name: string }
+struct Other { seats: string, x: int }
+fn body<T>(text: string): T fails json.Invalid { json.read(text)? }
+fn f(t: string): int fails json.Invalid {
+    let fields = body(t)?
+    if fields.name == "a" { print(1) }
+    fields.seats
+}
+fn g(t: string): string {
+    var one = body(t) catch { _ -> return "" }
+    one.seats
+}
+fn h(t: string) {
+    let one = json.read(t)
+}
+let x = if true { json.read("1")? } else { json.read("2")? }
+let y = body("1")?.name
+var best = none
+var all = []
+let m = match 1 { 1 -> 1, _ -> 2.0 }
+let long = body("a text that is far too long to be shown in what a message says")?
+fn i(l: array, m: dict<int>, h: hash) {}
+fn j(l: map<string>) {}
+----
+5:18 Nothing here says what `T` of `body` is. Write the type on the `let`.
+Write: let fields: Body = body(t)?
+10:15 Nothing here says what `T` of `body` is. Write the type on the `let`.
+Write: var one: ... = body(t) catch { ... }
+14:15 `json.read` has to know what to give. Write the type.
+Write: let one: ... = json.read(t)?
+16:19 `json.read` has to know what to give. Write the type.
+Write: let x: ... = if ... {
+16:44 `json.read` has to know what to give. Write the type.
+Write: let x: ... = if ... {
+17:9 Nothing here says what `T` of `body` is. Write the type on the `let`.
+Write: let value: ... = body(...)?
+18:12 `none` alone does not tell what is missing. Write the type.
+Write: var best: ...? = none
+19:11 An empty list or map does not tell what goes in it. Write the type.
+Write: var all: list<...> = []
+20:27 This arm gives a `float`, and those before it an `int`.
+Write: let m: float = match ... {
+21:12 Nothing here says what `T` of `body` is. Write the type on the `let`.
+Write: let long: ... = body(...)?
+22:9 There is no type `array`.
+Write: list<...>
+23:9 A map needs the types of its keys and of its values.
+Write: map<string, ...>
+====
+# Three dots are no type.
+let x: ... = 5
+struct A { a: list<...> }
+----
+1:8 Here stands a type. In what a message says to write, `...` is for one that only you know.
+2:20 Here stands a type. In what a message says to write, `...` is for one that only you know.
+====
+error E
+fn g(n: int): int fails E { fail E }
+let a = g(1)?
+    catch { E -> 1 }
+let b = g(1))
+    catch { E -> 1 }
+let c = 5
+    catch { E -> 1 }
+if true { print(1) }
+catch { E -> 1 }
+----
+4:5 `catch` goes right after a call, without a `?` before it.
+Write: g(...) catch {
+5:13 Expected the end of the line, found `)`.
+8:5 `catch` goes right after a call.
+Write: find(1) catch {
+10:1 `catch` goes right after a call.
+Write: find(1) catch {

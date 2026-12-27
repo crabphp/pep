@@ -198,7 +198,7 @@ final class Parser
                 }
                 $this->open = 0;
                 $this->skipStatement($start);
-                while (($next = $this->operatorAhead()) !== null) {
+                while (($next = $this->operatorAhead() ?? $this->catchAhead()) !== null) {
                     // More of the same statement.
                     $this->index = $next;
                     $this->skipStatement($next);
@@ -252,6 +252,14 @@ final class Parser
         for ($next = $this->index; $this->tokens[$next]->kind === TokenKind::Newline; $next++);
 
         return $next > $this->index && in_array($this->tokens[$next]->kind, self::GO_ON, true) ? $next : null;
+    }
+
+    /** Where the `catch` is that the next line starts with, if this one ends here and it does. Nothing else starts with one, so it goes on with this line. */
+    private function catchAhead(): ?int
+    {
+        for ($next = $this->index; $this->tokens[$next]->kind === TokenKind::Newline; $next++);
+
+        return $next > $this->index && $this->tokens[$next]->kind === TokenKind::Keyword && $this->tokens[$next]->text === 'catch' ? $next : null;
     }
 
     /** A line that starts with an operator, for who thinks that it goes on with the one before it. */
@@ -327,6 +335,8 @@ final class Parser
                     return new ReturnResult($token->position, $ends ? null : $this->expression());
                 case 'defer':
                     return $this->defer();
+                case 'catch':
+                    throw new Problem($token->position, '`catch` goes right after a call.', 'find(1) catch {');
                 case 'else':
                     throw new Problem($token->position, 'An `else` goes on the line of the `}` before it.', '} else {');
             }
@@ -684,7 +694,7 @@ final class Parser
             $parameter = $this->ownName('a parameter');
             $hasType = $this->at(TokenKind::Colon);
             if (!$hasType && $needTypes) {
-                throw new Problem($parameter->position, "The parameter `{$parameter->text}` needs a type.", "{$parameter->text}: int");
+                throw new Problem($parameter->position, "The parameter `{$parameter->text}` needs a type.", "{$parameter->text}: ...");
             }
             if ($hasType) {
                 $this->take();
@@ -816,7 +826,7 @@ final class Parser
             }
             $this->take();
         }
-        $this->expect(TokenKind::Greater);
+        $this->closeTypes();
 
         return $types;
     }
@@ -850,7 +860,7 @@ final class Parser
             }
             $field = $this->ownName('a field');
             if (!$this->at(TokenKind::Colon)) {
-                throw new Problem($field->position, "The field `{$field->text}` needs a type.", "{$field->text}: string");
+                throw new Problem($field->position, "The field `{$field->text}` needs a type.", "{$field->text}: ...");
             }
             $this->take();
             $type = $this->type();
@@ -1034,6 +1044,9 @@ final class Parser
         if ($this->at(TokenKind::Open)) {
             return $this->typeInBrackets($this->take());
         }
+        if ($this->at(TokenKind::Spread)) {
+            throw new Problem($this->current()->position, 'Here stands a type. In what a message says to write, `...` is for one that only you know.');
+        }
         $name = $this->name('a type');
         if ($this->at(TokenKind::Dot)) {
             throw self::unknownFile($name);
@@ -1046,12 +1059,7 @@ final class Parser
                 $this->take();
                 $of[] = $this->nested($this->typeOrFailures(...));
             }
-            if ($this->at(TokenKind::ShiftRight)) {
-                // The end of two types at once, as in `list<list<int>>`.
-                $this->tokens[$this->index] = new Token(TokenKind::Greater, '>', $this->current()->position);
-            } else {
-                $this->expect(TokenKind::Greater);
-            }
+            $this->closeTypes();
         }
         if ($this->at(TokenKind::OrElse)) {
             throw new Problem($this->current()->position, 'One `?` is enough: a value is there or not.', '?');
@@ -1062,6 +1070,23 @@ final class Parser
         }
 
         return new TypeName($name->position, self::isCapital($name->text) ? $this->own($name->text) : $name->text, $of, $isMaybe);
+    }
+
+    /** The `>` behind the types in `< >`. It may be one sign with what follows: two in `list<list<int>>`, and also the `=` in `list<int>=[]`. */
+    private function closeTypes(): void
+    {
+        $rest = match ($this->current()->kind) {
+            TokenKind::ShiftRight => TokenKind::Greater,
+            TokenKind::GreaterOrEqual => TokenKind::Assign,
+            TokenKind::ShiftRightAssign => TokenKind::GreaterOrEqual,
+            default => null,
+        };
+        if ($rest === null) {
+            $this->expect(TokenKind::Greater);
+            return;
+        }
+        $at = $this->current()->position;
+        $this->tokens[$this->index] = new Token($rest, $rest->value, new Position($at->line, $at->column + 1, $at->file, $at->isLibrary));
     }
 
     /** What stands in `< >`: a type, or the errors for an `E`, as in `Work<int, NotFound | Closed>`. */
@@ -1429,12 +1454,12 @@ final class Parser
         while (true) {
             $this->endOfLineInBrackets();
             if ($this->at(TokenKind::Newline)) {
-                // A line that starts with a dot goes on with the one before it.
+                // A line that starts with a dot goes on with the one before it, and so does one with `catch`.
                 $next = $this->index;
                 while ($this->tokens[$next]->kind === TokenKind::Newline) {
                     $next++;
                 }
-                if ($this->tokens[$next]->kind !== TokenKind::Dot) {
+                if ($this->tokens[$next]->kind !== TokenKind::Dot && $this->catchAhead() === null) {
                     return $value;
                 }
                 $this->index = $next;
@@ -1495,7 +1520,9 @@ final class Parser
     {
         $catch = $this->take();
         if (!$value instanceof Call && !$value instanceof CallValue && !$value instanceof MethodCall) {
-            throw new Problem($catch->position, '`catch` goes right after a call' . ($value instanceof Propagate ? ', without a `?` before it.' : '.'), 'find(1) catch {');
+            throw $value instanceof Propagate
+                ? new Problem($catch->position, '`catch` goes right after a call, without a `?` before it.', Habits::text($value->call) . ' catch {')
+                : new Problem($catch->position, '`catch` goes right after a call.', 'find(1) catch {');
         }
         $arms = [];
         $this->each(function () use (&$arms): void {
@@ -1951,7 +1978,12 @@ final class Parser
     {
         if ($this->at(TokenKind::Less) && $this->typesAhead()) {
             $isType = self::isCapital($name->text);
-            throw new Problem($this->current()->position, 'No types are written here: they follow from the values, and from the type that is expected. Where both do not tell, write it on the `let`.', $isType ? "let value: {$name->text}<...> = {$name->text}..." : "{$name->text}(...)");
+            throw new Problem(
+                $this->current()->position,
+                'No types are written here: they follow from the values, and from the type that is expected. Where both do not tell, write it on the `let`.',
+                $isType ? "let value: {$name->text}<...> = {$name->text}..." : "{$name->text}(...)",
+                type: $isType ? "{$name->text}<...>" : null,
+            );
         }
         if ($this->at(TokenKind::Open)) {
             if ($name->text === 'function' && $this->isWithoutName()) {

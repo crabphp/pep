@@ -27,7 +27,7 @@ same('all of the guide', [true, '', 0], [str_ends_with($output, "\n\n{$text}"), 
 same('starts with two lines', [2, true], [substr_count(substr($output, 0, -strlen($text)), "\n") - 1, str_starts_with($output, '`pep guide WORD` prints only')]);
 
 foreach ([
-    'mysql' => ['MySQL', 'Many rows', 'Large results', 'Transactions', 'Statements in parts', 'Values that are chosen'],
+    'mysql' => ['MySQL', 'A database that is not there', 'Connections', 'Many rows', 'Large results', 'Transactions', 'Statements in parts', 'Values that are chosen'],
     'http.readValues' => ['Forms and uploads'],
     'HTTP.readvalues()' => ['Forms and uploads'],
     'defer' => ['Cleaning up'],

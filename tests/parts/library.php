@@ -312,7 +312,7 @@ modes('all problems and memory', "struct P { t: string, l: list<int> = [] }\nvar
 modes('JSON and memory', "struct P { t: string, l: list<string> = [\"d\"] }\nvar all: list<P> = []\nfor i in 0..50 { let p: P = json.read(\"\\{\\\"t\\\":\\\"a{i}\\\\n\\\"\\}\") catch { _ -> P { t: \"\" } }\n all.push(p) }\nvar text = json.write(all)\nall = []\nlet again: list<P> = json.read(text)?\ntext = \"\"\nprint(json.write(again[49]) + again[7].t)", "{\"t\":\"a49\\n\",\"l\":[\"d\"]}a7\n\n");
 same('names', ["1 ab\n", '', 0], program("let error = 1\nlet ok = error == 2\n    || error == 1\n    && true\nprint(\"{error} \" + if ok { \"ab\" } else { \"\" })"));
 foreach ([
-    'let x = json.read("1")?' => [[1, 9, '`json.read` has to know what to give. Write the type.', 'let value: User = json.read(...)?']],
+    'let x = json.read("1")?' => [[1, 9, '`json.read` has to know what to give. Write the type.', 'let x: ... = json.read("1")?']],
     'let x: int = json.read("1")' => [[1, 14, '`json.read` can fail with `json.Invalid`. Pass that on with `?`, or handle it with `catch`.', 'json.read(...)?']],
     'let json = 1' => [],
     "fn h(r: http.Request): string { \"\" }\nhttp.serve(\"127.0.0.1:1\", h)?" => [[2, 27, '`http.serve` needs a `fn(http.Request): http.Response`, and this is a `fn(http.Request): string`.', 'fn h(request: http.Request): http.Response {']],
@@ -561,6 +561,8 @@ foreach ([
     'print(http.makeRequest(http.Call { url: "nowhere" }).path)' => 'test.pep:1:7  An address starts with https:// or http://, and this one is `nowhere`.',
     'print(http.makeRequest(http.Call { url: "/", uploads: [http.Upload { name: "a", file: "b", body: "" }] }).path)' => 'test.pep:1:7  A call with `uploads` needs a `method` that sends a body, such as "POST".',
     'print(http.redirect("/", 200).status)' => 'test.pep:1:7  200 is no status of a redirect. Use 301, 302, 303, 307 or 308.',
+    'print(crypto.code(0))' => 'test.pep:1:7  The length of `crypto.code` can be 1 to 1000. This one is 0.',
+    'print(crypto.code(8, "a"))' => 'test.pep:1:7  `crypto.code` chooses from the letters that it gets, and needs at least two.',
     'print(crypto.random(6, 1))' => 'test.pep:1:7  crypto.random needs the smaller number first.',
     "let n = 1\nprint(crypto.random(-9223372036854775807, 9223372036854775807))" => 'test.pep:2:7  This result does not fit in an int.',
     "var a = [1]\nlet n = time.now()\na.insert(5, n)" => 'test.pep:3:3  There is no place 5 in this list, whose `len` is 1.',

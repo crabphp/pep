@@ -1661,7 +1661,9 @@ fn @http_answer(s: int) {
     // MISTAKE: let kept = @scratch(4112)
     // MISTAKE: @fill(kept, 0, 16)
     // MISTAKE: @store(task + 416, kept)
+    // MYSQL: @store(task + 160, 0)
     var address = @guarded_value(@load(s + 16), @word(request))
+    // MYSQL: if address == 0 && @load(task + 160) == 0 { @store(task + 160, 2) }
     // MISTAKE: if address == 0 { @said_keep(kept) }
     // What goes wrong from here on is no mistake of the last line that called the library.
     @set(60, 0)
@@ -1669,10 +1671,13 @@ fn @http_answer(s: int) {
     // What the handler still writes to may be for the function of its stream.
     // STREAM WRITING: @store(task + 504, if isStream { 1 } else { 0 })
     @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 } // STREAM WRITING: @store(task + 504, 0) // STREAM: if address != 0 && isStream { // STREAM: let sent = @stream_answer(s, @value(address)) // STREAM: if sent >= 0 { // STREAM: if @load(s + 120) != 0 { @stream_log(s, @value(address), request, sent, started) } // ENDED: if @load(task + 248) != 0 { @ended_tell(s, @ended_of(@value(address)), @load(task + 456), @load(@load(task + 248) + 48)) } // STREAM: if @load(s + 2328) != 0 { @stream_ended(s, @value(address)) } // STREAM: return // STREAM: } // STREAM: address = 0 // STREAM: }
+    // What the client gets when something went wrong: 503 when that was only that the database is not there or too busy. See mysql.pep.
+    var status = 500
     if address == 0 || !@http_can_send(s, @value(address)) {
         // MISTAKE: if @load(kept + 8) == 0 { @said_keep(kept) }
         // HOLDS: @http_held_over(task, false)
-        address = @http_ask_program(s, 500)
+        // MYSQL: if address == 0 && @load(task + 160) == 1 { status = 503 }
+        address = @http_ask_program(s, status)
         @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 }
     }
     // Nothing waits any more. From here on the answer is in a place that all requests share.
@@ -1680,7 +1685,7 @@ fn @http_answer(s: int) {
     @store(s + 256, @load(task + 152))
     let before = @load(s + 48)
     if address == 0 || !@http_respond(s, @value(address), isHead) {
-        @http_respond(s, http.Response { status: 500, body: "Something went wrong here.\n" }, isHead) // ENDED: address = 0
+        @http_respond(s, if status == 500 { http.Response { status: 500, body: "Something went wrong here.\n" } } else { @http_plain(status) }, isHead) // ENDED: address = 0
     }
     // With a large file it is over when that is sent: see @files_over. With a function for its end, when that is over.
     // ENDED: if @load(task + 248) == 0 {
@@ -1801,7 +1806,7 @@ fn @http_answer_refused(s: int, status: int, isTask: bool) {
     @store(s + 256, 1)
     let before = @load(s + 48)
     if address == 0 || !@http_respond(s, @value(address), false) {
-        @http_respond(s, http.Response { status: status, body: "{@http_reason(status)}\n" }, false) // ENDED: address = 0
+        @http_respond(s, @http_plain(status), false) // ENDED: address = 0
     }
     // ENDED: if !isTask || @load(task + 248) == 0 {
     // HOLDS: if isTask && @load(task + 408) == 0 { @http_held_over(task, address != 0) }
@@ -1854,6 +1859,11 @@ fn @http_known_head(s: int, from: int, most: int): int {
     @copied_text(from, at - from)
 }
 
+// What the server says by itself. After a 503 who asks is to come back a little later.
+fn @http_plain(status: int): http.Response {
+    http.Response { status: status, body: "{@http_reason(status)}\n", headers: if status == 503 { [http.Header { name: "Retry-After", value: "5" }] } else { [] } }
+}
+
 // The answer of the program for a status that the server gives by itself, or 0: when it has none, or makes a mistake.
 fn @http_ask_program(s: int, status: int): int {
     if @load(s + 400) == 0 { return 0 }
@@ -1875,7 +1885,7 @@ fn @http_answer_of_program(asked: int): http.Response {
         status: status
         type: given.type
         body: given.body
-        headers: given.headers
+        headers: if status == 503 && !given.headers.any(fn(header) { header.name.lower() == "retry-after" }) { given.headers + @http_plain(503).headers } else { given.headers }
         // FILES: file: given.file // ENDED: ended: given.ended
     }
 }

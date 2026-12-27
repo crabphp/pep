@@ -269,7 +269,7 @@ final class Generics
         $most = count($node->types);
         $least = $most - count($this->failures[$name]);
         if (count($arguments) > $most || count($arguments) < $least) {
-            throw new Problem($position, "`{$name}` takes {$least}" . ($least === 1 ? ' type' : ' types') . ' in `< >`' . ($least === $most ? '' : ', and then what it fails with if it can') . ($arguments === [] ? '.' : ', and got ' . count($arguments) . '.'), $least === 0 ? $name : "{$name}<" . implode(', ', array_slice(['int', 'string', 'bool', 'float'], 0, min(4, $least))) . '>');
+            throw new Problem($position, "`{$name}` takes {$least}" . ($least === 1 ? ' type' : ' types') . ' in `< >`' . ($least === $most ? '' : ', and then what it fails with if it can') . ($arguments === [] ? '.' : ', and got ' . count($arguments) . '.'), $least === 0 ? $name : "{$name}<" . implode(', ', array_slice([...array_column($arguments, 'name'), ...array_fill(0, $least, '...')], 0, $least)) . '>');
         }
         // Who says nothing about failures means that there are none.
         $arguments = array_pad($arguments, $most, Type::failures([]));
@@ -740,13 +740,13 @@ final class Generics
         $types = self::withFailures($this->parameters[$name], $types);
         foreach ($this->parameters[$name] as $parameter => $type) {
             if (!isset($types[spl_object_id($type)])) {
-                $example = $this->with($result, $types + $this->allInts($name), $position);
+                $example = $this->with($result, $types + $this->allUnknown($name), $position);
                 $write = match (true) {
                     isset($this->functions[$name]) => "{$name}(...)" . ($this->functions[$name]->fails === [] ? '' : '?'),
                     $result->isEnum => "{$name}...",
                     default => "{$name} { ... }",
                 };
-                throw new Problem($position, "Nothing here says what `{$parameter}` of `{$name}` is. Write the type on the `let`.", "let value: {$example->name} = {$write}");
+                throw new Problem($position, "Nothing here says what `{$parameter}` of `{$name}` is. Write the type on the `let`.", "let value: {$example->name} = {$write}", type: $example->name);
             }
         }
         foreach ($given as $index => [$node, $type, $who]) {
@@ -850,12 +850,12 @@ final class Generics
         return self::isKnown($type, $types) ? $this->with($type, $types, $position) : null;
     }
 
-    /** @return array<int, Type> For an example. */
-    private function allInts(string $name): array
+    /** @return array<int, Type> For what a message says to write: three dots for each `T`, as nobody but the author knows it. */
+    private function allUnknown(string $name): array
     {
         $all = [];
         foreach ($this->parameters[$name] as $type) {
-            $all[spl_object_id($type)] = $type->failures === null ? Type::int() : Type::failures([]);
+            $all[spl_object_id($type)] = $type->failures === null ? Type::unknown() : Type::failures([]);
         }
 
         return $all;
@@ -936,7 +936,7 @@ final class Generics
         if ($expected?->function !== null && !$isIt) {
             throw new Problem($node->position, "Here has to be {$expected->described()}, and `{$name}` is {$type->described()}.");
         }
-        $example = $this->with($type, $this->allInts($name), $node->position);
-        throw new Problem($node->position, "`{$name}` is a function for any type, and nothing here says for which. Write the type on the `let`.", "let value: {$example->name} = {$name}");
+        $example = $this->with($type, $this->allUnknown($name), $node->position);
+        throw new Problem($node->position, "`{$name}` is a function for any type, and nothing here says for which. Write the type on the `let`.", "let value: {$example->name} = {$name}", type: $example->name);
     }
 }

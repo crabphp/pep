@@ -252,7 +252,7 @@ let x: list<int> = mysql.query("select id from t where id = {id}")' => [2, 32, '
 let x: list<int> = mysql.query("select ?", E.A)' => [2, 44, '`E` is an enum with data, which has no usual form in JSON. Put it into a struct of your own.', null],
     'let x: list<list<int>> = mysql.query("select 1")' => [1, 26, 'A row cannot become a `list<int>`. It can be a struct with a field for each column.', null],
     'let x: int = mysql.query("select 1")' => [1, 14, '`mysql.query` gives a list, and this is to be an `int`.', 'list<int>'],
-    'let x = mysql.query("select 1")' => [1, 9, '`mysql.query` has to know what to give. Write the type.', 'let value: User = mysql.query(...)'],
+    'let x = mysql.query("select 1")' => [1, 9, '`mysql.query` has to know what to give. Write the type.', 'let x: ... = mysql.query("select 1")'],
     'let x: int = mysql.one("select 1")' => [1, 14, '`mysql.one` can fail with `mysql.NoRow`. Pass that on with `?`, or handle it with `catch`.', 'mysql.one(...)?'],
 ];
 foreach ($refusals as $source => $expected) {
@@ -673,7 +673,7 @@ foreach ($pdo->query("select id from information_schema.processlist where info l
     } catch (PDOException) {
     }
 }
-same('and those closed in the middle of a question end that request', array_fill(0, 8, "500 Something went wrong here.\n"), array_map(answer(...), $sockets));
+same('and those closed in the middle of a question end that request, for which nobody wrote something wrong', array_fill(0, 8, "503 Service Unavailable\n"), array_map(answer(...), $sockets));
 same('and only that', array_fill(0, 60, '200 5 text 5'), array_map(static fn(): string => ask('/row?5'), range(1, 60)));
 
 // Memory.
@@ -1085,6 +1085,7 @@ foreach ([0, 2] as $checking) {
 
 require __DIR__ . '/joined-transactions.php';
 require __DIR__ . '/statements-alone.php';
+require __DIR__ . '/pool.php';
 
 // In requests: two take two rows in opposite order, with a function and as it was before there was one.
 $pdo->exec('delete from pep_stock');

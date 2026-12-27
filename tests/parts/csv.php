@@ -51,6 +51,9 @@ same('lines of CSV as PHP reads them', [[], '', 0], [array_map(static fn(int $i)
 
 same('what is written', ["a,b c, d ,\"e,f\",\"g\"\"\",\"h\ni\",\"j\r\",'k',\n\"\"\n\n,\n", '', 0], program('print(csv.line(["a", "b c", " d ", "e,f", "g\"", "h\ni", "j\r", "\'k\'", ""]))' . "\nprint(csv.line([\"\"]))\nprint(csv.line([]))\nprint(csv.line([\"\", \"\"]))"));
 
+same('what is no formula', ["'=1+1,'+1,'-1,'@a,'\t=1,\"'\r=1\",\"'\n=1\",a=1, =1,'=1,,5\n", '', 0], program('print(csv.line(["=1+1", "+1", "-1", "@a", "\t=1", "\r=1", "\n=1", "a=1", " =1", "\'=1", "", "5"].map(csv.asText)))'));
+
+
 $source = <<<'PEP'
     enum State { Open = "open", Done = "done" }
     struct Row { price: float, name: string, count: int = 1, state: State?, paid: bool = false, more: string? }
