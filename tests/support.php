@@ -30,6 +30,7 @@ mkdir($directory, 0o700);
 register_shutdown_function(static function () use ($directory): void {
     global $checks, $failed;
     removeAll($directory);
+    @unlink("{$directory}.errors");
     // The last line is for run.php, which has to miss it when this part broke off.
     if (error_get_last() === null || !in_array(error_get_last()['type'], [E_ERROR, E_PARSE, E_COMPILE_ERROR], true)) {
         echo "{$failed} of {$checks}\n";
@@ -69,11 +70,14 @@ function execute(array|string $command, ?string $input = null): array
     if ($input !== null) {
         file_put_contents("{$directory}/input", $input);
     }
-    $process = proc_open($command, ($input === null ? [] : [['file', "{$directory}/input", 'r']]) + [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    // Standard error goes to a file: a program that writes more there than a pipe holds would wait for a reader, who waits for the end of
+    // its standard output. A pipe holds 64 KB, but only 4 KB while this user has many of them, as in a full run.
+    $process = proc_open($command, ($input === null ? [] : [['file', "{$directory}/input", 'r']]) + [1 => ['pipe', 'w'], 2 => ['file', "{$directory}.errors", 'w']], $pipes);
     $output = stream_get_contents($pipes[1]);
-    $errors = stream_get_contents($pipes[2]);
+    $status = proc_close($process);
+    $errors = (string) file_get_contents("{$directory}.errors");
 
-    return [$output, $errors, proc_close($process)];
+    return [$output, $errors, $status];
 }
 
 function same(string $name, mixed $expected, mixed $actual): void
