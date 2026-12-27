@@ -2017,7 +2017,7 @@ function twin(string $php): string
 {
     return "class Plain extends \\Exception {}\nclass Bad extends \\Exception { public function __construct(public \$t, public \$s, public \$l) {} }\n"
         . "function c(\$f, \$a, \$g) { try { return \$f(...\$a); } catch (Plain | Bad \$e) { return \$g(\$e); } }\n"
-        . "function toInt(\$t) { return preg_match('/^(-?)0*([0-9]+)$/D', \$t, \$m) === 1 && in_array((string) (int) (\$m[1] . \$m[2]), [\$m[1] . \$m[2], '0'], true) ? (int) \$t : null; }\n"
+        . TO_INT
         . "function flat(\$e) { return \$e[0] === 3 ? \$e[1] : [\$e, [0]]; }\n"
         . "function showE(\$e) { return match (\$e[0]) { 0 => 'empty', 1 => \$e[1] . '|' . implode(',', \$e[2]), 2 => 'one ' . \$e[1]['t'] . count(\$e[1]['l']) . (\$e[1]['o'] ?? '-'), 3 => '(' . implode('', array_map(showE(...), \$e[1])) . (\$e[2] ?? 'none') . ')' }; }\n"
         . "function f(\$v) { return json_encode(\$v, JSON_PRESERVE_ZERO_FRACTION); }\nfunction sorted(\$l) { sort(\$l); return \$l; }\n"

@@ -140,6 +140,22 @@ for ($i = 0; $i < 400; $i++) {
 }
 same('random texts', [$expected, '', 0], program($source));
 
+// Texts of digits of any length, against what the twins of random programs do.
+eval('namespace Twin; ' . TO_INT);
+$source = $expected = '';
+foreach (['', '-', '0', '00', '7', '007', '9223372036854775807', '9223372036854775808', '9223372036854775809'] as $end) {
+    foreach (['', '-'] as $sign) {
+        foreach (['0' => 400, '8' => 1, '89' => 10, '9' => 308, '1' => 309, '98' => 186] as $digits => $times) {
+            foreach ([0, $times] as $count) {
+                $text = $sign . str_repeat((string) $digits, $count) . $end;
+                $source .= "print(\"{$text}\".toInt() ?? \"none\".len)\n";
+                $expected .= (\Twin\toInt($text) ?? 4) . "\n";
+            }
+        }
+    }
+}
+same('texts of many digits', [$expected, '', 0], program($source));
+
 // What is refused.
 foreach ([
     'let a = none' => '1:9 `none` alone does not tell what is missing. Write the type. Write: let a: ...? = none',

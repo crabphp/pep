@@ -27,6 +27,18 @@ $checks = 0;
 $failed = 0;
 $directory = '/dev/shm/peptest-' . bin2hex(random_bytes(6));
 mkdir($directory, 0o700);
+
+// `toInt` of a text in PHP, for the twins of random programs. PHP's own `(int)` gives the largest for a number that is too large,
+// and 0 for one of more than 308 digits, as that is infinite as a float: only what comes out as the same text did fit.
+const TO_INT = <<<'PHP'
+    function toInt($t) {
+        if (preg_match('/^(-?)0*([0-9]+)$/D', $t, $m) !== 1) return null;
+        $n = $m[2] === '0' ? '0' : $m[1] . $m[2];
+        return (string) (int) $n === $n ? (int) $n : null;
+    }
+
+    PHP;
+
 register_shutdown_function(static function () use ($directory): void {
     global $checks, $failed;
     removeAll($directory);

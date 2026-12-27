@@ -1303,7 +1303,7 @@ final class RandomMore
     }
 }
 
-const HELPERS = <<<'PHP'
+const HELPERS = TO_INT . <<<'PHP'
     class Gone extends \Exception {}
     class Mistake extends \Exception { public function __construct(public int $mark, string $what) { parent::__construct($what); } }
     function shown($f) { return json_encode($f, JSON_PRESERVE_ZERO_FRACTION); }
@@ -1320,7 +1320,6 @@ const HELPERS = <<<'PHP'
     function cut($t, $a, $b) { [$a, $b] = [place($a, strlen($t)), place($b, strlen($t))]; return $b > $a ? substr($t, $a, $b - $a) : ''; }
     function whole($t) { return preg_match('//u', $t) === 1 ? $t : bin2hex($t); }
     function c($f, $a, $g) { try { return $f(...$a); } catch (B0 | B1 | B2 | B3 $e) { return $g($e); } }
-    function toInt($t) { return preg_match('/^(-?)0*([0-9]+)$/D', $t, $m) === 1 && in_array((string) (int) ($m[1] . $m[2]), [$m[1] . $m[2], '0'], true) ? (int) $t : null; }
     function sorted($l) { is_string($l[0] ?? 0) ? sort($l, SORT_STRING) : sort($l); return $l; }
     function replaced($t, $by) { return str_replace('t', $by, $t); }
     function ended($t) { return strlen($t) > 500_000 ? throw new Gone('long') : $t; }
