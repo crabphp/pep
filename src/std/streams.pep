@@ -202,8 +202,11 @@ fn @stream_answer(s: int, response: http.Response): int {
         if @load(r + 24) == 0 { @stream_linger(r, 1) }
     }
     @store(task + 448, r)
+    // What happened at the end of the handler, such as to its connection, is over.
+    // STREAM MYSQL: @store(task + 160, 0)
     let stream = @stream_kept(response.stream)
     var isRight = @guarded(@code(@stream_work), stream) == 1
+    // STREAM MYSQL: if !isRight && @load(task + 160) == 0 { @store(task + 160, 2) }
     // MISTAKE: if !isRight && @load(r + 24) == 0 { @said_keep(@load(task + 416)) }
     @set(60, 0)
     @task_settle() // ASYNC: if !@async_settle(isRight) { isRight = false }

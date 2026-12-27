@@ -3211,7 +3211,7 @@ class Checker
         $function = $node->function ?? $node->name;
         if (isset($this->functions[$function])) {
             $signature = $this->functions[$function];
-            if (in_array(Type::anything(), [$signature->result, ...$signature->parameters], true) || (str_starts_with($function, 'mysql.') && $function !== 'mysql.inTransaction')) {
+            if (in_array(Type::anything(), [$signature->result, ...$signature->parameters], true) || (str_starts_with($function, 'mysql.') && !in_array($function, ['mysql.connections', 'mysql.inTransaction'], true))) {
                 throw new Problem($node->position, "`{$node->name}` is no value, as what it takes and gives is not always the same. Write a function that calls it.", $function === 'json.write' ? 'fn(x: int): string { json.write(x) }' : null);
             }
             $this->names[$node] = $function;

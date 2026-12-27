@@ -105,7 +105,8 @@ fn @transaction_root(task: int): int {
 fn @transaction_take(task: int): int {
     var from = @load(task + 296)
     while @transaction_lends(from) { from = @load(from + 296) }
-    if @load(from + 168) == 0 { @mysql_stop(@word("The transaction around this `async.attempt` is over, as its connection to the database is gone.")) } // EACH: @mysql_refuse_busy(@load(from + 168))
+    if @load(from + 168) == 0 { @mysql_unavailable()
+    @mysql_stop(@word("The transaction around this `async.attempt` is over, as its connection to the database is gone.")) } // EACH: @mysql_refuse_busy(@load(from + 168))
     @transaction_taken(task)
 }
 
@@ -145,6 +146,8 @@ fn @transaction_return(attempt: int, isRight: bool) {
     @store(caller + 168, c)
     @store(caller + 112, @load(attempt + 4200))
     if c != 0 { @store(c + 120, @load(attempt + 4192) - 1) }
+    // Also when the connection was lost only while it was given back.
+    if @load(task + 160) == 1 && @load(attempt + 80) == 0 { @store(attempt + 4208, 1) }
     @store(task + 168, 0)
     @store(task + 112, 0)
     @store(task + 384, 0)
@@ -178,6 +181,7 @@ fn @transaction_goes_on(attempt: int) {
     if @load(attempt + 4184) != 3 { return }
     let why = "MySQL has ended the transaction around this `async.attempt`, or its connection is gone, so nothing after it could be a part of it"
     let said = if @load(attempt + 80) == 0 { "" } else { @said_parts(@value(attempt + 72))[3] }
+    if @load(attempt + 4208) == 1 { @mysql_unavailable() }
     // An attempt around that one says it only once.
     @async_stop(@word(if said == "" { why + "." } else if said.startsWith(why) { said } else { "{why}: {said}" }))
 }

@@ -673,7 +673,7 @@ foreach ($pdo->query("select id from information_schema.processlist where info l
     } catch (PDOException) {
     }
 }
-same('and those closed in the middle of a question end that request', array_fill(0, 8, "500 Something went wrong here.\n"), array_map(answer(...), $sockets));
+same('and those closed in the middle of a question end that request, for which nobody wrote something wrong', array_fill(0, 8, "503 Service Unavailable\n"), array_map(answer(...), $sockets));
 same('and only that', array_fill(0, 60, '200 5 text 5'), array_map(static fn(): string => ask('/row?5'), range(1, 60)));
 
 // Memory.
@@ -1085,6 +1085,7 @@ foreach ([0, 2] as $checking) {
 
 require __DIR__ . '/joined-transactions.php';
 require __DIR__ . '/statements-alone.php';
+require __DIR__ . '/pool.php';
 
 // In requests: two take two rows in opposite order, with a function and as it was before there was one.
 $pdo->exec('delete from pep_stock');

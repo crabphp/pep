@@ -127,7 +127,12 @@ const LATE = <<<'PEP'
     }
     let args = program.args()
     mysql.use("mysql://canary:secret-canary@{args[0]}/shop")
-    if args[2] == "piece" { for one in async.map([args[1]], fn(name) { way(name) }) { print(one) } } else { print(way(args[1])) }
+    if args[2] == "attempt" {
+        match async.attempt(fn() { way(args[1]) }) { Done { value } -> print(value), Mistake { message, cause } -> {
+            program.warn("{cause}: {message}")
+            program.exit(1)
+        } }
+    } else if args[2] == "piece" { for one in async.map([args[1]], fn(name) { way(name) }) { print(one) } } else { print(way(args[1])) }
     PEP;
 /** In KB. An answer may have 40 MB, and becomes more than that in memory. */
 const LIMIT = 400_000;
@@ -370,6 +375,10 @@ function late(string $program): array
         'a login, byte by byte' => ['all script', null, $bytes($hello, 1), $slow],
         'a row, byte by byte' => ['all script', $columns, $bytes($row(90), 1), $slow],
         'a row, byte by byte, in a piece' => ['all piece', $columns, $bytes($row(90), 1), $slow],
+        // Which of the two it is: the database is not to be had now, or nobody has said how many rows there may be.
+        'no answer at all, in an attempt' => ['all attempt', '', [], 'Unavailable: The database did not answer within 30 seconds.'],
+        'a row, byte by byte, in an attempt' => ['all attempt', $columns, $bytes($row(90), 1), "Unavailable: {$slow}"],
+        'rows without end in an attempt' => ['inside attempt', $columns, null, 'Wrong: The function of `mysql.each` has failed, and '],
         'rows without end' => ['first script', $columns, null, $unwanted],
         'rows without end in a transaction' => ['inside script', $columns, null, $unwanted],
         'rows without end in a transaction in a piece' => ['inside piece', $columns, null, $unwanted],

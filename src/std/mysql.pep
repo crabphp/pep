@@ -9,7 +9,9 @@
 // query until it is over, so a transaction is a matter of `start transaction`.
 //
 // A database that is gone or a statement that is wrong is no failure to handle:
-// it ends the request, as a mistake does, and says why to whoever runs it.
+// it ends the request, as a mistake does, and says why to whoever runs it. Which of the two it was is in the task at 160: 1 when the database could
+// not be reached, did not answer in time or was too busy, and 0 for all else. A server answers with 503 then: see @http_answer. When the first
+// mistake was another one, there is a 2, and nothing changes it any more.
 
 // What mysql.run did: how many rows it changed, and the number of a new one.
 struct mysql.Done { changed: int, id: int }
@@ -21,8 +23,29 @@ error mysql.NoRow
 error mysql.Duplicate { problem: string }
 
 // mysql://user:password@127.0.0.1:3306/shop, for all queries from here on.
-// Each worker of a server opens up to 10 connections, when it needs them.
-fn mysql.use(address: string) { @mysql_use(@word(address)) }
+// Each worker of a server opens up to so many connections, when it needs them.
+fn mysql.use(address: string, connections: int = 10) {
+    @mysql_called()
+    if connections < 1 || connections > 1000 { @mysql_stop(@word("The connections of `mysql.use` are how many each worker opens at most, and can be 1 to 1000. This is {connections}.")) }
+    @mysql_use(@word(address), connections)
+}
+
+// The connections of this worker now: how many are `open`, how many of these a request or a piece of work has, and how many there can be.
+struct mysql.Connections { open: int, busy: int, most: int }
+
+fn mysql.connections(): mysql.Connections {
+    let d = @get(58)
+    if d == 0 { return mysql.Connections { open: 0, busy: 0, most: 0 } }
+    // Those of the process that this one was made from belong to that one.
+    if @load(d + 56) != @get(59) { return mysql.Connections { open: 0, busy: 0, most: @load(d + 64) } }
+    var free = 0
+    var c = @load(d + 40)
+    while c != 0 {
+        free += 1
+        c = @load(c + 56)
+    }
+    mysql.Connections { open: @load(d + 32), busy: @load(d + 32) - free, most: @load(d + 64) }
+}
 
 // A statement from a file, or with a name in it that is a setting. Whoever calls this answers for what is in the text:
 // it is the only way to make a `mysql.Sql` of a `string`, and the checker allows it only in this file.
@@ -34,13 +57,14 @@ fn @mysql_stop(problem: int) {
     @stop(if place == 0 { @word("") } else { place }, problem)
 }
 
+fn @mysql_unavailable() { if @load(@get(46) + 160) == 0 { @store(@get(46) + 160, 1) } }
+
 fn @mysql_called() { @store(@get(46) + 192, @get(60)) }
 
 // About the database, in memory of its own: 0 the address as one number, 8 the
 // user, 16 the password, 24 the name, 32 how many connections there are, 40 the
-// first free one, 48 the first task that waits for one, 56 the process.
-fn @mysql_use(address: int) {
-    @mysql_called()
+// first free one, 48 the first task that waits for one, 56 the process, 64 how many connections there can be.
+fn @mysql_use(address: int, connections: int) {
     let from = address + 16
     let end = from + @load(address + 8)
     if end - from < 9 || @equal(from, @word("mysql://") + 16, 8) == 0 || end - from > 2000 { @mysql_wrong_address() }
@@ -60,6 +84,7 @@ fn @mysql_use(address: int) {
     @store(d + 16, @mysql_part(d + 3072, if userEnd == at - 1 { userEnd } else { userEnd + 1 }, at - 1))
     @store(d + 24, @mysql_part(d + 5120, slash + 1, end))
     @store(d + 56, @get(59))
+    @store(d + 64, connections)
     @set(58, d)
 }
 
@@ -159,7 +184,7 @@ fn @mysql_connection(): int {
                 @mysql_close(c)
                 c = 0
             }
-        } else if @load(d + 32) < 10 || task == @get(45) {
+        } else if @load(d + 32) < @load(d + 64) || task == @get(45) {
             @store(d + 32, @load(d + 32) + 1)
             let mark = @get(0)
             c = @mysql_open(d)
@@ -194,7 +219,10 @@ fn @mysql_wait_for_one(d: int, task: int): int {
     var before = d + 48
     while @load(before) != 0 && @load(before) != task { before = @load(before) + 176 }
     if @load(before) == task { @store(before, @load(task + 176)) }
-    @mysql_stop(@word("No connection to the database was free for 10 seconds. All 10 of this worker are busy."))
+    @mysql_unavailable()
+    let most = @load(d + 64)
+    let busy = if most == 1 { "The only one of this worker is busy." } else { "All {most} of this worker are busy." }
+    @mysql_stop(@word("No connection to the database was free for 10 seconds. {busy}"))
     0
 }
 
@@ -275,6 +303,12 @@ fn @mysql_lost(c: int, problem: int) {
     @mysql_stop(problem)
 }
 
+// The same, when it is not there or too busy.
+fn @mysql_away(c: int, problem: int) {
+    @mysql_unavailable()
+    @mysql_lost(c, problem)
+}
+
 fn @mysql_open(d: int): int {
     let c = @map_memory(67108864)
     @store(c + 88, d)
@@ -292,6 +326,7 @@ fn @mysql_open(d: int): int {
     if socket < 0 {
         @call(11, c, 67108864, 0)
         @store(d + 32, @load(d + 32) - 1)
+        @mysql_unavailable()
         @mysql_stop(@word("Linux gives no more files for connections to the database."))
     }
     // A mistake from here on closes it.
@@ -303,14 +338,14 @@ fn @mysql_open(d: int): int {
     @watch(socket)
     @in_segments(socket, ip / 16777216)
     let started = @call(42, socket, address, 16)
-    if started != 0 && started != -115 { @mysql_lost(c, @word("The database cannot be reached.")) }
+    if started != 0 && started != -115 { @mysql_away(c, @word("The database cannot be reached.")) }
     if started == -115 {
-        if @wait_for(socket, 1, 5) == 0 { @mysql_lost(c, @word("The database did not answer within 5 seconds.")) }
+        if @wait_for(socket, 1, 5) == 0 { @mysql_away(c, @word("The database did not answer within 5 seconds.")) }
         // SO_ERROR: whether it worked.
         @store(address, 0)
         @store(address + 8, 4)
         @syscall(55, socket, 1, 4, address, address + 8, 0)
-        if @load(address) % 4294967296 != 0 { @mysql_lost(c, @word("The database cannot be reached. Does it run, and at this address?")) }
+        if @load(address) % 4294967296 != 0 { @mysql_away(c, @word("The database cannot be reached. Does it run, and at this address?")) }
     }
     @store(address, 1)
     @syscall(54, socket, 6, 1, address, 4, 0)
@@ -339,11 +374,11 @@ fn @mysql_send(c: int, end: int) {
     while at < size {
         let count = @syscall(44, @load(c), from + at, size - at, 16384, 0, 0)
         if count == -11 {
-            if @wait_for(@load(c), 1, 30) == 0 { @mysql_lost(c, @word("The database took nothing for 30 seconds.")) }
+            if @wait_for(@load(c), 1, 30) == 0 { @mysql_away(c, @word("The database took nothing for 30 seconds.")) }
         } else if count > 0 {
             at += count
         } else if count != -4 {
-            @mysql_lost(c, @word("The database closed the connection."))
+            @mysql_away(c, @word("The database closed the connection."))
         }
     }
     if size > 4194304 { @forget(from, size) }
@@ -381,7 +416,7 @@ fn @mysql_wait(c: int, end: int) {
     }
     let left = @load(c + 144) - now
     if left > 0 && @wait_for(@load(c), 0, left) == 1 { return }
-    @mysql_lost(c, if isFirst { @word("The database did not answer within 30 seconds.") } else { @word("The database sends too slowly: a part of its answer came, and the rest not within 30 seconds.") })
+    @mysql_away(c, if isFirst { @word("The database did not answer within 30 seconds.") } else { @word("The database sends too slowly: a part of its answer came, and the rest not within 30 seconds.") })
 }
 
 // Of the clock that only goes forward, as it is now and not as the loop saw it last.
@@ -409,7 +444,7 @@ fn @mysql_need(c: int, size: int) {
         if count > 0 {
             @store(c + 48, end + count)
         } else if count != -11 && count != -4 {
-            @mysql_lost(c, @word("The database closed the connection."))
+            @mysql_away(c, @word("The database closed the connection."))
         }
     }
 }
@@ -485,10 +520,17 @@ fn @mysql_put(to: int, text: int): int {
 
 // Its words, such as "Unknown column 'x' in 'field list'".
 fn @mysql_said(c: int, packet: int): int {
+    if @mysql_is_leaving(@mysql_code(packet)) { @mysql_unavailable() }
     // Before them is `#` and a state of five letters, but not yet in the first packet of all.
     let from = if @load(c + 80) > 8 && @load_byte(packet + 3) == 35 { 9 } else { 3 }
     let length = @load(c + 80) - from
     if length < 1 { @word("an error without a word") } else { @copied_text(packet + from, length) }
+}
+
+// Whether it says that it has no room for one more (1040, 1203, 1226), stops or serves nobody now (1053, 3032), or has ended this connection (1927, 3169,
+// 4031). A wrong password, a database or a user that is not there is a mistake of who has set this up, as a wrong statement is.
+fn @mysql_is_leaving(code: int): bool {
+    code == 1040 || code == 1203 || code == 1226 || code == 1053 || code == 3032 || code == 1927 || code == 3169 || code == 4031
 }
 
 fn @mysql_code(packet: int): int { @load_byte(packet + 1) + @load_byte(packet + 2) * 256 }
