@@ -118,6 +118,20 @@ fn async.attempt<T, E>(work: fn(): T fails E): async.Outcome<T> fails E {
     async.Outcome.Done { value: outcome(attempt)? }
 }
 
+// Makes the mistake of an attempt once more, as it was: whoever wants only some of them hands on the others. Around it that is a mistake like any other.
+fn async.passOn<T>(outcome: async.Outcome<T>): never {
+    match outcome {
+        Done -> @async_stop(@word("`async.passOn` is for a `Mistake`, and this is `Done`. Call it in the arm of the `match` for that."))
+        Mistake { message, file, line, column, cause } -> {
+            // ASYNC MYSQL: if cause == async.Cause.Unavailable { @store(@get(46) + 160, 1) }
+            let place = file + (if line > 0 { ":{line}" } else { "" }) + if column > 0 { ":{column}" } else { "" }
+            @stop(@word(if place == "" { "" } else { place + "  " }), @word(message))
+        }
+    }
+    // It does not come back from there, which the compiler cannot know.
+    while true { @leave() }
+}
+
 fn @async_stop(problem: int) { @stop(@place(@word("")), problem) }
 
 // Starting

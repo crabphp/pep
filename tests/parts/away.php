@@ -16,6 +16,11 @@ $source = <<<'PEP'
         match async.attempt(work) { Done { value } -> "done {value}", Mistake { cause } -> "{cause}" }
     }
 
+    fn only(work: fn(): int): int {
+        let outcome = async.attempt(work)
+        match outcome { Done { value } -> value, Mistake -> async.passOn(outcome) }
+    }
+
     fn handle(request: http.Request): http.Response {
         match request.path {
             "/ask" -> http.text("{ask()}")
@@ -44,6 +49,9 @@ $source = <<<'PEP'
                 + " " + cause(fn() { mysql.transaction(fn() { ask() }) }) + " " + cause(fn() { cause(fn() { ask() }).len }))
             // What an attempt has seen is over, so this one is the mistake of the handler.
             "/after" -> http.text(cause(fn() { ask() }) + "{1 / request.body.len}")
+            // What was caught goes on as what it was, and with the status that it would have had.
+            "/pass" -> http.text(cause(fn() { 1 / request.body.len }) + "{only(fn() { ask() })}")
+            "/passWrong" -> http.text(cause(fn() { ask() }) + "{only(fn() { 1 / request.body.len })}")
             "/status" -> http.Response { status: 99 }
             "/stream" -> http.stream([], fn(send) { send("{ask()}") })
             "/late" -> http.stream([], fn(send) {
@@ -92,7 +100,7 @@ $listener = stream_socket_server('tcp://127.0.0.1:0');
 $address = (string) stream_socket_get_name($listener, false);
 fclose($listener);
 $gone = 'The database cannot be reached. Does it run, and at this address?';
-[$output, $errors, $status] = $run($address, '/ask', '/number', '/pieces', '/both', '/unheard', '/transaction', '/attempt', '/after', '/status', '/stream', '/late');
+[$output, $errors, $status] = $run($address, '/ask', '/number', '/pieces', '/both', '/unheard', '/transaction', '/attempt', '/after', '/pass', '/passWrong', '/status', '/stream', '/late');
 same('a database that is not there', <<<TEXT
     /ask 503 5 Service Unavailable
     /number 500 - Something went wrong here.
@@ -102,6 +110,8 @@ same('a database that is not there', <<<TEXT
     /transaction 503 5 Service Unavailable
     /attempt 200 - Unavailable Wrong Unavailable Unavailable done 11
     /after 500 - Something went wrong here.
+    /pass 503 5 Service Unavailable
+    /passWrong 500 - Something went wrong here.
     /status 500 - Something went wrong here.
     /stream 503 5 Service Unavailable
     /late Answer
@@ -113,6 +123,8 @@ same('a database that is not there', <<<TEXT
     /transaction 503 5 503 Service Unavailable: {$gone}
     /attempt 200 - Unavailable Wrong Unavailable Unavailable done 11
     /after 500 - 500 Internal Server Error: Division by zero.
+    /pass 503 5 503 Service Unavailable: {$gone}
+    /passWrong 500 - 500 Internal Server Error: Division by zero.
     /status 500 - 500 Internal Server Error: The status 99 is not one of 200 to 599.
     /stream 503 5 503 Service Unavailable: {$gone}
     /late Answer
