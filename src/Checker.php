@@ -1322,7 +1322,7 @@ class Checker
     {
         $name = self::nameOf($node->call);
         if ($node->call instanceof Call && !isset($this->callees[$node->call]) && ($this->functions[$node->call->function] ?? null)?->result === Type::anything()) {
-            throw new Problem($node->call->position, "{$name} has to know what to give, and an `assert` does not say it. Call it in a function that does.", "fn read(text: string): User fails json.Invalid { json.read(text)? }");
+            throw new Problem($node->call->position, "{$name} has to know what to give, and an `assert` does not say it. Call it in a function that does.", "fn read(text: string): ... fails json.Invalid { json.read(text)? }");
         }
         $this->anyCall($node->call, true, null);
         $fails = $this->failsOf($node->call);
