@@ -39,6 +39,7 @@ fn @mysql_each_try(sql: int, kinds: int, values: int, fields: int, convert: int,
     let isOpen = @load(c + 24) % 2 == 1
     var count = 0
     while true {
+        @store(c + 144, 0)
         // Not again when the function has had a row.
         let row = @mysql_next(c, sql, if count == 0 { tries } else { 0 })
         if row == 0 { break }
@@ -97,12 +98,24 @@ fn @mysql_next(c: int, sql: int, tries: int): int {
 }
 
 // The function wants no more rows, and MySQL sends the rest all the same. A connection with a transaction, or that of a script with all that was
-// set there, is still needed, so all are read. Any other one is closed when that would take long.
+// set there, is still needed, so they are read, but for 30 seconds in all: a database may have rows without end. Then that is a mistake, as what
+// comes after would go without the transaction. Any other connection is closed when it would take long.
 fn @mysql_leave_rows(c: int, isNeeded: bool) {
+    let end = @mysql_seconds(c) + 30
+    // For @mysql_wait. No MB gives more time.
+    @store(c + 144, end)
+    @store(c + 152, 1073741824)
     var rest = 0
+    var count = 0
     while isNeeded || rest < 4194304 {
         if @mysql_next(c, 0, 0) == 0 { return }
         rest += @load(c + 80)
+        count += 1
+        // They may be there faster than this reads them, so that it never waits.
+        if count % 256 == 0 {
+            if @mysql_seconds(c) >= end { @mysql_lost(c, @word("The function of `mysql.each` has failed, and for 30 seconds the database still sent rows that nobody wants. Say with a `limit` how many there may be.")) }
+            @task_turn()
+        }
     }
     @mysql_close(c)
 }

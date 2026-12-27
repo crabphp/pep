@@ -126,7 +126,8 @@ fn @mysql_number(from: int, length: int): int {
 // how much room they take, 80 the length of the last packet, 88 the database, 96
 // whether something was sent and nothing read since, 104 when a task gave it back, or
 // 0 when it has no memory to give to Linux, 112 whether it is closed when its task is over: see async.pep, 120 what
-// transaction.pep has open, 128 where the last packet ends.
+// transaction.pep has open, 128 where the last packet ends, 136 see each.pep, 144 until when the rest of what is read now has to come, or 0 when
+// nobody has waited for it yet, 152 the end of what came with which there is more time, 160 two words for the clock.
 // Nothing that comes is believed: a length may be wrong, by a mistake of a proxy or because somebody else answers. What has one is looked at
 // with @mysql_size, and after what has a fixed size comes a look whether the packet was that long. A few bytes behind its end belong to the
 // connection in any case.
@@ -367,6 +368,26 @@ fn @mysql_wrong(c: int) { @mysql_lost(c, @word("The database sent something that
 // Whether the last packet goes at least up to here.
 fn @mysql_reaches(c: int, end: int) { if end > @load(c + 128) { @mysql_wrong(c) } }
 
+// Each single byte that comes ends a wait, so a limit for that alone is none. In 30 seconds there has to come all up to the first row, a whole
+// row, or a MB of it: who reads rows sets 144 to 0 before each. Only who has to wait looks at the clock.
+fn @mysql_wait(c: int, end: int) {
+    let now = @mysql_seconds(c)
+    let isFirst = @load(c + 144) == 0
+    if isFirst || end >= @load(c + 152) {
+        @store(c + 144, now + 30)
+        @store(c + 152, end + 1048576)
+    }
+    let left = @load(c + 144) - now
+    if left > 0 && @wait_for(@load(c), 0, left) == 1 { return }
+    @mysql_lost(c, if isFirst { @word("The database did not answer within 30 seconds.") } else { @word("The database sends too slowly: a part of its answer came, and the rest not within 30 seconds.") })
+}
+
+// Of the clock that only goes forward, as it is now and not as the loop saw it last.
+fn @mysql_seconds(c: int): int {
+    @call(228, 1, c + 160, 0)
+    @load(c + 160)
+}
+
 fn @mysql_need(c: int, size: int) {
     while @load(c + 48) - @load(c + 40) < size {
         let end = @load(c + 48)
@@ -380,7 +401,7 @@ fn @mysql_need(c: int, size: int) {
         @store(c + 96, 0)
         if !isFresh { count = @call(0, @load(c), c + 25165824 + end, room) }
         if count == -11 {
-            if @wait_for(@load(c), 0, 30) == 0 { @mysql_lost(c, @word("The database did not answer within 30 seconds.")) }
+            @mysql_wait(c, end)
             count = @call(0, @load(c), c + 25165824 + end, room)
         }
         if count > 0 {
@@ -406,6 +427,7 @@ fn @mysql_begin(c: int) {
     if @load(c + 48) > 4194304 { @forget(c + 25165824, @load(c + 48)) }
     @store(c + 40, 0)
     @store(c + 48, 0)
+    @store(c + 144, 0)
     @store(c + 16, 0)
     @store(c + 8, 1)
 }
@@ -1146,6 +1168,7 @@ fn @mysql_read(sql: int, kinds: int, values: int, fields: int, tries: int): int 
     var list = @scratch(80)
     var count = 0
     while true {
+        @store(c + 144, 0)
         let row = @mysql_packet(c)
         let mark = @load_byte(row)
         if mark == 254 && @load(c + 80) < 16777215 {

@@ -2670,6 +2670,7 @@ print(show(1).status)
 - Whole numbers become `int`, or `float` when the field is one. `FLOAT` and `DOUBLE` become `float`, and a `DECIMAL` a `float` or, with every digit, a `string`. Dates are a `string`: see `time.read`. So is a `BLOB`, with its bytes as they are. A column that can be null needs a type like `string?`, and `none` as a value is written as null.
 - A value inside the text of a statement, `"... where id = {id}"`, is refused. That is how strangers get to write statements of their own.
 - A statement is a [`mysql.Sql`](#statements-in-parts) and no `string`, also in a variable or as the parameter of a function. When it is put together while running, the number of `?` is only checked then.
+- MySQL has 30 seconds for the first row, and then for each one. After that the connection is closed with a mistake.
 - A wrong statement or a database that is gone is not a failure to handle. It ends the request with the status 500 and says why, with the line. In [`async.attempt`](#work-that-may-make-a-mistake) the `message` has what MySQL said.
 - A field cannot start with a capital, and a column can. Give it another name in the statement: `select Name as name from countries`. What `show ...` gives has names that cannot be changed, so ask `information_schema` for the same.
 - A `?` that goes into a function of MySQL that wants JSON, as in `json_valid(?)`, is made JSON before the function sees it. So a broken text is a mistake of the statement, with the status 500. Write `json_valid(cast(? as char))`, or ask [`json.valid`](#json) without the database.
@@ -2750,7 +2751,7 @@ firstBad(5)
 - **The connection is busy** until the last row was read. What the function asks goes over another connection of the worker, so it does not see what was set on this one, and each such request needs two of the 10. What a transaction there has not committed at the end of the function is rolled back.
 - **In a transaction** `mysql.each` works, and sees what that has changed. But there is only one connection, so a statement in the function is a mistake. Put it into the first one with a `join`, or read the rows with `mysql.query`.
 - MySQL waits as long as the function works with a row, and ends the connection when nothing was read for 60 seconds (`net_write_timeout`). Then it is a mistake.
-- After a failure in a script or a transaction all other rows are still read, and thrown away, as the connection stays. So give a `limit` where you know one.
+- After a failure in a script or a transaction all other rows are still read, and thrown away, as the connection stays. When that takes 30 seconds, it is a mistake. So give a `limit` where you know one.
 
 ### Transactions
 

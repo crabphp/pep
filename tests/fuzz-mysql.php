@@ -10,6 +10,8 @@ declare(strict_types=1);
 // Each time a program starts that asks in one of a few ways: mysql.one, query, run, each and transaction, in a script, in pieces and in async.attempt.
 // It may end well, or with a mistake that says something. It may not crash, hang, tell what was never sent or use much memory. Freed memory is filled
 // with junk, in half of them it is used again at once. No real database is asked.
+//
+// At the end come those that lie only about time, all at once in 40 seconds more: see late().
 
 use Pep\Compiler;
 
@@ -107,6 +109,25 @@ const PROGRAM = <<<'PEP'
         _ -> for one in async.map([number % 6, (number + 1) % 6, number % 6], fn(one) { told(one) }) { print(one) }
     }
     print("end")
+    PEP;
+/** The same for late(): what it is asked for, where, and whether in a piece. */
+const LATE = <<<'PEP'
+    struct Row { id: int, t: string }
+    error Enough
+    fn all(): string {
+        let rows: list<Row> = mysql.query("select small")
+        "{rows.len} {rows[0].t.len}"
+    }
+    fn first(): string {
+        mysql.each("select small", fn(row: Row) { if row.id > 0 { fail Enough } }) catch { Enough -> return "enough" }
+        "none"
+    }
+    fn way(name: string): string {
+        match name { "all" -> all(), "first" -> first(), _ -> mysql.transaction(fn() { first() }) }
+    }
+    let args = program.args()
+    mysql.use("mysql://canary:secret-canary@{args[0]}/shop")
+    if args[2] == "piece" { for one in async.map([args[1]], fn(name) { way(name) }) { print(one) } } else { print(way(args[1])) }
     PEP;
 /** In KB. An answer may have 40 MB, and becomes more than that in memory. */
 const LIMIT = 400_000;
@@ -325,6 +346,99 @@ function framed(array $packets, int &$number, bool $isDamaged): array
     };
 }
 
+/**
+ * Databases that say what is right, but too late or without end. Whoever asks has to get away from them, and not from one that is only slow.
+ *
+ * @return list<string> What went wrong.
+ */
+function late(string $program): array
+{
+    $frame = static fn(string $packet, int $number): string => substr(pack('V', strlen($packet)), 0, 3) . chr($number % 256) . $packet;
+    $row = static fn(int $size): string => $frame("\0\0" . pack('P', 1) . "\xFD" . substr(pack('V', $size), 0, 3) . str_repeat('x', $size), 4);
+    $columns = $frame("\2", 1) . $frame(column('id', 8), 2) . $frame(column('t', 253), 3);
+    $end = $frame("\xFE\0\0\2\0\0\0", 5);
+    // What it sends after so many seconds.
+    $bytes = static fn(string $text, int $size): array => array_combine(range(1, (int) ceil(strlen($text) / $size)), str_split($text, $size));
+    do {
+        $hello = $frame(hello(false), 0);
+    } while (!str_contains($hello, 'caching'));
+    $slow = 'The database sends too slowly';
+    $unwanted = 'for 30 seconds the database still sent rows that nobody wants';
+    // What it is asked, what it sends at once, and then after so many seconds, or rows as fast as it can. Then what the program says: a mistake
+    // after 30 seconds, or what it prints.
+    $cases = [
+        'a login, byte by byte' => ['all script', null, $bytes($hello, 1), $slow],
+        'a row, byte by byte' => ['all script', $columns, $bytes($row(90), 1), $slow],
+        'a row, byte by byte, in a piece' => ['all piece', $columns, $bytes($row(90), 1), $slow],
+        'rows without end' => ['first script', $columns, null, $unwanted],
+        'rows without end in a transaction' => ['inside script', $columns, null, $unwanted],
+        'rows without end in a transaction in a piece' => ['inside piece', $columns, null, $unwanted],
+        'a row each second that nobody wants' => ['inside script', $columns, $bytes(str_repeat($row(9), 99), strlen($row(9))), $slow],
+        'a row now and then' => ['all script', $columns, [12 => $row(9), 24 => $row(9), 36 => $row(9) . $end], "3 9\n"],
+        'a large row that takes long' => ['all script', $columns, $bytes($row(5_000_000) . $end, 130_000), "1 5000000\n"],
+    ];
+    $many = str_repeat($row(9), 3000);
+    $all = [];
+    foreach ($cases as $name => [$way, $atOnce]) {
+        $listener = stream_socket_server('tcp://127.0.0.1:0');
+        $process = proc_open(['taskset', '-c', processors(), $program, (string) stream_socket_get_name($listener, false), ...explode(' ', $way)], [['file', '/dev/null', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
+        $socket = stream_socket_accept($listener, 5);
+        stream_set_blocking($socket, false);
+        $atOnce === null || fwrite($socket, $hello);
+        // The last three: when it began to be late, for how many seconds it is, and what does not fit into the socket yet.
+        $all[$name] = [$process, $pipes, $socket, $atOnce === null ? microtime(true) : null, 0, ''];
+    }
+    [$wrong, $read, $isLoggedIn] = [[], [], []];
+    while ($all !== []) {
+        usleep(1000);
+        foreach ($all as $name => [$process, $pipes, $socket, $since, $count, $left]) {
+            [, $atOnce, $later, $expected] = $cases[$name];
+            $status = proc_get_status($process);
+            $took = microtime(true) - ($since ?? microtime(true));
+            if (!$status['running'] || $took > 50) {
+                $status['running'] && proc_terminate($process, SIGKILL);
+                $said = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+                $isRight = str_ends_with($expected, "\n") ? $said === $expected && $took > 35 : str_contains($said, $expected) && $status['exitcode'] === 1 && $took > 28 && $took < 36;
+                $isRight || $wrong[] = "{$name}: after " . round($took, 1) . ' seconds, with the status ' . $status['exitcode'] . ': ' . substr($said, 0, 300);
+                fclose($socket);
+                proc_close($process);
+                unset($all[$name]);
+                continue;
+            }
+            if ($since !== null) {
+                if ($later === null) {
+                    // What did not fit comes first, or a row would be broken.
+                    $left = $left === '' ? $many : $left;
+                } elseif ($took >= $count + 1) {
+                    $left .= $later[++$count] ?? '';
+                }
+                $left = $left === '' ? '' : substr($left, (int) @fwrite($socket, $left));
+                [$all[$name][4], $all[$name][5]] = [$count, $left];
+                continue;
+            }
+            $read[$name] = ($read[$name] ?? '') . @fread($socket, 65536);
+            while (strlen($read[$name]) >= 4 && strlen($read[$name]) >= 4 + ($length = unpack('V', substr($read[$name], 0, 3) . "\0")[1])) {
+                $number = ord($read[$name][3]) + 1;
+                $asked = substr($read[$name], 4, $length);
+                $read[$name] = substr($read[$name], 4 + $length);
+                fwrite($socket, match (true) {
+                    !isset($isLoggedIn[$name]) => $frame("\0\0\0\2\0\0\0", $number),
+                    $asked[0] === "\x03" => $frame("\0\0\0\3\0\0\0", 1),
+                    $asked[0] === "\x16" => $frame("\0" . pack('Vvv', 1, 2, 0) . "\0\0\0", 1) . $frame(column('id', 8), 2) . $frame(column('t', 253), 3),
+                    $asked[0] === "\x17" => $atOnce,
+                    default => '',
+                });
+                $isLoggedIn[$name] = true;
+                if ($asked[0] === "\x17") {
+                    $all[$name][3] = microtime(true);
+                }
+            }
+        }
+    }
+
+    return $wrong;
+}
+
 $isShown = ($argv[3] ?? '') === 'show';
 $seconds = $isShown ? 60 : (int) ($argv[1] ?? 60);
 $seed = $isShown ? (int) $argv[1] : (int) ($argv[2] ?? random_int(1, 1_000_000));
@@ -491,6 +605,12 @@ for ($end = microtime(true) + $seconds; microtime(true) < $end && $wrong < 10; $
     }
 }
 if (!$isShown) {
+    file_put_contents("{$directory}/late", (new Compiler(LATE, 'late.pep'))->compile());
+    chmod("{$directory}/late", 0o700);
+    foreach (late("{$directory}/late") as $problem) {
+        $wrong++;
+        echo "late: {$problem}\n";
+    }
     ksort($kinds);
     echo $wrong === 0 ? "nothing found in {$number} programs" : "{$wrong} found in {$number} programs", " (seed {$seed}); ", json_encode($kinds), "\n";
     exit($wrong === 0 ? 0 : 1);
