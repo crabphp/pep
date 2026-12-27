@@ -183,9 +183,9 @@ fn @stream_is_asked(response: http.Response): bool {
 fn @stream_answer(s: int, response: http.Response): int {
     if !@http_can_send(s, response) { return -1 }
     let task = @get(46)
-    let r = @scratch(176)
-    @fill(r, 0, 176)
-    @store(r, 1)
+    let r = @scratch(232)
+    @fill(r, 0, 232)
+    @store(r, 1) // ENDED: @store(r + 176, -1)
     @store(r + 8, s)
     @store(r + 16, @load(task + 136))
     // While the handler waited, the client may have left.
@@ -209,7 +209,11 @@ fn @stream_answer(s: int, response: http.Response): int {
     @task_settle() // ASYNC: if !@async_settle(isRight) { isRight = false }
     // MISTAKE: if !isRight && @load(r + 24) == 0 && @load(@load(task + 416) + 8) == 0 { @said_keep(@load(task + 416)) }
     @store(task + 448, 0)
+    // ENDED: if @load(task + 248) != 0 {
+    // HOLDS: if @load(r + 24) == 1 || !isRight { @http_drop_moment(task) }
+    // ENDED: } else {
     // HOLDS: @http_held_over(task, @load(r + 24) == 0 && isRight)
+    // ENDED: }
     if @load(r + 24) == 0 && !isRight && @load(r + 56) == 0 {
         if @load(r + 64) == 0 { @stream_linger(r, 0) }
         return -1
@@ -221,15 +225,18 @@ fn @stream_answer(s: int, response: http.Response): int {
         @store(task + 144, 0)
         if @load(r + 64) == 0 { @stream_reset(r) }
     }
-    if @load(s + 2328) != 0 {
-        if @load(r + 24) == 0 && isRight {
+    var isHeard = @load(s + 2328) != 0 // ENDED: if @load(task + 248) != 0 { isHeard = true }
+    if isHeard {
+        let isBroken = @load(r + 24) == 0 && !isRight
+        var isAwaited = @load(r + 24) == 0 && isRight // ENDED: if isBroken && @load(r + 64) != 0 { isAwaited = true }
+        if isAwaited {
             // Until then the client can still leave.
             @store(task + 448, r)
             @guarded(@code(@stream_is_sent), r)
             @store(task + 448, 0)
         }
         // Nobody waits in a `send` any more, and this is only for @stream_ended.
-        @store(task + 456, if @load(r + 24) == 1 { 1 } else if isRight { 0 } else { 2 })
+        @store(task + 456, if isBroken { 2 } else { @load(r + 24) }) // ENDED: if @load(task + 248) != 0 { @store(@load(task + 248) + 48, @ended_taken(r)) }
     }
     @store(s + 240, @load(task + 144))
     @store(s + 256, @load(task + 152))
@@ -263,7 +270,8 @@ fn @stream_work(stream: int): int {
 
 fn @stream_is_sent(r: int) {
     let c = @http_connection(@load(r + 8), @load(r + 16))
-    while @load(r + 24) == 0 && @load(c + 24) != 0 { @stream_wait(r) }
+    // Only http.ended has a file here: see ended.pep.
+    while @load(r + 24) == 0 && (@load(c + 24) != 0 || @load(c + 96) != 0) { @stream_wait(r) }
 }
 
 // Tells the program that this answer is over. It may do in there what a handler may.
@@ -391,8 +399,8 @@ fn @stream_head(r: int, from: int, size: int) {
     @store(r + 56, 1)
     @store(s + 240, @load(task + 144))
     @store(s + 256, @load(task + 152))
-    let before = @load(s + 48)
-    @http_respond(s, @value(@load(r + 48)), false)
+    let before = @load(s + 48) // ENDED: @ended_begins(r)
+    @http_respond(s, @value(@load(r + 48)), false) // ENDED: @store(r + 208, @load(s + 48) - before)
     // From here on the client counts on it that the connection stays, also when the server is told to stop meanwhile.
     if @load(task + 144) == 1 && @load(s + 96) == 0 { @store(task + 144, 2) }
     @store(r + 144, @load(s + 48) - before)
@@ -412,7 +420,10 @@ fn @stream_head(r: int, from: int, size: int) {
 // it is.
 fn @stream_frame(r: int, from: int, size: int): int {
     @store(r + 104, size)
-    if @load(r + 64) != 1 { return from }
+    if @load(r + 64) != 1 {
+        // ENDED: @ended_framed(r, size, size)
+        return from
+    }
     @store_byte(from - 2, 13)
     @store_byte(from - 1, 10)
     @store_byte(from + size, 13)
@@ -424,7 +435,7 @@ fn @stream_frame(r: int, from: int, size: int): int {
         @store_byte(start, @http_digit(left % 16))
         left /= 16
     }
-    @store(r + 104, from + size + 2 - start)
+    @store(r + 104, from + size + 2 - start) // ENDED: @ended_framed(r, size, from + size - start)
     start
 }
 
@@ -448,7 +459,7 @@ fn @stream_out(r: int, from: int, size: int) {
             let count = @syscall(44, socket, from + at, size - at, 16384, 0, 0)
             if count == -11 { break }
             if count > 0 {
-                at += count
+                at += count // ENDED: @ended_count(s, socket, count)
             } else if count != -4 {
                 @stream_lost(r)
                 return
@@ -468,7 +479,7 @@ fn @stream_lost(r: int) {
 }
 
 fn @stream_is_gone(r: int) {
-    let s = @load(r + 8)
+    let s = @load(r + 8) // ENDED: @ended_left(r)
     @store(r + 24, 1)
     if @load(s + 2304) == r { @store(s + 2304, 0) }
     @stream_wake(r)

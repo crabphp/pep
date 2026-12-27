@@ -22,7 +22,7 @@ struct http.Response {
     body: string = ""
     headers: list<http.Header> = []
     tries: int = 0
-    // FILES: file: int = 0 // STREAM: stream: int = 0
+    // FILES: file: int = 0 // STREAM: stream: int = 0 // ENDED: ended: int = 0
 }
 
 // `bodyLimit` is the most bytes that a body may have, up to 100 MB. With `log` there is a line for every answer.
@@ -612,7 +612,7 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
 // What the task of a request knows: 136 the file of its connection, 144 whether
 // that stays, or 2 when the head of its stream has told the client so, 152 the minor version, 200 how long its body is, 208 whether it has
 // waited, 216 the address of the client once that has left, or 0, 224 the status with which
-// a request is refused that cannot be read, 232 the request for http.asked, 240 the time for http.askedAt, 416 a text for http.mistake or 0, 496 how many files and locks
+// a request is refused that cannot be read, 232 the request for http.asked, 240 the time for http.askedAt, 248 the functions of http.ended, 416 a text for http.mistake or 0, 496 how many files and locks
 // it has that are open: see @http_held_over, 504 whether what it writes to stays open for its stream. What is in between is for mysql.pep.
 //
 // A connection has 128 bytes, at the number of its file: 0 whether it is open, 8
@@ -661,7 +661,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
     @set(40, epoll)
     @set(41, @load(s + 56))
     @set(42, @map_memory(32768)) // STREAM: @set(42, @map_memory(262144))
-    // STREAM: if settings.ended != none { @store(s + 2328, @word(settings)) }
+    // STREAM: if settings.ended != none { @store(s + 2328, @word(settings)) } // ENDED: @store(s + 2336, @map_memory(524288))
     if settings.problem != none {
         @store(s + 400, @word(settings))
         @store(s + 408, @task_take())
@@ -1289,7 +1289,7 @@ fn @http_send(s: int, c: int, socket: int): int {
             // Nothing more is read before this is gone. That is what slows down a client that does not read.
             @http_events(s, 3, socket, 4)
         } else if count > 0 {
-            at += count
+            at += count // ENDED: @ended_count(s, socket, count)
         } else if count != -4 {
             @http_emptied(s, total)
             return -1
@@ -1327,6 +1327,7 @@ fn @http_send_rest(s: int, c: int, socket: int) {
             @http_close(s, socket)
             return
         }
+        // ENDED: @ended_count(s, socket, count)
         @store(c + 32, @load(c + 32) + count)
         @store(c + 40, @load(c + 40) - count)
         @store(c + 48, @load(s + 72) + 30)
@@ -1655,7 +1656,7 @@ fn @http_answer(s: int) {
     // It has the body now. While it works, nobody needs a large one twice.
     if @load(s + 232) > 4194304 { @forget(data + @load(s + 224), @load(s + 232)) }
     @store(task + 232, @word(request))
-    let isHead = request.method == "HEAD" // STREAM: @store(task + 424, 0) // STREAM: @store(task + 448, 0) // OPEN: @store(task + 472, 0)
+    let isHead = request.method == "HEAD" // STREAM: @store(task + 424, 0) // STREAM: @store(task + 448, 0) // OPEN: @store(task + 472, 0) // ENDED: @store(task + 248, 0)
     // STOPPING: @store(task + 368, 0)
     // MISTAKE: let kept = @scratch(4112)
     // MISTAKE: @fill(kept, 0, 16)
@@ -1667,7 +1668,7 @@ fn @http_answer(s: int) {
     // STREAM: let isStream = address != 0 && !isHead && @stream_is_wanted(@value(address))
     // What the handler still writes to may be for the function of its stream.
     // STREAM WRITING: @store(task + 504, if isStream { 1 } else { 0 })
-    @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 } // STREAM WRITING: @store(task + 504, 0) // STREAM: if address != 0 && isStream { // STREAM: let sent = @stream_answer(s, @value(address)) // STREAM: if sent >= 0 { // STREAM: if @load(s + 120) != 0 { @stream_log(s, @value(address), request, sent, started) } // STREAM: if @load(s + 2328) != 0 { @stream_ended(s, @value(address)) } // STREAM: return // STREAM: } // STREAM: address = 0 // STREAM: }
+    @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 } // STREAM WRITING: @store(task + 504, 0) // STREAM: if address != 0 && isStream { // STREAM: let sent = @stream_answer(s, @value(address)) // STREAM: if sent >= 0 { // STREAM: if @load(s + 120) != 0 { @stream_log(s, @value(address), request, sent, started) } // ENDED: if @load(task + 248) != 0 { @ended_tell(s, @ended_of(@value(address)), @load(task + 456), @load(@load(task + 248) + 48)) } // STREAM: if @load(s + 2328) != 0 { @stream_ended(s, @value(address)) } // STREAM: return // STREAM: } // STREAM: address = 0 // STREAM: }
     if address == 0 || !@http_can_send(s, @value(address)) {
         // MISTAKE: if @load(kept + 8) == 0 { @said_keep(kept) }
         // HOLDS: @http_held_over(task, false)
@@ -1679,10 +1680,12 @@ fn @http_answer(s: int) {
     @store(s + 256, @load(task + 152))
     let before = @load(s + 48)
     if address == 0 || !@http_respond(s, @value(address), isHead) {
-        @http_respond(s, http.Response { status: 500, body: "Something went wrong here.\n" }, isHead)
+        @http_respond(s, http.Response { status: 500, body: "Something went wrong here.\n" }, isHead) // ENDED: address = 0
     }
-    // With a large file it is over when that is sent: see @files_over.
+    // With a large file it is over when that is sent: see @files_over. With a function for its end, when that is over.
+    // ENDED: if @load(task + 248) == 0 {
     // HOLDS: if (@load(task + 496) != 0 || address == 0) && @load(task + 408) == 0 { @http_held_over(task, address != 0) }
+    // ENDED: }
     if @load(s + 120) != 0 {
         // Nothing is sent when the client left while this waited.
         let isGone = @load(task + 208) == 1 && @load(@http_connection(s, @load(task + 136)) + 64) != task
@@ -1691,7 +1694,7 @@ fn @http_answer(s: int) {
         var sent = if isGone { 0 } else { @load(s + 48) - before }
         // FILES: if !isGone { sent += @files_chosen(task) }
         @http_log(s, @word(request.method) + 16, request.method.len, @word(request.path) + 16, request.path.len, sent, ended - started)
-    }
+    } // ENDED: if @load(task + 248) != 0 { @ended_answer(s, address, before) }
 }
 
 // What a request has open
@@ -1717,12 +1720,15 @@ fn @http_lets_go(place: int) {
 
 fn @http_held_over(task: int, isRight: bool) {
     // After a mistake also the one that the library itself had open for a moment.
-    if !isRight && @load(task + 360) != 0 {
-        @unwatch(@load(task + 360))
-        @call(3, @load(task + 360), 0, 0)
-        @store(task + 360, 0)
-    }
+    if !isRight { @http_drop_moment(task) }
     if @load(task + 496) != 0 { @http_held_by(task, 0) }
+}
+
+fn @http_drop_moment(task: int) {
+    if @load(task + 360) == 0 { return }
+    @unwatch(@load(task + 360))
+    @call(3, @load(task + 360), 0, 0)
+    @store(task + 360, 0)
 }
 
 // Closes all that this one has, or gives it to another one. Whoever has something has the count of it at 496.
@@ -1783,6 +1789,7 @@ fn @http_answer_refused(s: int, status: int, isTask: bool) {
     let path = if size == 0 { @word("-") } else { @copied_text(target, @find_byte(target, 63, size)) }
     var address = 0
     if isTask {
+        // ENDED: @store(task + 248, 0)
         let request = @http_known(s)
         @store(task + 232, @word(request))
         // SINCE: @store(task + 240, @http_microseconds(s))
@@ -1794,15 +1801,17 @@ fn @http_answer_refused(s: int, status: int, isTask: bool) {
     @store(s + 256, 1)
     let before = @load(s + 48)
     if address == 0 || !@http_respond(s, @value(address), false) {
-        @http_respond(s, http.Response { status: status, body: "{@http_reason(status)}\n" }, false)
+        @http_respond(s, http.Response { status: status, body: "{@http_reason(status)}\n" }, false) // ENDED: address = 0
     }
+    // ENDED: if !isTask || @load(task + 248) == 0 {
     // HOLDS: if isTask && @load(task + 408) == 0 { @http_held_over(task, address != 0) }
+    // ENDED: }
     if @load(s + 120) != 0 {
         let isGone = isTask && @load(task + 208) == 1 && @load(@http_connection(s, @load(task + 136)) + 64) != task
         var sent = if isGone { 0 } else { @load(s + 48) - before }
         // FILES: if !isGone { sent += @files_chosen(task) }
         @http_log(s, method + 16, @load(method + 8), path + 16, @load(path + 8), sent, 0)
-    }
+    } // ENDED: if isTask && @load(task + 248) != 0 { @ended_answer(s, address, before) }
     @release(scratch)
 }
 
@@ -1867,7 +1876,7 @@ fn @http_answer_of_program(asked: int): http.Response {
         type: given.type
         body: given.body
         headers: given.headers
-        // FILES: file: given.file
+        // FILES: file: given.file // ENDED: ended: given.ended
     }
 }
 
@@ -2011,7 +2020,7 @@ fn @http_respond(s: int, response: http.Response, isHead: bool): bool {
     } else if @load(s + 256) == 0 {
         to = @http_put(to, @word("\r\nConnection: keep-alive"))
     }
-    to = @http_put(to, @word("\r\n\r\n"))
+    to = @http_put(to, @word("\r\n\r\n")) // ENDED: @store(s + 2344, to - start)
     if hasBody && !isHead { to = @http_put(to, body) }
     // FILES: if file > 0 && hasBody && !isHead { to = @files_put(file, to, size) }
     // FILES: if to == 0 { return @http_wrong("A file became shorter just before it was to be sent.") }

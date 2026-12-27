@@ -179,30 +179,6 @@ $source = <<<'PEP'
     http.serve("ADDRESS", marked(handle), http.Settings { log: true, problem: wrong, stopLimit: 5, ended })?
     PEP;
 $bytes = static fn(int $count): string => substr(str_repeat("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-\n", intdiv($count, 64) + 1), 0, $count);
-/**
- * One answer in chunks: status, headers, body, the chunks, and whether it is whole.
- *
- * @return ?array{int, array<string, string>, string, list<string>, bool}
- */
-$streamed = static function ($socket, ?callable $seen = null): ?array {
-    $head = response($socket, true);
-    if ($head === null || ($head[1]['transfer-encoding'] ?? '') !== 'chunked') {
-        return $head === null ? null : [$head[0], $head[1], (string) stream_get_contents($socket, (int) ($head[1]['content-length'] ?? 0)), [], isset($head[1]['content-length'])];
-    }
-    $chunks = [];
-    while (($line = fgets($socket)) !== false && preg_match('/^([1-9A-F][0-9A-F]*|0)\r\n$/', $line, $found) === 1) {
-        $size = (int) hexdec($found[1]);
-        $chunk = $size === 0 ? '' : (string) stream_get_contents($socket, $size);
-        $end = fgets($socket);
-        if ($size === 0 || strlen($chunk) !== $size || $end !== "\r\n") {
-            return [$head[0], $head[1], implode('', $chunks) . $chunk, $chunks, $size === 0 && $end === "\r\n"];
-        }
-        $chunks[] = $chunk;
-        $seen === null || $seen($chunk);
-    }
-
-    return [$head[0], $head[1], implode('', $chunks), $chunks, false];
-};
 mkdir("{$directory}/streams");
 file_put_contents("{$directory}/streams/file", "one\ntwo\n");
 $noted = static function (string $name) use ($directory): string {

@@ -357,6 +357,18 @@ fn @files_over(s: int, task: int) {
     @http_held_over(task, true)
 }
 
+// The connection gets the file that is the answer of this request before that is over, for http.ended. What the request has open stays with it.
+fn @files_hand_over(task: int, file: int, c: int) {
+    var place = task + 400
+    while @load(place) != file { place = @load(place) + 24 }
+    @store(place, @load(file + 24))
+    @store(task + 408, 0)
+    @store(c + 96, (file - @get(41)) / 128 + 1)
+    @store(c + 104, @load(file + 32))
+    @store(c + 112, @load(file + 32) + @load(file + 40))
+    @fill(file, 0, 128)
+}
+
 // Closes one that was an answer, and what its request had open.
 fn @files_close(opened: int) {
     let place = @get(41) + opened * 128
@@ -369,7 +381,7 @@ fn @files_begin(s: int, c: int, socket: int): int {
     @store(c + 48, @load(s + 72) + 30)
     let sent = @files_send(s, c, socket)
     // Nothing more is read before all of it is gone.
-    if sent == 0 { @http_events(s, 3, socket, 4) }
+    if sent == 0 { @http_events(s, 3, socket, 4) } // ENDED: if sent == 1 && @load(c + 64) != 0 { @stream_goes_on(@load(c + 64)) }
     sent
 }
 
@@ -395,7 +407,9 @@ fn @files_send(s: int, c: int, socket: int): int {
     @syscall(13, 13, ignored + 32, 0, 8, 0, 0)
     if count == -11 || count == -4 { return 0 }
     if count == 0 { print("A file became shorter while it was sent, so its answer was broken off.") }
+    // ENDED: if count == 0 || count == -5 { @ended_broke(c) }
     if count <= 0 { return -1 }
+    // ENDED: @ended_count(s, socket, count)
     @store(c + 48, @load(s + 72) + 30)
     if count < left { return 0 }
     @files_close(@load(c + 96) - 1)

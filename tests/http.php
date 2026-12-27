@@ -95,6 +95,31 @@ $workers = static fn(): array => array_map(intval(...), array_filter(explode(' '
 $get = static fn(string $target, string $more = ''): string => "GET {$target} HTTP/1.1\r\nHost: x\r\n{$more}\r\n";
 $post = static fn(string $target, string $body): string => "POST {$target} HTTP/1.1\r\nHost: x\r\nContent-Length: " . strlen($body) . "\r\n\r\n{$body}";
 
+/**
+ * One answer in chunks: status, headers, body, the chunks, and whether it is whole.
+ *
+ * @return ?array{int, array<string, string>, string, list<string>, bool}
+ */
+$streamed = static function ($socket, ?callable $seen = null): ?array {
+    $head = response($socket, true);
+    if ($head === null || ($head[1]['transfer-encoding'] ?? '') !== 'chunked') {
+        return $head === null ? null : [$head[0], $head[1], (string) stream_get_contents($socket, (int) ($head[1]['content-length'] ?? 0)), [], isset($head[1]['content-length'])];
+    }
+    $chunks = [];
+    while (($line = fgets($socket)) !== false && preg_match('/^([1-9A-F][0-9A-F]*|0)\r\n$/', $line, $found) === 1) {
+        $size = (int) hexdec($found[1]);
+        $chunk = $size === 0 ? '' : (string) stream_get_contents($socket, $size);
+        $end = fgets($socket);
+        if ($size === 0 || strlen($chunk) !== $size || $end !== "\r\n") {
+            return [$head[0], $head[1], implode('', $chunks) . $chunk, $chunks, $size === 0 && $end === "\r\n"];
+        }
+        $chunks[] = $chunk;
+        $seen === null || $seen($chunk);
+    }
+
+    return [$head[0], $head[1], implode('', $chunks), $chunks, false];
+};
+
 foreach (array_diff(array_slice($argv, 1), ['slow']) as $part) {
     require __DIR__ . "/{$part}.php";
     echo $failed === 0 ? "{$checks} checks passed\n" : "{$failed} of {$checks} checks failed\n";
@@ -451,6 +476,7 @@ require __DIR__ . '/routes.php';
 require __DIR__ . '/answers.php';
 require __DIR__ . '/sent-files.php';
 require __DIR__ . '/streams.php';
+require __DIR__ . '/ended.php';
 require __DIR__ . '/folders.php';
 require __DIR__ . '/gateway.php';
 require __DIR__ . '/held.php';

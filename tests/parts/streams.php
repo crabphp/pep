@@ -106,7 +106,20 @@ modes('a stream without a server', <<<'PEP'
 same('a mistake is one', [1, "test.pep:3:13  Division by zero.\n"], [$status, $errors]);
 [, $errors, $status] = program('print(http.pieces(http.text("a")).len)');
 same('pieces of another answer', [1, "test.pep:1:7  `http.pieces` takes the answer of `http.stream` that a test got by calling the handler. What a server answers comes in the pieces that the network makes of it.\n"], [$status, $errors]);
+modes('the end of an answer without a server', <<<'PEP'
+    error Bad { at: int }
+    fn told(answer: http.Response, name: string): http.Response { http.ended(answer, fn(end, sent) { print("{name} {end} {sent}") }) }
+
+    let answer = told(told(http.stream(["X-A": "b"], fn(send) { send("abc") }), "first"), "second")
+    print("{answer.body} {http.headerOf(answer, "X-A") ?? "none"} {http.isStream(answer)} {http.pieces(answer).len}")
+    print(told(http.Response { status: 204, body: "never" }, "nothing").status)
+    match async.attempt(fn() { http.ended(answer, fn(end, sent) { if sent == 3 && end == http.End.Whole { fail Bad { at: sent } } }) }) {
+        Done -> print("done")
+        Mistake { message, line } -> print("{line}: {message}")
+    }
+    PEP, "first Whole 3\nsecond Whole 3\nabc b true 1\nnothing Whole 0\n204\n7: The function of this `http.ended` has failed: Bad { at: 3 }\n");
 foreach ([
+    'http.ended(http.text("a"), fn(end, sent) { })' => '`http.ended` changes nothing, and what it gives is not used.',
     'http.stream([], fn(send) { send("a") })' => '`http.stream` changes nothing, and what it gives is not used.',
     'let a = http.stream([], fn(send) { send(5) })' => '`send` needs a `string`, and this is an `int`.',
     'let a = http.stream(fn(send) { })' => '`http.stream` takes 2 values, and got 1.',

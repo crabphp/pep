@@ -32,7 +32,7 @@ print(2 > 1)         // -> true
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.headers`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
-- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`, `http.part`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.isStream`, `http.End`
+- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`, `http.part`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.isStream`; [when an answer has ended](#when-an-answer-has-ended): `http.ended`, `http.End`
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`
@@ -1754,7 +1754,7 @@ http.serve("127.0.0.1:8080", handle)?
 
 `http.serve` calls the function for each request, until Ctrl+C or a TERM signal, and then [finishes](#running-it-for-real) what has started. It fails with `http.CannotListen`, which has the `address` and the `problem`, when it cannot start, such as when something else uses the port. A function around it lists that: `fn start() fails http.CannotListen`. The function has to give a response, so it cannot fail: it handles failures with `catch`. A mistake in it, such as a place that is not in a list, gives that one request the status 500.
 
-**What a request had is given back when its answer is done**, however it ended: its memory, its connection to the database, what it has opened with `file.open` or `file.create`, and its locks from `file.lock`. An answer that is [sent later](#answers-piece-by-piece) is done when the function of its `http.stream` is over, and one from [`http.file`](#files) when the file is sent or the client has left.
+**What a request had is given back when its answer is done**, however it ended: its memory, its connection to the database, what it has opened with `file.open` or `file.create`, and its locks from `file.lock`. An answer that is [sent later](#answers-piece-by-piece) is done when the function of its `http.stream` is over, and one from [`http.file`](#files) when the file is sent or the client has left. A function that waits for [the end of an answer](#when-an-answer-has-ended) still has all of it.
 
 - `http.Request` has `method`, `path`, `query` (what comes after the `?`), `head` (all headers, as they were sent) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, the first one with that name. `http.headers(request)` is a `list<http.Header>` of all, in their order, and `http.cookie(request, "session")` a cookie.
 - `http.client()` says who sent the request that is being answered: an `http.Client` with `address`, such as `192.0.2.5`, and `port`. Behind a proxy that is the proxy. What a proxy says about the client is in a header such as `X-Forwarded-For`, which anybody can send, so read it only when the address is that of your own proxy. In the script it is `127.0.0.1` with the port 0, and in a test as well until [http.setClient](#testing-a-handler) says otherwise.
@@ -1869,7 +1869,7 @@ http.serve("127.0.0.1:8080", handle, http.Settings { bodyLimit: 20 * 1048576, lo
 - `log: true` prints a line for each answer: the time in UTC, the method, the path, the status, the bytes sent and the milliseconds it took, as in `2026-12-25T05:06:07Z GET /todos 200 312 0.42`. The query is left out, as it may have secrets. A request that could not be read has `-` for what is not known.
 - `stopLimit` is how many seconds requests that have started get when the server [stops](#running-it-for-real): 30, or 1 to 3600.
 - `ready` is a function that gets the address, such as `http://127.0.0.1:8080`, once clients can connect. With the port 0, as in `http.serve("127.0.0.1:0", ...)`, Linux takes a free one, and this and the line that is printed say which: `http.Settings { ready: fn(address) { print(address) } }`. The requests are answered when it is over, so it cannot ask the server itself. `http.start` does not call it, as it gives the address.
-- `ended` is a function that hears of the [end of each `http.stream`](#answers-piece-by-piece), as the handler is over long before.
+- `ended` is a function that hears of the [end of each `http.stream`](#answers-piece-by-piece), as the handler is over long before. For one answer, of any kind, there is [`http.ended`](#when-an-answer-has-ended).
 - `problem` is a function that gives the answer where the server has to make one itself:
 
 ```pep server
@@ -2106,7 +2106,7 @@ test "the log has the end of a stream" {
 }
 ```
 
-`http.asked()`, `http.askedAt()`, `http.client()` and, after a mistake, `http.mistake()` work in it, and it may ask a database. Only the next request of the same client waits for it. **`Whole` does not say that the client has all of it**: Linux keeps what the client has not taken yet, usually up to 4 MB, and sends it on its own. A client that goes away in that time is not told, and behind a proxy the client is the proxy. So the time is that of the server, and what must have arrived needs an answer from who got it, such as a request that says so. A mistake before the first `send` is a 500, of which `problem` hears. What the server breaks off when it stops, as the `stopLimit` is over, is not told.
+`http.asked()`, `http.askedAt()`, `http.client()` and, after a mistake, `http.mistake()` work in it, and it may ask a database. Only the next request of the same client waits for it. **`Whole` does not say that the client has all of it**, as [below](#when-an-answer-has-ended), so the time is that of the server. A mistake before the first `send` is a 500, of which `problem` hears. What the server breaks off when it stops, as the `stopLimit` is over, is not told.
 
 `http.isStream(response)` says whether an answer is made while it is sent, by `http.stream` or as one of [`http.open`](#calling-other-services) that is passed on. So a function around the handlers can leave its line for the log to `ended`:
 
@@ -2123,7 +2123,7 @@ test "a stream has its line later" {
 }
 ```
 
-In a server it is `false` for HEAD, for the status 204 or 304 and when the `body` was replaced, as the function does not run then and `ended` hears nothing. When the function makes a mistake before its first `send`, `problem` hears of it and `ended` does not.
+In a server `http.isStream` is `false` for HEAD, for the status 204 or 304 and when the `body` was replaced, as the function does not run then and `ended` hears nothing. When the function makes a mistake before its first `send`, `problem` hears of it and `ended` does not.
 
 **Events for a browser** are such an answer that never ends. In the page, `new EventSource("/events")` gets them, and asks again when the connection ends:
 
@@ -2167,6 +2167,52 @@ test "it counts, one after the other" {
     assert pieces[2].after >= 40
     let server = http.start(fn(_) { count() })
     assert http.get(server.address)?.body == "1\n2\n3\n"
+}
+```
+
+### When an answer has ended
+
+`http.ended(response, work)` calls `work` once when this answer is over, with how it ended and how many bytes of its body went out. It gives back the response, which can be of any kind: a file, a part of one, a stream, one of [`http.open`](#large-answers-and-files) that is passed on, or a text. So a download can be written down from its start to its end:
+
+```pep server
+struct Item { id: int, name: string, key: string }
+
+fn download(item: Item): http.Response fails file.Problem {
+    let row = mysql.run("insert into downloads (item, end) values (?, 'started')", item.id) catch { _ -> return http.Response { status: 500 } }
+    let response = http.file("files/" + item.key, ["Content-Disposition": "attachment; filename*=UTF-8''{item.name.urlEncode()}"])?
+    http.ended(response, fn(end, sent) {
+        mysql.run("update downloads set end = ?, bytes = ? where id = ?", "{end}", sent, row.id)?
+    })
+}
+
+fn handle(request: http.Request): http.Response {
+    let item: Item = mysql.one("select id, name, `key` from items where code = ?", request.path.slice(1)) catch { _ -> return http.Response { status: 404 } }
+    download(item) catch { file.Problem { problem } -> http.Response { status: 500, body: problem } }
+}
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+http.serve("127.0.0.1:8080", handle)?
+```
+
+- The function [remembers](#functions-that-remember) what it needs, here the `id` of the row. It is a part of the request: `http.asked()`, `http.askedAt()` and `http.client()` work in it, it can ask the database, and the files and locks that the handler has left open are given back after it. Only the next request of the same client waits for it.
+- **`sent` is how many bytes of the body Linux has taken to send them.** The head does not count, and neither does what is around the pieces of a stream. For a client that asked for a part with `Range` it is the bytes of that part, and for HEAD, a 204 and a 304 it is 0.
+- **`http.End.Whole` is an answer whose last byte Linux has taken**, for a `Range` the last one of the part. With `http.End.Left` the client went away before that, or took nothing for 30 seconds. With `http.End.Broken` it broke off here: the function of a stream made a mistake or failed, or the file became shorter.
+- **Neither says what the client has.** Linux keeps what the client has not taken yet, usually up to 4 MB, and sends it on its own. So a small file is `Whole` at once, also when the client goes away right then, and of one that has `Left`, up to so much of `sent` may never have arrived. Behind a proxy the client is the proxy. What must have arrived needs an answer from who got it, such as a request that says so.
+- **It is called once for each `http.ended`, whatever happens.** When the answer is never sent, as the handler made a mistake after it or gave another one, that is `Broken` with 0 bytes. So what was taken in advance can always be given back in it. Only the end of the process comes without it: when that is killed, or when the `stopLimit` is over.
+- The answer can be changed and copied afterwards like any other, and can have several of these. The last one is called first, and `ended` of the settings after them.
+- A mistake in the function, or a failure, is written to the log and harms nothing else.
+
+In a test that calls the handler, the function is called at once, inside of `http.ended`, with `Whole` and the length of the body. With a server it is as for others:
+
+```pep
+fn handle(request: http.Request): http.Response {
+    http.ended(http.text("Hello"), fn(end, sent) { shared.put("end", "{end} {sent}", 60) })
+}
+
+test "the end is written down" {
+    let server = http.start(handle)
+    assert http.get(server.address)?.body == "Hello"
+    test.until(fn() { shared.text("end") == "Whole 5" })
 }
 ```
 
