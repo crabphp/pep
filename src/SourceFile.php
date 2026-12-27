@@ -21,6 +21,8 @@ final class SourceFile
         public readonly int $number,
         public readonly string $path,
         public array $tokens,
+        /** The package that it is in, or null for a file of the project itself. */
+        public readonly ?string $package = null,
     ) {}
 
     /** Finds what it declares, before anything is parsed: files may use each other. */

@@ -11,9 +11,9 @@ final class Uses
      * @param non-empty-list<Token> $line What stands after the `use`: `"shop/users"`, or `"shop/users" as buyers`.
      * @param array<string, int> $numbers Of the files that are read already, by where they really are.
      * @param string $main The file that is started.
-     * @return array{string, string, string, ?int} What it is called here, its path, what is in it, and its number if it has one.
+     * @return array{string, string, string, ?int, ?string} What it is called here, its path, what is in it, its number if it has one, and the package that it is in.
      */
-    public static function read(SourceFile $file, array $line, array $numbers, string $main): array
+    public static function read(SourceFile $file, array $line, array $numbers, string $main, Project $project): array
     {
         $position = $line[0]->position;
         if ($line[0]->kind !== TokenKind::Quote) {
@@ -42,14 +42,22 @@ final class Uses
             throw new Problem($position, 'After the first `/` come the names of folders and of the file, with one `/` between them and no `..`.', 'use "/shop/users"');
         }
 
-        $target = $isFromRoot ? self::above($file->path, $path) ?? throw self::notAbove($file, $path, $position) : self::path($file->path, $path);
+        $package = $file->package;
+        $top = $project->top($package);
+        if ($path[0] === '@') {
+            [$target, $package] = $project->file($path, $package, $position);
+        } else {
+            $target = $isFromRoot ? self::above($file->path, $path, $top) ?? throw self::notAbove($file, $path, $position, $top, $project->offered($path, $package)) : self::path($file->path, $path);
+        }
         $base = basename($path);
         if (!is_file($target)) {
             if ($path === $base && in_array($base, Lexer::MODULES, true)) {
                 throw new Problem($position, "`{$base}` comes with Pep, and is there without `use`. Remove this line.");
             }
-            throw new Problem($position, "There is no file `{$target}`.", self::fromStart($file, $path, $main) ?? (!str_contains("/{$path}/", '/../') && self::above($file->path, $path) !== null ? "use \"/{$path}\"" : null));
+            throw new Problem($position, "There is no file `{$target}`.", ($package === null ? self::fromStart($file, $path, $main) : null)
+                ?? (!str_contains("/{$path}/", '/../') && self::above($file->path, $path, $top) !== null ? "use \"/{$path}\"" : $project->offered($path, $package)));
         }
+        $project->refuse($target, $path[0] === '@' ? $package : $file->package, $path, $position);
         $name = self::nameFor($file, $line[4] ?? null, $path, $position);
         $source = @file_get_contents($target);
         if ($source === false) {
@@ -67,7 +75,7 @@ final class Uses
             throw new Problem($position, "There is already a file `{$name}` here. Give this one another name with `as`.", "use \"{$path}\" as " . self::otherName($file, $path));
         }
 
-        return [$name, $target, $source, $number];
+        return [$name, $target, $source, $number, $package];
     }
 
     /**
@@ -125,12 +133,14 @@ final class Uses
     /**
      * What is looked for from the folder of a file upwards, as `/shop/users`: in the first folder that has it.
      * The file itself is only meant when there is no other: `/notes` in `tests/notes.pep` is the one above.
+     *
+     * @param ?string $top The folder that ends this, for a file of a package.
      */
-    private static function above(string $file, string $path): ?string
+    private static function above(string $file, string $path, ?string $top = null): ?string
     {
         $own = realpath($file);
         $itself = null;
-        foreach (array_keys(self::folders($file)) as $up) {
+        foreach (array_keys(self::folders($file, $top)) as $up) {
             $target = self::path($file, $up . ltrim($path, '/'));
             if (!is_file($target)) {
                 continue;
@@ -145,12 +155,12 @@ final class Uses
     }
 
     /**
-     * The folder of a file and those above it, up to the home folder of the user if it is in there. They are those
+     * The folder of a file and those above it, up to the home folder of the user if it is in there, or up to $top. They are those
      * of its path as it was named, so a link to a folder somewhere else does not lead to what is above that one.
      *
      * @return array<string, string> The full path of each, by the way up to it, such as `../../`.
      */
-    private static function folders(string $file): array
+    public static function folders(string $file, ?string $top = null): array
     {
         // Without any `..` in it.
         $folder = dirname(self::path('/', ltrim(($file[0] ?? '') === '/' ? $file : getcwd() . "/{$file}", '/')));
@@ -158,19 +168,18 @@ final class Uses
         $folders = [];
         for ($up = ''; ; $up .= '../') {
             $folders[$up] = $folder;
-            if ($folder === dirname($folder) || ($home !== false && realpath($folder) === $home)) {
+            if ($folder === $top || $folder === dirname($folder) || ($home !== false && realpath($folder) === $home)) {
                 return $folders;
             }
             $folder = dirname($folder);
         }
     }
 
-    private static function notAbove(SourceFile $file, string $path, Position $position): Problem
+    private static function notAbove(SourceFile $file, string $path, Position $position, ?string $top, ?string $write): Problem
     {
-        $folders = array_values(self::folders($file->path));
+        $folders = array_values(self::folders($file->path, $top));
         $shown = implode(', ', array_map(static fn(string $folder): string => "`{$folder}`", array_slice($folders, 0, 3)));
         $more = count($folders) - 3;
-        $write = null;
         foreach ($folders as $folder) {
             // `/home/dau/project/shop/users` in full is `/shop/users`.
             for ($rest = $path; $rest !== '' && $write === null; $rest = (string) strstr(substr($rest, 1), '/')) {

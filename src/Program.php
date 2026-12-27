@@ -46,10 +46,13 @@ final class Program
     /** @var array<string, array{list<Token>, list<Problem>}> What every file that was read is made of, for the next program of this process. */
     private static array $read = [];
 
+    private readonly Project $project;
+
     /** @param string $path Of the file that is started. It does not have to be there. */
     public function __construct(string $source, string $path)
     {
-        $this->add($source, $path, null);
+        $this->project = new Project($path);
+        $this->add($source, $path, null, $this->project->package);
         // It grows while it goes on.
         for ($number = 0; $number < count($this->files); $number++) {
             $this->takeUses($this->files[$number]);
@@ -216,11 +219,11 @@ final class Program
         return $position->isLibrary ? null : $this->files[$position->file === null ? 0 : $this->shown[$position->file]];
     }
 
-    private function add(string $source, string $path, ?string $shown): int
+    private function add(string $source, string $path, ?string $shown, ?string $package): int
     {
         [$tokens, $problems] = self::$read["{$shown}\n{$source}"] ??= self::read($source, $shown);
         $number = count($this->files);
-        $this->files[] = new SourceFile($number, $path, $tokens);
+        $this->files[] = new SourceFile($number, $path, $tokens, $package);
         $this->numbers[realpath($path) ?: $path] = $number;
         $this->shown[$path] = $number;
         array_push($this->problems, ...$problems);
@@ -256,8 +259,8 @@ final class Program
                 $index++;
             }
             try {
-                [$name, $target, $source, $number] = Uses::read($file, array_slice($tokens, $start, $index - $start), $this->numbers, $this->files[0]->path);
-                $file->uses[$name] = $number ?? $this->add($source, $target, $target);
+                [$name, $target, $source, $number, $package] = Uses::read($file, array_slice($tokens, $start, $index - $start), $this->numbers, $this->files[0]->path, $this->project);
+                $file->uses[$name] = $number ?? $this->add($source, $target, $target, $package);
             } catch (Problem $problem) {
                 $this->problems[] = $problem;
             }
@@ -347,7 +350,7 @@ final class Program
             }
         }
         if ($near === null) {
-            $starts = array_filter($names, static fn(string $name): bool => strlen($name) > 2 && preg_match("/^{$name}[A-Z0-9_]/", $wanted) === 1);
+            $starts = array_filter($names, static fn(string $name): bool => strlen($name) > 2 && preg_match('~^' . preg_quote($name, '~') . '[A-Z0-9_]~', $wanted) === 1);
             usort($starts, static fn(string $a, string $b): int => strlen($b) <=> strlen($a));
         }
 
