@@ -67,7 +67,10 @@ final class Client
     /** The slowest answer to something small, in milliseconds. */
     public float $slowest = 0.0;
 
-    /** @var array<int, array{socket: resource, asked: int, at: float}> */
+    /** @var array<int, string> What has come on a connection while something was written there. */
+    private static array $early = [];
+
+    /** @var array<int, array{socket: resource, asked: int, at: float, sent: string}> With when something was sent last, and how that went. */
     private array $connections = [];
 
     private int $nextRow;
@@ -156,7 +159,7 @@ final class Client
     /** @return resource One of a few that stay open. */
     private function kept(int $i)
     {
-        $this->connections[$i] ??= ['socket' => $this->connect($i), 'asked' => 0, 'at' => 0.0];
+        $this->connections[$i] ??= ['socket' => $this->connect($i), 'asked' => 0, 'at' => 0.0, 'sent' => 'nothing'];
 
         return $this->connections[$i]['socket'];
     }
@@ -164,6 +167,7 @@ final class Client
     private function forget(int $i): void
     {
         if (isset($this->connections[$i])) {
+            unset(self::$early[(int) $this->connections[$i]['socket']]);
             fclose($this->connections[$i]['socket']);
             unset($this->connections[$i]);
         }
@@ -172,29 +176,29 @@ final class Client
     /** @return ?array{int, array<string, string>, string} Null when not a byte came. */
     private static function response($connection): ?array
     {
-        $line = @fgets($connection);
+        $line = self::line($connection);
         if ($line === false) {
             return null;
         }
         $headers = [];
-        while (($header = @fgets($connection)) !== false && $header !== "\r\n") {
+        while (($header = self::line($connection)) !== false && $header !== "\r\n") {
             [$name, $value] = [...explode(': ', rtrim($header, "\r\n"), 2), ''];
             $headers[strtolower($name)] = $value;
         }
         if (($headers['transfer-encoding'] ?? '') === 'chunked') {
             $body = '';
-            while (($size = @fgets($connection)) !== false && ($size = (int) hexdec(rtrim($size))) > 0) {
-                $body .= (string) @stream_get_contents($connection, $size);
-                @fgets($connection);
+            while (($size = self::line($connection)) !== false && ($size = (int) hexdec(rtrim($size))) > 0) {
+                $body .= self::some($connection, $size);
+                self::line($connection);
             }
             // Without the last chunk it was broken off, which is another answer.
-            $headers['is-whole'] = $size === 0 && @fgets($connection) === "\r\n" ? 'yes' : 'no';
+            $headers['is-whole'] = $size === 0 && self::line($connection) === "\r\n" ? 'yes' : 'no';
 
             return [(int) substr($line, 9, 3), $headers, $body . ($headers['is-whole'] === 'yes' ? '' : ' and no end')];
         }
         $length = (int) ($headers['content-length'] ?? 0);
 
-        return [str_starts_with($line, 'HTTP/1.1 ') ? (int) substr($line, 9, 3) : -1, $headers, $length > 0 ? (string) @stream_get_contents($connection, $length) : ''];
+        return [str_starts_with($line, 'HTTP/1.1 ') ? (int) substr($line, 9, 3) : -1, $headers, $length > 0 ? self::some($connection, $length) : ''];
     }
 
     private function check(array $request, ?array $response, string $how): bool
@@ -211,16 +215,80 @@ final class Client
         return false;
     }
 
-    /** Adds to the last problem how the connection ended, and what its server says about it. */
-    private function explain($connection, int $server, float $from, string $before = ''): void
+    /**
+     * Writes all of it, and says how that went, for when no answer comes. When there is no room it reads what has come: a server reads no more while
+     * its answers find no room, so a client that first writes all of a large body behind other requests would wait for the server, and that for it.
+     */
+    private static function write($connection, string $bytes): string
+    {
+        error_clear_last();
+        $from = $last = microtime(true);
+        $early = '';
+        stream_set_blocking($connection, false);
+        for ($at = 0; $at < strlen($bytes) && microtime(true) - $last < 25;) {
+            $count = (int) @fwrite($connection, substr($bytes, $at, 262_144));
+            $at += $count;
+            if ($count === 0) {
+                [$read, $write, $none] = [[$connection], [$connection], null];
+                if (self::error() !== '' || @stream_select($read, $write, $none, 1) === false) {
+                    break;
+                }
+                $more = $read === [] ? '' : (string) @fread($connection, 262_144);
+                if ($read !== [] && $more === '' && feof($connection)) {
+                    break;
+                }
+                $early .= $more;
+            }
+            $last = $count > 0 || $more !== '' ? microtime(true) : $last;
+        }
+        stream_set_blocking($connection, true);
+        if ($early !== '') {
+            self::$early[(int) $connection] = (self::$early[(int) $connection] ?? '') . $early;
+        }
+
+        return sprintf('%d of %d bytes in %.1f ms, and read %d meanwhile', $at, strlen($bytes), (microtime(true) - $from) * 1000, strlen($early)) . self::error();
+    }
+
+    /** A line of an answer, first of what came while something was written. */
+    private static function line($connection): string|false
+    {
+        $early = self::$early[(int) $connection] ?? '';
+        if ($early === '') {
+            return @fgets($connection);
+        }
+        $end = strpos($early, "\n");
+        self::$early[(int) $connection] = $end === false ? '' : substr($early, $end + 1);
+
+        return $end === false ? $early . @fgets($connection) : substr($early, 0, $end + 1);
+    }
+
+    /** The same for so many bytes, or less when no more come. */
+    private static function some($connection, int $length): string
+    {
+        $early = self::$early[(int) $connection] ?? '';
+        if ($early === '') {
+            return (string) @stream_get_contents($connection, $length);
+        }
+        self::$early[(int) $connection] = substr($early, $length);
+
+        return strlen($early) >= $length ? substr($early, 0, $length) : $early . @stream_get_contents($connection, $length - strlen($early));
+    }
+
+    private static function error(): string
     {
         $error = error_get_last()['message'] ?? '';
+
+        return str_contains($error, 'errno=') ? ', ' . substr($error, strpos($error, 'errno=')) : '';
+    }
+
+    /** Adds to the last problem how the connection ended, and what its server says about it. */
+    private function explain($connection, int $server, float $from, string $sent, string $before = ''): void
+    {
         $how = match (true) {
             stream_get_meta_data($connection)['timed_out'] => 'no byte came in time',
-            str_contains($error, 'errno=') => substr($error, strpos($error, 'errno=')),
             feof($connection) => 'the connection has ended',
             default => 'the connection is open',
-        };
+        } . self::error();
         $now = microtime(true);
         clearstatcache();
         $text = sprintf('%s server at %s UTC, %.1f ms after asking: %s%s', $server === self::REPLACED ? 'the replaced' : 'the steady',
@@ -232,7 +300,7 @@ final class Client
         $seconds = [gmdate('Y-m-d\TH:i:s\Z', (int) $now - 1), gmdate('Y-m-d\TH:i:s\Z', (int) $now)];
         // Of what is no answer, `begun` says nothing here, and all else does.
         $lines = array_filter($lines, static fn(string $line): bool => $line !== '' && !str_starts_with($line, 'begun ') && (in_array(substr($line, 0, 20), $seconds, true) || preg_match('/^\d{4}-/', $line) !== 1));
-        $this->wrong[array_key_last($this->wrong)] .= "\n  {$text}" . ($before === '' ? '' : "\n  before   {$before}") . "\n  its log  " . implode("\n           ", array_map(static fn(string $line): string => substr($line, 0, 200), array_slice($lines, -60)));
+        $this->wrong[array_key_last($this->wrong)] .= "\n  {$text}\n  sent     {$sent}" . ($before === '' ? '' : "\n  before   {$before}") . "\n  its log  " . implode("\n           ", array_map(static fn(string $line): string => substr($line, 0, 200), array_slice($lines, -60)));
     }
 
     private function send(int $i, string $bytes): void
@@ -246,8 +314,7 @@ final class Client
             $connection = $this->kept($i);
         }
         $this->connections[$i]['at'] = microtime(true);
-        error_clear_last();
-        @fwrite($connection, $bytes);
+        $this->connections[$i]['sent'] = self::write($connection, $bytes);
     }
 
     /**
@@ -263,7 +330,8 @@ final class Client
             $isReplaced = $i % 2 === self::REPLACED;
             if ($response !== null || !$isReplaced || $this->connections[$i]['asked'] === 0) {
                 if (!$this->check(array_shift($requests), $response, $how . ($isReplaced ? ', of the replaced server' : ', of the steady server'))) {
-                    $this->explain($this->kept($i), $i % 2, $this->connections[$i]['at']);
+                    $one = $this->connections[$i];
+                    $this->explain($one['socket'], $i % 2, $one['at'], "{$one['sent']}, and {$one['asked']} answers came on this connection before");
                     $this->forget($i);
                     return false;
                 }
@@ -444,20 +512,19 @@ final class Client
         $connection = $this->connect($server = mt_rand(0, 1));
         // After something right, now and then, which still gets its answer.
         $request = mt_rand(0, 1) ? $this->request(true) : null;
-        error_clear_last();
         $from = microtime(true);
-        fwrite($connection, ($request[1] ?? '') . $bytes);
+        $sent = self::write($connection, ($request[1] ?? '') . $bytes);
         $response = $request === null ? null : self::response($connection);
         $between = microtime(true);
         $isRight = $request === null || $this->check($request, $response, 'before nonsense');
         // A version that goes does not look at what comes after an answer that says so.
         if (!$isRight) {
-            $this->explain($connection, $server, $from);
+            $this->explain($connection, $server, $from, $sent);
         } elseif ($server !== self::REPLACED || ($response[1]['connection'] ?? '') !== 'close') {
             $isRefused = $this->check(['nonsense', $bytes, static fn(array $response): bool => $response[0] === $status && ($response[1]['connection'] ?? '') === 'close'], self::response($connection), 'refused' . ($server === self::REPLACED ? ', of the replaced server' : ', of the steady server'));
             if (!$isRefused) {
-                $this->explain($connection, $server, $from, $request === null ? 'nothing' : sprintf('%s, answered after %.1f ms: %s', substr(json_encode($request[1], JSON_INVALID_UTF8_SUBSTITUTE), 0, 300), ($between - $from) * 1000, json_encode([$response[0], $response[1]])));
-            } elseif (fgets($connection) !== false) {
+                $this->explain($connection, $server, $from, $sent, $request === null ? 'nothing' : sprintf('%s, answered after %.1f ms: %s', substr(json_encode($request[1], JSON_INVALID_UTF8_SUBSTITUTE), 0, 300), ($between - $from) * 1000, json_encode([$response[0], $response[1]])));
+            } elseif (self::line($connection) !== false) {
                 $this->wrong[] = "something comes after a refusal of {$status}";
             }
         }
