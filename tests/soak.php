@@ -67,7 +67,7 @@ final class Client
     /** The slowest answer to something small, in milliseconds. */
     public float $slowest = 0.0;
 
-    /** @var array<int, array{socket: resource, asked: int}> */
+    /** @var array<int, array{socket: resource, asked: int, at: float}> */
     private array $connections = [];
 
     private int $nextRow;
@@ -156,7 +156,7 @@ final class Client
     /** @return resource One of a few that stay open. */
     private function kept(int $i)
     {
-        $this->connections[$i] ??= ['socket' => $this->connect($i), 'asked' => 0];
+        $this->connections[$i] ??= ['socket' => $this->connect($i), 'asked' => 0, 'at' => 0.0];
 
         return $this->connections[$i]['socket'];
     }
@@ -211,6 +211,30 @@ final class Client
         return false;
     }
 
+    /** Adds to the last problem how the connection ended, and what its server says about it. */
+    private function explain($connection, int $server, float $from, string $before = ''): void
+    {
+        $error = error_get_last()['message'] ?? '';
+        $how = match (true) {
+            stream_get_meta_data($connection)['timed_out'] => 'no byte came in time',
+            str_contains($error, 'errno=') => substr($error, strpos($error, 'errno=')),
+            feof($connection) => 'the connection has ended',
+            default => 'the connection is open',
+        };
+        $now = microtime(true);
+        clearstatcache();
+        $text = sprintf('%s server at %s UTC, %.1f ms after asking: %s%s', $server === self::REPLACED ? 'the replaced' : 'the steady',
+            gmdate('H:i:s', (int) $now) . substr(sprintf('%.3f', $now - (int) $now), 1), ($now - $from) * 1000, $how, $server === self::REPLACED ? sprintf('; its last new version came %.3f s before', $now - filemtime("{$this->folder}/changing")) : '');
+        // It writes its lines when it is through with what it does now.
+        usleep(100_000);
+        $log = "{$this->folder}/" . ($server === self::REPLACED ? 'replaced' : 'steady') . '.log';
+        $lines = explode("\n", (string) @file_get_contents($log, false, null, max(0, (int) @filesize($log) - 100_000)));
+        $seconds = [gmdate('Y-m-d\TH:i:s\Z', (int) $now - 1), gmdate('Y-m-d\TH:i:s\Z', (int) $now)];
+        // Of what is no answer, `begun` says nothing here, and all else does.
+        $lines = array_filter($lines, static fn(string $line): bool => $line !== '' && !str_starts_with($line, 'begun ') && (in_array(substr($line, 0, 20), $seconds, true) || preg_match('/^\d{4}-/', $line) !== 1));
+        $this->wrong[array_key_last($this->wrong)] .= "\n  {$text}" . ($before === '' ? '' : "\n  before   {$before}") . "\n  its log  " . implode("\n           ", array_map(static fn(string $line): string => substr($line, 0, 200), array_slice($lines, -60)));
+    }
+
     private function send(int $i, string $bytes): void
     {
         // A connection that did nothing for a minute was closed, and that is right. So it is when its server was replaced.
@@ -221,6 +245,8 @@ final class Client
             $this->forget($i);
             $connection = $this->kept($i);
         }
+        $this->connections[$i]['at'] = microtime(true);
+        error_clear_last();
         @fwrite($connection, $bytes);
     }
 
@@ -237,6 +263,7 @@ final class Client
             $isReplaced = $i % 2 === self::REPLACED;
             if ($response !== null || !$isReplaced || $this->connections[$i]['asked'] === 0) {
                 if (!$this->check(array_shift($requests), $response, $how . ($isReplaced ? ', of the replaced server' : ', of the steady server'))) {
+                    $this->explain($this->kept($i), $i % 2, $this->connections[$i]['at']);
                     $this->forget($i);
                     return false;
                 }
@@ -417,13 +444,20 @@ final class Client
         $connection = $this->connect($server = mt_rand(0, 1));
         // After something right, now and then, which still gets its answer.
         $request = mt_rand(0, 1) ? $this->request(true) : null;
+        error_clear_last();
+        $from = microtime(true);
         fwrite($connection, ($request[1] ?? '') . $bytes);
         $response = $request === null ? null : self::response($connection);
+        $between = microtime(true);
         $isRight = $request === null || $this->check($request, $response, 'before nonsense');
-        // A version that goes does not look at what comes after an answer.
-        if ($isRight && ($server !== self::REPLACED || ($response[1]['connection'] ?? '') !== 'close')) {
-            $this->check(['nonsense', $bytes, static fn(array $response): bool => $response[0] === $status && ($response[1]['connection'] ?? '') === 'close'], self::response($connection), 'refused');
-            if (fgets($connection) !== false) {
+        // A version that goes does not look at what comes after an answer that says so.
+        if (!$isRight) {
+            $this->explain($connection, $server, $from);
+        } elseif ($server !== self::REPLACED || ($response[1]['connection'] ?? '') !== 'close') {
+            $isRefused = $this->check(['nonsense', $bytes, static fn(array $response): bool => $response[0] === $status && ($response[1]['connection'] ?? '') === 'close'], self::response($connection), 'refused' . ($server === self::REPLACED ? ', of the replaced server' : ', of the steady server'));
+            if (!$isRefused) {
+                $this->explain($connection, $server, $from, $request === null ? 'nothing' : sprintf('%s, answered after %.1f ms: %s', substr(json_encode($request[1], JSON_INVALID_UTF8_SUBSTITUTE), 0, 300), ($between - $from) * 1000, json_encode([$response[0], $response[1]])));
+            } elseif (fgets($connection) !== false) {
                 $this->wrong[] = "something comes after a refusal of {$status}";
             }
         }
@@ -1457,28 +1491,48 @@ $isWanted = static fn(string $line): bool => preg_match('~^(Listening on http://
     || preg_match('/^(?:soak|service)\.pep:\d+:\d+  (There is no place -?\d+ in this list, whose `len` is \d+\.|This work has failed, and nobody has waited for it: .*|The answer that is passed on here broke off: .*)$/', $line) === 1
     || ($isStrict && preg_match('/^0 \d+$/', $line) === 1);
 
-/** Microseconds of a processor that the steady server needs for an answer, always to the same requests, as what the clients ask is by chance. */
-$costOf = static function () use ($say, $steady, $workers): float {
+/**
+ * Microseconds of a processor that the steady server needs for an answer, always to the same requests, as what the clients ask is by chance.
+ *
+ * The workers wait for the database again and again, and a processor that has nothing to do in between is up to six times slower. So on each one
+ * that this may use a loop runs meanwhile, which gives way to all others. It counts the fastest of some rounds, after one that does not count.
+ */
+$costOf = static function () use ($programs, $say, $steady, $workers): float {
     $requests = implode('', array_map(static fn(string $target): string => "GET {$target} HTTP/1.1\r\nHost: x\r\n\r\n", ['/', '/churn?500', '/big?1000', '/together?n=7', '/sleep?0']));
-    // A processor that had nothing to do is up to four times slower, so this wakes it first.
-    for ($until = microtime(true) + 0.2; microtime(true) < $until;) {
+    preg_match('/^Cpus_allowed_list:\s+(\S+)$/m', (string) file_get_contents('/proc/self/status'), $found);
+    $loops = [];
+    foreach (explode(',', $found[1]) as $part) {
+        [$from, $to] = [...explode('-', $part), $part];
+        foreach (range((int) $from, (int) $to) as $processor) {
+            // It ends by itself, whatever happens to the soak.
+            $programs->start($loops[] = "loop {$processor}", ['taskset', '-c', (string) $processor, 'nice', '-n', '19', PHP_BINARY, '-n', '-r', 'for ($until = time() + 60; time() < $until;) { }'], null);
+        }
     }
-    $before = array_sum(array_map(Programs::worked(...), $workers));
-    $answers = 0;
-    // On some connections, so that both workers have some.
-    for ($i = 0; $i < 10; $i++) {
-        $socket = stream_socket_client("tcp://{$steady}");
-        stream_set_timeout($socket, 20);
-        fwrite($socket, str_repeat($requests, 10));
-        stream_socket_shutdown($socket, STREAM_SHUT_WR);
-        $answers += substr_count((string) stream_get_contents($socket), "HTTP/1.1 200 OK\r\n");
+    usleep(200_000);
+    $costs = [];
+    for ($round = 0; $round < 6; $round++) {
+        $before = array_sum(array_map(Programs::worked(...), $workers));
+        $answers = 0;
+        // On some connections, so that both workers have some.
+        for ($i = 0; $i < 10; $i++) {
+            $socket = stream_socket_client("tcp://{$steady}");
+            stream_set_timeout($socket, 20);
+            fwrite($socket, str_repeat($requests, 10));
+            stream_socket_shutdown($socket, STREAM_SHUT_WR);
+            $answers += substr_count((string) stream_get_contents($socket), "HTTP/1.1 200 OK\r\n");
+        }
+        if ($answers !== 500) {
+            $say("the steady server has answered {$answers} of 500 requests that came on 10 connections");
+        }
+        $costs[] = (array_sum(array_map(Programs::worked(...), $workers)) - $before) / 500;
+    }
+    foreach ($loops as $loop) {
+        $programs->tell($loop, SIGKILL);
+        $programs->wait($loop, 5);
+        $programs->forget($loop);
     }
 
-    if ($answers !== 500) {
-        $say("the steady server has answered {$answers} of 500 requests that came on 10 connections");
-    }
-
-    return (array_sum(array_map(Programs::worked(...), $workers)) - $before) / 500;
+    return min(array_slice($costs, 1));
 };
 /** All is quiet: is everything as it should be? */
 $pause = static function (bool $isLast) use (
