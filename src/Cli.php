@@ -16,6 +16,12 @@ final class Cli
         pep guide                    the whole language, on one page
         pep guide <word>             what is about that, such as mysql, http.text or defer
         pep guide reference          every name of the library, one line each
+        pep guide @<package> [word]  the same about a package
+        pep add <address>[@version]  get a package from a git repository, or another version of it
+        pep install                  get the packages that pep.lock names
+        pep update [package]         take the newest version
+        pep remove <package>         take it away
+        pep verify                   look whether packages are as pep.lock says
 
         TEXT;
 
@@ -32,6 +38,7 @@ final class Cli
                 'build' => $this->build($arguments),
                 'check' => $this->check($arguments),
                 'guide' => $this->guide(implode(' ', $arguments)),
+                'add', 'install', 'update', 'remove', 'verify' => $this->packages($command, $arguments),
                 null, 'help', '--help', '-h' => $this->usage(STDOUT, 0),
                 default => $this->usage(STDERR, 2),
             };
@@ -70,14 +77,14 @@ final class Cli
 
     /**
      * @param string $folder Empty, or with a `/` at its end.
-     * @return list<string> In order, without what is hidden.
+     * @return list<string> In order, without what is hidden, and without the packages of a project.
      */
-    private static function filesBelow(string $folder): array
+    public static function filesBelow(string $folder): array
     {
         $files = [];
         foreach (@scandir($folder === '' ? '.' : $folder) ?: [] as $name) {
             $path = $folder . $name;
-            if ($name[0] === '.') {
+            if ($name[0] === '.' || ($name === Project::PACKAGES && is_file("{$folder}pep.json"))) {
                 continue;
             }
             if (is_dir($path) && !is_link($path)) {
@@ -152,8 +159,34 @@ final class Cli
         return $problems === [] ? 0 : 1;
     }
 
+    /** @param list<string> $arguments */
+    private function packages(string $command, array $arguments): int
+    {
+        // How many names each takes, at least and at most.
+        [$least, $most] = ['add' => [1, 1], 'update' => [0, 1], 'remove' => [1, 1]][$command] ?? [0, 0];
+        if (count($arguments) < $least || count($arguments) > $most || str_starts_with($arguments[0] ?? '', '-')) {
+            return $this->usage(STDERR, 2);
+        }
+        $packages = new Packages();
+        echo match ($command) {
+            'add' => $packages->add($arguments[0]),
+            'install' => $packages->install(),
+            'update' => $packages->update($arguments[0] ?? null),
+            'remove' => $packages->remove($arguments[0]),
+            'verify' => $packages->verify(),
+        };
+
+        return 0;
+    }
+
     private function guide(string $word): int
     {
+        if (str_starts_with($word, '@')) {
+            [$name, $about] = explode(' ', substr($word, 1), 2) + [1 => ''];
+            echo Guide::ofPackage($name, $about);
+
+            return 0;
+        }
         $guide = new Guide((string) file_get_contents(__DIR__ . '/../docs/guide.md'));
         $text = $word === '' ? $guide->all() : $guide->about($word);
         fwrite($text === null ? STDERR : STDOUT, $text ?? $guide->nothing($word));

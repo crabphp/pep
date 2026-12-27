@@ -307,4 +307,3 @@ Pointers, manual memory, null, exceptions, classes, inheritance, macros, build s
 ## Undecided
 
 - **Services.** Shared state for servers, and whether functions state what they use (`needs`). Waits until there are servers.
-- **Packages:** using files of other people, and their versions.

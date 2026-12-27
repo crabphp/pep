@@ -31,6 +31,7 @@ bin/pep test examples/shop                # run the tests of all files in a fold
 bin/pep guide
 bin/pep guide http.file                   # only what is about that
 bin/pep guide reference                   # every name of the library, one line each
+bin/pep add ../money                      # get a package from a git repository, and see what it has: bin/pep guide @money
 php tests/run.php
 php tests/http.php
 php tests/client.php
@@ -38,7 +39,7 @@ PEP_TEST_MYSQL='mysql://root:secret@127.0.0.1:3306/test' php tests/mysql.php
 php bench/run.php     # against PHP
 ```
 
-It needs Linux on x86-64 and PHP 8.4 with `pcntl`.
+It needs Linux on x86-64 and PHP 8.4 with `pcntl`, and `git` to fetch [packages](docs/guide.md#packages).
 
 ## What it promises
 

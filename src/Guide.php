@@ -10,6 +10,7 @@ final class Guide
     private const string FIRST = <<<'TEXT'
         `pep guide WORD` prints only what is about that: a heading or a name, such as `pep guide mysql`, `pep guide http.readValues` or `pep guide defer`.
         `pep guide reference` prints all names of the library with what they take and give, one line each, and `pep guide reference http` those of one part.
+        `pep guide @NAME` prints what a package of this project says about itself, with the names that it has for others.
 
 
         TEXT;
@@ -30,14 +31,19 @@ final class Guide
     /** @var list<array{level: int, title: string, text: string}> Each with the text up to the next heading. */
     private array $sections = [];
 
-    /** @param string $text The guide. */
-    public function __construct(private readonly string $text)
+    /**
+     * @param string $text The guide.
+     * @param string $command What prints it.
+     */
+    public function __construct(private readonly string $text, private readonly string $command = 'pep guide')
     {
         $isCode = false;
         foreach (explode("\n", $text) as $line) {
             $isCode = str_starts_with($line, '```') ? !$isCode : $isCode;
             if (!$isCode && preg_match('/^(#{1,3}) (.*)$/', $line, $found) === 1) {
                 $this->sections[] = ['level' => strlen($found[1]), 'title' => $found[2], 'text' => ''];
+            } elseif ($this->sections === []) {
+                $this->sections[] = ['level' => 1, 'title' => '', 'text' => ''];
             }
             $this->sections[count($this->sections) - 1]['text'] .= "{$line}\n";
         }
@@ -57,13 +63,23 @@ final class Guide
         }
         $signatures = implode('', array_map(static fn(string $line): string => "{$line}\n", self::signatures($word)));
         $signatures .= $signatures === '' ? '' : "\n";
+        $part = in_array(strtolower($word), Lexer::MODULES, true) ? self::reference(strtolower($word)) . "\n" : '';
+
+        return $this->sectionsAbout($word, $signatures, $part);
+    }
+
+    /**
+     * @param string $signatures What comes before them.
+     * @param string $part The names of a part of the library, when the word is one.
+     */
+    private function sectionsAbout(string $word, string $signatures, string $part = ''): ?string
+    {
         // Its own heading, with all below it.
         foreach ($this->sections as $index => $section) {
             if ($section['level'] > 1 && self::place($section['title']) === self::place($word)) {
                 return $signatures . $this->withAllBelow($index);
             }
         }
-        $part = in_array(strtolower($word), Lexer::MODULES, true) ? self::reference(strtolower($word)) . "\n" : '';
         $signatures .= $part;
         $found = $part !== '' ? $this->ofPart(strtolower($word)) : ($this->inIndex($word) ?: $this->withTitle($word) ?: $this->withName($word));
         if ($found !== [] && count($found) <= self::MOST) {
@@ -103,6 +119,69 @@ final class Guide
         return $text;
     }
 
+    /** What a package says about itself: its README.md, and a line for each `pub` of its files. With a word only what is about that. */
+    public static function ofPackage(string $name, string $word): string
+    {
+        $project = new Project(getcwd() . '/pep.json');
+        if ($project->folder === null) {
+            throw new \RuntimeException('There is no `pep.json` in this folder or above it, so there are no packages.');
+        }
+        if (preg_match('/^' . Manifest::NAME . '$/D', $name) !== 1 || (!is_dir($project->folderOf($name)) && !isset($project->manifest(null)->packages[$name]))) {
+            $names = array_keys($project->manifest(null)->packages);
+            throw new \RuntimeException("There is no package `{$name}` here. " . ($names === [] ? 'The `pep.json` names none.' : 'The `pep.json` names ' . implode(', ', $names) . '.'));
+        }
+        $project->needInstalled($name);
+        $parts = [];
+        foreach ($project->files($name) as $file) {
+            $path = ltrim("{$project->manifest($name)->folder}/{$file}.pep", '/');
+            $lines = self::publicOf((string) file_get_contents("{$project->folderOf($name)}/{$path}"), basename($file));
+            $lines === [] || $parts[$file] = "# @{$name}/{$file}, in packages/{$name}/{$path}\n" . implode("\n", $lines) . "\n";
+        }
+        $reference = implode("\n", $parts);
+        $guide = new self(rtrim((string) @file_get_contents("{$project->folderOf($name)}/README.md")) . "\n", "pep guide @{$name}");
+        $word = (string) preg_replace('/\(\)$/', '', trim($word));
+        if ($word === '') {
+            return "`pep guide @{$name} WORD` prints only what is about that, and `pep guide @{$name} reference` only the names it has for others, which are at the end of this too.\n\n{$guide->text}\n{$reference}";
+        }
+        if ($word === 'reference') {
+            return $reference;
+        }
+        if (isset($parts[$word])) {
+            return $parts[$word];
+        }
+        $isIt = '/^(?:(?:struct|enum|error|type|const) )?(?:\w+\.)?' . preg_quote($word, '/') . '\b(?!\.)/';
+        $lines = preg_grep($isIt, explode("\n", $reference)) ?: preg_grep("{$isIt}i", explode("\n", $reference)) ?: [];
+        $signatures = implode('', array_map(static fn(string $line): string => "{$line}\n", $lines));
+        $text = $guide->sectionsAbout($word, $signatures . ($signatures === '' ? '' : "\n")) ?? $signatures;
+        if ($text === '') {
+            throw new \RuntimeException("The package `{$name}` says nothing about `{$word}`. It has these sections:\n"
+                . $guide->commands(array_keys(array_filter($guide->sections, static fn(array $section): bool => $section['level'] > 1))) . "pep guide @{$name} reference");
+        }
+
+        return $text;
+    }
+
+    /**
+     * What a file of a package has for others, with the names as a user of it writes them.
+     *
+     * @return list<string>
+     */
+    private static function publicOf(string $source, string $file): array
+    {
+        $lines = self::declarations($source, '/^pub (fn|struct|error|enum|type|const) \w+/m');
+        $types = array_filter(preg_replace('/^(?:(?:struct|error|enum|type) (\w+))?.*$/s', '$1', $lines));
+        $text = '"(?:\\\\.|[^"\\\\])*"(*SKIP)(*FAIL)|';
+        $own = '(?:' . implode('|', $types ?: ['(*FAIL)']) . ')(?![\w:])';
+
+        return array_map(static fn(string $line): string => (string) match (1) {
+            // What an enum can be may be called like a type, but is not after a `:`.
+            preg_match('/^enum /', $line) => preg_replace(["/{$text}(?<=: |<){$own}/", '/^enum /'], ["{$file}.$0", "enum {$file}."], $line),
+            preg_match('/^(?:struct|error|type) /', $line) => preg_replace("/{$text}(?<![\\w.]){$own}/", "{$file}.$0", $line),
+            preg_match('/^const /', $line) => "const {$file}." . preg_replace("/{$text}(?<![\\w.]){$own}/", "{$file}.$0", substr($line, 6)),
+            default => "{$file}." . preg_replace("/{$text}(?<![\\w.]){$own}/", "{$file}.$0", $line),
+        }, $lines);
+    }
+
     /** @return list<string> The line for each of these that is a name of the library, whatever its capitals. */
     private static function signatures(string $name): array
     {
@@ -127,21 +206,35 @@ final class Guide
     {
         // Some fields are only in programs that name what they are for, and belong into the reference all the same.
         $source = str_replace(['// BODIES: ', '// OPEN: file:', '// STRICT: '], ["\n", "\nfile:", ''], (string) file_get_contents(__DIR__ . "/std/{$file}.pep"));
-        preg_match_all("/^(fn|struct|error|enum) {$module}\.\w+/m", $source, $found, PREG_OFFSET_CAPTURE);
+
+        return self::declarations($source, "/^(fn|struct|error|enum) {$module}\\.\\w+/m");
+    }
+
+    /**
+     * @param string $pattern Finds where one starts, and what kind it is.
+     * @return list<string> Each without its body, in one line.
+     */
+    private static function declarations(string $source, string $pattern): array
+    {
+        // Without what stands in comments, and to find the ends also without what stands in texts.
+        $blank = static fn(array $found): string => (string) preg_replace('/[^\n]/', ' ', $found[0]);
+        $source = (string) preg_replace_callback('~("""[\s\S]*?"""|"(?:\\\\.|[^"\\\\\n])*+"|\'(?:\\\\.|[^\'\\\\\n])*\')|//[^\n]*~', static fn(array $found): string => isset($found[1]) ? $found[0] : $blank($found), $source) . "\n";
+        $plain = (string) preg_replace_callback('~"""[\s\S]*?"""|"(?:\\\\.|[^"\\\\\n])*+"|\'(?:\\\\.|[^\'\\\\\n])*\'~', static fn(array $found): string => str_repeat('x', strlen($found[0])), $source);
+        preg_match_all($pattern, $plain, $found, PREG_OFFSET_CAPTURE);
         $lines = [];
         foreach ($found[0] as $index => [$start, $at]) {
             $kind = $found[1][$index][0];
             // A function up to its body, which is the first `{` outside of all parentheses, and all others up to the `}` of their first one.
             $depth = 0;
             $end = $at + strlen($start);
-            while ($source[$end] !== "\n" || $depth > 0) {
-                if ($kind === 'fn' && $depth === 0 && $source[$end] === '{') {
+            while ($plain[$end] !== "\n" || $depth > 0 || in_array(substr(rtrim(substr($plain, $at, $end - $at)), -1), ['=', '|'], true)) {
+                if ($kind === 'fn' && $depth === 0 && $plain[$end] === '{') {
                     break;
                 }
-                $depth += str_contains('({', $source[$end]) ? 1 : (str_contains(')}', $source[$end]) ? -1 : 0);
+                $depth += str_contains('({[', $plain[$end]) ? 1 : (str_contains(')}]', $plain[$end]) ? -1 : 0);
                 $end++;
             }
-            $text = (string) preg_replace(['~\s*(?<!:)//.*~', '/,?\s*\n\s*/', '/\{, /', '/, \}$/'], ['', ', ', '{ ', ' }'], substr($source, $at, $end - $at));
+            $text = (string) preg_replace(['/^pub /', '/([=|])\s*\n\s*/', '/\s*,?\s*\n\s*/', '/([{(\[]), /', '/, ([})\]])/', '/\{ ?(?=[^\s}])/', '/(?<=[^ {])\}$/'], ['', '$1 ', ', ', '$1', '$1', '{ ', ' }'], substr($source, $at, $end - $at));
             $lines[] = trim($kind === 'fn' ? substr($text, 3) : $text);
         }
 
@@ -167,7 +260,7 @@ final class Guide
     /** @param list<int> $sections */
     private function commands(array $sections): string
     {
-        return implode('', array_map(fn(int $index): string => 'pep guide ' . strtolower((string) preg_replace('/[^\w <>?-]/', '', $this->sections[$index]['title'])) . "\n", $sections));
+        return implode('', array_map(fn(int $index): string => "{$this->command} " . strtolower((string) preg_replace('/[^\w <>?-]/', '', $this->sections[$index]['title'])) . "\n", $sections));
     }
 
     /** @return list<string> The groups of the index: some sections, and what is in them. */

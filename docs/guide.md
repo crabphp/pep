@@ -25,6 +25,7 @@ print(2 > 1)         // -> true
 - [Failures](#failures): `error`, `fail`, `fails`, `catch`, `?`; [passed on](#passing-on-the-failures-of-a-function) with `fails E`; [cleaning up](#cleaning-up): `defer`
 - [Tests](#tests): `test`, `assert`, `pep test`; [of commands](#testing-a-command): `test.run`, `test.start`, `test.output`, `test.wait`, `test.stop`, `test.kill`, `test.Process`; [waiting](#waiting-in-a-test): `test.until`; [the time](#the-time-in-a-test): `test.setTime`, `test.forward`
 - [More than one file](#more-than-one-file): `use`, `pub`
+- [Packages](#packages), files of other projects: `pep add`, `pep install`, `pep update`, `pep remove`, `pep verify`, `pep guide @money`, `pep.json`, `pep.lock`; [making one](#making-a-package)
 - [Files](#reading-and-writing-files): `file.read`, `file.part`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; [piece by piece](#piece-by-piece): `file.create`, `file.put`, `file.finish`, `file.Writer`; `file.lock`, `file.unlock`
 - [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.asText`, `csv.Invalid`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
@@ -1259,6 +1260,83 @@ print(users.limit)                                // -> 100
 - `pep test shop/users.pep` runs the tests of that file, and not of those it uses. `pep check`, `run` and `build` take the file that is started, and find the others.
 
 [examples/shop](../examples/shop/main.pep) is a small program of four files.
+
+## Packages
+
+A package is a git repository of Pep files that other projects use. It is compiled together with yours, from its source, into the one program. This gets one:
+
+```sh
+pep add https://github.com/dau/money          # the newest version
+pep add https://github.com/dau/money@v1.2.0   # this one
+pep guide @money                              # its README.md, and every name it has for others
+```
+
+A file of it is named with an `@`, the name of the package and the path of the file. After that it is like any other file:
+
+```pep app
+use "@money/money"
+
+print(money.show(1250))     // -> 12.50
+```
+
+What the project uses is in its `pep.json`, which `pep add` writes:
+
+```json
+{
+    "packages": {
+        "money": "https://github.com/dau/money@v1.2.0"
+    }
+}
+```
+
+| Command | What it does |
+| --- | --- |
+| `pep add ADDRESS@VERSION` | gets a package, or another version of one that is there. The version is a tag, a whole commit, or `HEAD` for the newest commit. Without one it is the newest tag that is a number, such as `v1.2.0`, and the newest commit where there is none |
+| `pep install` | gets what `pep.lock` says: for a new checkout, on a server, and after somebody else has changed the packages |
+| `pep update`, `pep update NAME` | goes to the newest version of all packages in `pep.json`, or of one |
+| `pep remove NAME` | takes a package away, with those that only it needed |
+| `pep verify` | looks whether the files of all packages are those of `pep.lock`, without the network. Ends with status 1 when not |
+| `pep guide @NAME`, `pep guide @NAME WORD` | what a package says about itself, or only what is about a word such as `money.show`; `pep guide @NAME reference` has one line for each name |
+
+- The address is one that `git` knows, with `https://` or `ssh://` or like `git@github.com:dau/money`, or the path of a repository on this machine that starts with `/`, `./` or `../`. For a private one `git` needs its key or password beforehand, as it cannot ask.
+- The files are in `packages/NAME`, in the folder of your `pep.json`. That folder belongs to these commands. Commit `pep.json` and `pep.lock`. Leave `packages` out with a line `/packages/` in `.gitignore`, or commit it as well for a build that needs no network.
+- **`pep.lock`** has the exact commit of each package and a checksum of its files. So everybody gets the same files, also when a tag has moved. Do not change what is in `packages`: `pep verify` and `pep install` notice it, and no command writes over it.
+- Only `add`, `install`, `update` and `remove` use the network. `pep build`, `run`, `check` and `test` say `Run pep install` when a package is not there, or is not the version of `pep.lock`.
+- `pep test` runs your tests, and not those of the packages. `pep test packages/money` runs those.
+- Two packages may both have a file `users`, and so may you: give one another name with `as`, as in `use "@shop/users" as buyers`.
+- **A program has one version of each package.** When two packages need different versions of a third, nothing changes, and the message says who wants which. Choose one with `pep add`. What your own `pep.json` names always counts, and the command says so when a package has asked for another. What does not fit then is a mistake that `pep check` finds, as in any of your files.
+- Nothing of a package runs while it is fetched. In your program it can do all that your own code can, so look at what you add.
+
+### Making a package
+
+A `pep.json` at the top of a git repository makes it one, with the name that others write after the `@`: small letters, numbers and `-`.
+
+```json
+{
+    "name": "money",
+    "packages": {
+        "dates": "https://github.com/dau/dates@v1.0.0"
+    }
+}
+```
+
+Its files are like all others, and `pub` says what is for others. This is `money.pep`, beside the `pep.json`:
+
+```pep package
+pub fn show(cents: int): string { "{cents / 100}.{two(cents % 100)}" }
+
+fn two(n: int): string { "{n}".padLeft(2, "0") }
+
+test "cents have two numbers" { assert show(1205) == "12.05" }
+```
+
+- `packages` are those that it needs itself, always with a version, and a file can only name a package that its own `pep.json` has. `pep add` and `pep test` work in the repository of a package as in any project.
+- **`"folder": "src"`** says that the files for others are in that folder. Then `use "@money/rates"` is `src/rates.pep`, and what is beside it, such as examples and tests, cannot be named. Without it that is every file of the repository.
+- In the package itself all stays as it is: `use "rates"` and `use "/src/rates"` find its own files, wherever it is. No path leads out of it.
+- `README.md` is what `pep guide @money` prints, before the line that it makes of each `pub`. Write headings, as `pep guide @money rounding` prints the section with that word.
+- A version is a tag: `git tag v1.0.0 && git push --tags`. Never move one, make the next.
+- A package has files and nothing else: one with a link or with another repository in it is refused.
+- To work on a package beside a project, add it by its path. `pep add ../money@HEAD` takes its newest commit, each time you call it. What is not committed is not seen.
 
 ## Reading and writing files
 

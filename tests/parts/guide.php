@@ -21,10 +21,10 @@ $headings = static function (string $word) use ($guide): array {
     return $found[1];
 };
 
-// All of it, with two lines that say how to get less.
+// All of it, with three lines that say how to get less.
 [$output, $errors, $status] = execute([$pep, 'guide']);
 same('all of the guide', [true, '', 0], [str_ends_with($output, "\n\n{$text}"), $errors, $status]);
-same('starts with two lines', [2, true], [substr_count(substr($output, 0, -strlen($text)), "\n") - 1, str_starts_with($output, '`pep guide WORD` prints only')]);
+same('starts with three lines', [3, true], [substr_count(substr($output, 0, -strlen($text)), "\n") - 1, str_starts_with($output, '`pep guide WORD` prints only')]);
 
 foreach ([
     'mysql' => ['MySQL', 'A database that is not there', 'Connections', 'Many rows', 'Large results', 'Transactions', 'Statements in parts', 'Values that are chosen'],
