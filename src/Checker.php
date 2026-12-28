@@ -1526,7 +1526,8 @@ class Checker
         if ($result === Type::anything()) {
             $index = count($this->returned ?? []);
             $this->returned[] = [$node, null];
-            if ($node->value !== null) {
+            // A `none` alone has no type here: the other values say it, and resultFound() puts the `?` on.
+            if ($node->value !== null && !$node->value instanceof Nothing) {
                 $this->returned[$index][1] = $this->value($node->value);
             }
             return;
@@ -3226,10 +3227,13 @@ class Checker
             if ($left->isParameter) {
                 throw self::ofAny($node->left, $left, 'it may have no order', "less: fn({$left->name}, {$left->name}): bool");
             }
+            // The left side was looked at just now: a second look would take twice as long for each one inside another.
             if ($left === Type::string()) {
-                $this->both($node->left, $node->right, Type::string(), $sign);
+                $this->expect($node->right, Type::string(), $sign);
             } else {
-                $this->number($node->left, $sign);
+                if (!$left->isNumber()) {
+                    $this->need($node->left, $left, $left->inner === Type::float() ? $left->inner : Type::int(), $sign);
+                }
                 $this->number($node->right, $sign);
             }
             return Type::bool();

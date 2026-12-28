@@ -403,6 +403,10 @@ final class Leaving
             }
             if (isset(self::MAKE_ONLY_THAT[$step->function]) && $isIn) {
                 if ($step->function === '@map_of') {
+                    if (!isset($this->routine->distinctMaps[$result])) {
+                        // Of two keys that are the same the first value is replaced, and stays where it was made.
+                        return self::LEFT + 1;
+                    }
                     // The keys and values are part of the map as they are, and the map is larger than what they stood in.
                     $known['in'][$step->arguments[0]] = true;
                 }

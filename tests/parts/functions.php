@@ -251,3 +251,23 @@ modes('several _ parameters and discarded bindings', <<<'PEP'
     print("{pick(1, "mid", 2)} {apply(fn(_, s, _) { s })} {f(5, 6)} {count}")
     PEP, "mid ok 42 6\n");
 same('cannot read _ as a variable', 1, count((new Compiler("let f = fn(_: int, _: int): int { _ }\nprint(f(1, 2))", 'a.pep'))->check()));
+
+// A `return none` in a value, not as a statement of its own: the other values say the type.
+modes('`return none` behind a `??`, in a side of an `if` and in an arm of a `match`', <<<'PEP'
+    let l = ["1", "x"].map(fn(x) {
+        let n = x.toInt() ?? return none
+        n + 1
+    })
+    let m = [3, 0].map(fn(x) { if x == 0 { return none } else { 10 / x } })
+    let k = [1, 2].map(fn(x) {
+        match x {
+            1 -> "one"
+            _ -> return none
+        }
+    })
+    print("{json.write(l)} {json.write(m)} {json.write(k)}")
+    PEP, "[2,null] [3,null] [\"one\",null]\n");
+
+// Forty comparisons in each other: the checker once looked at the left side twice, so 24 never ended.
+modes('comparisons deep in each other', "let r = " . array_reduce(range(1, 40), static fn(string $in): string => "[{$in} < 3].len", '1') . "\nprint(r)\nprint('a' < 'b')\nprint(1.5 >= 1.0)\nprint(2 > 3)\n", "1\ntrue\ntrue\nfalse\n");
+

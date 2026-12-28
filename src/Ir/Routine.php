@@ -30,6 +30,9 @@ final class Routine
     /** Whether it uses what only the library can: words that become addresses. Nobody knows then where a value is. */
     public bool $isRaw = false;
 
+    /** @var array<int, true> Maps that are written with keys of which no two can be the same, so all that they are given is in them. */
+    public array $distinctMaps = [];
+
     /** The mark of the whole function; null for the script, which ends with everything. */
     public ?int $mark = null;
 

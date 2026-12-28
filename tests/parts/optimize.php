@@ -708,6 +708,21 @@ modes('a value that nobody takes does not stay with who asked: in a function, on
     }
     PEP, "200000 200000 8\n");
 
+modes('a map that is written with a key twice does not leave the first value with who asked', <<<'PEP'
+    fn one(a: string, b: string): map<string, string> { [a: "x".repeat(10000), b: "y"] }
+    fn two(i: int): map<string, string> { ["a": "x".repeat(100), "b": "{i}"] }
+    let out = async.attempt(fn() {
+        let l = (0..100000).map(fn(i) { one("k", "k") }).len
+        var sum = 0
+        for i in 0..100000 { sum += (two(i)["b"] ?? "").len + one("p", "q").len }
+        "{l} {sum}"
+    })
+    match out {
+        Done { value } -> print(value)
+        Mistake { message } -> print(message)
+    }
+    PEP, "100000 688890\n");
+
 // 6. PEP_NO_OPTIMIZE environment switch disables optimization cleanly.
 putenv('PEP_NO_OPTIMIZE=1');
 try {

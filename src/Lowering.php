@@ -1300,6 +1300,15 @@ final class Lowering
             $entries = $this->allocate(Type::resultOrError());
             $this->add(new Build($entries, false, $this->operands(array_merge(...$node->entries))));
             $this->add(new Ir\Call($result, '@map_of', [$entries, $this->constant(count($node->entries)), $this->kindOf($type)], partOf: $entries));
+            // Known only for keys that are written out: a text without values in it, or a number.
+            $keys = array_map(static fn(array $entry): ?string => match (true) {
+                $entry[0] instanceof Integer => (string) $entry[0]->value,
+                $entry[0] instanceof Text && array_all($entry[0]->parts, static fn(mixed $part): bool => is_string($part)) => implode('', $entry[0]->parts),
+                default => null,
+            }, $node->entries);
+            if (count($keys) === 1 || (!in_array(null, $keys, true) && count(array_unique($keys)) === count($keys))) {
+                $this->routine->distinctMaps[$result] = true;
+            }
         } elseif ($node instanceof ListOf) {
             $this->add(new Build($result, true, $this->operands($node->items)));
         } elseif ($node instanceof StructOf) {

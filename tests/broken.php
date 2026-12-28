@@ -363,7 +363,8 @@ function judge(string $source, string $place, string $directory, array &$counts)
         if ($status < 0) {
             return "{$mode}: ended by signal " . -$status . " after \"" . substr($output, -100) . '"';
         }
-        if ($status > 1) {
+        // An example of the guide can end with program.wrongUse, which is 2 and says how to use it.
+        if ($status > 1 && !($status === 2 && str_starts_with($errors, 'Usage:'))) {
             return "{$mode}: ended with status {$status}: " . substr($errors, 0, 300);
         }
         if ($status === 1) {
@@ -371,6 +372,8 @@ function judge(string $source, string $place, string $directory, array &$counts)
             if (preg_match('/^(\S+\.pep:\d+:\d+  .+|\S.*)\n/', $errors) !== 1) {
                 return "{$mode}: ended with status 1 and says: " . var_export(substr($errors, 0, 300), true);
             }
+        } elseif ($status === 2) {
+            // It left by program.wrongUse: what it says is for who called it, and it reports no memory.
         } elseif ($checking !== 0) {
             // A program without memory reports nothing.
             if ($errors !== '' && preg_match('/(?:^|\n)0 \d+\n$/', $errors) !== 1) {
