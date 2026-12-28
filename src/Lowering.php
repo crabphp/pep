@@ -271,7 +271,10 @@ final class Lowering
         $this->fails = $signature !== null && ($signature->fails !== [] || ($this->program->loose !== [] && isset($this->program->loose[Type::function($signature)->name])));
         $this->routine->parameters = count($parameters);
         foreach ($parameters as $index => $parameter) {
-            $this->variables[$parameter] = $this->allocate($signature?->parameters[$index] ?? throw new \LogicException());
+            $slot = $this->allocate($signature?->parameters[$index] ?? throw new \LogicException());
+            if ($parameter !== '_') {
+                $this->variables[$parameter] = $slot;
+            }
         }
         if (isset($this->program->remembering[$name])) {
             $this->routine->itself = $this->allocate(Type::int());
@@ -436,7 +439,9 @@ final class Lowering
                 $variable = $this->allocate($type);
                 $this->into($variable, $node->value);
             }
-            $this->variables[$node->name] = $variable;
+            if ($node->name !== '_') {
+                $this->variables[$node->name] = $variable;
+            }
             return;
         }
 
@@ -994,7 +999,9 @@ final class Lowering
         $this->into($counter, $node->from);
         $to = $this->allocate(Type::int());
         $this->into($to, $node->to);
-        $this->variables[$node->name] = $counter;
+        if ($node->name !== '_') {
+            $this->variables[$node->name] = $counter;
+        }
         $this->count($counter, $to, $node->body, $node->position);
     }
 
@@ -1011,8 +1018,10 @@ final class Lowering
         $length = $this->allocate(Type::int());
         $this->add(new Load($length, $list, 8));
         $item = $this->allocate($type->item ?? throw new \LogicException());
-        $this->variables[$node->name] = $item;
-        if ($node->key !== null) {
+        if ($node->name !== '_') {
+            $this->variables[$node->name] = $item;
+        }
+        if ($node->key !== null && $node->key !== '_') {
             $this->variables[$node->key] = $counter;
         }
         $this->count($counter, $length, $node->body, $node->position, fn() => $this->add(new LoadItem($item, $list, $counter, null)));
@@ -1026,8 +1035,14 @@ final class Lowering
         $counter = $this->constant(0);
         $used = $this->allocate(Type::int());
         $this->add(new Load($used, $map, 16));
-        $key = $this->variables[$node->key ?? ''] = $this->allocate($type->key ?? throw new \LogicException());
-        $value = $this->variables[$node->name] = $this->allocate($type->value ?? throw new \LogicException());
+        $key = $this->allocate($type->key ?? throw new \LogicException());
+        $value = $this->allocate($type->value ?? throw new \LogicException());
+        if ($node->key !== null && $node->key !== '_') {
+            $this->variables[$node->key] = $key;
+        }
+        if ($node->name !== '_') {
+            $this->variables[$node->name] = $value;
+        }
         $this->count($counter, $used, $node->body, $node->position, function () use ($node, $map, $counter, $key, $value): void {
             // From the start of the items of a list, two words before the first entry.
             $place = $this->allocate(Type::int());
@@ -1527,7 +1542,9 @@ final class Lowering
         $this->start($then);
         $given = $this->allocate($this->type($node->value)->inner ?? throw new \LogicException());
         $this->unwrap($given, $value);
-        $this->variables[$node->name] = $given;
+        if ($node->name !== '_') {
+            $this->variables[$node->name] = $given;
+        }
         $this->block($node->then, $result);
         $this->end(new Jump($after));
         if ($else !== null) {
@@ -1610,13 +1627,16 @@ final class Lowering
     private function take(Pattern $pattern, int $subject, Type $type): void
     {
         foreach ($pattern->fields as [, $field, $name]) {
+            if ($name === '_') {
+                continue;
+            }
             $fields = $type->variants[$pattern->variant ?? ''];
             $this->variables[$name] = $this->allocate($fields[$field]['type']);
             // After the word with the number of the variant.
             $this->add(new Load($this->variables[$name], $subject, 8 + 8 * (int) array_search($field, array_keys($fields), true), $pattern->variant));
         }
         foreach ($pattern->items ?? [] as $index => $item) {
-            if ($item->name !== null) {
+            if ($item->name !== null && $item->name !== '_') {
                 $this->variables[$item->name] = $this->allocate($type->item ?? throw new \LogicException());
                 $this->add(new LoadItem($this->variables[$item->name], $subject, $this->constant($index), null));
             }
@@ -2641,6 +2661,9 @@ final class Lowering
                 $data = $this->allocate($type);
                 $this->add(new Copy($data, $given));
                 foreach ($arm->fields as [, $field, $name]) {
+                    if ($name === '_') {
+                        continue;
+                    }
                     $this->variables[$name] = $this->allocate($type->fields[$field]['type']);
                     $offset = 8 * (int) array_search($field, array_keys($type->fields), true);
                     $this->add(new Load($this->variables[$name], $data, $offset));

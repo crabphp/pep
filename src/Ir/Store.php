@@ -11,6 +11,7 @@ final readonly class Store extends Step
         public int $address,
         public int $value,
         public int $variable,
+        public int $offset = 0,
     ) {}
 
     public function reads(): array

@@ -89,6 +89,26 @@ final class Optimize
             $routines,
             static fn(Routine $routine): bool => $routine->name === '' || $routine->name[0] !== '@' || isset($used[$routine->name]) || isset(self::NEVER_INLINE[$routine->name]),
         ));
+
+        foreach ($routines as $routine) {
+            self::optimizeRoutine($routine);
+        }
+    }
+
+    /** Runs post-inlining optimizations: bounds-check elision, CSE/address folding, and LICM. */
+    private static function optimizeRoutine(Routine $routine): void
+    {
+        $isRuntime = ($routine->name[0] ?? '') === '@';
+        $provenInBounds = !$isRuntime && $routine->loops !== [] ? self::eliminateBoundsChecks($routine) : [];
+        $changed = self::cseAndFoldAddresses($routine, $isRuntime, $provenInBounds);
+        if ($changed) {
+            self::propagateCopies($routine);
+            self::removeDead($routine, $isRuntime);
+        }
+        if ($routine->loops !== [] && self::hoistLoopInvariants($routine, $isRuntime, $provenInBounds)) {
+            self::propagateCopies($routine);
+            self::removeDead($routine, $isRuntime);
+        }
     }
 
     /** Runs intra-procedural optimizations on a single routine. */
@@ -482,7 +502,7 @@ final class Optimize
             $step instanceof Compare,
             $step instanceof Load => true,
             $step instanceof Copy => !$step->replaces,
-            $step instanceof AddressOf => !array_any($step->path, is_array(...)),
+            $step instanceof AddressOf => !array_any($step->path, static fn(int|array $p): bool => is_array($p)),
             $step instanceof Calculate => $isRuntime || $step->unchecked || $step->operator === Operator::And || $step->operator === Operator::Or || $step->operator === Operator::Xor,
             $step instanceof Call => in_array($step->function, ['@and', '@or', '@xor', '@log2', '@double', '@shift_right', '@float_abs', '@float_negate', '@float_of', '@load', '@load_byte', '@item'], true),
             default => false,
@@ -795,7 +815,7 @@ final class Optimize
             ),
             $step instanceof Load => new Load($map[$step->result], $map[$step->address], $step->offset, $step->variant),
             $step instanceof LoadItem => new LoadItem($map[$step->result], $map[$step->list], $map[$step->index], $step->position),
-            $step instanceof Store => new Store($map[$step->address], $map[$step->value], $map[$step->variable]),
+            $step instanceof Store => new Store($map[$step->address], $map[$step->value], $map[$step->variable], $step->offset),
             $step instanceof AddressOf => new AddressOf(
                 $map[$step->result],
                 $map[$step->variable],
@@ -855,7 +875,7 @@ final class Optimize
 
     private static function remapStore(Store $step, int $address, int $value): Store
     {
-        return $address === $step->address && $value === $step->value ? $step : new Store($address, $value, $step->variable);
+        return $address === $step->address && $value === $step->value ? $step : new Store($address, $value, $step->variable, $step->offset);
     }
 
     /** @param array<int, int> $map */
@@ -989,5 +1009,750 @@ final class Optimize
         }
 
         return $used;
+    }
+
+    // Post-inlining passes: bounds-check elision, CSE + address folding, LICM + register promotion.
+
+    /** Pure raw calls safe to CSE (and subset safe to hoist speculatively). */
+    private const array PURE_RAW_CSE = [
+        '@and' => true, '@or' => true, '@xor' => true, '@log2' => true, '@double' => true, '@shift_right' => true,
+        '@float_abs' => true, '@float_negate' => true, '@float_of' => true, '@float_sqrt' => true,
+        '@float_round' => true, '@float_floor' => true, '@float_ceil' => true,
+    ];
+
+    private const array PURE_RAW_HOIST = [
+        '@and' => true, '@or' => true, '@xor' => true,
+        '@float_abs' => true, '@float_negate' => true, '@float_of' => true, '@float_sqrt' => true,
+        '@float_round' => true, '@float_floor' => true, '@float_ceil' => true,
+    ];
+
+    /**
+     * Proves 0 <= index < len(list) for ascending induction-variable loops and drops redundant bounds checks.
+     *
+     * @return array<int, true> Set of spl_object_id(LoadItem) proven in-bounds by an enclosing loop header.
+     */
+    private static function eliminateBoundsChecks(Routine $routine): array
+    {
+        $blocks = $routine->blocks;
+        $blockIndex = [];
+        foreach ($blocks as $i => $block) {
+            $blockIndex[$block->number] = $i;
+        }
+
+        // Collect global def/use/mutation summaries.
+        $writes = [];
+        $onStack = [];
+        $resizedLists = [];
+        $constants = [];
+        $fixedLists = [];
+        $lengthLoads = [];
+        foreach ($blocks as $bIdx => $block) {
+            foreach ($block->steps as $step) {
+                $w = $step->writes();
+                if ($w !== null) {
+                    $writes[$w] = ($writes[$w] ?? 0) + 1;
+                    if ($step instanceof Constant && $writes[$w] === 1 && $routine->types[$w] !== Type::float()) {
+                        $constants[$w] = $step->value;
+                    } else {
+                        unset($constants[$w]);
+                    }
+                    if (($step instanceof Build || $step instanceof BuildOwned) && $step->isList && $writes[$w] === 1) {
+                        $fixedLists[$w] = count($step->values);
+                    } else {
+                        unset($fixedLists[$w]);
+                    }
+                    if ($step instanceof Load && $step->offset === 8 && $step->variant === null && $writes[$w] === 1) {
+                        $lengthLoads[$w] = [$step->address, $bIdx];
+                    } else {
+                        unset($lengthLoads[$w]);
+                    }
+                }
+                if ($step instanceof AddressOf && $step->path === []) {
+                    $onStack[$step->variable] = true;
+                    $resizedLists[$step->variable] = true;
+                } elseif ($step instanceof Duplicate) {
+                    $resizedLists[$step->value] = true;
+                } elseif ($step instanceof Call && $step->changes !== null && !str_starts_with($step->function, '@free:')) {
+                    $resizedLists[$step->changes] = true;
+                }
+            }
+        }
+        foreach ($onStack as $v => $_) {
+            unset($constants[$v], $fixedLists[$v], $lengthLoads[$v]);
+        }
+
+        // Process loops outermost-to-innermost so inner loops inherit outer induction variables' non-negativity.
+        $loops = $routine->loops;
+        usort($loops, static fn(array $a, array $b): int => ($b[2] - $b[1]) <=> ($a[2] - $a[1]));
+
+        /** @var array<int, array<int, true>> blockIdx => [var => true] known >= 0 */
+        $nonNegAt = [];
+        /** @var array<int, true> */
+        $proven = [];
+
+        foreach ($loops as [, $from, $to]) {
+            if ($from >= $to || !isset($blocks[$from])) {
+                continue;
+            }
+            $pre = self::findPreheader($blocks, $blockIndex, $from, $to);
+            if ($pre === null) {
+                continue;
+            }
+            $header = $blocks[$from];
+            $ending = $header->ending;
+            if (!$ending instanceof BranchCompare || $ending->comparison !== Comparison::Less) {
+                continue;
+            }
+            $thenIdx = $blockIndex[$ending->then->number] ?? -1;
+            $elseIdx = $blockIndex[$ending->else->number] ?? -1;
+            if ($thenIdx < $from || $thenIdx >= $to || ($elseIdx >= $from && $elseIdx < $to)) {
+                continue;
+            }
+            $iv = $ending->left;
+            $bound = $ending->right;
+            if (isset($onStack[$iv], $onStack[$bound]) || ($writes[$iv] ?? 0) !== 2) {
+                continue;
+            }
+            // Header must not modify $iv or $bound before the comparison.
+            foreach ($header->steps as $step) {
+                $w = $step->writes();
+                if ($w === $iv || $w === $bound) {
+                    continue 2;
+                }
+            }
+
+            // Verify $bound is invariant in the loop and $iv has exactly one write inside the loop: $iv = $iv + posConst.
+            $incBlock = null;
+            $incStepIdx = null;
+            $loopWritten = [];
+            $loopResized = [];
+            for ($bi = $from; $bi < $to; $bi++) {
+                foreach ($blocks[$bi]->steps as $si => $step) {
+                    $w = $step->writes();
+                    if ($w !== null) {
+                        $loopWritten[$w] = true;
+                        if ($w === $iv) {
+                            if (
+                                $incBlock !== null
+                                || !$step instanceof Calculate
+                                || $step->operator !== Operator::Add
+                                || $step->unchecked
+                                || $step->left !== $iv
+                                || !isset($constants[$step->right])
+                                || $constants[$step->right] <= 0
+                            ) {
+                                continue 3;
+                            }
+                            $incBlock = $bi;
+                            $incStepIdx = $si;
+                        }
+                    }
+                    if ($step instanceof AddressOf && $step->path === []) {
+                        $loopResized[$step->variable] = true;
+                    } elseif ($step instanceof Duplicate) {
+                        $loopResized[$step->value] = true;
+                    } elseif ($step instanceof Call && $step->changes !== null) {
+                        $loopResized[$step->changes] = true;
+                    }
+                }
+            }
+            if ($incBlock === null || isset($loopWritten[$bound])) {
+                continue;
+            }
+
+            // Check $iv's initial write in $pre: must prove $iv >= 0.
+            $initOk = false;
+            foreach ($blocks[$pre]->steps as $step) {
+                if ($step->writes() !== $iv) {
+                    continue;
+                }
+                if ($step instanceof Constant && $step->value >= 0) {
+                    $initOk = true;
+                } elseif (
+                    $step instanceof Calculate
+                    && $step->operator === Operator::Add
+                    && !$step->unchecked
+                    && (
+                        (isset($nonNegAt[$pre][$step->left]) && isset($constants[$step->right]) && $constants[$step->right] >= 0)
+                        || (isset($nonNegAt[$pre][$step->right]) && isset($constants[$step->left]) && $constants[$step->left] >= 0)
+                    )
+                ) {
+                    $initOk = true;
+                }
+            }
+            if (!$initOk) {
+                continue;
+            }
+
+            // Find all blocks in [$from + 1, $to) that execute strictly before $incBlock (not reachable from $incBlock inside loop).
+            $afterInc = [];
+            $queue = [];
+            foreach ($blocks[$incBlock]->ending?->targets() ?? [] as $t) {
+                $ti = $blockIndex[$t->number] ?? -1;
+                if ($ti > $from && $ti < $to && !isset($afterInc[$ti])) {
+                    $afterInc[$ti] = true;
+                    $queue[] = $ti;
+                }
+            }
+            while ($queue !== []) {
+                $cur = array_pop($queue);
+                foreach ($blocks[$cur]->ending?->targets() ?? [] as $t) {
+                    $ti = $blockIndex[$t->number] ?? -1;
+                    if ($ti > $from && $ti < $to && !isset($afterInc[$ti])) {
+                        $afterInc[$ti] = true;
+                        $queue[] = $ti;
+                    }
+                }
+            }
+
+            // Determine which lists have len(list) >= $bound throughout this loop.
+            $boundConst = $constants[$bound] ?? null;
+            $boundList = null;
+            if (isset($lengthLoads[$bound])) {
+                [$listVar, $loadBlock] = $lengthLoads[$bound];
+                if (!isset($loopWritten[$listVar], $loopResized[$listVar])) {
+                    if ($loadBlock === $pre) {
+                        // Ensure $listVar is not resized after the Load in $pre.
+                        $seenLoad = false;
+                        $safeInPre = true;
+                        foreach ($blocks[$pre]->steps as $step) {
+                            if ($step instanceof Load && $step->result === $bound) {
+                                $seenLoad = true;
+                                continue;
+                            }
+                            if ($seenLoad && (
+                                $step->writes() === $listVar
+                                || ($step instanceof AddressOf && $step->path === [] && $step->variable === $listVar)
+                                || ($step instanceof Duplicate && $step->value === $listVar)
+                                || ($step instanceof Call && $step->changes === $listVar)
+                            )) {
+                                $safeInPre = false;
+                                break;
+                            }
+                        }
+                        if ($safeInPre) {
+                            $boundList = $listVar;
+                        }
+                    } elseif (!isset($resizedLists[$listVar]) && ($writes[$listVar] ?? 0) <= 1) {
+                        $boundList = $listVar;
+                    }
+                }
+            }
+
+            for ($bi = $from + 1; $bi < $to; $bi++) {
+                if (isset($afterInc[$bi])) {
+                    continue;
+                }
+                if ($bi !== $incBlock) {
+                    $nonNegAt[$bi][$iv] = true;
+                }
+                $limit = $bi === $incBlock ? $incStepIdx : count($blocks[$bi]->steps);
+                for ($si = 0; $si < $limit; $si++) {
+                    $step = $blocks[$bi]->steps[$si];
+                    if (!$step instanceof LoadItem || $step->position === null || $step->index !== $iv) {
+                        continue;
+                    }
+                    $list = $step->list;
+                    if (isset($loopWritten[$list], $loopResized[$list])) {
+                        continue;
+                    }
+                    $inBounds = $list === $boundList
+                        || ($boundConst !== null && isset($fixedLists[$list]) && !isset($resizedLists[$list]) && $boundConst <= $fixedLists[$list]);
+                    if ($inBounds) {
+                        $newStep = new LoadItem($step->result, $step->list, $step->index, null);
+                        $blocks[$bi]->steps[$si] = $newStep;
+                        $proven[spl_object_id($newStep)] = true;
+                    }
+                }
+            }
+        }
+
+        return $proven;
+    }
+
+    /**
+     * Local CSE (inheriting from a unique strictly-preceding predecessor), AddressOf prefix reuse
+     * from available LoadItems, and folding single-field AddressOf into Load/Store offsets.
+     *
+     * @param array<int, true> $provenInBounds
+     */
+    private static function cseAndFoldAddresses(Routine $routine, bool $isRuntime, array &$provenInBounds): bool
+    {
+        $blocks = $routine->blocks;
+        $count = count($blocks);
+        if ($count === 0) {
+            return false;
+        }
+
+        $blockIndex = [];
+        $onStack = [];
+        foreach ($blocks as $i => $block) {
+            $blockIndex[$block->number] = $i;
+            foreach ($block->steps as $step) {
+                if ($step instanceof AddressOf && $step->path === []) {
+                    $onStack[$step->variable] = true;
+                }
+            }
+        }
+
+        // Count incoming edges per block (entry block 0 has an implicit external predecessor).
+        $predCount = array_fill(0, $count, 0);
+        $predCount[0] = 1;
+        $uniquePred = [];
+        foreach ($blocks as $i => $block) {
+            foreach ($block->ending?->targets() ?? [] as $target) {
+                $ti = $blockIndex[$target->number] ?? -1;
+                if ($ti >= 0) {
+                    $predCount[$ti]++;
+                    $uniquePred[$ti] = $i;
+                }
+            }
+        }
+
+        $outPure = [];
+        $outMem = [];
+        $outAddr = [];
+        $changed = false;
+
+        foreach ($blocks as $i => $block) {
+            if ($predCount[$i] === 1 && isset($uniquePred[$i]) && $uniquePred[$i] < $i) {
+                $p = $uniquePred[$i];
+                $pure = $outPure[$p] ?? [];
+                $mem = $outMem[$p] ?? [];
+                $addrOff = $outAddr[$p] ?? [];
+            } else {
+                $pure = $mem = $addrOff = [];
+            }
+
+            foreach ($block->steps as $si => $step) {
+                // 1. Fold single-field AddressOf into Load / Store offsets.
+                if ($step instanceof Load && isset($addrOff[$step->address])) {
+                    [$base, $off] = $addrOff[$step->address];
+                    $newOff = $step->offset + $off;
+                    if ($newOff >= -0x80000000 && $newOff <= 0x7FFFFFFF) {
+                        $step = new Load($step->result, $base, $newOff, $step->variant);
+                        $block->steps[$si] = $step;
+                        $changed = true;
+                    }
+                } elseif ($step instanceof Store && isset($addrOff[$step->address])) {
+                    [$base, $off] = $addrOff[$step->address];
+                    $newOff = $step->offset + $off;
+                    if ($newOff >= -0x80000000 && $newOff <= 0x7FFFFFFF) {
+                        $step = new Store($base, $step->value, $step->variable, $newOff);
+                        $block->steps[$si] = $step;
+                        $changed = true;
+                    }
+                } elseif (
+                    $step instanceof AddressOf
+                    && count($step->path) >= 2
+                    && is_array($step->path[0])
+                ) {
+                    // Reuse an already-loaded list element `LoadItem(var, idx)` to skip bounds check & indirection.
+                    $itemKey = "I:{$step->variable}:{$step->path[0][0]}";
+                    if (isset($mem[$itemKey])) {
+                        $step = new AddressOf($step->result, $mem[$itemKey][0], array_slice($step->path, 1));
+                        $block->steps[$si] = $step;
+                        $changed = true;
+                    }
+                }
+
+                // 2. Check CSE hit before invalidating written value.
+                $w = $step->writes();
+                $canReplace = $w !== null && !isset($onStack[$w], $routine->owners[$w]);
+                $pureKey = $canReplace ? self::pureKey($step, $routine) : null;
+                if ($pureKey !== null && isset($pure[$pureKey])) {
+                    $cached = $pure[$pureKey][0];
+                    if ($cached !== $w && ($routine->types[$cached] === Type::float()) === ($routine->types[$w] === Type::float())) {
+                        $block->steps[$si] = $step = new Copy($w, $cached);
+                        $changed = true;
+                    }
+                } elseif ($canReplace && $step instanceof LoadItem) {
+                    $memKey = "I:{$step->list}:{$step->index}";
+                    if (isset($mem[$memKey])) {
+                        $cached = $mem[$memKey][0];
+                        if ($cached !== $w && ($routine->types[$cached] === Type::float()) === ($routine->types[$w] === Type::float())) {
+                            $block->steps[$si] = $step = new Copy($w, $cached);
+                            $changed = true;
+                        }
+                    }
+                } elseif ($canReplace && $step instanceof Load && $step->variant === null) {
+                    $memKey = "L:{$step->address}:{$step->offset}";
+                    if (isset($mem[$memKey])) {
+                        $cached = $mem[$memKey][0];
+                        if ($cached !== $w && ($routine->types[$cached] === Type::float()) === ($routine->types[$w] === Type::float())) {
+                            $block->steps[$si] = $step = new Copy($w, $cached);
+                            $changed = true;
+                        }
+                    }
+                }
+
+                // 3. Invalidate affected entries on writes / memory mutations.
+                $w = $step->writes();
+                $c = $step instanceof Duplicate ? $step->value : ($step instanceof Store ? null : $step->changes());
+                if ($w !== null || $c !== null) {
+                    foreach ($pure as $k => [$res, $ops]) {
+                        if ($res === $w || $res === $c || ($w !== null && in_array($w, $ops, true)) || ($c !== null && in_array($c, $ops, true))) {
+                            unset($pure[$k]);
+                        }
+                    }
+                    foreach ($mem as $k => [$res, $ops]) {
+                        if ($res === $w || $res === $c || ($w !== null && in_array($w, $ops, true)) || ($c !== null && in_array($c, $ops, true))) {
+                            unset($mem[$k]);
+                        }
+                    }
+                    foreach ($addrOff as $a => [$base, $off]) {
+                        if ($a === $w || $a === $c || $base === $w || $base === $c) {
+                            unset($addrOff[$a]);
+                        }
+                    }
+                }
+                if ($step instanceof Store) {
+                    if ($isRuntime) {
+                        $mem = [];
+                    } else {
+                        $valType = $routine->types[$step->value];
+                        $storeAddrType = $routine->types[$step->address];
+                        $isStructField = $storeAddrType->isStruct;
+                        foreach ($mem as $k => [$res, $ops, $type, $loadAddrType, $loadOff]) {
+                            if ($type !== $valType) {
+                                continue;
+                            }
+                            // A store to field offset K of struct S cannot alias a list LoadItem or a different field offset of S.
+                            if ($isStructField && ($loadAddrType === null || ($loadAddrType === $storeAddrType && $loadOff !== $step->offset))) {
+                                continue;
+                            }
+                            unset($mem[$k]);
+                        }
+                    }
+                } elseif (
+                    $step instanceof CallValue
+                    || $step instanceof Duplicate
+                    || $step instanceof Release
+                    || $step instanceof PrintValue
+                    || ($step instanceof Call && !isset(self::PURE_RAW_CSE[$step->function]))
+                ) {
+                    $mem = [];
+                }
+
+                // 4. Record newly available expressions / loads / address offsets.
+                if ($w !== null && !isset($onStack[$w], $routine->owners[$w])) {
+                    $ops = $step->reads();
+                    $hasStackOp = false;
+                    foreach ($ops as $op) {
+                        if (isset($onStack[$op])) {
+                            $hasStackOp = true;
+                            break;
+                        }
+                    }
+                    if (!$hasStackOp) {
+                        if ($pureKey !== null && !$step instanceof Copy) {
+                            $pure[$pureKey] = [$w, $ops];
+                        } elseif ($step instanceof LoadItem) {
+                            $mem["I:{$step->list}:{$step->index}"] = [$w, $ops, $routine->types[$w], null, -1];
+                        } elseif ($step instanceof Load && $step->variant === null) {
+                            $addrType = $routine->types[$step->address];
+                            $mem["L:{$step->address}:{$step->offset}"] = [$w, $ops, $routine->types[$w], $addrType->isStruct ? $addrType : null, $step->offset];
+                        } elseif (
+                            $step instanceof AddressOf
+                            && count($step->path) === 1
+                            && is_int($step->path[0])
+                            && !isset($onStack[$step->variable])
+                        ) {
+                            $addrOff[$w] = [$step->variable, 8 * $step->path[0]];
+                        }
+                    }
+                }
+            }
+
+            $outPure[$i] = $pure;
+            $outMem[$i] = $mem;
+            $outAddr[$i] = $addrOff;
+        }
+
+        return $changed;
+    }
+
+    private static function pureKey(Step $step, Routine $routine): ?string
+    {
+        if ($step instanceof Calculate) {
+            $isFloat = $routine->types[$step->result] === Type::float() ? 1 : 0;
+            $l = $step->left;
+            $r = $step->right;
+            if (
+                $step->operator === Operator::Add
+                || $step->operator === Operator::Multiply
+                || $step->operator === Operator::And
+                || $step->operator === Operator::Or
+                || $step->operator === Operator::Xor
+            ) {
+                if ($l > $r) {
+                    [$l, $r] = [$r, $l];
+                }
+            }
+
+            return "C:{$isFloat}:{$step->operator->value}:{$l}:{$r}";
+        }
+        if ($step instanceof Compare) {
+            $isFloat = $routine->types[$step->left] === Type::float() ? 1 : 0;
+
+            return "M:{$isFloat}:{$step->comparison->value}:{$step->left}:{$step->right}";
+        }
+        if ($step instanceof Call && $step->result !== null && isset(self::PURE_RAW_CSE[$step->function])) {
+            return "F:{$step->function}:" . implode(',', $step->arguments);
+        }
+
+        return null;
+    }
+
+    /**
+     * Promotes loop-invariant address-taken variables into registers and hoists invariant
+     * non-trapping computations, proven-in-bounds LoadItems, and invariant struct field Loads.
+     *
+     * @param array<int, true> $provenInBounds
+     */
+    private static function hoistLoopInvariants(Routine $routine, bool $isRuntime, array $provenInBounds): bool
+    {
+        $blocks = $routine->blocks;
+        $blockIndex = [];
+        $writes = [];
+        $onStack = [];
+        foreach ($blocks as $i => $block) {
+            $blockIndex[$block->number] = $i;
+            foreach ($block->steps as $step) {
+                $w = $step->writes();
+                if ($w !== null) {
+                    $writes[$w] = ($writes[$w] ?? 0) + 1;
+                }
+                if ($step instanceof AddressOf && $step->path === []) {
+                    $onStack[$step->variable] = true;
+                }
+            }
+        }
+
+        // Innermost to outermost so values hoisted out of an inner loop can hoist out of outer loops too.
+        $loops = $routine->loops;
+        usort($loops, static fn(array $a, array $b): int => ($a[2] - $a[1]) <=> ($b[2] - $b[1]));
+
+        $changed = false;
+        $identity = static fn(int $v, array $m): int => $m[$v] ?? $v;
+
+        foreach ($loops as [, $from, $to]) {
+            if ($from >= $to || !isset($blocks[$from])) {
+                continue;
+            }
+            $pre = self::findPreheader($blocks, $blockIndex, $from, $to);
+            if ($pre === null) {
+                continue;
+            }
+
+            // Collect loop mutations and reads.
+            $writtenInLoop = [];
+            $stackMutatedInLoop = [];
+            $readInLoop = [];
+            $hasNonPureCall = false;
+            $anyStoreType = [];
+            $structStoreOffsets = [];
+
+            for ($bi = $from; $bi < $to; $bi++) {
+                foreach ($blocks[$bi]->steps as $step) {
+                    foreach ($step->reads() as $r) {
+                        $readInLoop[$r] = true;
+                    }
+                    $w = $step->writes();
+                    if ($w !== null) {
+                        $writtenInLoop[$w] = true;
+                        $stackMutatedInLoop[$w] = true;
+                    }
+                    if ($step instanceof AddressOf && $step->path === []) {
+                        $writtenInLoop[$step->variable] = true;
+                        $stackMutatedInLoop[$step->variable] = true;
+                    } elseif ($step instanceof Duplicate) {
+                        $writtenInLoop[$step->value] = true;
+                        $stackMutatedInLoop[$step->value] = true;
+                        $hasNonPureCall = true;
+                    } elseif ($step instanceof Store) {
+                        if ($isRuntime) {
+                            $hasNonPureCall = true;
+                        } else {
+                            $addrType = $routine->types[$step->address];
+                            if ($addrType->isStruct) {
+                                $structStoreOffsets[spl_object_id($addrType) . ':' . $step->offset] = true;
+                            } else {
+                                $anyStoreType[spl_object_id($routine->types[$step->value])] = true;
+                            }
+                        }
+                    } elseif ($step instanceof Call) {
+                        if ($step->changes !== null) {
+                            $writtenInLoop[$step->changes] = true;
+                            $stackMutatedInLoop[$step->changes] = true;
+                        }
+                        if (!isset(self::PURE_RAW_CSE[$step->function])) {
+                            $hasNonPureCall = true;
+                        }
+                    } elseif ($step instanceof CallValue || $step instanceof PrintValue) {
+                        $hasNonPureCall = true;
+                    }
+                }
+                foreach ($blocks[$bi]->ending?->reads() ?? [] as $r) {
+                    $readInLoop[$r] = true;
+                }
+            }
+
+            // 1. Register-promote loop-invariant onStack variables into a register copy in $pre.
+            $promoteMap = [];
+            foreach ($onStack as $var => $_) {
+                if (isset($readInLoop[$var]) && !isset($stackMutatedInLoop[$var])) {
+                    $reg = $routine->add($routine->types[$var]);
+                    $blocks[$pre]->steps[] = new Copy($reg, $var);
+                    $writes[$reg] = 1;
+                    $promoteMap[$var] = $reg;
+                    $changed = true;
+                }
+            }
+            if ($promoteMap !== []) {
+                for ($bi = $from; $bi < $to; $bi++) {
+                    foreach ($blocks[$bi]->steps as $si => $step) {
+                        $blocks[$bi]->steps[$si] = self::remapStepReads($step, $promoteMap, $identity);
+                    }
+                    if ($blocks[$bi]->ending !== null) {
+                        $blocks[$bi]->ending = self::remapEndingReads($blocks[$bi]->ending, $promoteMap, $identity);
+                    }
+                }
+            }
+
+            // Direct loop body block (if header ends in BranchCompare to body/exit).
+            $directBody = null;
+            $hdrEnd = $blocks[$from]->ending;
+            if ($hdrEnd instanceof BranchCompare) {
+                $tIdx = $blockIndex[$hdrEnd->then->number] ?? -1;
+                $eIdx = $blockIndex[$hdrEnd->else->number] ?? -1;
+                if ($tIdx > $from && $tIdx < $to && ($eIdx < $from || $eIdx >= $to)) {
+                    $directBody = $tIdx;
+                } elseif ($eIdx > $from && $eIdx < $to && ($tIdx < $from || $tIdx >= $to)) {
+                    $directBody = $eIdx;
+                }
+            }
+
+            // 2. Iteratively hoist loop-invariant non-trapping steps to $blocks[$pre].
+            $hoistedAny = true;
+            while ($hoistedAny) {
+                $hoistedAny = false;
+                for ($bi = $from; $bi < $to; $bi++) {
+                    $kept = [];
+                    foreach ($blocks[$bi]->steps as $step) {
+                        $w = $step->writes();
+                        if (
+                            $w === null
+                            || ($writes[$w] ?? 0) !== 1
+                            || isset($onStack[$w], $routine->owners[$w])
+                            || !self::canHoistStep($step, $routine, $isRuntime, $hasNonPureCall, $anyStoreType, $structStoreOffsets, $provenInBounds, $bi === $from || $bi === $directBody)
+                        ) {
+                            $kept[] = $step;
+                            continue;
+                        }
+                        $invariant = true;
+                        foreach ($step->reads() as $op) {
+                            if (isset($writtenInLoop[$op], $onStack[$op]) || isset($writtenInLoop[$op]) || isset($onStack[$op])) {
+                                $invariant = false;
+                                break;
+                            }
+                        }
+                        if (!$invariant) {
+                            $kept[] = $step;
+                            continue;
+                        }
+                        $blocks[$pre]->steps[] = $step;
+                        unset($writtenInLoop[$w]);
+                        $hoistedAny = true;
+                        $changed = true;
+                    }
+                    if (count($kept) !== count($blocks[$bi]->steps)) {
+                        $blocks[$bi]->steps = $kept;
+                    }
+                }
+            }
+        }
+
+        return $changed;
+    }
+
+    /**
+     * @param array<int, true> $anyStoreType
+     * @param array<string, true> $structStoreOffsets
+     * @param array<int, true> $provenInBounds
+     */
+    private static function canHoistStep(
+        Step $step,
+        Routine $routine,
+        bool $isRuntime,
+        bool $hasNonPureCall,
+        array $anyStoreType,
+        array $structStoreOffsets,
+        array $provenInBounds,
+        bool $inDirectBody,
+    ): bool {
+        if ($step instanceof Compare) {
+            return true;
+        }
+        if ($step instanceof Calculate) {
+            if ($routine->types[$step->result] === Type::float()) {
+                return $step->operator !== Operator::Divide;
+            }
+
+            return $isRuntime || $step->unchecked || $step->operator === Operator::And || $step->operator === Operator::Or || $step->operator === Operator::Xor;
+        }
+        if ($step instanceof Call && $step->result !== null && isset(self::PURE_RAW_HOIST[$step->function])) {
+            return true;
+        }
+        if ($step instanceof LoadItem && $step->position === null && !$isRuntime && !$hasNonPureCall && $inDirectBody && isset($provenInBounds[spl_object_id($step)])) {
+            return !isset($anyStoreType[spl_object_id($routine->types[$step->result])]);
+        }
+        if ($step instanceof Load && $step->variant === null && !$isRuntime && !$hasNonPureCall) {
+            $addrType = $routine->types[$step->address];
+            if (!$addrType->isStruct) {
+                return false;
+            }
+            if (isset($anyStoreType[spl_object_id($routine->types[$step->result])])) {
+                return false;
+            }
+
+            return !isset($structStoreOffsets[spl_object_id($addrType) . ':' . $step->offset]);
+        }
+
+        return false;
+    }
+
+    /**
+     * Finds the unique preheader block jumping unconditionally into loop [$from, $to),
+     * ensuring $from is the sole loop entry.
+     *
+     * @param list<Block> $blocks
+     * @param array<int, int> $blockIndex
+     */
+    private static function findPreheader(array $blocks, array $blockIndex, int $from, int $to): ?int
+    {
+        $pre = null;
+        foreach ($blocks as $i => $block) {
+            if ($i >= $from && $i < $to) {
+                continue;
+            }
+            foreach ($block->ending?->targets() ?? [] as $target) {
+                $ti = $blockIndex[$target->number] ?? -1;
+                if ($ti === $from) {
+                    if ($pre !== null) {
+                        return null;
+                    }
+                    $pre = $i;
+                } elseif ($ti > $from && $ti < $to) {
+                    // Secondary entry into the middle of the loop.
+                    return null;
+                }
+            }
+        }
+        if ($pre === null || $pre >= $from || !$blocks[$pre]->ending instanceof Jump) {
+            return null;
+        }
+
+        return $pre;
     }
 }

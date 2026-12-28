@@ -23,6 +23,7 @@ final class Lexer
 
     private const string DIGITS = '0123456789';
     private const string IDENT = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_';
+    private const string RUNTIME_TAIL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_:,<>?\x01";
 
     /** @var list<Problem> */
     public array $problems = [];
@@ -252,9 +253,18 @@ final class Lexer
         }
 
         if ($character === '@' && $this->runtime) {
-            if (preg_match('/\G' . self::RUNTIME_NAME . '/', $this->source, $match, 0, $this->offset) === 1) {
-                $this->offset += strlen($match[0]);
-                return new Token(TokenKind::Name, $match[0], $position);
+            $first = $this->source[$this->offset + 1] ?? '';
+            if (($first >= 'a' && $first <= 'z') || ($first >= 'A' && $first <= 'Z') || $first === '_') {
+                $len = 1 + strspn($this->source, self::IDENT, $this->offset + 1);
+                if (($this->source[$this->offset + $len] ?? '') === ':') {
+                    $tail = strspn($this->source, self::RUNTIME_TAIL, $this->offset + $len + 1);
+                    if ($tail > 0) {
+                        $len += 1 + $tail;
+                    }
+                }
+                $text = substr($this->source, $this->offset, $len);
+                $this->offset += $len;
+                return new Token(TokenKind::Name, $text, $position);
             }
         }
 

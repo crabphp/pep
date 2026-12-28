@@ -94,6 +94,15 @@ final class Runtime
     /** @var array<string, true> */
     private array $written = [];
 
+    /** @var array<string, Type> Type for each direct-IR runtime routine name. */
+    private array $directTypes = [];
+
+    /** @var array<string, array<string, Type>> Remembered variables for each direct-IR `@care:*` routine. */
+    private array $directCares = [];
+
+    /** @var list<Routine> Routines built directly as IR. */
+    private array $built = [];
+
     private string $source = '';
 
     private int $checking = 0;
@@ -404,7 +413,7 @@ final class Runtime
         }
         foreach ($checked->remembering as $function => $remembered) {
             if (isset($calls[self::careOf($function)])) {
-                $runtime->care(self::careOf($function), $remembered);
+                $runtime->directCares[self::careOf($function)] = $remembered;
             }
         }
         // Making something in scratch memory needs no function, but the memory itself.
@@ -416,27 +425,36 @@ final class Runtime
         $calls += ['@start' => true] + ($checking === 0 ? [] : ['@report' => true]);
 
         $source = $runtime->needed(array_keys($calls), $checking);
-        $lexer = new Lexer($source, true);
-        $parser = new Parser($lexer->tokens());
-        $script = $parser->script();
-        $signatures = self::rawSignatures();
-        foreach (array_keys($runtime->given) as $name) {
-            if (str_starts_with($name, '@default:')) {
-                $signatures[$name] = new Signature([], Type::int());
+        $needed = $runtime->built;
+        if ($source !== '') {
+            $lexer = new Lexer($source, true);
+            $parser = new Parser($lexer->tokens());
+            $script = $parser->script();
+            $signatures = self::rawSignatures();
+            foreach (array_keys($runtime->given) as $name) {
+                if (str_starts_with($name, '@default:')) {
+                    $signatures[$name] = new Signature([], Type::int());
+                }
             }
-        }
-        $checker = new Checker($signatures);
-        $checked = $checker->check($script);
-        foreach ([...$lexer->problems, ...$parser->problems, ...$checker->problems] as $problem) {
-            throw new \LogicException("runtime:{$problem->position->line}: {$problem->getMessage()}");
-        }
-        $needed = (new Lowering($checked))->lowerAll();
-        foreach ($needed as $routine) {
-            if ($routine->owners !== [] || $routine->mark !== null || $routine->loops !== []) {
-                Memory::manage($routine, false);
+            foreach ($runtime->built as $built) {
+                $signatures[$built->name] = new Signature(
+                    array_fill(0, $built->parameters, Type::int()),
+                    str_starts_with($built->name, '@free:') ? Type::nothing() : Type::int(),
+                );
             }
-            if ($foldOffsets) {
-                self::foldOffsets($routine);
+            $checker = new Checker($signatures);
+            $checked = $checker->check($script);
+            foreach ([...$lexer->problems, ...$parser->problems, ...$checker->problems] as $problem) {
+                throw new \LogicException("runtime:{$problem->position->line}: {$problem->getMessage()}");
+            }
+            foreach ((new Lowering($checked))->lowerAll() as $routine) {
+                if ($routine->owners !== [] || $routine->mark !== null || $routine->loops !== []) {
+                    Memory::manage($routine, false);
+                }
+                if ($foldOffsets) {
+                    self::foldOffsets($routine);
+                }
+                $needed[] = $routine;
             }
         }
 
@@ -459,22 +477,42 @@ final class Runtime
             [(string) $checking, $tasks, "\n"],
             (string) file_get_contents(__DIR__ . '/runtime.pep'),
         ));
-        $functions = $base + self::functionsIn($this->source);
+        $functions = null;
         $hasNumbers = false;
+        $seen = [];
         $source = [];
         while ($names !== []) {
             $name = array_pop($names);
-            if (isset($source[$name]) || isset(self::RAW[$name]) || isset($this->given[$name]) || in_array($name, self::NO_CALLS, true)) {
+            if (isset($seen[$name]) || isset(self::RAW[$name]) || isset($this->given[$name]) || in_array($name, self::NO_CALLS, true)) {
                 continue;
             }
-            if (!isset($functions[$name]) && !$hasNumbers) {
-                // Most programs need none of these.
-                $functions += self::$numberFunctions ??= self::functionsIn((string) file_get_contents(__DIR__ . '/numbers.pep'));
-                $hasNumbers = true;
+            $seen[$name] = true;
+            if (isset($this->directTypes[$name])) {
+                $direct = RuntimeIr::build($name, $this->directTypes[$name], $checking);
+                if ($direct !== null) {
+                    $this->built[] = $direct[0];
+                    array_push($names, ...$direct[1]);
+                    continue;
+                }
             }
-            $source[$name] = $functions[$name] ?? throw new \LogicException("The runtime has no {$name}.");
+            if (isset($this->directCares[$name])) {
+                $direct = RuntimeIr::buildCare($name, $this->directCares[$name], $checking, $this->compares);
+                $this->built[] = $direct[0];
+                array_push($names, ...$direct[1]);
+                continue;
+            }
+            if (!isset($base[$name])) {
+                $functions ??= self::functionsIn($this->source);
+                if (!isset($functions[$name]) && !$hasNumbers) {
+                    // Most programs need none of these.
+                    $functions += self::$numberFunctions ??= self::functionsIn((string) file_get_contents(__DIR__ . '/numbers.pep'));
+                    $hasNumbers = true;
+                }
+            }
+            $body = $base[$name] ?? $functions[$name] ?? throw new \LogicException("The runtime has no {$name}.");
+            $source[$name] = $body;
             // An `@` in a text, such as that of an enum, or in a comment names nothing.
-            preg_match_all('/(?:"(?:[^"\\\\]++|\\\\.)*+"|\/\/[^\n]*)(*SKIP)(*FAIL)|' . Lexer::RUNTIME_NAME . '/', $source[$name], $called);
+            preg_match_all('/(?:"(?:[^"\\\\]++|\\\\.)*+"|\/\/[^\n]*)(*SKIP)(*FAIL)|' . Lexer::RUNTIME_NAME . '/', $body, $called);
             array_push($names, ...$called[0]);
         }
 
@@ -1090,19 +1128,8 @@ final class Runtime
 
     private function list(Type $type, Type $item): void
     {
-        foreach ([
-            ['keep', '@own_growing(size)', self::keep(...), 'new'],
-            ['copy', '@scratch(size)', self::copy(...), 'new'],
-            ['save', '@scratch(size)', self::save(...), 'new - @get(5)'],
-        ] as [$work, $memory, $each, $result]) {
-            $items = $item->isInMemory()
-                ? "for i in 0..length { @set_item(new, i, {$each($item)}(@item(list, i))) }\n" . ($this->checking !== 0 ? "@set(3, @get(3) + length * 8)" : '')
-                : ($this->checking !== 0 ? '@copy_bytes(new + 16, list + 16, length * 8)' : '@copy(new + 16, list + 16, length * 8)');
-            $this->source .= 'fn ' . self::name($work, $type) . "(list: int): int {\n"
-                . ($work === 'save' ? "if @stays(list) { return list }\n" : '')
-                . "let length = @load(list + 8)\nlet size = 16 + length * 8\nlet new = {$memory}\n"
-                . ($work === 'keep' ? '' : "@store(new, 0)\n")
-                . "@store(new + 8, length)\n{$items}\n{$result}\n}\n";
+        foreach (['keep', 'copy', 'save', 'free'] as $work) {
+            $this->directTypes[self::name($work, $type)] = $type;
         }
         // The last item leaves owned memory, and what it had there is free.
         $last = '@item(list, length - 1)';
@@ -1115,9 +1142,6 @@ final class Runtime
                 . ($item->isInMemory() ? 'let new = ' . self::copy($item) . "(item)\n" . self::free($item) . "(item)\n" : "let new = @maybe_number(item)\n")
                 . "@close_gap(list, at)\nnew\n}\n";
         }
-        $this->source .= 'fn ' . self::free($type) . "(list: int) {\nif list == 0 { return }\n"
-            . ($item->isInMemory() ? 'for i in 0..@load(list + 8) { ' . self::free($item) . "(@item(list, i)) }\n" : '')
-            . "@disown(list, @load(list))\n}\n";
     }
 
     /** Copies are without the places of what was removed, and so may be smaller. */
@@ -1154,16 +1178,9 @@ final class Runtime
     /** One that is missing is 0, which every one of these has to leave alone. */
     private function maybe(Type $type, Type $inner): void
     {
-        foreach (['keep' => self::keep(...), 'copy' => self::copy(...), 'save' => self::save(...)] as $work => $each) {
-            $this->source .= 'fn ' . self::name($work, $type) . "(old: int): int {\nif old == 0 { return 0 }\n";
-            if ($inner->isInMemory()) {
-                $this->source .= "{$each($inner)}(old)\n}\n";
-                continue;
-            }
-            $this->source .= ($work === 'save' ? "if @stays(old) { return old }\n" : '')
-                . 'let new = ' . ($work === 'keep' ? '@own' : '@scratch') . "(8)\n@store(new, @load(old))\n" . ($work === 'save' ? 'new - @get(5)' : 'new') . "\n}\n";
+        foreach (['keep', 'copy', 'save', 'free'] as $work) {
+            $this->directTypes[self::name($work, $type)] = $type;
         }
-        $this->source .= 'fn ' . self::free($type) . "(old: int) {\nif old != 0 { " . ($inner->isInMemory() ? self::free($inner) . '(old)' : '@disown(old, 8)') . " }\n}\n";
     }
 
     /** The number of the variant, and then its fields. Without fields it is part of the program, and never copied or freed. */
@@ -1176,97 +1193,15 @@ final class Runtime
             }
             $this->source .= "@word(\"\")\n}\n";
         }
-        foreach ([
-            ['keep', '@own', self::keep(...), 'new'],
-            ['copy', '@scratch', self::copy(...), 'new'],
-            ['save', '@scratch', self::save(...), 'new - @get(5)'],
-        ] as [$work, $memory, $each, $result]) {
-            $this->source .= 'fn ' . self::name($work, $type) . "(old: int): int {\nif old < 17592186044416" . ($work === 'save' ? ' || @stays(old)' : '') . " { return old }\nlet number = @load(old)\n";
-            foreach (array_values($type->variants) as $number => $fields) {
-                if ($fields === []) {
-                    continue;
-                }
-                $size = 8 + 8 * count($fields);
-                $this->source .= "if number == {$number} {\nlet new = {$memory}({$size})\n" . ($this->checking !== 0 ? "@set(3, @get(3) + {$size})\n" : '') . "@store(new, {$number})\n"
-                    . self::copyFields(array_values($fields), 8, 'old', $each) . "return {$result}\n}\n";
-            }
-            $this->source .= "old\n}\n";
+        foreach (['keep', 'copy', 'save', 'free'] as $work) {
+            $this->directTypes[self::name($work, $type)] = $type;
         }
-        $this->source .= 'fn ' . self::free($type) . "(old: int) {\nif old < 17592186044416 { return }\nlet number = @load(old)\n";
-        foreach (array_values($type->variants) as $number => $fields) {
-            if ($fields === []) {
-                continue;
-            }
-            $this->source .= "if number == {$number} {\n";
-            foreach (array_values($fields) as $index => $field) {
-                if ($field['type']->isInMemory()) {
-                    $this->source .= self::free($field['type']) . '(@load(old + ' . 8 + 8 * $index . "))\n";
-                }
-            }
-            $this->source .= '@disown(old, ' . 8 + 8 * count($fields) . ")\nreturn\n}\n";
-        }
-        $this->source .= "}\n";
-    }
-
-    /**
-     * What stands in runtime.pep for a function that is a value goes on here, with the number of the work: 0 keeps,
-     * 1 copies, 2 saves, 3 frees and 4 compares with another one of the same code.
-     *
-     * @param array<string, Type> $remembered
-     */
-    private function care(string $name, array $remembered): void
-    {
-        $fields = array_map(static fn(Type $type): array => ['type' => $type, 'default' => null], array_values($remembered));
-        $size = self::REMEMBERED + 8 * count($fields);
-        $source = "fn {$name}(work: int, a: int, b: int): int {\n";
-        foreach ([['@own', self::keep(...), 'new'], ['@scratch', self::copy(...), 'new'], ['@scratch', self::save(...), 'new - @get(5)']] as $work => [$memory, $each, $result]) {
-            $source .= "if work == {$work} {\nlet new = {$memory}({$size})\n" . ($this->checking !== 0 ? "@set(3, @get(3) + {$size})\n" : '') . "@store(new, @load(a))\n@store(new + 8, @load(a + 8))\n"
-                . self::copyFields($fields, self::REMEMBERED, 'a', $each) . "return {$result}\n}\n";
-        }
-        $source .= "if work == 3 {\n";
-        foreach ($fields as $index => ['type' => $type]) {
-            $source .= $type->isInMemory() ? self::free($type) . '(@load(a + ' . self::REMEMBERED + 8 * $index . "))\n" : '';
-        }
-        $source .= "@disown(a, {$size})\nreturn 0\n}\n";
-        $this->source .= $source . ($this->compares ? self::sameFields($fields, self::REMEMBERED) : '') . "1\n}\n";
-    }
-
-    /**
-     * @param list<array{type: Type, default: ?Ast\Expression}> $fields
-     * @param \Closure(Type): string $each What copies a value of this type.
-     */
-    private static function copyFields(array $fields, int $first, string $old, \Closure $each): string
-    {
-        $source = '';
-        foreach ($fields as $index => $field) {
-            $offset = $first + 8 * $index;
-            $value = "@load({$old} + {$offset})";
-            $source .= "@store(new + {$offset}, " . ($field['type']->isInMemory() ? "{$each($field['type'])}({$value})" : $value) . ")\n";
-        }
-
-        return $source;
     }
 
     private function struct(Type $type): void
     {
-        // A struct without fields still needs an address of its own.
-        $size = max(1, count($type->fields)) * 8;
-        foreach ([
-            ['keep', "@own({$size})", self::keep(...), 'new'],
-            ['copy', "@scratch({$size})", self::copy(...), 'new'],
-            ['save', "@scratch({$size})", self::save(...), 'new - @get(5)'],
-        ] as [$work, $memory, $each, $result]) {
-            $this->source .= 'fn ' . self::name($work, $type) . "(old: int): int {\n"
-                . ($work === 'save' ? "if @stays(old) { return old }\n" : '')
-                . "let new = {$memory}\n" . ($this->checking !== 0 ? "@set(3, @get(3) + {$size})\n" : '')
-                . self::copyFields(array_values($type->fields), 0, 'old', $each) . "{$result}\n}\n";
+        foreach (['keep', 'copy', 'save', 'free'] as $work) {
+            $this->directTypes[self::name($work, $type)] = $type;
         }
-        $this->source .= 'fn ' . self::free($type) . "(old: int) {\nif old == 0 { return }\n";
-        foreach (array_values($type->fields) as $index => $field) {
-            if ($field['type']->isInMemory()) {
-                $this->source .= self::free($field['type']) . '(@load(old + ' . $index * 8 . "))\n";
-            }
-        }
-        $this->source .= "@disown(old, {$size})\n}\n";
     }
 }

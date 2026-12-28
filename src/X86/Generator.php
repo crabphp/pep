@@ -1448,7 +1448,7 @@ final class Generator
 
     private function store(Store $step): void
     {
-        $this->storeValue($this->inRegister($step->address, self::RAX), 0, $step->value);
+        $this->storeValue($this->inRegister($step->address, self::RAX), $step->offset, $step->value);
     }
 
     private function address(AddressOf $step): void

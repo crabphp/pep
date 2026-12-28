@@ -1279,6 +1279,9 @@ class Checker
     /** @param Declaration|Parameter|null $from Where a type can be written for it. */
     private function declare(string $name, Position $position, ?Type $type, bool $changes, Declaration|Parameter|null $from = null): void
     {
+        if ($name === '_') {
+            return;
+        }
         if (isset($this->variables[$name])) {
             throw new Problem($position, "There is already a variable `{$name}` here. Choose another name.");
         }
@@ -2338,6 +2341,9 @@ class Checker
     /** Gives a name to a part of what matched. */
     private function bind(string $name, Position $position, Type $type, ?string $field): void
     {
+        if ($name === '_') {
+            return;
+        }
         $isConstant = $this->constants->has($name, $position);
         if (isset($this->variables[$name]) || $isConstant) {
             throw new Problem($position, 'There is already a ' . ($isConstant ? 'constant' : 'variable') . " `{$name}` here. Give " . ($field === null ? 'this' : 'the field') . ' another name.', $field === null ? "{$name}Part" : "{$field}: other");

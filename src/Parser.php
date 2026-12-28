@@ -1240,14 +1240,16 @@ final class Parser
     private static function isCapital(string $name): bool
     {
         // Of `http.Request` it is the R that counts.
-        $name = substr($name, (int) strrpos(".{$name}", '.'));
-        return $name[0] >= 'A' && $name[0] <= 'Z';
+        $dot = strrpos($name, '.');
+        $c = $name[$dot === false ? 0 : $dot + 1];
+
+        return $c >= 'A' && $c <= 'Z';
     }
 
     private function expression(): Expression
     {
         $from = $this->orElse();
-        if (!$this->at(TokenKind::Range)) {
+        if ($this->tokens[$this->index]->kind !== TokenKind::Range) {
             return $from;
         }
         $operator = $this->take();
@@ -1259,7 +1261,8 @@ final class Parser
     private function orElse(): Expression
     {
         $value = $this->or();
-        if (!$this->continues(TokenKind::OrElse)) {
+        $kind = $this->nextTokenKind();
+        if ($kind !== TokenKind::OrElse) {
             return $value;
         }
         $operator = $this->takeOperator();
@@ -1277,7 +1280,7 @@ final class Parser
     private function or(): Expression
     {
         $left = $this->and();
-        while ($this->continues(TokenKind::Or)) {
+        while ($this->nextTokenKind() === TokenKind::Or) {
             $operator = $this->takeOperator();
             $left = new Logic($operator->position, false, $left, $this->and());
         }
@@ -1288,7 +1291,7 @@ final class Parser
     private function and(): Expression
     {
         $left = $this->comparison();
-        while ($this->continues(TokenKind::And)) {
+        while ($this->nextTokenKind() === TokenKind::And) {
             $operator = $this->takeOperator();
             $left = new Logic($operator->position, true, $left, $this->comparison());
         }
@@ -1317,9 +1320,19 @@ final class Parser
 
     private function nextComparison(): ?Comparison
     {
-        $this->endOfLineInBrackets();
+        if ($this->open > 0 && $this->tokens[$this->index]->kind === TokenKind::Newline) {
+            $this->skipNewlines();
+        }
 
-        return Comparison::tryFrom($this->current()->kind->value);
+        return match ($this->tokens[$this->index]->kind) {
+            TokenKind::Equal => Comparison::Equal,
+            TokenKind::NotEqual => Comparison::NotEqual,
+            TokenKind::Less => Comparison::Less,
+            TokenKind::LessOrEqual => Comparison::LessOrEqual,
+            TokenKind::Greater => Comparison::Greater,
+            TokenKind::GreaterOrEqual => Comparison::GreaterOrEqual,
+            default => null,
+        };
     }
 
     /**
@@ -1330,7 +1343,11 @@ final class Parser
     {
         $left = $this->sum();
         // The end of a line inside of brackets is behind us already.
-        if (!in_array($this->current()->kind, self::OF_BITS, true)) {
+        $kind = $this->tokens[$this->index]->kind;
+        if (
+            $kind !== TokenKind::Ampersand && $kind !== TokenKind::Pipe && $kind !== TokenKind::Caret
+            && $kind !== TokenKind::ShiftLeft && $kind !== TokenKind::ShiftRight
+        ) {
             return $left;
         }
         $first = $this->current();
@@ -1369,64 +1386,77 @@ final class Parser
     private function sum(): Expression
     {
         $left = $this->product();
-        while ($this->continues(TokenKind::Plus, TokenKind::Minus)) {
+        while (true) {
+            if ($this->open > 0 && $this->tokens[$this->index]->kind === TokenKind::Newline) {
+                $this->skipNewlines();
+            }
+            $kind = $this->tokens[$this->index]->kind;
+            if ($kind !== TokenKind::Plus && $kind !== TokenKind::Minus) {
+                return $left;
+            }
             $operator = $this->takeOperator();
-            $left = new Binary($operator->position, Operator::from($operator->text), $left, $this->product());
+            $left = new Binary($operator->position, $kind === TokenKind::Plus ? Operator::Add : Operator::Subtract, $left, $this->product());
         }
-
-        return $left;
     }
 
     private function product(): Expression
     {
         $left = $this->value();
-        while ($this->continues(TokenKind::Star, TokenKind::Slash, TokenKind::Percent)) {
+        while (true) {
+            if ($this->open > 0 && $this->tokens[$this->index]->kind === TokenKind::Newline) {
+                $this->skipNewlines();
+            }
+            $kind = $this->tokens[$this->index]->kind;
+            if ($kind !== TokenKind::Star && $kind !== TokenKind::Slash && $kind !== TokenKind::Percent) {
+                return $left;
+            }
             $operator = $this->takeOperator();
-            $left = new Binary($operator->position, Operator::from($operator->text), $left, $this->value());
+            $op = match ($kind) { TokenKind::Star => Operator::Multiply, TokenKind::Slash => Operator::Divide, default => Operator::Remainder };
+            $left = new Binary($operator->position, $op, $left, $this->value());
         }
-
-        return $left;
     }
 
     private function value(): Expression
     {
-        return $this->nested(function (): Expression {
-            $token = $this->current();
-            if ($token->kind === TokenKind::Keyword) {
-                return match ($token->text) {
-                    'true', 'false' => $this->parts(new Boolean($this->take()->position, $token->text === 'true')),
-                    'if' => $this->if(),
-                    'fail' => $this->fail(),
-                    'match' => $this->match(),
-                    'none' => new Nothing($this->take()->position),
-                    // With the variables around it: it cannot see them yet, and will later.
-                    'fn' => $this->scoped($this->functionOf(...)),
-                    'defer' => throw $this->tokens[$this->index + 1]->kind !== TokenKind::OpenBlock ? $this->wordOfTheLanguage($token, false) : new Problem($token->position, 'A `defer` gives no value. It stands on a line of its own, before what may leave the block.', 'defer { ... }'),
-                    default => throw new Problem($token->position, "Expected a value, found `{$token->text}`."),
-                };
-            }
-
-            if ($this->isHidden($token)) {
-                return $this->parts($this->ofVariable($this->take()));
-            }
-
-            return $this->parts(match ($token->kind) {
+        if (++$this->depth > self::MAX_DEPTH) {
+            throw new Problem($this->current()->position, 'This is nested too deeply. Split it up.');
+        }
+        $token = $this->tokens[$this->index];
+        if ($token->kind === TokenKind::Keyword) {
+            $result = match ($token->text) {
+                'true', 'false' => $this->parts(new Boolean($this->take()->position, $token->text === 'true')),
+                'if' => $this->if(),
+                'fail' => $this->fail(),
+                'match' => $this->match(),
+                'none' => new Nothing($this->take()->position),
+                // With the variables around it: it cannot see them yet, and will later.
+                'fn' => $this->scoped($this->functionOf(...)),
+                'defer' => throw $this->tokens[$this->index + 1]->kind !== TokenKind::OpenBlock ? $this->wordOfTheLanguage($token, false) : new Problem($token->position, 'A `defer` gives no value. It stands on a line of its own, before what may leave the block.', 'defer { ... }'),
+                default => throw new Problem($token->position, "Expected a value, found `{$token->text}`."),
+            };
+        } elseif ($this->hiding !== [] && $this->isHidden($token)) {
+            $result = $this->parts($this->ofVariable($this->take()));
+        } else {
+            $result = $this->parts(match ($token->kind) {
+                TokenKind::Name => $this->nameOrCall($this->take()),
+                TokenKind::Integer => $this->integer($this->take(), $token->text),
                 TokenKind::Quote => $this->text($this->take()),
                 TokenKind::OpenList => $this->list($this->take()),
-                TokenKind::Integer => $this->integer($this->take(), $token->text),
                 TokenKind::Decimal => new Decimal($this->take()->position, (float) $token->text),
                 TokenKind::Minus => $this->negative($this->take()),
                 TokenKind::Not => new Not($this->take()->position, $this->value()),
                 TokenKind::Tilde => new Invert($this->take()->position, $this->value()),
                 TokenKind::Open => $this->group($this->take()),
-                TokenKind::Name => $this->nameOrCall($this->take()),
                 TokenKind::Dot => throw $this->startsWithPoint($token),
                 TokenKind::Spread => throw new Problem($token->position, ...self::SPREAD),
                 TokenKind::OpenBlock => throw $this->withoutName($token),
                 TokenKind::Pipe, TokenKind::Or => throw new Problem($token->position, ...Habits::FUNCTION),
                 default => throw new Problem($token->position, "Expected a value, found {$token->describe()}."),
             });
-        });
+        }
+        $this->depth--;
+
+        return $result;
     }
 
     /** Whether `file.name`, or `math.e`, is about a variable here and not the library. Types start with a capital, and no field does. */
@@ -1469,10 +1499,14 @@ final class Parser
     private function parts(Expression $value): Expression
     {
         while (true) {
-            $this->endOfLineInBrackets();
-            if ($this->at(TokenKind::Newline)) {
+            if ($this->open > 0 && $this->tokens[$this->index]->kind === TokenKind::Newline) {
+                $this->skipNewlines();
+            }
+            $token = $this->tokens[$this->index];
+            $kind = $token->kind;
+            if ($kind === TokenKind::Newline) {
                 // A line that starts with a dot goes on with the one before it, and so does one with `catch`.
-                $next = $this->index;
+                $next = $this->index + 1;
                 while ($this->tokens[$next]->kind === TokenKind::Newline) {
                     $next++;
                 }
@@ -1480,8 +1514,20 @@ final class Parser
                     return $value;
                 }
                 $this->index = $next;
+                $token = $this->tokens[$this->index];
+                $kind = $token->kind;
             }
-            if ($this->at(TokenKind::OpenList)) {
+            if ($kind === TokenKind::Dot) {
+                $this->index++;
+                $after = $this->tokens[$this->index]->kind;
+                if ($after === TokenKind::Quote || $after === TokenKind::Integer || $after === TokenKind::Decimal) {
+                    throw new Problem($this->tokens[$this->index - 1]->position, 'Pep joins text with `+`, or puts values in it.', '"Hello {name}"');
+                }
+                $name = $this->name('a name after the dot');
+                $value = $this->tokens[$this->index]->kind === TokenKind::Open
+                    ? new MethodCall($name->position, $value, $name->text, $this->arguments())
+                    : new Field($name->position, $value, $name->text);
+            } elseif ($kind === TokenKind::OpenList) {
                 $open = $this->take();
                 $this->open++;
                 $this->skipNewlines();
@@ -1489,23 +1535,14 @@ final class Parser
                 $this->open--;
                 $this->close($open, TokenKind::CloseList);
                 $value = new Item($open->position, $value, $index);
-            } elseif ($this->at(TokenKind::Dot)) {
-                $this->take();
-                if ($this->at(TokenKind::Quote) || $this->at(TokenKind::Integer) || $this->at(TokenKind::Decimal)) {
-                    throw new Problem($this->tokens[$this->index - 1]->position, 'Pep joins text with `+`, or puts values in it.', '"Hello {name}"');
-                }
-                $name = $this->name('a name after the dot');
-                $value = $this->at(TokenKind::Open)
-                    ? new MethodCall($name->position, $value, $name->text, $this->arguments())
-                    : new Field($name->position, $value, $name->text);
-            } elseif ($this->at(TokenKind::Open)) {
-                $value = new CallValue($this->current()->position, $value, $this->arguments());
-            } elseif ($this->at(TokenKind::Question)) {
+            } elseif ($kind === TokenKind::Open) {
+                $value = new CallValue($token->position, $value, $this->arguments());
+            } elseif ($kind === TokenKind::Question) {
                 $value = $this->propagate($value);
-            } elseif ($this->atWord('catch')) {
+            } elseif ($kind === TokenKind::Keyword && $token->text === 'catch') {
                 $value = $this->catch($value);
-            } elseif ($this->current()->text === 'as' && isset(Habits::CASTS[$this->tokens[$this->index + 1]->text])) {
-                throw new Problem($this->current()->position, 'Pep has no `as` for values.', 'x.' . Habits::CASTS[$this->tokens[$this->index + 1]->text]);
+            } elseif ($kind === TokenKind::Name && $token->text === 'as' && isset(Habits::CASTS[$this->tokens[$this->index + 1]->text])) {
+                throw new Problem($token->position, 'Pep has no `as` for values.', 'x.' . Habits::CASTS[$this->tokens[$this->index + 1]->text]);
             } else {
                 return $value;
             }
@@ -2145,6 +2182,28 @@ final class Parser
     private function atWord(string $keyword): bool
     {
         return $this->at(TokenKind::Keyword) && $this->current()->text === $keyword;
+    }
+
+    /** Fast token kind lookahead for `&&`, `||`, and `??`, which may start a continuation line. */
+    private function nextTokenKind(): TokenKind
+    {
+        if ($this->open > 0 && $this->tokens[$this->index]->kind === TokenKind::Newline) {
+            $this->skipNewlines();
+        }
+        $kind = $this->tokens[$this->index]->kind;
+        if ($kind === TokenKind::Newline) {
+            $next = $this->index + 1;
+            while ($this->tokens[$next]->kind === TokenKind::Newline) {
+                $next++;
+            }
+            $after = $this->tokens[$next]->kind;
+            if ($after === TokenKind::And || $after === TokenKind::Or || $after === TokenKind::OrElse) {
+                $this->index = $next;
+                return $after;
+            }
+        }
+
+        return $kind;
     }
 
     private function continues(TokenKind ...$kinds): bool

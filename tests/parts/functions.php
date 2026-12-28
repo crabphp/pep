@@ -237,3 +237,17 @@ foreach ([
     same("refuse {$source}", [$expected], $problems);
 }
 same('a private type in the type of a function', ['The struct'], array_map(static fn(Pep\Problem $p): string => str_contains($p->getMessage(), '`Own` is private to this file, and `call` is `pub`.') ? 'The struct' : $p->getMessage(), (new Compiler("use \"a\"\nprint(1)", files(['main.pep' => '', 'a.pep' => "struct Own { n: int }\npub fn call(f: fn(int): Own) { }"]) . '/main.pep'))->check()));
+
+modes('several _ parameters and discarded bindings', <<<'PEP'
+    fn pick(_: int, middle: string, _: int): string { middle }
+    fn apply(f: fn(int, string, int): string): string { f(1, "ok", 2) }
+    let f = fn(_: int, _: int): int { 42 }
+    let _ = f(1, 2)
+    let _ = f(3, 4)
+    var count = 0
+    for _ in 0..2 {
+        for _ in 0..3 { count += 1 }
+    }
+    print("{pick(1, "mid", 2)} {apply(fn(_, s, _) { s })} {f(5, 6)} {count}")
+    PEP, "mid ok 42 6\n");
+same('cannot read _ as a variable', 1, count((new Compiler("let f = fn(_: int, _: int): int { _ }\nprint(f(1, 2))", 'a.pep'))->check()));
