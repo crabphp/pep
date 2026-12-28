@@ -1163,11 +1163,12 @@ final class Runtime
         }
         // The value leaves owned memory, as with `pop`.
         $freeKey = $isText ? "@free_text(@load(entry + 8))\n" : '';
-        $this->source .= 'fn ' . self::remove($type) . "(place: int, key: int): int {\nlet map = @load(place)\nlet entry = @map_entry(map, @map_hash(key, " . (int) $isText . '), key, ' . (int) $isText . ")\nif entry == 0 { return 0 }\n"
+        $take = $isText ? '@map_take_text' : '@map_take_int';
+        $this->source .= 'fn ' . self::remove($type) . "(place: int, key: int): int {\nlet entry = {$take}(@load(place), key)\nif entry == 0 { return 0 }\n"
             . ($value->isInMemory()
                 ? "let last = @load(entry + 16)\nlet new = " . self::copy($value) . "(last)\n" . self::free($value) . "(last)\n"
                 : "let new = @scratch(8)\n@store(new, @load(entry + 16))\n")
-            . "{$freeKey}@map_drop(map, entry)\nnew\n}\n";
+            . "{$freeKey}new\n}\n";
         $this->source .= 'fn ' . self::free($type) . "(map: int) {\nif map == 0 { return }\n"
             . ($isText || $value->isInMemory()
                 ? "for i in 0..@load(map + 16) {\nlet entry = map + 32 + i * 32\nif @load(entry) >= 0 {\n{$freeKey}" . ($value->isInMemory() ? self::free($value) . "(@load(entry + 16))\n" : '') . "}\n}\n"

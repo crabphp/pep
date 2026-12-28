@@ -61,8 +61,13 @@ final class Optimize
      */
     public static function all(array &$routines): void
     {
-        foreach ($routines as $routine) {
-            self::simplify($routine);
+        $simplified = [];
+        // Only simplify small routines before inlining (only they can shrink into inline candidates).
+        foreach ($routines as $idx => $routine) {
+            if (self::isSmallCandidate($routine)) {
+                self::simplify($routine);
+                $simplified[$idx] = true;
+            }
         }
 
         // Two rounds of inlining let nested helpers (e.g. @own_growing -> @size_class/@class_size) collapse.
@@ -72,10 +77,14 @@ final class Optimize
                 break;
             }
             $anyInlined = false;
-            foreach ($routines as $routine) {
+            foreach ($routines as $idx => $routine) {
                 if (self::inlineInto($routine, $inlineable)) {
-                    self::simplify($routine);
                     $anyInlined = true;
+                    unset($simplified[$idx]);
+                    if ($round === 0 && self::isSmallCandidate($routine)) {
+                        self::simplify($routine);
+                        $simplified[$idx] = true;
+                    }
                 }
             }
             if (!$anyInlined) {
@@ -83,16 +92,36 @@ final class Optimize
             }
         }
 
-        // Drop runtime helpers that are no longer referenced anywhere.
+        // Run the full intra-procedural pass once per remaining routine, then drop dead runtime helpers.
+        foreach ($routines as $idx => $routine) {
+            if (!isset($simplified[$idx])) {
+                self::simplify($routine);
+            }
+            self::optimizeRoutine($routine);
+        }
+
         $used = self::referenced($routines);
         $routines = array_values(array_filter(
             $routines,
             static fn(Routine $routine): bool => $routine->name === '' || $routine->name[0] !== '@' || isset($used[$routine->name]) || isset(self::NEVER_INLINE[$routine->name]),
         ));
+    }
 
-        foreach ($routines as $routine) {
-            self::optimizeRoutine($routine);
+    /** Whether a routine is small enough to potentially fold into an inlineable helper. */
+    private static function isSmallCandidate(Routine $routine): bool
+    {
+        if (count($routine->blocks) > 6 || $routine->loops !== [] || $routine->owners !== [] || $routine->mark !== null) {
+            return false;
         }
+        $steps = 0;
+        foreach ($routine->blocks as $block) {
+            $steps += count($block->steps);
+            if ($steps > 48) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** Runs post-inlining optimizations: bounds-check elision, CSE/address folding, and LICM. */
@@ -100,8 +129,7 @@ final class Optimize
     {
         $isRuntime = ($routine->name[0] ?? '') === '@';
         $provenInBounds = !$isRuntime && $routine->loops !== [] ? self::eliminateBoundsChecks($routine) : [];
-        $changed = self::cseAndFoldAddresses($routine, $isRuntime, $provenInBounds);
-        if ($changed) {
+        if (self::cseAndFoldAddresses($routine, $isRuntime, $provenInBounds)) {
             self::propagateCopies($routine);
             self::removeDead($routine, $isRuntime);
         }
@@ -152,6 +180,7 @@ final class Optimize
         $writes = [];
         $constants = [];
         $onStack = [];
+        $hasFoldable = false;
         foreach ($routine->blocks as $block) {
             foreach ($block->steps as $step) {
                 $result = $step->writes();
@@ -165,11 +194,28 @@ final class Optimize
                 }
                 if ($step instanceof AddressOf && $step->path === []) {
                     $onStack[$step->variable] = true;
+                } elseif (!$hasFoldable && ($step instanceof Calculate || $step instanceof Compare || ($step instanceof Call && $step->result !== null && isset(self::FOLDABLE_CALLS[$step->function])))) {
+                    $hasFoldable = true;
                 }
+            }
+            if (!$hasFoldable && ($block->ending instanceof Branch || $block->ending instanceof BranchCompare)) {
+                $hasFoldable = true;
             }
         }
         foreach ($onStack as $var => $_) {
             unset($constants[$var]);
+        }
+        if (!$hasFoldable || $constants === []) {
+            $foldedBranch = false;
+            foreach ($routine->blocks as $block) {
+                $ending = $block->ending;
+                if (($ending instanceof Branch || $ending instanceof BranchCompare) && $ending->then === $ending->else) {
+                    $block->ending = new Jump($ending->then);
+                    $foldedBranch = true;
+                }
+            }
+
+            return $foldedBranch;
         }
 
         $foldedBranch = false;
@@ -178,6 +224,9 @@ final class Optimize
             $changed = false;
             foreach ($routine->blocks as $block) {
                 foreach ($block->steps as $index => $step) {
+                    if (!$step instanceof Calculate && !$step instanceof Compare && !($step instanceof Call && $step->result !== null && isset(self::FOLDABLE_CALLS[$step->function]))) {
+                        continue;
+                    }
                     $replacement = self::foldStep($step, $constants, $routine, $isRuntime);
                     if ($replacement === null) {
                         continue;
@@ -212,6 +261,10 @@ final class Optimize
 
         return $foldedBranch;
     }
+
+    private const array FOLDABLE_CALLS = [
+        '@log2' => true, '@and' => true, '@or' => true, '@xor' => true, '@double' => true, '@shift_right' => true,
+    ];
 
     /** @param array<int, int> $constants */
     private static function foldStep(Step $step, array $constants, Routine $routine, bool $isRuntime): ?Step
@@ -394,7 +447,7 @@ final class Optimize
             }
         }
 
-        $isFloat = static fn(int $v): bool => $routine->types[$v] === Type::float();
+        $floatType = Type::float();
         $global = [];
         foreach ($routine->blocks as $block) {
             foreach ($block->steps as $step) {
@@ -403,32 +456,54 @@ final class Optimize
                     && ($writes[$step->result] ?? 0) === 1
                     && !isset($onStack[$step->result], $onStack[$step->value], $changedVars[$step->result], $changedVars[$step->value], $routine->owners[$step->result])
                     && (($writes[$step->value] ?? 0) === 0 || isset($constants[$step->value]))
-                    && $isFloat($step->result) === $isFloat($step->value)
+                    && ($routine->types[$step->result] === $floatType) === ($routine->types[$step->value] === $floatType)
                 ) {
                     $global[$step->result] = $step->value;
                 }
             }
         }
-
-        $resolve = static function (int $v, array $map): int {
-            while (isset($map[$v])) {
-                $v = $map[$v];
+        // Flatten chains in $global so every lookup is a single O(1) array read.
+        $globalBySrc = [];
+        foreach ($global as $dst => $src) {
+            while (isset($global[$src])) {
+                $src = $global[$src];
             }
-            return $v;
-        };
+            $global[$dst] = $src;
+            $globalBySrc[$src][$dst] = true;
+        }
 
         foreach ($routine->blocks as $block) {
             $local = $global;
+            $bySrc = $globalBySrc;
             foreach ($block->steps as $index => $step) {
-                $block->steps[$index] = $step = self::remapStepReads($step, $local, $resolve);
+                if ($local !== []) {
+                    $block->steps[$index] = $step = self::remapStepReads($step, $local);
+                }
 
                 $w = $step->writes();
-                $c = $step->changes();
-                if ($w !== null || $c !== null) {
-                    foreach ($local as $dst => $src) {
-                        if ($dst === $w || $src === $w || $dst === $c || $src === $c) {
+                if ($w !== null) {
+                    if (isset($local[$w])) {
+                        $oldSrc = $local[$w];
+                        unset($local[$w], $bySrc[$oldSrc][$w]);
+                    }
+                    if (isset($bySrc[$w])) {
+                        foreach ($bySrc[$w] as $dst => $_) {
                             unset($local[$dst]);
                         }
+                        unset($bySrc[$w]);
+                    }
+                }
+                $c = $step->changes();
+                if ($c !== null && $c !== $w) {
+                    if (isset($local[$c])) {
+                        $oldSrc = $local[$c];
+                        unset($local[$c], $bySrc[$oldSrc][$c]);
+                    }
+                    if (isset($bySrc[$c])) {
+                        foreach ($bySrc[$c] as $dst => $_) {
+                            unset($local[$dst]);
+                        }
+                        unset($bySrc[$c]);
                     }
                 }
 
@@ -437,58 +512,122 @@ final class Optimize
                     && $step->result !== $step->value
                     && !isset($onStack[$step->result], $onStack[$step->value], $routine->owners[$step->result])
                     && !isset($changedVars[$step->result])
-                    && $isFloat($step->result) === $isFloat($step->value)
+                    && ($routine->types[$step->result] === $floatType) === ($routine->types[$step->value] === $floatType)
                 ) {
-                    $local[$step->result] = $resolve($step->value, $local);
+                    $src = $local[$step->value] ?? $step->value;
+                    if ($src !== $step->result) {
+                        $local[$step->result] = $src;
+                        $bySrc[$src][$step->result] = true;
+                    }
                 }
             }
-            if ($block->ending !== null) {
-                $block->ending = self::remapEndingReads($block->ending, $local, $resolve);
+            if ($block->ending !== null && $local !== []) {
+                $block->ending = self::remapEndingReads($block->ending, $local);
             }
         }
     }
 
-    /** Eliminates pure steps whose result is never read. */
+    /** Eliminates pure steps whose result is never read, in linear time via use counts + worklist. */
     private static function removeDead(Routine $routine, bool $isRuntime): void
     {
         $onStack = [];
-        foreach ($routine->blocks as $block) {
-            foreach ($block->steps as $step) {
+        $uses = [];
+        $writeCount = [];
+        /** @var array<int, array{int, int, Step}> Single-def pure step location per variable. */
+        $singleDef = [];
+        /** @var list<array{int, int, Step}> All pure steps (for multi-def checks). */
+        $pureDefs = [];
+
+        foreach ($routine->blocks as $bi => $block) {
+            foreach ($block->steps as $si => $step) {
                 if ($step instanceof AddressOf && $step->path === []) {
                     $onStack[$step->variable] = true;
+                }
+                foreach ($step->reads() as $v) {
+                    $uses[$v] = ($uses[$v] ?? 0) + 1;
+                }
+                $w = $step->writes();
+                if ($w !== null) {
+                    $writeCount[$w] = ($writeCount[$w] ?? 0) + 1;
+                    if (self::isPure($step, $isRuntime)) {
+                        $pureDefs[] = [$bi, $si, $step];
+                        if ($writeCount[$w] === 1) {
+                            $singleDef[$w] = [$bi, $si, $step];
+                        } else {
+                            unset($singleDef[$w]);
+                        }
+                    } else {
+                        unset($singleDef[$w]);
+                    }
+                }
+            }
+            foreach ($block->ending?->reads() ?? [] as $v) {
+                $uses[$v] = ($uses[$v] ?? 0) + 1;
+            }
+        }
+
+        $removed = [];
+        $worklist = [];
+        foreach ($pureDefs as [$bi, $si, $step]) {
+            $w = $step->writes();
+            if ($w !== null && !isset($uses[$w]) && !isset($onStack[$w])) {
+                $removed[$bi][$si] = true;
+                $worklist[] = $step;
+            }
+        }
+        if ($worklist === []) {
+            return;
+        }
+
+        // If multi-def pure steps exist, group them so cascading dead multi-defs are caught too.
+        $multiDef = null;
+        while ($worklist !== []) {
+            $dead = array_pop($worklist);
+            foreach ($dead->reads() as $v) {
+                if (!isset($uses[$v])) {
+                    continue;
+                }
+                $left = --$uses[$v];
+                if ($left > 0 || isset($onStack[$v])) {
+                    continue;
+                }
+                unset($uses[$v]);
+                if (isset($singleDef[$v])) {
+                    [$bi, $si, $def] = $singleDef[$v];
+                    if (!isset($removed[$bi][$si])) {
+                        $removed[$bi][$si] = true;
+                        $worklist[] = $def;
+                    }
+                } elseif (($writeCount[$v] ?? 0) > 1) {
+                    if ($multiDef === null) {
+                        $multiDef = [];
+                        foreach ($pureDefs as [$bi, $si, $def]) {
+                            $dw = $def->writes();
+                            if ($dw !== null && ($writeCount[$dw] ?? 0) > 1) {
+                                $multiDef[$dw][] = [$bi, $si, $def];
+                            }
+                        }
+                    }
+                    foreach ($multiDef[$v] ?? [] as [$bi, $si, $def]) {
+                        if (!isset($removed[$bi][$si])) {
+                            $removed[$bi][$si] = true;
+                            $worklist[] = $def;
+                        }
+                    }
                 }
             }
         }
 
-        do {
-            $used = $onStack;
-            foreach ($routine->blocks as $block) {
-                foreach ($block->steps as $step) {
-                    foreach ($step->reads() as $v) {
-                        $used[$v] = true;
-                    }
-                }
-                foreach ($block->ending?->reads() ?? [] as $v) {
-                    $used[$v] = true;
-                }
-            }
-
-            $removed = false;
-            foreach ($routine->blocks as $block) {
-                $kept = [];
-                foreach ($block->steps as $step) {
-                    $w = $step->writes();
-                    if ($w !== null && !isset($used[$w]) && self::isPure($step, $isRuntime)) {
-                        $removed = true;
-                        continue;
-                    }
+        foreach ($removed as $bi => $deadSteps) {
+            $block = $routine->blocks[$bi];
+            $kept = [];
+            foreach ($block->steps as $si => $step) {
+                if (!isset($deadSteps[$si])) {
                     $kept[] = $step;
                 }
-                if (count($kept) !== count($block->steps)) {
-                    $block->steps = $kept;
-                }
             }
-        } while ($removed);
+            $block->steps = $kept;
+        }
     }
 
     private static function isPure(Step $step, bool $isRuntime): bool
@@ -829,31 +968,28 @@ final class Optimize
         };
     }
 
-    /**
-     * @param array<int, int> $map
-     * @param \Closure(int, array<int, int>): int $r
-     */
-    private static function remapStepReads(Step $step, array $map, \Closure $r): Step
+    /** @param array<int, int> $map */
+    private static function remapStepReads(Step $step, array $map): Step
     {
         if ($map === []) {
             return $step;
         }
 
         return match (true) {
-            $step instanceof Copy => ($v = $r($step->value, $map)) === $step->value ? $step : new Copy($step->result, $v, $step->replaces),
-            $step instanceof Calculate => self::remapBinary($step, $r($step->left, $map), $r($step->right, $map)),
-            $step instanceof Compare => self::remapCompare($step, $r($step->left, $map), $r($step->right, $map)),
-            $step instanceof ToInt => ($v = $r($step->value, $map)) === $step->value ? $step : new ToInt($step->result, $v, $step->position),
-            $step instanceof Call => self::remapCall($step, $map, $r),
-            $step instanceof CallValue => self::remapCallValue($step, $map, $r),
-            $step instanceof Build => self::remapBuild($step, $map, $r),
-            $step instanceof BuildOwned => self::remapBuildOwned($step, $map, $r),
-            $step instanceof Load => ($a = $r($step->address, $map)) === $step->address ? $step : new Load($step->result, $a, $step->offset, $step->variant),
-            $step instanceof LoadItem => self::remapLoadItem($step, $r($step->list, $map), $r($step->index, $map)),
-            $step instanceof Store => self::remapStore($step, $r($step->address, $map), $r($step->value, $map)),
-            $step instanceof AddressOf => self::remapAddressOf($step, $map, $r),
-            $step instanceof PrintValue => ($v = $r($step->value, $map)) === $step->value ? $step : new PrintValue($v, $step->type),
-            $step instanceof Release => ($m = $r($step->mark, $map)) === $step->mark ? $step : new Release($m),
+            $step instanceof Copy => ($v = $map[$step->value] ?? $step->value) === $step->value ? $step : new Copy($step->result, $v, $step->replaces),
+            $step instanceof Calculate => self::remapBinary($step, $map[$step->left] ?? $step->left, $map[$step->right] ?? $step->right),
+            $step instanceof Compare => self::remapCompare($step, $map[$step->left] ?? $step->left, $map[$step->right] ?? $step->right),
+            $step instanceof ToInt => ($v = $map[$step->value] ?? $step->value) === $step->value ? $step : new ToInt($step->result, $v, $step->position),
+            $step instanceof Call => self::remapCall($step, $map),
+            $step instanceof CallValue => self::remapCallValue($step, $map),
+            $step instanceof Build => self::remapBuild($step, $map),
+            $step instanceof BuildOwned => self::remapBuildOwned($step, $map),
+            $step instanceof Load => ($a = $map[$step->address] ?? $step->address) === $step->address ? $step : new Load($step->result, $a, $step->offset, $step->variant),
+            $step instanceof LoadItem => self::remapLoadItem($step, $map[$step->list] ?? $step->list, $map[$step->index] ?? $step->index),
+            $step instanceof Store => self::remapStore($step, $map[$step->address] ?? $step->address, $map[$step->value] ?? $step->value),
+            $step instanceof AddressOf => self::remapAddressOf($step, $map),
+            $step instanceof PrintValue => ($v = $map[$step->value] ?? $step->value) === $step->value ? $step : new PrintValue($v, $step->type),
+            $step instanceof Release => ($m = $map[$step->mark] ?? $step->mark) === $step->mark ? $step : new Release($m),
             default => $step,
         };
     }
@@ -879,12 +1015,12 @@ final class Optimize
     }
 
     /** @param array<int, int> $map */
-    private static function remapCall(Call $step, array $map, \Closure $r): Call
+    private static function remapCall(Call $step, array $map): Call
     {
         $changed = false;
         $args = [];
         foreach ($step->arguments as $a) {
-            $na = $r($a, $map);
+            $na = $map[$a] ?? $a;
             $changed = $changed || $na !== $a;
             $args[] = $na;
         }
@@ -893,13 +1029,13 @@ final class Optimize
     }
 
     /** @param array<int, int> $map */
-    private static function remapCallValue(CallValue $step, array $map, \Closure $r): CallValue
+    private static function remapCallValue(CallValue $step, array $map): CallValue
     {
-        $fn = $r($step->function, $map);
+        $fn = $map[$step->function] ?? $step->function;
         $changed = $fn !== $step->function;
         $args = [];
         foreach ($step->arguments as $a) {
-            $na = $r($a, $map);
+            $na = $map[$a] ?? $a;
             $changed = $changed || $na !== $a;
             $args[] = $na;
         }
@@ -908,12 +1044,12 @@ final class Optimize
     }
 
     /** @param array<int, int> $map */
-    private static function remapBuild(Build $step, array $map, \Closure $r): Build
+    private static function remapBuild(Build $step, array $map): Build
     {
         $changed = false;
         $values = [];
         foreach ($step->values as $v) {
-            $nv = $r($v, $map);
+            $nv = $map[$v] ?? $v;
             $changed = $changed || $nv !== $v;
             $values[] = $nv;
         }
@@ -922,12 +1058,12 @@ final class Optimize
     }
 
     /** @param array<int, int> $map */
-    private static function remapBuildOwned(BuildOwned $step, array $map, \Closure $r): BuildOwned
+    private static function remapBuildOwned(BuildOwned $step, array $map): BuildOwned
     {
         $changed = false;
         $values = [];
         foreach ($step->values as $v) {
-            $nv = $r($v, $map);
+            $nv = $map[$v] ?? $v;
             $changed = $changed || $nv !== $v;
             $values[] = $nv;
         }
@@ -936,17 +1072,17 @@ final class Optimize
     }
 
     /** @param array<int, int> $map */
-    private static function remapAddressOf(AddressOf $step, array $map, \Closure $r): AddressOf
+    private static function remapAddressOf(AddressOf $step, array $map): AddressOf
     {
         if ($step->path === []) {
             return $step;
         }
-        $var = $r($step->variable, $map);
+        $var = $map[$step->variable] ?? $step->variable;
         $changed = $var !== $step->variable;
         $path = [];
         foreach ($step->path as $p) {
             if (is_array($p)) {
-                $ni = $r($p[0], $map);
+                $ni = $map[$p[0]] ?? $p[0];
                 $changed = $changed || $ni !== $p[0];
                 $path[] = [$ni, $p[1]];
             } else {
@@ -957,21 +1093,18 @@ final class Optimize
         return $changed ? new AddressOf($step->result, $var, $path) : $step;
     }
 
-    /**
-     * @param array<int, int> $map
-     * @param \Closure(int, array<int, int>): int $r
-     */
-    private static function remapEndingReads(Ending $ending, array $map, \Closure $r): Ending
+    /** @param array<int, int> $map */
+    private static function remapEndingReads(Ending $ending, array $map): Ending
     {
         if ($map === []) {
             return $ending;
         }
 
         return match (true) {
-            $ending instanceof Branch => ($c = $r($ending->condition, $map)) === $ending->condition ? $ending : new Branch($c, $ending->then, $ending->else),
-            $ending instanceof BranchCompare => self::remapBranchCompare($ending, $r($ending->left, $map), $r($ending->right, $map)),
-            $ending instanceof ReturnValue => ($ending->value === null || ($v = $r($ending->value, $map)) === $ending->value) ? $ending : new ReturnValue($v),
-            $ending instanceof Stop => ($t = $r($ending->text, $map)) === $ending->text ? $ending : new Stop($t, $ending->position),
+            $ending instanceof Branch => ($c = $map[$ending->condition] ?? $ending->condition) === $ending->condition ? $ending : new Branch($c, $ending->then, $ending->else),
+            $ending instanceof BranchCompare => self::remapBranchCompare($ending, $map[$ending->left] ?? $ending->left, $map[$ending->right] ?? $ending->right),
+            $ending instanceof ReturnValue => ($ending->value === null || ($v = $map[$ending->value] ?? $ending->value) === $ending->value) ? $ending : new ReturnValue($v),
+            $ending instanceof Stop => ($t = $map[$ending->text] ?? $ending->text) === $ending->text ? $ending : new Stop($t, $ending->position),
             default => $ending,
         };
     }
@@ -1283,45 +1416,68 @@ final class Optimize
         if ($count === 0) {
             return false;
         }
-
-        $blockIndex = [];
+        // Skip trivial routines where no CSE or AddressOf folding can happen.
+        $hasCandidate = false;
+        $totalSteps = 0;
         $onStack = [];
-        foreach ($blocks as $i => $block) {
-            $blockIndex[$block->number] = $i;
+        foreach ($blocks as $block) {
+            $totalSteps += count($block->steps);
             foreach ($block->steps as $step) {
-                if ($step instanceof AddressOf && $step->path === []) {
-                    $onStack[$step->variable] = true;
+                if ($step instanceof AddressOf) {
+                    if ($step->path === []) {
+                        $onStack[$step->variable] = true;
+                    } else {
+                        $hasCandidate = true;
+                    }
+                } elseif (!$hasCandidate && ($step instanceof Calculate || $step instanceof Compare || $step instanceof LoadItem || $step instanceof Load || ($step instanceof Call && isset(self::PURE_RAW_CSE[$step->function])))) {
+                    $hasCandidate = true;
                 }
             }
         }
+        if (!$hasCandidate || $totalSteps < 3) {
+            return false;
+        }
 
-        // Count incoming edges per block (entry block 0 has an implicit external predecessor).
-        $predCount = array_fill(0, $count, 0);
-        $predCount[0] = 1;
+        $blockIndex = [];
+        $predCount = [];
         $uniquePred = [];
-        foreach ($blocks as $i => $block) {
-            foreach ($block->ending?->targets() ?? [] as $target) {
-                $ti = $blockIndex[$target->number] ?? -1;
-                if ($ti >= 0) {
-                    $predCount[$ti]++;
-                    $uniquePred[$ti] = $i;
+        if ($count > 1) {
+            foreach ($blocks as $i => $block) {
+                $blockIndex[$block->number] = $i;
+            }
+            $predCount = array_fill(0, $count, 0);
+            $predCount[0] = 1;
+            foreach ($blocks as $i => $block) {
+                foreach ($block->ending?->targets() ?? [] as $target) {
+                    $ti = $blockIndex[$target->number] ?? -1;
+                    if ($ti >= 0) {
+                        $predCount[$ti]++;
+                        $uniquePred[$ti] = $i;
+                    }
                 }
             }
         }
 
         $outPure = [];
+        $outPureByVar = [];
         $outMem = [];
+        $outMemByVar = [];
         $outAddr = [];
+        $outAddrByBase = [];
         $changed = false;
+        $floatType = Type::float();
 
         foreach ($blocks as $i => $block) {
-            if ($predCount[$i] === 1 && isset($uniquePred[$i]) && $uniquePred[$i] < $i) {
+            if (($predCount[$i] ?? 0) === 1 && isset($uniquePred[$i]) && $uniquePred[$i] < $i) {
                 $p = $uniquePred[$i];
                 $pure = $outPure[$p] ?? [];
+                $pureByVar = $outPureByVar[$p] ?? [];
                 $mem = $outMem[$p] ?? [];
+                $memByVar = $outMemByVar[$p] ?? [];
                 $addrOff = $outAddr[$p] ?? [];
+                $addrByBase = $outAddrByBase[$p] ?? [];
             } else {
-                $pure = $mem = $addrOff = [];
+                $pure = $pureByVar = $mem = $memByVar = $addrOff = $addrByBase = [];
             }
 
             foreach ($block->steps as $si => $step) {
@@ -1347,7 +1503,6 @@ final class Optimize
                     && count($step->path) >= 2
                     && is_array($step->path[0])
                 ) {
-                    // Reuse an already-loaded list element `LoadItem(var, idx)` to skip bounds check & indirection.
                     $itemKey = "I:{$step->variable}:{$step->path[0][0]}";
                     if (isset($mem[$itemKey])) {
                         $step = new AddressOf($step->result, $mem[$itemKey][0], array_slice($step->path, 1));
@@ -1359,65 +1514,93 @@ final class Optimize
                 // 2. Check CSE hit before invalidating written value.
                 $w = $step->writes();
                 $canReplace = $w !== null && !isset($onStack[$w], $routine->owners[$w]);
-                $pureKey = $canReplace ? self::pureKey($step, $routine) : null;
-                if ($pureKey !== null && isset($pure[$pureKey])) {
-                    $cached = $pure[$pureKey][0];
-                    if ($cached !== $w && ($routine->types[$cached] === Type::float()) === ($routine->types[$w] === Type::float())) {
-                        $block->steps[$si] = $step = new Copy($w, $cached);
-                        $changed = true;
-                    }
-                } elseif ($canReplace && $step instanceof LoadItem) {
-                    $memKey = "I:{$step->list}:{$step->index}";
-                    if (isset($mem[$memKey])) {
-                        $cached = $mem[$memKey][0];
-                        if ($cached !== $w && ($routine->types[$cached] === Type::float()) === ($routine->types[$w] === Type::float())) {
-                            $block->steps[$si] = $step = new Copy($w, $cached);
-                            $changed = true;
+                $pureKey = null;
+                if ($canReplace) {
+                    if ($step instanceof Calculate || $step instanceof Compare || ($step instanceof Call && isset(self::PURE_RAW_CSE[$step->function]))) {
+                        $pureKey = self::pureKey($step, $routine);
+                        if ($pureKey !== null && isset($pure[$pureKey])) {
+                            $cached = $pure[$pureKey];
+                            if ($cached !== $w && ($routine->types[$cached] === $floatType) === ($routine->types[$w] === $floatType)) {
+                                $block->steps[$si] = $step = new Copy($w, $cached);
+                                $changed = true;
+                            }
                         }
-                    }
-                } elseif ($canReplace && $step instanceof Load && $step->variant === null) {
-                    $memKey = "L:{$step->address}:{$step->offset}";
-                    if (isset($mem[$memKey])) {
-                        $cached = $mem[$memKey][0];
-                        if ($cached !== $w && ($routine->types[$cached] === Type::float()) === ($routine->types[$w] === Type::float())) {
-                            $block->steps[$si] = $step = new Copy($w, $cached);
-                            $changed = true;
+                    } elseif ($step instanceof LoadItem) {
+                        $memKey = "I:{$step->list}:{$step->index}";
+                        if (isset($mem[$memKey])) {
+                            $cached = $mem[$memKey][0];
+                            if ($cached !== $w && ($routine->types[$cached] === $floatType) === ($routine->types[$w] === $floatType)) {
+                                $block->steps[$si] = $step = new Copy($w, $cached);
+                                $changed = true;
+                            }
+                        }
+                    } elseif ($step instanceof Load && $step->variant === null) {
+                        $memKey = "L:{$step->address}:{$step->offset}";
+                        if (isset($mem[$memKey])) {
+                            $cached = $mem[$memKey][0];
+                            if ($cached !== $w && ($routine->types[$cached] === $floatType) === ($routine->types[$w] === $floatType)) {
+                                $block->steps[$si] = $step = new Copy($w, $cached);
+                                $changed = true;
+                            }
                         }
                     }
                 }
 
-                // 3. Invalidate affected entries on writes / memory mutations.
-                $w = $step->writes();
+                // 3. O(1)-amortized invalidation via reverse maps.
                 $c = $step instanceof Duplicate ? $step->value : ($step instanceof Store ? null : $step->changes());
-                if ($w !== null || $c !== null) {
-                    foreach ($pure as $k => [$res, $ops]) {
-                        if ($res === $w || $res === $c || ($w !== null && in_array($w, $ops, true)) || ($c !== null && in_array($c, $ops, true))) {
+                if ($w !== null) {
+                    if (isset($pureByVar[$w])) {
+                        foreach ($pureByVar[$w] as $k => $_) {
                             unset($pure[$k]);
                         }
+                        unset($pureByVar[$w]);
                     }
-                    foreach ($mem as $k => [$res, $ops]) {
-                        if ($res === $w || $res === $c || ($w !== null && in_array($w, $ops, true)) || ($c !== null && in_array($c, $ops, true))) {
+                    if (isset($memByVar[$w])) {
+                        foreach ($memByVar[$w] as $k => $_) {
                             unset($mem[$k]);
                         }
+                        unset($memByVar[$w]);
                     }
-                    foreach ($addrOff as $a => [$base, $off]) {
-                        if ($a === $w || $a === $c || $base === $w || $base === $c) {
+                    unset($addrOff[$w]);
+                    if (isset($addrByBase[$w])) {
+                        foreach ($addrByBase[$w] as $a => $_) {
                             unset($addrOff[$a]);
                         }
+                        unset($addrByBase[$w]);
+                    }
+                }
+                if ($c !== null && $c !== $w) {
+                    if (isset($pureByVar[$c])) {
+                        foreach ($pureByVar[$c] as $k => $_) {
+                            unset($pure[$k]);
+                        }
+                        unset($pureByVar[$c]);
+                    }
+                    if (isset($memByVar[$c])) {
+                        foreach ($memByVar[$c] as $k => $_) {
+                            unset($mem[$k]);
+                        }
+                        unset($memByVar[$c]);
+                    }
+                    unset($addrOff[$c]);
+                    if (isset($addrByBase[$c])) {
+                        foreach ($addrByBase[$c] as $a => $_) {
+                            unset($addrOff[$a]);
+                        }
+                        unset($addrByBase[$c]);
                     }
                 }
                 if ($step instanceof Store) {
                     if ($isRuntime) {
-                        $mem = [];
-                    } else {
+                        $mem = $memByVar = [];
+                    } elseif ($mem !== []) {
                         $valType = $routine->types[$step->value];
                         $storeAddrType = $routine->types[$step->address];
                         $isStructField = $storeAddrType->isStruct;
-                        foreach ($mem as $k => [$res, $ops, $type, $loadAddrType, $loadOff]) {
+                        foreach ($mem as $k => [$res, $type, $loadAddrType, $loadOff]) {
                             if ($type !== $valType) {
                                 continue;
                             }
-                            // A store to field offset K of struct S cannot alias a list LoadItem or a different field offset of S.
                             if ($isStructField && ($loadAddrType === null || ($loadAddrType === $storeAddrType && $loadOff !== $step->offset))) {
                                 continue;
                             }
@@ -1431,42 +1614,67 @@ final class Optimize
                     || $step instanceof PrintValue
                     || ($step instanceof Call && !isset(self::PURE_RAW_CSE[$step->function]))
                 ) {
-                    $mem = [];
+                    $mem = $memByVar = [];
                 }
 
                 // 4. Record newly available expressions / loads / address offsets.
-                if ($w !== null && !isset($onStack[$w], $routine->owners[$w])) {
-                    $ops = $step->reads();
-                    $hasStackOp = false;
-                    foreach ($ops as $op) {
-                        if (isset($onStack[$op])) {
-                            $hasStackOp = true;
-                            break;
+                if ($canReplace) {
+                    if ($pureKey !== null && !$step instanceof Copy) {
+                        $ops = $step->reads();
+                        $ok = true;
+                        foreach ($ops as $op) {
+                            if (isset($onStack[$op])) {
+                                $ok = false;
+                                break;
+                            }
                         }
-                    }
-                    if (!$hasStackOp) {
-                        if ($pureKey !== null && !$step instanceof Copy) {
-                            $pure[$pureKey] = [$w, $ops];
-                        } elseif ($step instanceof LoadItem) {
-                            $mem["I:{$step->list}:{$step->index}"] = [$w, $ops, $routine->types[$w], null, -1];
-                        } elseif ($step instanceof Load && $step->variant === null) {
-                            $addrType = $routine->types[$step->address];
-                            $mem["L:{$step->address}:{$step->offset}"] = [$w, $ops, $routine->types[$w], $addrType->isStruct ? $addrType : null, $step->offset];
-                        } elseif (
-                            $step instanceof AddressOf
-                            && count($step->path) === 1
-                            && is_int($step->path[0])
-                            && !isset($onStack[$step->variable])
-                        ) {
-                            $addrOff[$w] = [$step->variable, 8 * $step->path[0]];
+                        if ($ok) {
+                            $pure[$pureKey] = $w;
+                            $pureByVar[$w][$pureKey] = true;
+                            foreach ($ops as $op) {
+                                $pureByVar[$op][$pureKey] = true;
+                            }
                         }
+                    } elseif ($step instanceof LoadItem && !isset($onStack[$step->list], $onStack[$step->index])) {
+                        $mk = "I:{$step->list}:{$step->index}";
+                        $mem[$mk] = [$w, $routine->types[$w], null, -1];
+                        $memByVar[$w][$mk] = $memByVar[$step->list][$mk] = $memByVar[$step->index][$mk] = true;
+                    } elseif ($step instanceof Load && $step->variant === null && !isset($onStack[$step->address])) {
+                        $addrType = $routine->types[$step->address];
+                        $mk = "L:{$step->address}:{$step->offset}";
+                        $mem[$mk] = [$w, $routine->types[$w], $addrType->isStruct ? $addrType : null, $step->offset];
+                        $memByVar[$w][$mk] = $memByVar[$step->address][$mk] = true;
+                    } elseif (
+                        $step instanceof AddressOf
+                        && count($step->path) === 1
+                        && is_int($step->path[0])
+                        && !isset($onStack[$step->variable])
+                    ) {
+                        $addrOff[$w] = [$step->variable, 8 * $step->path[0]];
+                        $addrByBase[$step->variable][$w] = true;
                     }
                 }
             }
 
-            $outPure[$i] = $pure;
-            $outMem[$i] = $mem;
-            $outAddr[$i] = $addrOff;
+            // Only save outgoing tables if some successor has this block as its unique predecessor.
+            if ($count > 1) {
+                $save = false;
+                foreach ($block->ending?->targets() ?? [] as $target) {
+                    $ti = $blockIndex[$target->number] ?? -1;
+                    if ($ti > $i && $predCount[$ti] === 1) {
+                        $save = true;
+                        break;
+                    }
+                }
+                if ($save) {
+                    $outPure[$i] = $pure;
+                    $outPureByVar[$i] = $pureByVar;
+                    $outMem[$i] = $mem;
+                    $outMemByVar[$i] = $memByVar;
+                    $outAddr[$i] = $addrOff;
+                    $outAddrByBase[$i] = $addrByBase;
+                }
+            }
         }
 
         return $changed;
@@ -1534,7 +1742,6 @@ final class Optimize
         usort($loops, static fn(array $a, array $b): int => ($a[2] - $a[1]) <=> ($b[2] - $b[1]));
 
         $changed = false;
-        $identity = static fn(int $v, array $m): int => $m[$v] ?? $v;
 
         foreach ($loops as [, $from, $to]) {
             if ($from >= $to || !isset($blocks[$from])) {
@@ -1612,10 +1819,10 @@ final class Optimize
             if ($promoteMap !== []) {
                 for ($bi = $from; $bi < $to; $bi++) {
                     foreach ($blocks[$bi]->steps as $si => $step) {
-                        $blocks[$bi]->steps[$si] = self::remapStepReads($step, $promoteMap, $identity);
+                        $blocks[$bi]->steps[$si] = self::remapStepReads($step, $promoteMap);
                     }
                     if ($blocks[$bi]->ending !== null) {
-                        $blocks[$bi]->ending = self::remapEndingReads($blocks[$bi]->ending, $promoteMap, $identity);
+                        $blocks[$bi]->ending = self::remapEndingReads($blocks[$bi]->ending, $promoteMap);
                     }
                 }
             }

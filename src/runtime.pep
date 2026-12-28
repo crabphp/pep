@@ -95,8 +95,20 @@ fn @class_size(class: int): int { @double(32, class) }
 // each size.
 
 fn @own(size: int): int {
-    let class = @size_class(size)
     let heap = @get(1)
+    if CHECKING == 0 && size <= 32 {
+        let free = @load(heap + 64)
+        if free != 0 {
+            @store(heap + 64, @load(free))
+            return free
+        }
+        let at = @load(heap)
+        let end = at + 32
+        if end > @load(heap + 16) { @no_memory() }
+        @store(heap, end)
+        return at
+    }
+    let class = @size_class(size)
     if CHECKING != 0 { @store(heap + 8, @load(heap + 8) + 1) }
     let row = heap + class * 8
     let free = @load(row + 64)
@@ -112,8 +124,13 @@ fn @own(size: int): int {
 }
 
 fn @disown(at: int, size: int) {
-    let class = @size_class(size)
     let heap = @get(1)
+    if CHECKING == 0 && size <= 32 {
+        @store(at, @load(heap + 64))
+        @store(heap + 64, at)
+        return
+    }
+    let class = @size_class(size)
     if CHECKING != 0 { @store(heap + 8, @load(heap + 8) - 1) }
     if CHECKING != 0 { @fill(at, 170, @class_size(class)) }
     if CHECKING == 1 { return }
@@ -125,9 +142,23 @@ fn @disown(at: int, size: int) {
 
 // A block for a text or list of this size, with the size it really has.
 fn @own_growing(size: int): int {
+    let heap = @get(1)
+    if CHECKING == 0 && size <= 32 {
+        let free = @load(heap + 64)
+        if free != 0 {
+            @store(heap + 64, @load(free))
+            @store(free, 32)
+            return free
+        }
+        let at = @load(heap)
+        let end = at + 32
+        if end > @load(heap + 16) { @no_memory() }
+        @store(heap, end)
+        @store(at, 32)
+        return at
+    }
     let class = @size_class(size)
     let block = @class_size(class)
-    let heap = @get(1)
     if CHECKING != 0 { @store(heap + 8, @load(heap + 8) + 1) }
     let row = heap + class * 8
     let free = @load(row + 64)
@@ -154,7 +185,26 @@ fn @copy_bytes(to: int, from: int, size: int) {
 // A text that is written in the program is there forever and never changes, so it is never copied or freed.
 fn @keep_text(text: int): int {
     if text < 17592186044416 { return text }
-    let size = 16 + @load(text + 8)
+    let length = @load(text + 8)
+    if CHECKING == 0 && length <= 16 {
+        let heap = @get(1)
+        let free = @load(heap + 64)
+        var new = free
+        if free != 0 {
+            @store(heap + 64, @load(free))
+        } else {
+            new = @load(heap)
+            let end = new + 32
+            if end > @load(heap + 16) { @no_memory() }
+            @store(heap, end)
+        }
+        @store(new, 32)
+        @store(new + 8, length)
+        if length > 0 { @store(new + 16, @load(text + 16)) }
+        if length > 8 { @store(new + 24, @load(text + 24)) }
+        return new
+    }
+    let size = 16 + length
     let new = @own_growing(size)
     @copy_bytes(new + 8, text + 8, size - 8)
     new
@@ -162,12 +212,29 @@ fn @keep_text(text: int): int {
 
 // A variable whose value has moved elsewhere holds 0, which is below that too.
 fn @free_text(text: int) {
-    if text >= 17592186044416 { @disown(text, @load(text)) }
+    if text < 17592186044416 { return }
+    let size = @load(text)
+    if CHECKING == 0 && size == 32 {
+        let heap = @get(1)
+        @store(text, @load(heap + 64))
+        @store(heap + 64, text)
+        return
+    }
+    @disown(text, size)
 }
 
 fn @copy_text(text: int): int {
     if text < 17592186044416 { return text }
-    let size = 16 + @load(text + 8)
+    let length = @load(text + 8)
+    if CHECKING == 0 && length <= 16 {
+        let new = @scratch(16 + length)
+        @store(new, 0)
+        @store(new + 8, length)
+        if length > 0 { @store(new + 16, @load(text + 16)) }
+        if length > 8 { @store(new + 24, @load(text + 24)) }
+        return new
+    }
+    let size = 16 + length
     let new = @scratch(size)
     @store(new, 0)
     @copy_bytes(new + 8, text + 8, size - 8)
@@ -1231,7 +1298,9 @@ fn @map_set_int(place: int, key: int, value: int): int {
         return 0
     }
     let hash = @shift_right(@fold(@xor(key, @get(7)), @get(8)), 2)
-    var at = @load(map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8)
+    let chain = map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8
+    let head = @load(chain)
+    var at = head
     while at != 0 {
         let entry = map + at * 32
         if @load(entry + 8) == key {
@@ -1241,16 +1310,26 @@ fn @map_set_int(place: int, key: int, value: int): int {
         }
         at = @load(entry + 24)
     }
-    if @load(map + 16) == room {
-        let next = @map_next_room(map)
-        let larger = @own_growing(@map_size(next))
-        @map_clear(larger, next)
-        @map_move(map, larger)
-        @disown(map, @load(map))
-        @store(place, larger)
-        map = larger
+    let used = @load(map + 16)
+    if used < room {
+        let nextAt = used + 1
+        @store(map + 16, nextAt)
+        @store(map + 8, @load(map + 8) + 1)
+        let entry = map + nextAt * 32
+        @store(entry, hash)
+        @store(entry + 8, key)
+        @store(entry + 16, value)
+        @store(entry + 24, head)
+        @store(chain, nextAt)
+        return 0
     }
-    @map_add(map, hash, key, value)
+    let next = @map_next_room(map)
+    let larger = @own_growing(@map_size(next))
+    @map_clear(larger, next)
+    @map_move(map, larger)
+    @disown(map, @load(map))
+    @store(place, larger)
+    @map_add(larger, hash, key, value)
     0
 }
 
@@ -1298,7 +1377,9 @@ fn @map_set_text(place: int, key: int, value: int): int {
         return 0
     }
     let hash = @map_hash_text(key)
-    var at = @load(map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8)
+    let chain = map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8
+    let head = @load(chain)
+    var at = head
     while at != 0 {
         let entry = map + at * 32
         if @load(entry) == hash {
@@ -1312,16 +1393,74 @@ fn @map_set_text(place: int, key: int, value: int): int {
         at = @load(entry + 24)
     }
     let own = @keep_text(key)
-    if @load(map + 16) == room {
-        let next = @map_next_room(map)
-        let larger = @own_growing(@map_size(next))
-        @map_clear(larger, next)
-        @map_move(map, larger)
-        @disown(map, @load(map))
-        @store(place, larger)
-        map = larger
+    let used = @load(map + 16)
+    if used < room {
+        let nextAt = used + 1
+        @store(map + 16, nextAt)
+        @store(map + 8, @load(map + 8) + 1)
+        let entry = map + nextAt * 32
+        @store(entry, hash)
+        @store(entry + 8, own)
+        @store(entry + 16, value)
+        @store(entry + 24, head)
+        @store(chain, nextAt)
+        return 0
     }
-    @map_add(map, hash, own, value)
+    let next = @map_next_room(map)
+    let larger = @own_growing(@map_size(next))
+    @map_clear(larger, next)
+    @map_move(map, larger)
+    @disown(map, @load(map))
+    @store(place, larger)
+    @map_add(larger, hash, own, value)
+    0
+}
+
+// Finds and unlinks an entry in one pass, returning its address (with key/value still readable) or 0.
+fn @map_take_int(map: int, key: int): int {
+    let room = @load(map + 24)
+    if room == 0 { return 0 }
+    let hash = @shift_right(@fold(@xor(key, @get(7)), @get(8)), 2)
+    var link = map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8
+    var at = @load(link)
+    while at != 0 {
+        let entry = map + at * 32
+        if @load(entry + 8) == key {
+            @store(link, @load(entry + 24))
+            @store(entry, -1)
+            let left = @load(map + 8) - 1
+            @store(map + 8, left)
+            if left == 0 { @store(map + 16, 0) }
+            return entry
+        }
+        link = entry + 24
+        at = @load(link)
+    }
+    0
+}
+
+fn @map_take_text(map: int, key: int): int {
+    let room = @load(map + 24)
+    if room == 0 { return 0 }
+    let hash = @map_hash_text(key)
+    var link = map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8
+    var at = @load(link)
+    while at != 0 {
+        let entry = map + at * 32
+        if @load(entry) == hash {
+            let other = @load(entry + 8)
+            if other == key || @same_text(other, key) == 1 {
+                @store(link, @load(entry + 24))
+                @store(entry, -1)
+                let left = @load(map + 8) - 1
+                @store(map + 8, left)
+                if left == 0 { @store(map + 16, 0) }
+                return entry
+            }
+        }
+        link = entry + 24
+        at = @load(link)
+    }
     0
 }
 

@@ -62,22 +62,22 @@ fn @mysql_given(sql: int, all: int): int {
 }
 
 // Anywhere but in `in (?)` a list is JSON. All of them are called by their address, with three words.
-fn @mysql_ints(list: int, _: int, _2: int): int {
+fn @mysql_ints(list: int, _: int, _: int): int {
     let values: list<int> = @value(list)
     @word(json.write(values))
 }
 
-fn @mysql_floats(list: int, _: int, _2: int): int {
+fn @mysql_floats(list: int, _: int, _: int): int {
     let values: list<float> = @value(list)
     @word(json.write(values))
 }
 
-fn @mysql_bools(list: int, _: int, _2: int): int {
+fn @mysql_bools(list: int, _: int, _: int): int {
     let values: list<bool> = @value(list)
     @word(json.write(values))
 }
 
-fn @mysql_texts(list: int, _: int, _2: int): int {
+fn @mysql_texts(list: int, _: int, _: int): int {
     let values: list<string> = @value(list)
     @word(json.write(values))
 }
