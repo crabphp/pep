@@ -85,7 +85,7 @@ register_shutdown_function(static function () use ($server, $directory): void {
         proc_terminate($server);
         usleep(200_000);
     }
-    exec('rm -r ' . escapeshellarg($directory));
+    exec('rm -rf ' . escapeshellarg($directory));
 });
 for ($try = 0; $try < 100 && !@fsockopen('127.0.0.1', PORT); $try++) {
     usleep(20_000);

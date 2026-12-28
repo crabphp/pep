@@ -29,7 +29,7 @@ register_shutdown_function(static function () use ($directory, $parent): void {
         posix_kill($child, SIGTERM);
         pcntl_waitpid($child, $status);
     }
-    exec('rm -r ' . escapeshellarg($directory));
+    exec('rm -rf ' . escapeshellarg($directory));
 });
 
 function same(string $name, mixed $expected, mixed $actual): void

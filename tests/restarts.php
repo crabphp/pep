@@ -213,7 +213,7 @@ register_shutdown_function(static function () use ($directory, &$running): void 
             proc_terminate($process);
         }
     }
-    exec('rm -r ' . escapeshellarg($directory));
+    exec('rm -rf ' . escapeshellarg($directory));
 });
 
 $source = <<<'PEP'

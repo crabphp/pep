@@ -455,7 +455,7 @@ $listener = stream_socket_server('tcp://127.0.0.1:0');
 $directory = '/dev/shm/peptest-fuzz-' . bin2hex(random_bytes(6));
 mkdir($directory, 0o700);
 register_shutdown_function(static function () use ($directory): void {
-    exec('rm -r ' . escapeshellarg($directory));
+    exec('rm -rf ' . escapeshellarg($directory));
 });
 $compiler = new Compiler(str_replace('ADDRESS', (string) stream_socket_get_name($listener, false), PROGRAM), 'fuzz.pep');
 foreach ([1, 2] as $checking) {

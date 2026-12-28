@@ -257,7 +257,7 @@ $running = $ports = $workers = [];
 foreach ($both as $name => $words) {
     $program = (new Compiler(str_replace('DIRECTORY', $directory, strtr($source, $words)), 'fuzz.pep'))->with($seed % 2 + 1, false)->compile();
     if (is_array($program)) {
-        exec('rm -r ' . escapeshellarg($directory));
+        exec('rm -rf ' . escapeshellarg($directory));
         exit("fuzz.pep:{$program[0]->position->line}: {$program[0]->getMessage()}\n");
     }
     file_put_contents("{$directory}/{$name}", $program);
@@ -271,7 +271,7 @@ register_shutdown_function(static function () use (&$running, $directory): void 
     foreach ($running as $process) {
         proc_close($process);
     }
-    exec('rm -r ' . escapeshellarg($directory));
+    exec('rm -rf ' . escapeshellarg($directory));
 });
 /** @return list<int> */
 $children = static fn(string $name): array => array_map(intval(...), array_filter(explode(' ', trim((string) @file_get_contents('/proc/' . ($id = proc_get_status($running[$name])['pid']) . "/task/{$id}/children")))));

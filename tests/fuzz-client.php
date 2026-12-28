@@ -105,7 +105,7 @@ $client = proc_open(['taskset', '-c', processors(), "{$directory}/client"], [1 =
 register_shutdown_function(static function () use ($client, $directory): void {
     proc_get_status($client)['running'] && proc_terminate($client);
     proc_close($client);
-    exec('rm -r ' . escapeshellarg($directory));
+    exec('rm -rf ' . escapeshellarg($directory));
 });
 stream_set_timeout($pipes[1], 10);
 $wrong = $number = 0;

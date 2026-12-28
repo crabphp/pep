@@ -199,7 +199,7 @@ modes('files of bytes', str_replace('DIR', $directory, <<<'PEP'
     TEXT);
 
 same('the copy', $bytes . strrev($bytes) . "\0\xFF", file_get_contents("{$directory}/copy"));
-exec('rm -r ' . escapeshellarg($directory) . '/new-*');
+exec('rm -rf ' . escapeshellarg($directory) . '/new-*');
 
 // Mistakes while running.
 foreach ([
