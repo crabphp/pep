@@ -634,7 +634,8 @@ final class Generator
         $this->move($register, $step->left);
         if ($by !== null) {
             if ($step->operator === Operator::Multiply && ($this->inRuntime() || $step->unchecked) && $by > 0 && ($by & ($by - 1)) === 0) {
-                $shift = strlen(decbin($by - 1));
+                // 1 is 2 to the power of 0: nothing to shift.
+                $shift = $by === 1 ? 0 : strlen(decbin($by - 1));
                 if ($shift > 0) {
                     $this->assembler->registers('C1', 4, $register); // shl register, shift
                     $this->assembler->emit(sprintf('%02X', $shift));

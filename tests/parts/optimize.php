@@ -658,6 +658,28 @@ compareOpt('an item that is read after the counter went on', <<<'PEP'
     print(go([1, 2, 3]))
     PEP, 'There is no place 3 in this list, whose `len` is 3.', "1\n5\n11\n");
 
+modes('a value that nobody takes, in every round of a long loop, does not stay in memory', <<<'PEP'
+    struct Big { a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int }
+    fn make(): string { "x".repeat(500) }
+    fn big(i: int): Big { Big { a: i, b: i, c: i, d: i, e: i, f: i, g: i, h: i } }
+    fn go(by: fn(int): Big) {
+        for i in 0..600000 {
+            make()
+            by(i)
+        }
+    }
+    // A piece has less memory than a program, so it is here that keeping them shows.
+    let out = async.attempt(fn() {
+        go(big)
+        for _ in 0..600000 { make() }
+        "ok"
+    })
+    match out {
+        Done { value } -> print(value)
+        Mistake { message } -> print(message)
+    }
+    PEP, "ok\n");
+
 // 6. PEP_NO_OPTIMIZE environment switch disables optimization cleanly.
 putenv('PEP_NO_OPTIMIZE=1');
 try {

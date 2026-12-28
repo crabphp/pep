@@ -37,3 +37,18 @@ same('looking through less than nothing', ["0 0 0\n0 0 0\n3 3 3\n", '', 0], raw(
     for i in 0..64 { @store_byte(place + i, 97) }
     for length in [-1, -9223372036854775807, 3] { print("{@find_byte(place, 98, length)} {@find_control(place, length)} {@find_escape(place, length)}") }
     PEP));
+
+// With numbers that are known while compiling, and with those that are not; with the optimizer and without. A shift right by 1 once
+// kept only the sign, and a product with 1 was one with 2.
+foreach (['', '1'] as $switch) {
+    putenv("PEP_NO_OPTIMIZE={$switch}");
+    same("shifts right and products with a power of 2, known and not (PEP_NO_OPTIMIZE={$switch})", ["5 9223372036854775807 4611686018427387904 1 0\n5 9223372036854775807 4611686018427387904 1 0\n7 14 28 7 -7 0\n", '', 0], raw(<<<'PEP'
+        fn @known(): string { "{@shift_right(10, 1)} {@shift_right(-1, 1)} {@shift_right(-9223372036854775807 - 1, 1)} {@shift_right(-1, 63)} {@shift_right(1, 1)}" }
+        fn @shifted(a: int, b: int): int { @shift_right(a, b) }
+        fn @times(x: int): string { "{x * 1} {x * 2} {x * 4} {1 * x} {x * -1} {x * 0}" }
+        print(@known())
+        print("{@shifted(10, 1)} {@shifted(-1, 1)} {@shifted(-9223372036854775807 - 1, 1)} {@shifted(-1, 63)} {@shifted(1, 1)}")
+        print(@times(7))
+        PEP));
+}
+putenv('PEP_NO_OPTIMIZE');

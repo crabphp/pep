@@ -461,6 +461,8 @@ final class Memory
                     $step instanceof Build
                     || $step instanceof Duplicate
                     || (($step instanceof Call || $step instanceof CallValue) && $result !== null && $this->routine->types[$result]->isInMemory() && !isset($this->routine->owners[$result]))
+                    // A call whose value nobody takes can still leave it in the scratch memory of this function.
+                    || ($result === null && ($step instanceof CallValue || ($step instanceof Call && $step->function[0] !== '@')))
                 ) {
                     return true;
                 }

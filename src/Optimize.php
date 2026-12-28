@@ -360,7 +360,7 @@ final class Optimize
                     '@or' => $a | $b,
                     '@xor' => $a ^ $b,
                     '@double' => $b >= 0 && $b < 64 ? ($a << $b) : null,
-                    '@shift_right' => $b >= 0 && $b < 64 ? ($b === 0 ? $a : (($a >> $b) & ((1 << (64 - $b)) - 1))) : null,
+                    '@shift_right' => $b >= 0 && $b < 64 ? ($b === 0 ? $a : (($a >> $b) & (PHP_INT_MAX >> ($b - 1)))) : null,
                     default => null,
                 };
                 if ($value !== null) {
