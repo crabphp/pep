@@ -220,6 +220,21 @@ fn members(team: int): list<User> {
 }
 ```
 
+A value in such a text can go over several lines too, with blocks and with other texts in it. One between `"""` has its own last quotes and its own indentation.
+
+```pep
+let names = ["crab", "shrimp"]
+print("""
+    <ul>
+    {names.map(fn(name) {
+        """
+        <li>{name}</li>
+        """
+    }).join("\n")}
+    </ul>
+    """)                             // -> <ul> <li>crab</li> <li>shrimp</li> </ul>
+```
+
 `.len` counts bytes, so `"é".len` is 2. `.charLen` counts characters.
 
 ```pep

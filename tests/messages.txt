@@ -590,6 +590,42 @@ print($x)
 2:8 The `{` in this text has no `}`. For a plain brace write `\{`.
 Write: \{
 ====
+fn first(name: string): string {
+    """
+    <p>{name</p>
+    """
+}
+fn second(name: string): string {
+    """
+    <p>{name}</p>
+    """
+}
+fn third(): string {
+    """
+    third
+    """
+}
+print($x)
+----
+3:8 The `{` in this text has no `}`. For a plain brace write `\{`.
+Write: \{
+16:7 Pep has no `$` on variables.
+Write: x
+====
+fn first(name: string): string {
+    """
+    {name
+    """
+}
+fn second(): string {
+    """
+    second
+    """
+}
+----
+3:5 The `{` in this text has no `}`. For a plain brace write `\{`.
+Write: \{
+====
 # Constants.
 const MAX_USERS = 100
 const Limit = 5

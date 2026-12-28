@@ -171,6 +171,40 @@ $shown = "One|<p>\n  \"none\"\n</p>|\n<a href=\"/crab\">\n    crab\n</a>\n{name}
 modes('texts over several lines everywhere', $program, $shown);
 modes('and with the line ends of Windows', str_replace("\n", "\r\n", $program), $shown);
 
+// A text in a value can stand further to the left than the line with the `{`, on a line of its own and in blocks, also one in another.
+$program = <<<'PEP'
+    fn work(run: fn(): string): string { run() }
+    let name = "crab"
+    print("""
+      <{ (if name.len == 4 {
+    let inner = work(fn(): string { if name == "" { return """
+    none
+    """ }
+    """
+    \{{name}\}
+      <b> } "quoted"
+    """ })
+    inner + "{name.len}" + '}'
+    } else { "no" }) }>
+      \{
+      a{ [1, 2].map(fn(n) {
+    """
+    {n}
+    """
+    }).join(",") +
+    """
+    b
+    """
+    + '\\' }.
+      """)
+    print("""
+        {name}
+        """)
+    PEP;
+$shown = "<{crab}\n  <b> } \"quoted\"4}>\n{\na1,2b\\.\ncrab\n";
+modes('a text in a value starts further to the left', $program, $shown);
+modes('and there with the line ends of Windows', str_replace("\n", "\r\n", $program), $shown);
+
 // Lines after one, and in one, are still those of the file.
 foreach ([
     "let l = [1]\nprint(\"\"\"\n    a\n    b {l[0]} {l[\n        4]}\n    \"\"\")" => "4:16  There is no place 4 in this list, whose `len` is 1.\n",

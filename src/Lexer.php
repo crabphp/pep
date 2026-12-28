@@ -49,6 +49,9 @@ final class Lexer
     /** @var list<Token> What was read along with the last token, and comes next. */
     private array $ready = [];
 
+    /** Where the `}` of a value may be missing, until it is found. */
+    private ?Doubt $doubt = null;
+
     /** The parts of the standard library. `http.serve` is one name. */
     public const array MODULES = ['async', 'crypto', 'csv', 'file', 'http', 'json', 'math', 'mysql', 'program', 'shared', 'test', 'time', 'url'];
 
@@ -93,11 +96,17 @@ final class Lexer
             return [];
         }
 
-        while ($this->offset < $this->length || $this->ready !== []) {
+        while (true) {
             try {
+                if ($this->offset >= $this->length && $this->ready === []) {
+                    if ($this->texts === []) {
+                        break;
+                    }
+                    throw $this->neverClosed($this->position());
+                }
                 $token = $this->next();
             } catch (Problem $problem) {
-                $this->problems[] = $problem;
+                $this->problems[] = $this->doubt === null ? $problem : $this->goBack($this->doubt);
                 $this->leave();
                 continue;
             }
@@ -105,15 +114,22 @@ final class Lexer
                 $this->tokens[] = $token;
             }
         }
-        if ($this->texts !== []) {
-            $this->problems[] = $this->neverClosed($this->position());
-        }
         $this->tokens[] = new Token(TokenKind::End, '', $this->position());
         if ($this->hasLines) {
             $this->joinLines();
         }
 
         return $this->tokens;
+    }
+
+    /** To where a text ended whose `{` has no `}`, as reading on as if another one started there came to nothing. */
+    private function goBack(Doubt $doubt): Problem
+    {
+        [$this->offset, $this->line, $this->column, $this->counted, $this->texts] = [$doubt->offset, $doubt->line, 1, $doubt->offset, $doubt->texts];
+        array_splice($this->tokens, $doubt->tokens);
+        [$this->ready, $this->doubt] = [[], null];
+
+        return $doubt->problem;
     }
 
     /** One message per line, and per text over several lines, is enough: the rest of it is likely the same mistake. */
@@ -181,10 +197,11 @@ final class Lexer
             $this->offset++;
             $this->newLine();
             if ($around !== null) {
-                // The end of the text is not further to the right than the line with the `{`, as another text in the value is.
+                // Quotes no further to the right than the line with the `{` are likely the end of its text, and the `}` is missing.
+                // They can also start a text in the value, and do if the value ends further down.
                 $indent = $this->endsHere($around);
-                if ($indent !== null && strlen($indent) <= strlen($around->lines[count($around->lines) - 1][1])) {
-                    throw $this->neverClosed($position);
+                if ($this->doubt === null && $indent !== null && strlen($indent) <= strlen($around->lines[count($around->lines) - 1][1])) {
+                    $this->doubt = new Doubt($this->neverClosed($position), $around, $this->offset, $this->line, count($this->tokens), $this->texts);
                 }
             }
             // A value in a text goes on, as inside of brackets. In a block in it lines end again.
@@ -302,6 +319,7 @@ final class Lexer
             if ($around !== null) {
                 if ($character === '}' && $around->braces === 0) {
                     $around->braces = null;
+                    $this->doubt = $this->doubt?->text === $around ? null : $this->doubt;
                     $this->offset++;
                     return new Token(TokenKind::CloseValue, '}', $position);
                 }
