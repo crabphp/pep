@@ -39,6 +39,16 @@ use Pep\Ir\ToInt;
 /**
  * CPU-independent IR optimization pass: constant folding, dead branch and unreachable block
  * elimination, copy propagation, offset folding, dead code elimination, and small-function inlining.
+ *
+ * What every pass has to respect, as a value here is no name for one number but a place that can be written again:
+ *
+ * - A step reads first and writes then, and the two can be the same value: `x += y` is Calculate(x, x, y). What it has worked
+ *   out is then no longer what its operands say, so nothing may be remembered about them.
+ * - A value is written by the steps whose writes() it is, and a parameter also by the call, before the first step: see writtenAtStart().
+ *   Duplicate writes the value that it reads.
+ * - A value whose address is taken, AddressOf without a path, is on the stack, and any Store or call can write it.
+ * - What is in memory changes with a Store and with every call but the pure ones, and scratch memory with a Release.
+ * - A value that is written once is written before it is read, on every path: the lowering never reads one that has nothing yet.
  */
 final class Optimize
 {
@@ -129,7 +139,7 @@ final class Optimize
     {
         $isRuntime = ($routine->name[0] ?? '') === '@';
         $provenInBounds = !$isRuntime && $routine->loops !== [] ? self::eliminateBoundsChecks($routine) : [];
-        if (self::cseAndFoldAddresses($routine, $isRuntime, $provenInBounds)) {
+        if (self::cseAndFoldAddresses($routine, $isRuntime)) {
             self::propagateCopies($routine);
             self::removeDead($routine, $isRuntime);
         }
@@ -174,10 +184,29 @@ final class Optimize
         }
     }
 
-    /** Returns whether any conditional branch was folded into an unconditional jump. */
+    /**
+     * How often each value is written before the first step: once for a parameter. One that is written again in the function is
+     * therefore not "written once", and its first value is known to nobody here.
+     *
+     * @return array<int, int>
+     */
+    private static function writtenAtStart(Routine $routine): array
+    {
+        return array_fill(0, $routine->parameters, 1);
+    }
+
+    /**
+     * Works out what has only constants in it, and turns a branch on one into a jump.
+     *
+     * Assumes that a value which only one Constant writes is that number wherever it is read. That holds as it is written before it
+     * is read. It does not for a parameter, one with its address taken, or one that anything else writes, also a Duplicate: those
+     * are left out. A calculation that would stop the program stays, to do so. Floats are left to run.
+     *
+     * Returns whether any conditional branch was folded into an unconditional jump.
+     */
     private static function foldConstants(Routine $routine, bool $isRuntime): bool
     {
-        $writes = [];
+        $writes = self::writtenAtStart($routine);
         $constants = [];
         $onStack = [];
         $hasFoldable = false;
@@ -416,10 +445,15 @@ final class Optimize
      * Propagates single-def copies:
      * - Globally when copying a parameter or single-def constant;
      * - Locally within each basic block when neither side is address-taken and types match floatness.
+     *
+     * Reads the source in place of the copy. Assumes that both are the same from the copy on: for good when nothing writes or
+     * changes the source after it and the copy is written once, and within a block until a step writes or changes either of them,
+     * which forgets the pair after the reads of that step were replaced. An owned variable is never taken for a copy, as the memory
+     * pass frees by its name, and a changed one never for its source.
      */
     private static function propagateCopies(Routine $routine): void
     {
-        $writes = [];
+        $writes = self::writtenAtStart($routine);
         $changedVars = [];
         $onStack = [];
         $constants = [];
@@ -459,7 +493,7 @@ final class Optimize
                     && !isset($changedVars[$step->result])
                     && !isset($changedVars[$step->value])
                     && !isset($routine->owners[$step->result])
-                    && (($writes[$step->value] ?? 0) === 0 || isset($constants[$step->value]))
+                    && (($writes[$step->value] ?? 0) === ($step->value < $routine->parameters ? 1 : 0) || isset($constants[$step->value]))
                     && ($routine->types[$step->result] === $floatType) === ($routine->types[$step->value] === $floatType)
                 ) {
                     $global[$step->result] = $step->value;
@@ -533,7 +567,12 @@ final class Optimize
         }
     }
 
-    /** Eliminates pure steps whose result is never read, in linear time via use counts + worklist. */
+    /**
+     * Eliminates pure steps whose result is never read, in linear time via use counts + worklist.
+     *
+     * Assumes that a value nobody reads anywhere in the function is not needed, whatever the order, which holds unless its address
+     * is taken. And that the step does nothing else, such as stopping the program: isPure() says which those are.
+     */
     private static function removeDead(Routine $routine, bool $isRuntime): void
     {
         $onStack = [];
@@ -648,9 +687,22 @@ final class Optimize
             $step instanceof Load => true,
             $step instanceof Copy => !$step->replaces,
             $step instanceof AddressOf => !array_any($step->path, static fn(int|array $p): bool => is_array($p)),
-            $step instanceof Calculate => $isRuntime || $step->unchecked || $step->operator === Operator::And || $step->operator === Operator::Or || $step->operator === Operator::Xor,
+            $step instanceof Calculate => self::neverStops($step, $isRuntime),
             $step instanceof Call => in_array($step->function, ['@and', '@or', '@xor', '@log2', '@double', '@shift_right', '@float_abs', '@float_negate', '@float_of', '@load', '@load_byte', '@item'], true),
             default => false,
+        };
+    }
+
+    /**
+     * Whether a calculation, not of floats, gives something for all numbers. Elsewhere it stops the program when the result does not
+     * fit; the runtime does not look at that, but a division by zero stops there too.
+     */
+    private static function neverStops(Calculate $step, bool $isRuntime): bool
+    {
+        return match ($step->operator) {
+            Operator::And, Operator::Or, Operator::Xor => true,
+            Operator::Divide, Operator::Remainder => false,
+            default => $isRuntime || $step->unchecked,
         };
     }
 
@@ -749,6 +801,12 @@ final class Optimize
     /**
      * Inlines eligible direct calls into $caller. Returns whether any call was inlined.
      *
+     * Assumes that the steps of the callee mean the same in the caller. Each of its values gets a new one, so nothing of the caller is
+     * written but the result, last. A parameter becomes the argument itself when the callee does not write it, which holds as nothing
+     * else of the caller runs meanwhile. It does not when the argument has its address taken and the callee writes to memory, as that
+     * may be there: then it gets a copy. Whether sums are checked goes by the name of the function, so what is inlined from the
+     * runtime is marked as unchecked, and a function of the program never goes into one of the runtime.
+     *
      * @param array<string, Routine> $inlineable
      */
     private static function inlineInto(Routine $caller, array $inlineable): bool
@@ -764,6 +822,7 @@ final class Optimize
         }
         $nextBlock = $maxBlockNumber + 1;
         $callerIsRuntime = ($caller->name[0] ?? '') === '@';
+        $onStack = null;
         $inlined = false;
 
         for ($bIdx = 0; $bIdx < count($caller->blocks); $bIdx++) {
@@ -779,7 +838,7 @@ final class Optimize
                 }
                 // Preserve unchecked math semantics when inlining a runtime helper into a user function.
                 $markUnchecked = !$callerIsRuntime && $callee->name[0] === '@';
-                if ($markUnchecked && self::hasRuntimeStop($callee)) {
+                if (($markUnchecked && self::hasRuntimeStop($callee)) || ($callerIsRuntime && $callee->name[0] !== '@')) {
                     continue;
                 }
 
@@ -793,7 +852,8 @@ final class Optimize
 
                 $wasSingle = count($callee->blocks) === 1 && $callee->blocks[0]->ending instanceof ReturnValue;
                 $beforeCount = count($block->steps);
-                self::splice($caller, $bIdx, $sIdx, $step, $callee, $markUnchecked, $nextBlock);
+                $onStack ??= self::onStack($caller);
+                self::splice($caller, $bIdx, $sIdx, $step, $callee, $markUnchecked, $nextBlock, self::writesMemory($callee) ? $onStack : []);
                 $callerSteps += $calleeSteps;
                 $inlined = true;
                 if (!$wasSingle) {
@@ -820,7 +880,32 @@ final class Optimize
         return false;
     }
 
-    private static function splice(Routine $caller, int $bIdx, int $sIdx, Call $call, Routine $callee, bool $markUnchecked, int &$nextBlock): void
+    /** @return array<int, true> The values whose address is taken. */
+    private static function onStack(Routine $routine): array
+    {
+        $onStack = [];
+        foreach ($routine->blocks as $block) {
+            foreach ($block->steps as $step) {
+                if ($step instanceof AddressOf && $step->path === []) {
+                    $onStack[$step->variable] = true;
+                }
+            }
+        }
+
+        return $onStack;
+    }
+
+    /** Whether it may write to memory, itself or in what it calls. */
+    private static function writesMemory(Routine $routine): bool
+    {
+        return array_any($routine->blocks, static fn(Block $block): bool => array_any(
+            $block->steps,
+            static fn(Step $step): bool => $step instanceof Store || $step instanceof CallValue || ($step instanceof Call && !isset(self::PURE_RAW_CSE[$step->function]) && $step->function !== '@load' && $step->function !== '@load_byte'),
+        ));
+    }
+
+    /** @param array<int, true> $moving The values of the caller that the callee may write by their address. */
+    private static function splice(Routine $caller, int $bIdx, int $sIdx, Call $call, Routine $callee, bool $markUnchecked, int &$nextBlock, array $moving): void
     {
         $block = $caller->blocks[$bIdx];
 
@@ -841,7 +926,7 @@ final class Optimize
             $arg = $call->arguments[$p];
             // Copy parameter into fresh value if callee writes it or if floatness differs (e.g. @word/@value raw call).
             $sameKind = ($caller->types[$arg] === Type::float()) === ($callee->types[$p] === Type::float());
-            if (!isset($paramWrites[$p]) && $sameKind) {
+            if (!isset($paramWrites[$p]) && $sameKind && !isset($moving[$arg])) {
                 $valMap[$p] = $arg;
             } else {
                 $fresh = $caller->add($callee->types[$p]);
@@ -960,7 +1045,7 @@ final class Optimize
             ),
             $step instanceof Load => new Load($map[$step->result], $map[$step->address], $step->offset, $step->variant),
             $step instanceof LoadItem => new LoadItem($map[$step->result], $map[$step->list], $map[$step->index], $step->position),
-            $step instanceof Store => new Store($map[$step->address], $map[$step->value], $map[$step->variable], $step->offset),
+            $step instanceof Store => new Store($map[$step->address], $map[$step->value], $map[$step->variable], $step->offset, $step->isAddress),
             $step instanceof AddressOf => new AddressOf(
                 $map[$step->result],
                 $map[$step->variable],
@@ -1017,7 +1102,7 @@ final class Optimize
 
     private static function remapStore(Store $step, int $address, int $value): Store
     {
-        return $address === $step->address && $value === $step->value ? $step : new Store($address, $value, $step->variable, $step->offset);
+        return $address === $step->address && $value === $step->value ? $step : new Store($address, $value, $step->variable, $step->offset, $step->isAddress);
     }
 
     /** @param array<int, int> $map */
@@ -1168,7 +1253,18 @@ final class Optimize
     /**
      * Proves 0 <= index < len(list) for ascending induction-variable loops and drops redundant bounds checks.
      *
-     * @return array<int, true> Set of spl_object_id(LoadItem) proven in-bounds by an enclosing loop header.
+     * Assumes, for an item read at the counter of a loop `counter < end`:
+     * - The counter is never below 0: it is written twice in all, before the loop with something that is not, and in the loop where a
+     *   fixed number above 0 is added, which stops the program before it could go round.
+     * - It is below the end where the item is read. That holds from the test on until the step that adds to it, so nothing after that
+     *   step in the same round counts, whichever way leads there.
+     * - The end is at most the length of the list, all the time. So nothing in the loop writes the end, and nothing writes, copies
+     *   or changes the list or takes its address, between the reading of its length and the last round. A Store into the list
+     *   changes an item, not the length.
+     * What is any other way keeps its check.
+     *
+     * @return array<int, LoadItem> Those proven in-bounds by an enclosing loop header, by spl_object_id. The step is in it, as the number
+     *     of one that is gone is given to another.
      */
     private static function eliminateBoundsChecks(Routine $routine): array
     {
@@ -1179,7 +1275,7 @@ final class Optimize
         }
 
         // Collect global def/use/mutation summaries.
-        $writes = [];
+        $writes = self::writtenAtStart($routine);
         $onStack = [];
         $resizedLists = [];
         $constants = [];
@@ -1226,7 +1322,7 @@ final class Optimize
 
         /** @var array<int, array<int, true>> blockIdx => [var => true] known >= 0 */
         $nonNegAt = [];
-        /** @var array<int, true> */
+        /** @var array<int, LoadItem> */
         $proven = [];
 
         foreach ($loops as [, $from, $to]) {
@@ -1400,7 +1496,7 @@ final class Optimize
                     if ($inBounds) {
                         $newStep = new LoadItem($step->result, $step->list, $step->index, null);
                         $blocks[$bi]->steps[$si] = $newStep;
-                        $proven[spl_object_id($newStep)] = true;
+                        $proven[spl_object_id($newStep)] = $newStep;
                     }
                 }
             }
@@ -1413,9 +1509,16 @@ final class Optimize
      * Local CSE (inheriting from a unique strictly-preceding predecessor), AddressOf prefix reuse
      * from available LoadItems, and folding single-field AddressOf into Load/Store offsets.
      *
-     * @param array<int, true> $provenInBounds
+     * Remembers which value has the result of a calculation ($pure), a word of memory ($mem) or an address ($addrOff), by the numbers of the
+     * values that it was worked out from. That says something only as long as all of them still are what they were then, so:
+     * - A step that writes a value forgets all that has it as a result or an operand, and is remembered itself only when it does not write
+     *   one of its own operands, as `x += y` and `i = xs[i]` do.
+     * - Values with their address taken are never in it.
+     * - A word of memory is also forgotten at every step that may write there: any call that is not pure, a Release, and a Store
+     *   unless it can be shown to go elsewhere, see mayBeSameWord().
+     * A block begins with what the one before it had at its end when that is the only way there; else it begins with nothing.
      */
-    private static function cseAndFoldAddresses(Routine $routine, bool $isRuntime, array &$provenInBounds): bool
+    private static function cseAndFoldAddresses(Routine $routine, bool $isRuntime): bool
     {
         $blocks = $routine->blocks;
         $count = count($blocks);
@@ -1500,7 +1603,7 @@ final class Optimize
                     [$base, $off] = $addrOff[$step->address];
                     $newOff = $step->offset + $off;
                     if ($newOff >= -0x80000000 && $newOff <= 0x7FFFFFFF) {
-                        $step = new Store($base, $step->value, $step->variable, $newOff);
+                        $step = new Store($base, $step->value, $step->variable, $newOff, $step->isAddress);
                         $block->steps[$si] = $step;
                         $changed = true;
                     }
@@ -1596,21 +1699,22 @@ final class Optimize
                         unset($addrByBase[$c]);
                     }
                 }
+                if (isset($onStack[$w ?? -1]) || isset($onStack[$c ?? -1])) {
+                    // It is in memory, and somebody may have its address.
+                    $mem = $memByVar = [];
+                }
                 if ($step instanceof Store) {
                     if ($isRuntime) {
                         $mem = $memByVar = [];
                     } elseif ($mem !== []) {
-                        $valType = $routine->types[$step->value];
-                        $storeAddrType = $routine->types[$step->address];
-                        $isStructField = $storeAddrType->isStruct;
-                        foreach ($mem as $k => [$res, $type, $loadAddrType, $loadOff]) {
-                            if ($type !== $valType) {
-                                continue;
+                        $stored = self::storedKind($step, $routine);
+                        $struct = $routine->types[$step->address];
+                        foreach ($mem as $k => [, $kind, $isItem, $from, $offset]) {
+                            // A field of a struct is never an item of a list, nor another field of the same struct.
+                            $isElsewhere = $struct->isStruct && ($isItem || ($from === $struct && $offset !== $step->offset));
+                            if (!$isElsewhere && self::mayBeSameWord($kind, $stored)) {
+                                unset($mem[$k]);
                             }
-                            if ($isStructField && ($loadAddrType === null || ($loadAddrType === $storeAddrType && $loadOff !== $step->offset))) {
-                                continue;
-                            }
-                            unset($mem[$k]);
                         }
                     }
                 } elseif (
@@ -1624,7 +1728,8 @@ final class Optimize
                 }
 
                 // 4. Record newly available expressions / loads / address offsets.
-                if ($canReplace) {
+                // Not when it has written what it was worked out from: these are then no longer the operands of what is in it.
+                if ($canReplace && !in_array($w, $step->reads(), true)) {
                     if ($pureKey !== null && !$step instanceof Copy) {
                         $ops = $step->reads();
                         $ok = true;
@@ -1643,12 +1748,11 @@ final class Optimize
                         }
                     } elseif ($step instanceof LoadItem && !isset($onStack[$step->list]) && !isset($onStack[$step->index])) {
                         $mk = "I:{$step->list}:{$step->index}";
-                        $mem[$mk] = [$w, $routine->types[$w], null, -1];
+                        $mem[$mk] = [$w, self::kind($routine->types[$w]), true, null, 0];
                         $memByVar[$w][$mk] = $memByVar[$step->list][$mk] = $memByVar[$step->index][$mk] = true;
                     } elseif ($step instanceof Load && $step->variant === null && !isset($onStack[$step->address])) {
-                        $addrType = $routine->types[$step->address];
                         $mk = "L:{$step->address}:{$step->offset}";
-                        $mem[$mk] = [$w, $routine->types[$w], $addrType->isStruct ? $addrType : null, $step->offset];
+                        $mem[$mk] = [$w, self::kind($routine->types[$w]), false, $routine->types[$step->address], $step->offset];
                         $memByVar[$w][$mk] = $memByVar[$step->address][$mk] = true;
                     } elseif (
                         $step instanceof AddressOf
@@ -1684,6 +1788,30 @@ final class Optimize
         }
 
         return $changed;
+    }
+
+    /**
+     * What a word in memory is, as far as a Store tells two of them apart: a float, a number (also a bool), or an address. Not finer, as
+     * one place can hold two types of functions, or a text that is there and one that may be missing.
+     */
+    private static function kind(Type $type): string
+    {
+        return match ($type) {
+            Type::float() => 'float',
+            Type::int(), Type::bool() => 'number',
+            default => 'address',
+        };
+    }
+
+    private static function storedKind(Store $step, Routine $routine): string
+    {
+        return $step->isAddress ? 'address' : self::kind($routine->types[$step->value]);
+    }
+
+    /** Whether a word that was read as one kind can be one that is written as another: an address is also read as a number, to free it. */
+    private static function mayBeSameWord(string $read, string $stored): bool
+    {
+        return $read === $stored || ($stored === 'address' && $read === 'number');
     }
 
     private static function pureKey(Step $step, Routine $routine): ?string
@@ -1723,13 +1851,22 @@ final class Optimize
      * Promotes loop-invariant address-taken variables into registers and hoists invariant
      * non-trapping computations, proven-in-bounds LoadItems, and invariant struct field Loads.
      *
-     * @param array<int, true> $provenInBounds
+     * A step moves to before the loop when it gives the same there as in every round. Assumes that
+     * - no step of the loop writes or changes what it reads, or takes the address of that;
+     * - its result is written nowhere else, and is no parameter, so nobody can see that it is there sooner;
+     * - it may run although the loop has no round, or never comes to it: it cannot stop the program (see canHoistStep), and an address that it
+     *   reads from is that of a struct which was there before the loop, as a value with the type of a struct is never "none";
+     * - what it reads from memory is written nowhere in the loop: there is no call that is not pure, and no Store of the same kind
+     *   but into another field of that struct.
+     * A variable with its address taken gets a copy in a register when nothing in the loop writes it or takes its address.
+     *
+     * @param array<int, LoadItem> $provenInBounds
      */
     private static function hoistLoopInvariants(Routine $routine, bool $isRuntime, array $provenInBounds): bool
     {
         $blocks = $routine->blocks;
         $blockIndex = [];
-        $writes = [];
+        $writes = self::writtenAtStart($routine);
         $onStack = [];
         foreach ($blocks as $i => $block) {
             $blockIndex[$block->number] = $i;
@@ -1764,7 +1901,7 @@ final class Optimize
             $stackMutatedInLoop = [];
             $readInLoop = [];
             $hasNonPureCall = false;
-            $anyStoreType = [];
+            $storedKinds = [];
             $structStoreOffsets = [];
 
             for ($bi = $from; $bi < $to; $bi++) {
@@ -1792,7 +1929,7 @@ final class Optimize
                             if ($addrType->isStruct) {
                                 $structStoreOffsets[spl_object_id($addrType) . ':' . $step->offset] = true;
                             } else {
-                                $anyStoreType[spl_object_id($routine->types[$step->value])] = true;
+                                $storedKinds[self::storedKind($step, $routine)] = true;
                             }
                         }
                     } elseif ($step instanceof Call) {
@@ -1860,7 +1997,7 @@ final class Optimize
                             || ($writes[$w] ?? 0) !== 1
                             || isset($onStack[$w])
                             || isset($routine->owners[$w])
-                            || !self::canHoistStep($step, $routine, $isRuntime, $hasNonPureCall, $anyStoreType, $structStoreOffsets, $provenInBounds, $bi === $from || $bi === $directBody)
+                            || !self::canHoistStep($step, $routine, $isRuntime, $hasNonPureCall, $storedKinds, $structStoreOffsets, $provenInBounds, $bi === $from || $bi === $directBody)
                         ) {
                             $kept[] = $step;
                             continue;
@@ -1892,16 +2029,16 @@ final class Optimize
     }
 
     /**
-     * @param array<int, true> $anyStoreType
+     * @param array<string, true> $storedKinds What is stored in the loop but into a field of a known struct.
      * @param array<string, true> $structStoreOffsets
-     * @param array<int, true> $provenInBounds
+     * @param array<int, LoadItem> $provenInBounds
      */
     private static function canHoistStep(
         Step $step,
         Routine $routine,
         bool $isRuntime,
         bool $hasNonPureCall,
-        array $anyStoreType,
+        array $storedKinds,
         array $structStoreOffsets,
         array $provenInBounds,
         bool $inDirectBody,
@@ -1914,20 +2051,20 @@ final class Optimize
                 return $step->operator !== Operator::Divide;
             }
 
-            return $isRuntime || $step->unchecked || $step->operator === Operator::And || $step->operator === Operator::Or || $step->operator === Operator::Xor;
+            return self::neverStops($step, $isRuntime);
         }
         if ($step instanceof Call && $step->result !== null && isset(self::PURE_RAW_HOIST[$step->function])) {
             return true;
         }
         if ($step instanceof LoadItem && $step->position === null && !$isRuntime && !$hasNonPureCall && $inDirectBody && isset($provenInBounds[spl_object_id($step)])) {
-            return !isset($anyStoreType[spl_object_id($routine->types[$step->result])]);
+            return !self::isStored($step->result, $routine, $storedKinds);
         }
         if ($step instanceof Load && $step->variant === null && !$isRuntime && !$hasNonPureCall) {
             $addrType = $routine->types[$step->address];
             if (!$addrType->isStruct) {
                 return false;
             }
-            if (isset($anyStoreType[spl_object_id($routine->types[$step->result])])) {
+            if (self::isStored($step->result, $routine, $storedKinds)) {
                 return false;
             }
 
@@ -1935,6 +2072,14 @@ final class Optimize
         }
 
         return false;
+    }
+
+    /** @param array<string, true> $storedKinds */
+    private static function isStored(int $result, Routine $routine, array $storedKinds): bool
+    {
+        $kind = self::kind($routine->types[$result]);
+
+        return array_any(array_keys($storedKinds), static fn(string $stored): bool => self::mayBeSameWord($kind, $stored));
     }
 
     /**

@@ -15,8 +15,8 @@ use Pep\Runtime;
 
 require __DIR__ . '/../support.php';
 
-/** Runs a program both with and without the optimizer (and in junk modes) and returns [optResult, noOptResult]. */
-function compareOpt(string $name, string $source, string $expectedError): void
+/** Runs a program that stops with a mistake with and without the optimizer, and in the junk modes: it prints all before that. */
+function compareOpt(string $name, string $source, string $expectedError, string $printed = ''): void
 {
     global $directory;
     $compiler = new Compiler($source, 'opt.pep');
@@ -29,7 +29,7 @@ function compareOpt(string $name, string $source, string $expectedError): void
         file_put_contents("{$directory}/program", $bin);
         chmod("{$directory}/program", 0o700);
         [$out, $err, $status] = execute(['timeout', '10', "{$directory}/program"]);
-        same("{$name} ({$mode}): stops", [1, true], [$status, str_contains($err, $expectedError)]);
+        same("{$name} ({$mode}): stops", [1, true, $printed], [$status, str_contains($err, $expectedError), $out]);
     }
 }
 
@@ -357,7 +357,308 @@ modes('inlining small leaf functions preserves behavior and recursion terminates
     print("{mix(3, 4)} {fact(6)} {scaled(2.0)}")
     PEP, "13 720 6.0\n");
 
-// 4. PEP_NO_OPTIMIZE environment switch disables optimization cleanly.
+// 4. A value that was worked out before a change is not used after it: `x += y` changes what `x + y` is, and `i = xs[i]` what `xs[i]` is.
+
+modes('an int that changes by itself', <<<'PEP'
+    var x = 2
+    let y = [3][0]
+    x += y
+    print(x + y)
+    PEP, "8\n");
+modes('a float that changes by itself', <<<'PEP'
+    var x = 2.0
+    let y = [3.0][0]
+    x *= y
+    print(x * y)
+    PEP, "18.0\n");
+modes('an index that comes from its own list', <<<'PEP'
+    var i = 0
+    let xs = [1, 2]
+    i = xs[i]
+    print(xs[i])
+    PEP, "2\n");
+
+// Each operator, in each place where a program can have it: at the top, in a function, and in the rounds of a loop.
+$around = static fn(string $body, string $type, string $y): array => [
+    'at the top' => "let y = [{$y}][0]\n{$body}",
+    'in a function' => "fn go(y: {$type}) {\n{$body}}\ngo({$y})\n",
+    'in a loop' => "let y = [{$y}][0]\nfor _ in 0..2 {\n{$body}}\n",
+    'in a loop in a function' => "fn go(y: {$type}) {\nvar n = 0\nwhile n < 2 {\n{$body}n += 1\n}\n}\ngo({$y})\n",
+];
+foreach (['int' => ['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>'], 'float' => ['+', '-', '*', '/']] as $type => $signs) {
+    foreach ($signs as $sign) {
+        $by = static fn(int|float $a, int|float $b): int|float => match ($sign) {
+            '+' => $a + $b, '-' => $a - $b, '*' => $a * $b, '/' => is_int($a) ? intdiv($a, $b) : $a / $b, '%' => $a % $b, '&' => $a & $b, '|' => $a | $b, '^' => $a ^ $b, '<<' => $a << $b, '>>' => $a >> $b,
+        };
+        [$x, $y] = $type === 'int' ? [118, 3] : [118.0, 2.0];
+        $said = [$by($x, $y), $by($by($x, $y), $y), $by($by($by($x, $y), $y), $y)];
+        // The other way round: `z = y - z`.
+        $z = $type === 'int' ? 2 : 0.5;
+        $said = [...$said, $by($y, $z), $by($y, $by($y, $z))];
+        $text = implode('', array_map(static fn(int|float $value): string => json_encode($value, JSON_PRESERVE_ZERO_FRACTION) . "\n", $said));
+        [$x, $z, $y] = array_map(static fn(int|float $value): string => json_encode($value, JSON_PRESERVE_ZERO_FRACTION), [$x, $z, $y]);
+        // `y % 0` and `y / 0` stop the program, so z stays above 0 there.
+        $body = "var x = {$x}\nprint(x {$sign} y)\nx {$sign}= y\nprint(x {$sign} y)\nx = x {$sign} y\nprint(x {$sign} y)\nvar z = {$z}\nprint(y {$sign} z)\nz = y {$sign} z\nprint(y {$sign} z)\n";
+        foreach ($around($body, $type, $y) as $where => $source) {
+            modes("`{$sign}` of {$type} with a variable that it changes, {$where}", $source, str_repeat($text, str_contains($where, 'loop') ? 2 : 1));
+        }
+    }
+}
+
+modes('bools, texts and lists that change by themselves', <<<'PEP'
+    fn go(no: bool, more: string, two: list<int>) {
+        var b = true
+        var s = "a"
+        var all = [1]
+        for _ in 0..2 {
+            print(b == no)
+            b = b == no
+            print(b == no)
+            print(s + more)
+            s += more
+            print(s + more)
+            s = more + s
+            print("{more + s} {(s + more).len}")
+            all += two
+            print((all + two).len)
+            all = two + all
+            print("{(two + all)[0]} {(two + all).len}")
+        }
+    }
+    go(false, "x", [2, 3])
+    var x = 1
+    let y = [2][0]
+    var isLess = x < y
+    x += y
+    isLess = x < y
+    print(isLess)
+    PEP, "false\ntrue\nax\naxx\nxxax 4\n5\n2 7\ntrue\nfalse\nxaxx\nxaxxx\nxxxaxx 6\n9\n2 11\nfalse\n");
+
+modes('what is read again after it was changed: fields, items, keys and what is in them', <<<'PEP'
+    struct In { v: int, w: int }
+    struct P { x: int, f: float, t: string, in2: In, all: list<int> }
+    fn go(n: int, i: int, j: int) {
+        var p = P { x: 1, f: 1.5, t: "t", in2: In { v: 2, w: 3 }, all: [1, 2] }
+        var ps = [p, P { ...p, x: 5 }]
+        var m = ["a": 1]
+        var xs = [1, 0, 2]
+        for _ in 0..n {
+            print("{p.x + p.in2.v} {p.f} {p.t} {p.all[i]} {ps[i].x} {ps[i].in2.w} {m["a"] ?? 0} {xs[i]}")
+            p.x += p.in2.v
+            p.in2.v = p.x + p.in2.v
+            p.f = p.f + p.f
+            p.t += p.t
+            p.all[i] += p.x
+            ps[j].x = ps[i].x + ps[j].x
+            ps[i].in2.w += ps[j].in2.w
+            ps[i].in2 = In { v: ps[i].in2.w, w: ps[i].in2.w + 1 }
+            (m["a"] ?? 0) += m["a"] ?? 0
+            xs[j] = xs[i] + xs[j]
+            print("{p.x + p.in2.v} {p.f} {p.t} {p.all[i]} {ps[i].x} {ps[i].in2.w} {m["a"] ?? 0} {xs[i]}")
+        }
+    }
+    go(2, 0, 0)
+    go(1, 0, 1)
+    PEP, "3 1.5 t 1 1 3 1 1\n8 3.0 tt 4 2 7 2 2\n8 3.0 tt 4 2 7 2 2\n21 6.0 tttt 12 4 15 4 4\n3 1.5 t 1 1 3 1 1\n8 3.0 tt 4 1 7 2 1\n");
+
+modes('a place that comes from the place before it', <<<'PEP'
+    struct Node { next: int, name: string }
+    fn walk(all: list<Node>, from: int): string {
+        var at = from
+        var out = ""
+        while all[at].next != at {
+            out += all[at].name
+            at = all[at].next
+            out += all[at].name + "{all[at].next}"
+        }
+        out
+    }
+    print(walk([Node { next: 2, name: "a" }, Node { next: 1, name: "b" }, Node { next: 1, name: "c" }], 0))
+    let rows = [[1, 2, 0], [2, 0, 1], [0, 1, 2]]
+    var i = 0
+    var j = 1
+    for _ in 0..3 {
+        i = rows[i][j]
+        j = rows[i][j]
+        print("{i}{j} {rows[i][j]} {rows[j][i]}")
+    }
+    PEP, "ac1cb1\n21 1 1\n10 2 2\n20 0 0\n");
+
+modes('a variable that a call, a method or a function that remembers it has to do with', <<<'PEP'
+    struct P { n: int, all: list<int> }
+    fn moved(p: P, by: int): P {
+        var c = p
+        c.n += by
+        c.all[0] = c.n
+        c
+    }
+    fn add(x: int, y: int): int { x + y }
+    fn go(y: int) {
+        var p = P { n: 1, all: [1, 2] }
+        var x = 10
+        for _ in 0..2 {
+            let was = fn(): int { x + y + p.all[0] }
+            print("{p.n + y} {p.all[0]} {p.all.len} {add(x, y)}")
+            p = moved(p, y)
+            x = add(x, y)
+            p.all.push(p.n + y)
+            print("{p.n + y} {p.all[0]} {p.all.len} {add(x, y)} {was()} {x + y + p.all[0]}")
+            p.all.insert(0, x + y)
+            print("{p.all[0]} {p.all.pop() ?? 0} {p.all.len}")
+        }
+    }
+    go(3)
+    PEP, "4 1 2 13\n7 4 3 16 14 20\n16 7 3\n7 16 3 16\n10 7 4 19 32 26\n19 10 4\n");
+
+modes('a value of an `if`, and one in only one of the ways to a place', <<<'PEP'
+    fn go(y: int, n: int) {
+        var x = 1
+        for i in 0..n {
+            let before = x + y
+            if i % 2 == 0 { x += y } else { let same = x + y
+                x = same - x }
+            print("{before} {x + y}")
+            x = if x > y { x + y } else { x * y }
+            print("{x + y} {x * y}")
+        }
+    }
+    go(4, 3)
+    PEP, "5 9\n13 36\n13 8\n20 64\n20 24\n28 96\n");
+
+// 5. Breakages of the optimizer that a review made on purpose and no test saw.
+
+modes('what would stop the program does not in a loop without a round', <<<'PEP'
+    fn go(a: int, b: int, n: int): int {
+        var sum = 0
+        for _ in 0..n {
+            sum += a / b
+            sum += a * a
+            sum += a % b
+        }
+        sum
+    }
+    print(go(9223372036854775807, 0, 0))
+    print(go(7, 2, 2))
+    PEP, "0\n106\n");
+
+compareOpt('a division that nobody needs still stops', <<<'PEP'
+    fn go(a: int, b: int) {
+        print("before")
+        let unused = a / b
+        print("after")
+    }
+    go(1, 0)
+    PEP, 'Division by zero.', "before\n");
+
+compareOpt('a product that nobody needs still stops, also in a loop', <<<'PEP'
+    fn go(a: int, b: int) {
+        print("before")
+        for _ in 0..2 {
+            let unused = a * b
+        }
+        print("after")
+    }
+    go(9223372036854775807, 2)
+    PEP, 'This result does not fit in an int.', "before\n");
+
+modes('a list that changes in each way during a loop over its places', <<<'PEP'
+    struct Box { all: list<int> }
+    fn longer(l: list<int>): list<int> {
+        var c = l
+        c.push(100)
+        c
+    }
+    fn go(start: list<int>): string {
+        var xs = start
+        var out = ""
+        for i in 0..xs.len {
+            if i == 0 { xs.push(7) }
+            if i == 1 { xs.insert(0, 8) }
+            if i == 2 { xs = longer(xs) }
+            xs[i] = xs[i] + 1
+            out += "{xs[i]} "
+        }
+        var box = Box { all: xs }
+        let grow = fn(l: list<int>): list<int> { l + xs }
+        var i = 0
+        let n = box.all.len
+        while i < n {
+            if i == 1 {
+                let _ = box.all.remove(0)
+                box.all.push(50)
+            }
+            if i == 4 { box.all = grow(box.all) }
+            out += "{box.all[i]} "
+            i += 1
+        }
+        out + "{xs.len} {box.all.len}"
+    }
+    print(go([1, 2, 3]))
+    PEP, "2 3 3 8 3 3 7 100 50 6 12\n");
+
+modes('a function in a field or a list, where another of a different type was', <<<'PEP'
+    struct H { by: fn(int): int, n: int }
+    struct T { name: string?, plain: string }
+    fn twice(x: int): int { x * 2 }
+    fn next(x: int): int { x + 1 }
+    fn go(k: int): string {
+        var h = H { by: twice, n: 1 }
+        var all = [twice, next]
+        var t = T { name: none, plain: "p" }
+        var out = ""
+        for i in 0..3 {
+            out += "{h.by(i)} {all[0](i)} {t.name ?? "-"} "
+            h.by = fn(x: int): int { x + k + i }
+            all[0] = if i == 0 { next } else { fn(x: int): int { x * k } }
+            t.name = t.plain + "{i}"
+            out += "{h.by(i)} {all[0](i)} {t.name ?? "-"}\n"
+            h.by = next
+            if i == 1 { t.name = none }
+        }
+        out
+    }
+    print(go(10))
+    PEP, "0 0 - 10 1 p0\n2 2 p0 12 10 p1\n3 20 - 14 20 p2\n\n");
+
+compareOpt('a counter that goes one too far', <<<'PEP'
+    let xs = [1, 2, 3]
+    var i = 0
+    var sum = 0
+    while i <= xs.len {
+        sum += xs[i]
+        print(sum)
+        i += 1
+    }
+    PEP, 'There is no place 3 in this list, whose `len` is 3.', "1\n3\n6\n");
+
+compareOpt('a counter that starts below 0', <<<'PEP'
+    fn go(xs: list<int>, from: int) {
+        var i = from
+        while i < xs.len {
+            print(xs[i])
+            i += 1
+        }
+    }
+    go([1, 2, 3], 1)
+    go([1, 2, 3], -1)
+    PEP, 'There is no place -1 in this list, whose `len` is 3.', "2\n3\n");
+
+compareOpt('an item that is read after the counter went on', <<<'PEP'
+    fn go(xs: list<int>): int {
+        var sum = 0
+        var i = 0
+        while i < xs.len {
+            sum += xs[i]
+            i += 1
+            print(sum)
+            sum += xs[i]
+        }
+        sum
+    }
+    print(go([1, 2, 3]))
+    PEP, 'There is no place 3 in this list, whose `len` is 3.', "1\n5\n11\n");
+
+// 6. PEP_NO_OPTIMIZE environment switch disables optimization cleanly.
 putenv('PEP_NO_OPTIMIZE=1');
 try {
     same('PEP_NO_OPTIMIZE=1 runs identically', ["1 7 5\n", '', 0], program(<<<'PEP'

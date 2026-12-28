@@ -727,7 +727,7 @@ final class Lowering
         } else {
             $address = $this->addressFor($kept, $variable, $path);
             $this->add(new Load($old, $address, 0));
-            $this->add(new Store($address, $kept, $variable));
+            $this->add(new Store($address, $kept, $variable, isAddress: true));
         }
         $this->add(new Ir\Call(null, Runtime::free($type), [$old], $variable));
     }
@@ -963,12 +963,12 @@ final class Lowering
             $this->add(new Load($word, $place, 0));
             $this->add(new Ir\Call($found, $find, [$word, $part->key]));
         } elseif ($type->isInMemory()) {
-            $this->add(new Store($place, $kept, $variable));
+            $this->add(new Store($place, $kept, $variable, isAddress: true));
         } else {
             // A number needs a place of its own, as in Runtime::maybe().
             $this->add(new Ir\Call($found, '@own', [$this->constant(8)]));
             $this->add(new Store($found, $kept, $variable));
-            $this->add(new Store($place, $found, $variable));
+            $this->add(new Store($place, $found, $variable, isAddress: true));
         }
         $this->end(new Jump($there));
         $this->start($there);

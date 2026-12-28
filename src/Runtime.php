@@ -601,7 +601,8 @@ final class Runtime
                 if ($step instanceof Call && isset(self::WITH_OFFSET[$step->function], $sums[$step->arguments[0]])) {
                     [$base, $offset] = $sums[$step->arguments[0]];
                     $withOffset = self::WITH_OFFSET[$step->function];
-                    $existing = isset($step->arguments[$withOffset]) ? ($constants[$step->arguments[$withOffset]] ?? null) : 0;
+                    $added = $step->arguments[$withOffset] ?? null;
+                    $existing = $added === null ? 0 : ($isFixed($added) ? $constants[$added] ?? null : null);
                     if ($existing !== null && is_int($total = $offset + $existing) && $total >= -0x80000000 && $total <= 0x7FFFFFFF) {
                         $steps[] = new Ir\Constant($constant = $routine->add(Type::int()), $total);
                         $step = new Call($step->result, $step->function, [$base, ...array_slice($step->arguments, 1, $withOffset - 1), $constant]);

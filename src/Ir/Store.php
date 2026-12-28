@@ -12,6 +12,8 @@ final readonly class Store extends Step
         public int $value,
         public int $variable,
         public int $offset = 0,
+        /** Whether the word is the address of something, or 0 for nothing, although the type of the value is int. */
+        public bool $isAddress = false,
     ) {}
 
     public function reads(): array

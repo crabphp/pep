@@ -321,7 +321,7 @@ final class Memory
         foreach ($this->taken as [$struct, $field, $variable]) {
             $steps[] = new Constant($nothing = $this->routine->add(Type::int()), 0);
             $steps[] = new AddressOf($place = $this->routine->add(Type::int()), $struct, [$field]);
-            $steps[] = new Store($place, $nothing, $variable);
+            $steps[] = new Store($place, $nothing, $variable, isAddress: true);
         }
         $this->taken = [];
 
