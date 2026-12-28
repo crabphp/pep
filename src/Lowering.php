@@ -735,14 +735,15 @@ final class Lowering
     private function put(int $variable, array $path, Inside $at, Expression $node): void
     {
         $type = $at->type->value ?? throw new \LogicException();
+        $set = $at->type->key === Type::string() ? '@map_set_text' : '@map_set_int';
         if (!$type->isInMemory()) {
             $value = $this->value($node);
-            $this->add(new Ir\Call($this->allocate(Type::int()), '@map_set', [$this->address($variable, $path), $at->key ?? 0, $this->kindOf($at->type), $value], $variable));
+            $this->add(new Ir\Call($this->allocate(Type::int()), $set, [$this->address($variable, $path), $at->key ?? 0, $value], $variable));
             return;
         }
         $kept = $this->keep($node);
         $old = $this->allocate(Type::int());
-        $this->add(new Ir\Call($old, '@map_set', [$this->addressFor($kept, $variable, $path), $at->key ?? 0, $this->kindOf($at->type), $kept], $variable));
+        $this->add(new Ir\Call($old, $set, [$this->addressFor($kept, $variable, $path), $at->key ?? 0, $kept], $variable));
         $this->add(new Ir\Call(null, Runtime::free($type), [$old], $variable));
     }
 
@@ -925,9 +926,11 @@ final class Lowering
         $found = $this->allocate(Type::int());
         $word = $this->allocate(Type::int());
         $this->add(new Load($word, $place, 0));
+        $isTextKey = $part->key !== null && $part->type->key === Type::string();
+        $find = $isTextKey ? '@map_find_text' : '@map_find_int';
         $this->add($part->key === null
             ? new Copy($found, $word)
-            : new Ir\Call($found, '@map_find', [$word, $part->key, $this->kindOf($part->type)]));
+            : new Ir\Call($found, $find, [$word, $part->key]));
         $missing = $this->newBlock();
         $there = $this->newBlock();
         $this->end(new BranchCompare(Comparison::Equal, $found, $this->constant(0), $missing, $there));
@@ -950,9 +953,10 @@ final class Lowering
             $this->add(new Ir\Call(null, Runtime::free($part->type), [$word], $variable));
         }
         if ($part->key !== null) {
-            $this->add(new Ir\Call($this->allocate(Type::int()), '@map_set', [$place, $part->key, $this->kindOf($part->type), $kept], $variable));
+            $set = $isTextKey ? '@map_set_text' : '@map_set_int';
+            $this->add(new Ir\Call($this->allocate(Type::int()), $set, [$place, $part->key, $kept], $variable));
             $this->add(new Load($word, $place, 0));
-            $this->add(new Ir\Call($found, '@map_find', [$word, $part->key, $this->kindOf($part->type)]));
+            $this->add(new Ir\Call($found, $find, [$word, $part->key]));
         } elseif ($type->isInMemory()) {
             $this->add(new Store($place, $kept, $variable));
         } else {
@@ -1285,8 +1289,9 @@ final class Lowering
         } elseif ($node instanceof Item && $this->type($node->list)->key !== null) {
             $map = $this->type($node->list);
             [$object, $key] = $this->operands([$node->list, $node->index]);
-            $function = $map->value?->isInMemory() ? '@map_get' : '@map_find';
-            $this->add(new Ir\Call($result, $function, [$object, $key, $this->kindOf($map)], partOf: $object));
+            $suffix = $map->key === Type::string() ? '_text' : '_int';
+            $function = ($map->value?->isInMemory() ? '@map_get' : '@map_find') . $suffix;
+            $this->add(new Ir\Call($result, $function, [$object, $key], partOf: $object));
         } elseif ($node instanceof Item) {
             $list = $this->value($node->list);
             $this->add(new LoadItem($result, $list, $this->value($node->index), $node->position));
@@ -1881,11 +1886,50 @@ final class Lowering
     /** @param list<string|Expression> $parts */
     private function join(int $result, array $parts): void
     {
-        $texts = [];
-        foreach ($parts as $part) {
-            $texts[] = is_string($part) ? $this->staticText($part) : $this->shown($this->value($part), $this->type($part));
+        // Drop empty static segments when joining multiple parts.
+        $nonEmpty = array_values(array_filter($parts, static fn(string|Expression $p): bool => $p !== ''));
+        if (count($nonEmpty) < 2) {
+            if ($nonEmpty === []) {
+                $this->add(new StaticText($result, ''));
+            } elseif (is_string($nonEmpty[0])) {
+                $this->add(new StaticText($result, $nonEmpty[0]));
+            } else {
+                $this->add(new Copy($result, $this->shown($this->value($nonEmpty[0]), $this->type($nonEmpty[0]))));
+            }
+            return;
         }
-        $this->joinTexts($result, $texts);
+        // Evaluate all parts BEFORE opening the single scratch output buffer, so any
+        // calls or allocations in sub-expressions run before @begin_json().
+        $items = [];
+        foreach ($nonEmpty as $part) {
+            if (is_string($part)) {
+                $items[] = [Type::string(), $this->staticText($part)];
+                continue;
+            }
+            $type = $this->type($part);
+            $val = $this->value($part);
+            if ($type->isEnum) {
+                $name = $this->allocate(Type::string());
+                $this->add(new Ir\Call($name, Runtime::nameOf($type), [$val]));
+                $items[] = [Type::string(), $name];
+            } else {
+                $items[] = [$type, $val];
+            }
+        }
+        $to = $this->allocate(Type::int());
+        $this->add(new Ir\Call($to, '@begin_json', []));
+        foreach ($items as [$type, $val]) {
+            $next = $this->allocate(Type::int());
+            $fn = match (true) {
+                $type === Type::string() => '@write_str',
+                $type === Type::int() => '@write_json_int',
+                $type === Type::float() => '@write_float',
+                default => '@write_json_bool',
+            };
+            $this->add(new Ir\Call($next, $fn, [$to, $val]));
+            $to = $next;
+        }
+        $this->add(new Ir\Call($result, '@end_json', [$to]));
     }
 
     /** A value as text. */

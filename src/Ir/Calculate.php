@@ -16,6 +16,8 @@ final readonly class Calculate extends Step
         public int $left,
         public int $right,
         public Position $position,
+        /** Runtime math on addresses, lengths and hashes does not check for overflow. */
+        public bool $unchecked = false,
     ) {}
 
     public function reads(): array

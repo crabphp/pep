@@ -84,9 +84,9 @@ final class Compiler
         $routines = (new Lowering($checked))->lower($this->tests);
         foreach ($routines as $routine) {
             Memory::manage($routine, $this->copyAll);
-            Runtime::foldOffsets($routine);
         }
-        array_push($routines, ...Runtime::routines($routines, $checked, $this->checking));
+        array_push($routines, ...Runtime::routines($routines, $checked, $this->checking, false));
+        Optimize::all($routines);
         $assembler = (new Generator($this->file, $place, $this->checking !== 0))->generate($routines);
 
         return Elf::build($assembler);

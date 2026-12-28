@@ -11,10 +11,25 @@ final class Lexer
         'let', 'var', 'fn', 'struct', 'enum', 'match', 'assert', 'none', 'fail', 'fails', 'catch', 'return', 'defer', 'if', 'else', 'while', 'for', 'in', 'break', 'continue', 'true', 'false',
     ];
 
+    /** @var array<string, true> */
+    private const array KEYWORD_SET = [
+        'let' => true, 'var' => true, 'fn' => true, 'struct' => true, 'enum' => true, 'match' => true, 'assert' => true, 'none' => true, 'fail' => true, 'fails' => true, 'catch' => true, 'return' => true, 'defer' => true, 'if' => true, 'else' => true, 'while' => true, 'for' => true, 'in' => true, 'break' => true, 'continue' => true, 'true' => true, 'false' => true,
+    ];
+
+    /** @var array<string, true> */
+    private const array MODULE_SET = [
+        'async' => true, 'crypto' => true, 'csv' => true, 'file' => true, 'http' => true, 'json' => true, 'math' => true, 'mysql' => true, 'program' => true, 'shared' => true, 'test' => true, 'time' => true, 'url' => true,
+    ];
+
+    private const string DIGITS = '0123456789';
+    private const string IDENT = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_';
+
     /** @var list<Problem> */
     public array $problems = [];
 
     private int $offset = 0;
+    private int $length = 0;
+    private bool $isAscii = false;
     private int $line = 1;
     private int $column = 1;
 
@@ -70,13 +85,14 @@ final class Lexer
     /** @return list<Token> */
     public function tokens(): array
     {
-        if (preg_match('//u', $this->source) !== 1) {
+        $this->length = strlen($this->source);
+        $this->isAscii = preg_match('/[\x80-\xFF]/', $this->source) !== 1;
+        if (!$this->isAscii && preg_match('//u', $this->source) !== 1) {
             $this->problems[] = new Problem($this->position(), 'This file is not valid UTF-8 text.');
             return [];
         }
 
-        $length = strlen($this->source);
-        while ($this->offset < $length || $this->ready !== []) {
+        while ($this->offset < $this->length || $this->ready !== []) {
             try {
                 $token = $this->next();
             } catch (Problem $problem) {
@@ -135,21 +151,27 @@ final class Lexer
         if ($this->ready !== []) {
             return array_shift($this->ready);
         }
-        $position = $this->position();
         $around = $this->texts[count($this->texts) - 1] ?? null;
         if ($around !== null && $around->braces === null) {
-            return $around->isLong() ? $this->line($around) : $this->text($position);
+            return $around->isLong() ? $this->line($around) : $this->text($this->position());
         }
-        $rest = strspn($this->source, " \t\r", $this->offset);
-        if ($rest > 0) {
-            $this->offset += $rest;
-            return null;
+        while ($this->offset < $this->length) {
+            $rest = strspn($this->source, " \t\r", $this->offset);
+            if ($rest > 0) {
+                $this->offset += $rest;
+                continue;
+            }
+            if ($this->source[$this->offset] === '/' && ($this->source[$this->offset + 1] ?? '') === '/') {
+                $this->offset += strcspn($this->source, "\n", $this->offset);
+                continue;
+            }
+            break;
         }
-        if (substr_compare($this->source, '//', $this->offset, 2) === 0) {
-            $this->offset += strcspn($this->source, "\n", $this->offset);
+        if ($this->offset >= $this->length) {
             return null;
         }
 
+        $position = $this->position();
         $character = $this->source[$this->offset];
         if ($character === "\n") {
             if ($around?->isLong() === false) {
@@ -167,57 +189,141 @@ final class Lexer
             // A value in a text goes on, as inside of brackets. In a block in it lines end again.
             return $around?->braces === 0 ? null : new Token(TokenKind::Newline, "\n", $position);
         }
-        if ($character === '0' && preg_match('/\G0[xXbBoO][0-9A-Za-z_]*/', $this->source, $match, 0, $this->offset) === 1) {
-            return $this->inOtherBase($match[0], $position);
-        }
-        if (preg_match('/\G[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?[0-9A-Za-z_]*/', $this->source, $match, 0, $this->offset) === 1) {
+
+        // Fast dispatch by first character.
+        $ord = ord($character);
+        if ($ord >= 48 && $ord <= 57) {
+            if ($character === '0') {
+                $second = $this->source[$this->offset + 1] ?? '';
+                if ($second === 'x' || $second === 'X' || $second === 'b' || $second === 'B' || $second === 'o' || $second === 'O') {
+                    preg_match('/\G0[xXbBoO][0-9A-Za-z_]*/', $this->source, $match, 0, $this->offset);
+                    return $this->inOtherBase($match[0], $position);
+                }
+            }
+            $digits = strspn($this->source, self::DIGITS, $this->offset);
+            $after = $this->source[$this->offset + $digits] ?? '';
+            if (
+                ($digits === 1 || $character !== '0')
+                && $after !== '.' && $after !== '_'
+                && !(($after >= 'a' && $after <= 'z') || ($after >= 'A' && $after <= 'Z'))
+            ) {
+                $text = substr($this->source, $this->offset, $digits);
+                $this->offset += $digits;
+                return new Token(TokenKind::Integer, $text, $position);
+            }
+            preg_match('/\G[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?[0-9A-Za-z_]*/', $this->source, $match, 0, $this->offset);
             return $this->number($match[0], $position);
         }
-        if (
-            ($character === 'i' || $character === 'm')
-            && preg_match('/\G(?:int\.(?:max|min)|math\.(?:pi|e))\b(?!\()/', $this->source, $match, 0, $this->offset) === 1
-            && !$this->isPart()
-        ) {
-            $this->offset += strlen($match[0]);
-            return new Token($character === 'i' ? TokenKind::Integer : TokenKind::Decimal, self::VALUES[$match[0]], $position, $match[0]);
-        }
-        // Only the names that are there, so that `file.name` can be the field of a variable.
-        if (
-            preg_match('/\G(' . implode('|', self::MODULES) . ')\.([A-Za-z_][A-Za-z0-9_]*)/', $this->source, $match, 0, $this->offset) === 1
-            && !$this->isPart()
-            && ($this->runtime || in_array($match[2], Library::names($match[1]), true))
-        ) {
-            return $this->token(TokenKind::Name, $match[0], $position);
-        }
-        if (preg_match($this->runtime ? '/\G(?:' . self::RUNTIME_NAME . '|[A-Za-z_][A-Za-z0-9_]*)/' : '/\G[A-Za-z_][A-Za-z0-9_]*/', $this->source, $match, 0, $this->offset) === 1) {
-            if (isset(self::BEFORE_TEXT[$match[0]]) && in_array($this->source[$this->offset + strlen($match[0])] ?? '', ['"', "'"], true)) {
-                throw new Problem($position, ...self::BEFORE_TEXT[$match[0]]);
+
+        if (($ord >= 97 && $ord <= 122) || ($ord >= 65 && $ord <= 90) || $character === '_') {
+            $wordLen = strspn($this->source, self::IDENT, $this->offset);
+            $word = substr($this->source, $this->offset, $wordLen);
+            $after = $this->source[$this->offset + $wordLen] ?? '';
+            if ($after === '.' && !$this->isPart()) {
+                if ($word === 'int' || $word === 'math') {
+                    $memberLen = strspn($this->source, self::IDENT, $this->offset + $wordLen + 1);
+                    if ($memberLen > 0) {
+                        $full = substr($this->source, $this->offset, $wordLen + 1 + $memberLen);
+                        if (isset(self::VALUES[$full]) && ($this->source[$this->offset + $wordLen + 1 + $memberLen] ?? '') !== '(') {
+                            $this->offset += strlen($full);
+                            return new Token($character === 'i' ? TokenKind::Integer : TokenKind::Decimal, self::VALUES[$full], $position, $full);
+                        }
+                    }
+                }
+                if (isset(self::MODULE_SET[$word])) {
+                    $memberStart = $this->offset + $wordLen + 1;
+                    $firstMember = $this->source[$memberStart] ?? '';
+                    if (($firstMember >= 'a' && $firstMember <= 'z') || ($firstMember >= 'A' && $firstMember <= 'Z') || $firstMember === '_') {
+                        $memberLen = strspn($this->source, self::IDENT, $memberStart);
+                        $member = substr($this->source, $memberStart, $memberLen);
+                        if ($this->runtime || isset(Library::nameSet($word)[$member])) {
+                            $full = "{$word}.{$member}";
+                            $this->offset += strlen($full);
+                            return new Token(TokenKind::Name, $full, $position);
+                        }
+                    }
+                }
             }
-            $keyword = in_array($match[0], self::KEYWORDS, true);
-            return $this->token($keyword ? TokenKind::Keyword : TokenKind::Name, $match[0], $position);
+            if ($wordLen === 1 && isset(self::BEFORE_TEXT[$word]) && ($after === '"' || $after === "'")) {
+                throw new Problem($position, ...self::BEFORE_TEXT[$word]);
+            }
+            $this->offset += $wordLen;
+            return new Token(isset(self::KEYWORD_SET[$word]) ? TokenKind::Keyword : TokenKind::Name, $word, $position);
         }
-        // After an empty text no other can follow, so three are always one.
-        if (preg_match('/\G(?:"""|\'\'\')/', $this->source, $match, 0, $this->offset) === 1) {
-            return $this->longText($match[0], $position);
+
+        if ($character === '@' && $this->runtime) {
+            if (preg_match('/\G' . self::RUNTIME_NAME . '/', $this->source, $match, 0, $this->offset) === 1) {
+                $this->offset += strlen($match[0]);
+                return new Token(TokenKind::Name, $match[0], $position);
+            }
         }
+
         if ($character === '"') {
+            if (($this->source[$this->offset + 1] ?? '') === '"' && ($this->source[$this->offset + 2] ?? '') === '"') {
+                return $this->longText('"""', $position);
+            }
             $this->texts[] = new OpenText('"', $this->offset, $position);
-            return $this->token(TokenKind::Quote, '"', $position);
+            $this->offset++;
+            return new Token(TokenKind::Quote, '"', $position);
         }
         if ($character === "'") {
+            if (($this->source[$this->offset + 1] ?? '') === "'" && ($this->source[$this->offset + 2] ?? '') === "'") {
+                return $this->longText("'''", $position);
+            }
             return $this->rawText($position);
         }
-        $this->refuseHabit($position);
 
-        if ($around !== null && ($character === '{' || $character === '}')) {
-            if ($character === '}' && $around->braces === 0) {
-                $around->braces = null;
-                return $this->token(TokenKind::CloseValue, '}', $position);
-            }
-            $around->braces += $character === '{' ? 1 : -1;
+        // Unambiguous single-character tokens.
+        $single = match ($character) {
+            '(' => TokenKind::Open,
+            ')' => TokenKind::Close,
+            '[' => TokenKind::OpenList,
+            ']' => TokenKind::CloseList,
+            ',' => TokenKind::Comma,
+            ':' => TokenKind::Colon,
+            '~' => TokenKind::Tilde,
+            default => null,
+        };
+        if ($single !== null) {
+            $this->offset++;
+            return new Token($single, $character, $position);
         }
-        if (preg_match('/\G(?:\.\.\.?|->|\?\?|&&|\|\||(?:<<|>>)=?|[=!<>+\-*\/%&|^]=|[-+*\/%=<>!:(){}\[\],.?|&^~])/', $this->source, $match, 0, $this->offset) === 1) {
-            return $this->token(TokenKind::from($match[0]), $match[0], $position);
+        if ($character === '{' || $character === '}') {
+            if ($around !== null) {
+                if ($character === '}' && $around->braces === 0) {
+                    $around->braces = null;
+                    $this->offset++;
+                    return new Token(TokenKind::CloseValue, '}', $position);
+                }
+                $around->braces += $character === '{' ? 1 : -1;
+            }
+            $this->offset++;
+            return new Token($character === '{' ? TokenKind::OpenBlock : TokenKind::CloseBlock, $character, $position);
+        }
+
+        $this->refuseHabit($position, $character);
+
+        $next = $this->source[$this->offset + 1] ?? '';
+        $op = match ($character) {
+            '=' => $next === '=' ? '==' : '=',
+            '!' => $next === '=' ? '!=' : '!',
+            '+' => $next === '=' ? '+=' : '+',
+            '-' => match ($next) { '>' => '->', '=' => '-=', default => '-' },
+            '*' => $next === '=' ? '*=' : '*',
+            '/' => $next === '=' ? '/=' : '/',
+            '%' => $next === '=' ? '%=' : '%',
+            '<' => $next === '<' ? (($this->source[$this->offset + 2] ?? '') === '=' ? '<<=' : '<<') : ($next === '=' ? '<=' : '<'),
+            '>' => $next === '>' ? (($this->source[$this->offset + 2] ?? '') === '=' ? '>>=' : '>>') : ($next === '=' ? '>=' : '>'),
+            '&' => match ($next) { '&' => '&&', '=' => '&=', default => '&' },
+            '|' => match ($next) { '|' => '||', '=' => '|=', default => '|' },
+            '^' => $next === '=' ? '^=' : '^',
+            '?' => $next === '?' ? '??' : '?',
+            '.' => $next === '.' ? (($this->source[$this->offset + 2] ?? '') === '.' ? '...' : '..') : '.',
+            default => null,
+        };
+        if ($op !== null) {
+            $this->offset += strlen($op);
+            return new Token(TokenKind::from($op), $op, $position);
         }
         preg_match('/\G./us', $this->source, $match, 0, $this->offset);
         throw new Problem($position, "Pep does not know `{$match[0]}`.");
@@ -658,8 +764,25 @@ final class Lexer
         return new Token(TokenKind::Integer, $size === 64 && !$this->runtime ? substr((string) $value, 1) : (string) $value, $position);
     }
 
-    private function refuseHabit(Position $position): void
+    private function refuseHabit(Position $position, string $character): void
     {
+        $next = $this->source[$this->offset + 1] ?? '';
+        // Fast reject: almost all operator tokens are not habits from other languages.
+        $maybe = match ($character) {
+            '.' => $next === '.',
+            '<' => $next === '?' || $next === '<',
+            '=' => $next === '=' || $next === '>',
+            '!' => $next === '=',
+            '+' => $next === '+',
+            '-' => $next === '-',
+            '*' => $next === '*',
+            '/' => $next === '*',
+            '$', ';', '#', '`' => true,
+            default => false,
+        };
+        if (!$maybe) {
+            return;
+        }
         $rest = substr($this->source, $this->offset, 80);
         $problem = match (true) {
             str_starts_with($rest, '..=') => ['A range ends before its second number.', '0..4'],
@@ -698,9 +821,18 @@ final class Lexer
     /** Whether the name that starts here belongs to what is before it: `a.file`, but not `...file.read(path)?`. */
     private function isPart(): bool
     {
-        $before = substr($this->source, max(0, $this->offset - 3), min(3, $this->offset));
+        if ($this->offset === 0) {
+            return false;
+        }
+        $prev = $this->source[$this->offset - 1];
+        if ($prev === '@') {
+            return true;
+        }
+        if ($prev !== '.') {
+            return false;
+        }
 
-        return $before !== '...' && in_array(substr($before, -1), ['.', '@'], true);
+        return $this->offset < 3 || $this->source[$this->offset - 2] !== '.' || $this->source[$this->offset - 3] !== '.';
     }
 
     private function token(TokenKind $kind, string $text, Position $position): Token
@@ -712,10 +844,15 @@ final class Lexer
 
     private function position(): Position
     {
-        // A character is one byte that is not a continuation byte, and any of those after it.
-        for (; $this->counted < $this->offset; $this->counted++) {
-            if ((ord($this->source[$this->counted]) & 0xC0) !== 0x80) {
-                $this->column++;
+        if ($this->isAscii) {
+            $this->column += $this->offset - $this->counted;
+            $this->counted = $this->offset;
+        } else {
+            // A character is one byte that is not a continuation byte, and any of those after it.
+            for (; $this->counted < $this->offset; $this->counted++) {
+                if ((ord($this->source[$this->counted]) & 0xC0) !== 0x80) {
+                    $this->column++;
+                }
             }
         }
 

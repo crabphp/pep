@@ -82,10 +82,21 @@ final class Runtime
     /** Those that may get one more argument, a fixed number to add to the address, and with how many they come. */
     public const array WITH_OFFSET = ['@load' => 1, '@store' => 2, '@load_byte' => 1, '@store_byte' => 2];
 
+    /** @var ?array<string, Signature> */
+    private static ?array $signaturesCache = null;
+
+    /** @var array<string, array<string, string>> */
+    private static array $runtimeFunctions = [];
+
+    /** @var ?array<string, string> */
+    private static ?array $numberFunctions = null;
+
     /** @var array<string, true> */
     private array $written = [];
 
     private string $source = '';
+
+    private int $checking = 0;
 
     /** @var array<string, true> The routines that there are already. */
     private array $given = [];
@@ -125,6 +136,9 @@ final class Runtime
      */
     public static function signatures(): array
     {
+        if (self::$signaturesCache !== null) {
+            return self::$signaturesCache;
+        }
         $signatures = self::rawSignatures();
         preg_match_all('/^fn (@\w+)\((.*?)\)(?:: (\w+))? \{/m', (string) file_get_contents(__DIR__ . '/runtime.pep'), $found, PREG_SET_ORDER);
         foreach ($found as $function) {
@@ -138,7 +152,7 @@ final class Runtime
             );
         }
 
-        return $signatures;
+        return self::$signaturesCache = $signatures;
     }
 
     /** @return array<string, Signature> */
@@ -363,9 +377,10 @@ final class Runtime
      * @param list<Routine> $routines
      * @return list<Routine>
      */
-    public static function routines(array $routines, Checked $checked, int $checking): array
+    public static function routines(array $routines, Checked $checked, int $checking, bool $foldOffsets = true): array
     {
         $runtime = new self();
+        $runtime->checking = $checking;
         $runtime->invalid = $checked->errors['json.Invalid']->error ?? 0;
         $runtime->usesMysql = isset($checked->errors['mysql.NoRow']);
         $calls = [];
@@ -417,8 +432,12 @@ final class Runtime
         }
         $needed = (new Lowering($checked))->lowerAll();
         foreach ($needed as $routine) {
-            Memory::manage($routine, false);
-            self::foldOffsets($routine);
+            if ($routine->owners !== [] || $routine->mark !== null || $routine->loops !== []) {
+                Memory::manage($routine, false);
+            }
+            if ($foldOffsets) {
+                self::foldOffsets($routine);
+            }
         }
 
         return $needed;
@@ -432,7 +451,15 @@ final class Runtime
      */
     private function needed(array $names, int $checking): string
     {
-        $functions = self::functionsIn(str_replace(['CHECKING', 'TASKS', ...isset($this->given['@writes_over']) ? ['// WRITES: '] : []], [(string) $checking, isset($this->given['@stream_send']) ? '32768' : '4096', "\n"], (string) file_get_contents(__DIR__ . '/runtime.pep')) . $this->source);
+        $tasks = isset($this->given['@stream_send']) ? '32768' : '4096';
+        $hasWrites = isset($this->given['@writes_over']);
+        $key = "{$checking}:{$tasks}:" . (int) $hasWrites;
+        $base = self::$runtimeFunctions[$key] ??= self::functionsIn(str_replace(
+            ['CHECKING', 'TASKS', ...$hasWrites ? ['// WRITES: '] : []],
+            [(string) $checking, $tasks, "\n"],
+            (string) file_get_contents(__DIR__ . '/runtime.pep'),
+        ));
+        $functions = $base + self::functionsIn($this->source);
         $hasNumbers = false;
         $source = [];
         while ($names !== []) {
@@ -442,7 +469,7 @@ final class Runtime
             }
             if (!isset($functions[$name]) && !$hasNumbers) {
                 // Most programs need none of these.
-                $functions += self::functionsIn((string) file_get_contents(__DIR__ . '/numbers.pep'));
+                $functions += self::$numberFunctions ??= self::functionsIn((string) file_get_contents(__DIR__ . '/numbers.pep'));
                 $hasNumbers = true;
             }
             $source[$name] = $functions[$name] ?? throw new \LogicException("The runtime has no {$name}.");
@@ -535,8 +562,12 @@ final class Runtime
                 }
                 if ($step instanceof Call && isset(self::WITH_OFFSET[$step->function], $sums[$step->arguments[0]])) {
                     [$base, $offset] = $sums[$step->arguments[0]];
-                    $steps[] = new Ir\Constant($constant = $routine->add(Type::int()), $offset);
-                    $step = new Call($step->result, $step->function, [$base, ...array_slice($step->arguments, 1), $constant]);
+                    $withOffset = self::WITH_OFFSET[$step->function];
+                    $existing = isset($step->arguments[$withOffset]) ? ($constants[$step->arguments[$withOffset]] ?? null) : 0;
+                    if ($existing !== null && is_int($total = $offset + $existing) && $total >= -0x80000000 && $total <= 0x7FFFFFFF) {
+                        $steps[] = new Ir\Constant($constant = $routine->add(Type::int()), $total);
+                        $step = new Call($step->result, $step->function, [$base, ...array_slice($step->arguments, 1, $withOffset - 1), $constant]);
+                    }
                 }
                 $steps[] = $step;
             }
@@ -1065,8 +1096,8 @@ final class Runtime
             ['save', '@scratch(size)', self::save(...), 'new - @get(5)'],
         ] as [$work, $memory, $each, $result]) {
             $items = $item->isInMemory()
-                ? "for i in 0..length { @set_item(new, i, {$each($item)}(@item(list, i))) }\n@set(3, @get(3) + length * 8)"
-                : '@copy_bytes(new + 16, list + 16, length * 8)';
+                ? "for i in 0..length { @set_item(new, i, {$each($item)}(@item(list, i))) }\n" . ($this->checking !== 0 ? "@set(3, @get(3) + length * 8)" : '')
+                : ($this->checking !== 0 ? '@copy_bytes(new + 16, list + 16, length * 8)' : '@copy(new + 16, list + 16, length * 8)');
             $this->source .= 'fn ' . self::name($work, $type) . "(list: int): int {\n"
                 . ($work === 'save' ? "if @stays(list) { return list }\n" : '')
                 . "let length = @load(list + 8)\nlet size = 16 + length * 8\nlet new = {$memory}\n"
@@ -1102,7 +1133,7 @@ final class Runtime
                 . ($work === 'save' ? "if @stays(map) { return map }\n" : '')
                 . "let room = @map_room(@load(map + 8))\nlet size = @map_size(room)\nlet new = {$memory}\n"
                 . ($work === 'keep' ? '' : "@store(new, 0)\n")
-                . "@map_clear(new, room)\n@set(3, @get(3) + size)\nfor i in 0..@load(map + 16) {\nlet entry = map + 32 + i * 32\nlet hash = @load(entry)\n"
+                . "@map_clear(new, room)\n" . ($this->checking !== 0 ? "@set(3, @get(3) + size)\n" : '') . "for i in 0..@load(map + 16) {\nlet entry = map + 32 + i * 32\nlet hash = @load(entry)\n"
                 . 'if hash >= 0 { @map_add(new, hash, ' . ($isText ? $each(Type::string()) . '(@load(entry + 8))' : '@load(entry + 8)') . ', '
                 . ($value->isInMemory() ? "{$each($value)}(@load(entry + 16))" : '@load(entry + 16)') . ") }\n}\n{$result}\n}\n";
         }
@@ -1156,7 +1187,7 @@ final class Runtime
                     continue;
                 }
                 $size = 8 + 8 * count($fields);
-                $this->source .= "if number == {$number} {\nlet new = {$memory}({$size})\n@set(3, @get(3) + {$size})\n@store(new, {$number})\n"
+                $this->source .= "if number == {$number} {\nlet new = {$memory}({$size})\n" . ($this->checking !== 0 ? "@set(3, @get(3) + {$size})\n" : '') . "@store(new, {$number})\n"
                     . self::copyFields(array_values($fields), 8, 'old', $each) . "return {$result}\n}\n";
             }
             $this->source .= "old\n}\n";
@@ -1189,7 +1220,7 @@ final class Runtime
         $size = self::REMEMBERED + 8 * count($fields);
         $source = "fn {$name}(work: int, a: int, b: int): int {\n";
         foreach ([['@own', self::keep(...), 'new'], ['@scratch', self::copy(...), 'new'], ['@scratch', self::save(...), 'new - @get(5)']] as $work => [$memory, $each, $result]) {
-            $source .= "if work == {$work} {\nlet new = {$memory}({$size})\n@set(3, @get(3) + {$size})\n@store(new, @load(a))\n@store(new + 8, @load(a + 8))\n"
+            $source .= "if work == {$work} {\nlet new = {$memory}({$size})\n" . ($this->checking !== 0 ? "@set(3, @get(3) + {$size})\n" : '') . "@store(new, @load(a))\n@store(new + 8, @load(a + 8))\n"
                 . self::copyFields($fields, self::REMEMBERED, 'a', $each) . "return {$result}\n}\n";
         }
         $source .= "if work == 3 {\n";
@@ -1227,7 +1258,7 @@ final class Runtime
         ] as [$work, $memory, $each, $result]) {
             $this->source .= 'fn ' . self::name($work, $type) . "(old: int): int {\n"
                 . ($work === 'save' ? "if @stays(old) { return old }\n" : '')
-                . "let new = {$memory}\n@set(3, @get(3) + {$size})\n"
+                . "let new = {$memory}\n" . ($this->checking !== 0 ? "@set(3, @get(3) + {$size})\n" : '')
                 . self::copyFields(array_values($type->fields), 0, 'old', $each) . "{$result}\n}\n";
         }
         $this->source .= 'fn ' . self::free($type) . "(old: int) {\nif old == 0 { return }\n";

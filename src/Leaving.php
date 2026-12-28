@@ -42,7 +42,7 @@ final class Leaving
     private const array MAKE_ONLY_THAT = ['@join' => true, '@int_text' => true, '@float_text' => true, '@end_json' => true, '@slice' => true, '@trim' => true, '@lower' => true, '@upper' => true, '@repeat' => true, '@map_of' => true];
 
     /** Those that make nothing, or a number that may be missing. */
-    private const array MAKE_NOTHING = ['@get_item' => true, '@get_place' => true, '@map_get' => true, '@map_find' => true, '@maybe_place' => true];
+    private const array MAKE_NOTHING = ['@get_item' => true, '@get_place' => true, '@map_get' => true, '@map_find' => true, '@map_get_int' => true, '@map_find_int' => true, '@map_get_text' => true, '@map_find_text' => true, '@maybe_place' => true];
 
     /**
      * The one function for the database whose result can stay. All in its list is new, as what comes is copied out of the memory of the

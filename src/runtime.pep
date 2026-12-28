@@ -97,7 +97,7 @@ fn @class_size(class: int): int { @double(32, class) }
 fn @own(size: int): int {
     let class = @size_class(size)
     let heap = @get(1)
-    @store(heap + 8, @load(heap + 8) + 1)
+    if CHECKING != 0 { @store(heap + 8, @load(heap + 8) + 1) }
     let row = heap + class * 8
     let free = @load(row + 64)
     if free != 0 {
@@ -114,7 +114,7 @@ fn @own(size: int): int {
 fn @disown(at: int, size: int) {
     let class = @size_class(size)
     let heap = @get(1)
-    @store(heap + 8, @load(heap + 8) - 1)
+    if CHECKING != 0 { @store(heap + 8, @load(heap + 8) - 1) }
     if CHECKING != 0 { @fill(at, 170, @class_size(class)) }
     if CHECKING == 1 { return }
     if class > 14 { @forget(at, size) }
@@ -125,13 +125,27 @@ fn @disown(at: int, size: int) {
 
 // A block for a text or list of this size, with the size it really has.
 fn @own_growing(size: int): int {
-    let at = @own(size)
-    @store(at, @class_size(@size_class(size)))
+    let class = @size_class(size)
+    let block = @class_size(class)
+    let heap = @get(1)
+    if CHECKING != 0 { @store(heap + 8, @load(heap + 8) + 1) }
+    let row = heap + class * 8
+    let free = @load(row + 64)
+    if free != 0 {
+        @store(row + 64, @load(free))
+        @store(free, block)
+        return free
+    }
+    let at = @load(heap)
+    let end = at + block
+    if end > @load(heap + 16) { @no_memory() }
+    @store(heap, end)
+    @store(at, block)
     at
 }
 
 fn @copy_bytes(to: int, from: int, size: int) {
-    @set(3, @get(3) + size)
+    if CHECKING != 0 { @set(3, @get(3) + size) }
     @copy(to, from, size)
 }
 
@@ -254,8 +268,9 @@ fn @part(text: int, from: int, to: int): int {
 fn @find(text: int, wanted: int, from: int): int {
     let length = @load(text + 8)
     let size = @load(wanted + 8)
-    if size == 0 { return length }
+    if size == 0 || from >= length { return length }
     let first = @load_byte(wanted + 16)
+    if size == 1 { return from + @find_byte(text + 16 + from, first, length - from) }
     var at = from
     while at + size <= length {
         at += @find_byte(text + 16 + at, first, length - at)
@@ -269,6 +284,36 @@ fn @find(text: int, wanted: int, from: int): int {
 fn @split(text: int, separator: int): int {
     let length = @load(text + 8)
     let size = @load(separator + 8)
+    if size == 1 {
+        let byte = @load_byte(separator + 16)
+        let data = text + 16
+        var count = 1
+        var at = @find_byte(data, byte, length)
+        while at < length {
+            count += 1
+            at += 1 + @find_byte(data + at + 1, byte, length - at - 1)
+        }
+        let list = @scratch(16 + count * 8)
+        @store(list, 0)
+        @store(list + 8, count)
+        var from = 0
+        for i in 0..count - 1 {
+            let len = @find_byte(data + from, byte, length - from)
+            let piece = @scratch(16 + len)
+            @store(piece, 0)
+            @store(piece + 8, len)
+            @copy_bytes(piece + 16, data + from, len)
+            @set_item(list, i, piece)
+            from += len + 1
+        }
+        let rest = length - from
+        let last = @scratch(16 + rest)
+        @store(last, 0)
+        @store(last + 8, rest)
+        @copy_bytes(last + 16, data + from, rest)
+        @set_item(list, count - 1, last)
+        return list
+    }
     var count = 1
     var at = @find(text, separator, 0)
     while at < length {
@@ -1021,22 +1066,24 @@ fn @push(place: int, value: int) {
 //
 // [size of its block][length][places used][room], then a place of four words
 // for each entry: [hash][key][value][the next place of its chain], and then the
-// first place of each chain. Places are counted from 1 on, so that 0 is none,
-// and place n is at map + n * 32. The room is 0 or a power of two, and there are
-// as many chains. What is removed has the hash -1 and stays until the map grows.
+// first place of each chain (room * 2 chains, which still fits in the same
+// power-of-two owned block and halves chain lengths). Places are counted from 1
+// on, so that 0 is none, and place n is at map + n * 32. The room is 0 or a
+// power of two. What is removed has the hash -1 and stays until the map grows.
 //
 // `kind` is 1 when the keys are texts, and 0 when they are numbers.
 
-fn @map_size(room: int): int { 32 + room * 40 }
+fn @map_size(room: int): int { 32 + room * 48 }
 
 // The smallest room for this many.
 fn @map_room(count: int): int { if count == 0 { 0 } else if count <= 4 { 4 } else { @double(2, @log2(count - 1)) } }
 
 fn @map_clear(map: int, room: int) {
+    if @get(7) == 0 { @map_secrets() }
     @store(map + 8, 0)
     @store(map + 16, 0)
     @store(map + 24, room)
-    if room != 0 { @fill(map + 32 + room * 32, 0, room * 8) }
+    if room != 0 { @fill(map + 32 + room * 32, 0, room * 16) }
 }
 
 fn @map_new(room: int): int {
@@ -1048,11 +1095,9 @@ fn @map_new(room: int): int {
 
 // Strangers choose the keys, so nobody may know which ones end up in one chain:
 // every process mixes them with two numbers of its own.
-fn @map_hash(key: int, kind: int): int {
-    if @get(7) == 0 { @map_secrets() }
+fn @map_hash_text(key: int): int {
     let first = @get(7)
     let second = @get(8)
-    if kind == 0 { return @shift_right(@fold(@xor(key, first), second), 2) }
     let length = @load(key + 8)
     let end = key + 16 + length
     var hash = @xor(second, length)
@@ -1070,6 +1115,12 @@ fn @map_hash(key: int, kind: int): int {
     @shift_right(@fold(@xor(hash, first), second), 2)
 }
 
+fn @map_hash(key: int, kind: int): int {
+    if @get(7) == 0 { @map_secrets() }
+    if kind == 0 { return @shift_right(@fold(@xor(key, @get(7)), @get(8)), 2) }
+    @map_hash_text(key)
+}
+
 fn @map_secrets() {
     let place = @scratch(16)
     // getrandom, which cannot fail for so little.
@@ -1078,7 +1129,7 @@ fn @map_secrets() {
     @set(8, @or(@load(place + 8), 1))
 }
 
-fn @map_chain(map: int, room: int, hash: int): int { map + 32 + room * 32 + @and(hash, room - 1) * 8 }
+fn @map_chain(map: int, room: int, hash: int): int { map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8 }
 
 // The place that has this key, or 0.
 fn @map_entry(map: int, hash: int, key: int, kind: int): int {
@@ -1112,10 +1163,26 @@ fn @map_add(map: int, hash: int, key: int, value: int) {
 }
 
 fn @map_move(from: int, to: int) {
+    let room = @load(to + 24)
+    let mask = room * 2 - 1
+    let chains = to + 32 + room * 32
+    var at = 0
     for i in 0..@load(from + 16) {
         let entry = from + 32 + i * 32
-        if @load(entry) >= 0 { @map_add(to, @load(entry), @load(entry + 8), @load(entry + 16)) }
+        let hash = @load(entry)
+        if hash >= 0 {
+            at += 1
+            let dst = to + at * 32
+            let chain = chains + @and(hash, mask) * 8
+            @store(dst, hash)
+            @store(dst + 8, @load(entry + 8))
+            @store(dst + 16, @load(entry + 16))
+            @store(dst + 24, @load(chain))
+            @store(chain, at)
+        }
     }
+    @store(to + 8, at)
+    @store(to + 16, at)
 }
 
 // The same room again when half of it was only left by what is gone.
@@ -1124,21 +1191,131 @@ fn @map_next_room(map: int): int {
     if room == 0 { 4 } else if @load(map + 8) * 2 <= room { room } else { room * 2 }
 }
 
-// Puts an owned value in an owned map, and gives what was there before, or 0.
-fn @map_set(place: int, key: int, kind: int, value: int): int {
-    var map = @load(place)
-    let hash = @map_hash(key, kind)
-    let entry = @map_entry(map, hash, key, kind)
-    if entry != 0 {
-        let old = @load(entry + 16)
-        @store(entry + 16, value)
-        return old
+// Specialized fast paths for int and string keys.
+fn @map_find_int(map: int, key: int): int {
+    let room = @load(map + 24)
+    if room == 0 { return 0 }
+    let hash = @shift_right(@fold(@xor(key, @get(7)), @get(8)), 2)
+    var at = @load(map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8)
+    while at != 0 {
+        let entry = map + at * 32
+        if @load(entry + 8) == key { return entry + 16 }
+        at = @load(entry + 24)
     }
-    let own = if kind == 1 { @keep_text(key) } else { key }
-    if @load(map + 16) == @load(map + 24) {
-        let room = @map_next_room(map)
-        let larger = @own_growing(@map_size(room))
-        @map_clear(larger, room)
+    0
+}
+
+fn @map_get_int(map: int, key: int): int {
+    let room = @load(map + 24)
+    if room == 0 { return 0 }
+    let hash = @shift_right(@fold(@xor(key, @get(7)), @get(8)), 2)
+    var at = @load(map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8)
+    while at != 0 {
+        let entry = map + at * 32
+        if @load(entry + 8) == key { return @load(entry + 16) }
+        at = @load(entry + 24)
+    }
+    0
+}
+
+fn @map_set_int(place: int, key: int, value: int): int {
+    var map = @load(place)
+    let room = @load(map + 24)
+    if room == 0 {
+        let larger = @own_growing(@map_size(4))
+        @map_clear(larger, 4)
+        @disown(map, @load(map))
+        @store(place, larger)
+        let hash = @shift_right(@fold(@xor(key, @get(7)), @get(8)), 2)
+        @map_add(larger, hash, key, value)
+        return 0
+    }
+    let hash = @shift_right(@fold(@xor(key, @get(7)), @get(8)), 2)
+    var at = @load(map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8)
+    while at != 0 {
+        let entry = map + at * 32
+        if @load(entry + 8) == key {
+            let old = @load(entry + 16)
+            @store(entry + 16, value)
+            return old
+        }
+        at = @load(entry + 24)
+    }
+    if @load(map + 16) == room {
+        let next = @map_next_room(map)
+        let larger = @own_growing(@map_size(next))
+        @map_clear(larger, next)
+        @map_move(map, larger)
+        @disown(map, @load(map))
+        @store(place, larger)
+        map = larger
+    }
+    @map_add(map, hash, key, value)
+    0
+}
+
+fn @map_find_text(map: int, key: int): int {
+    let room = @load(map + 24)
+    if room == 0 { return 0 }
+    let hash = @map_hash_text(key)
+    var at = @load(map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8)
+    while at != 0 {
+        let entry = map + at * 32
+        if @load(entry) == hash {
+            let other = @load(entry + 8)
+            if other == key || @same_text(other, key) == 1 { return entry + 16 }
+        }
+        at = @load(entry + 24)
+    }
+    0
+}
+
+fn @map_get_text(map: int, key: int): int {
+    let room = @load(map + 24)
+    if room == 0 { return 0 }
+    let hash = @map_hash_text(key)
+    var at = @load(map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8)
+    while at != 0 {
+        let entry = map + at * 32
+        if @load(entry) == hash {
+            let other = @load(entry + 8)
+            if other == key || @same_text(other, key) == 1 { return @load(entry + 16) }
+        }
+        at = @load(entry + 24)
+    }
+    0
+}
+
+fn @map_set_text(place: int, key: int, value: int): int {
+    var map = @load(place)
+    let room = @load(map + 24)
+    if room == 0 {
+        let larger = @own_growing(@map_size(4))
+        @map_clear(larger, 4)
+        @disown(map, @load(map))
+        @store(place, larger)
+        @map_add(larger, @map_hash_text(key), @keep_text(key), value)
+        return 0
+    }
+    let hash = @map_hash_text(key)
+    var at = @load(map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8)
+    while at != 0 {
+        let entry = map + at * 32
+        if @load(entry) == hash {
+            let other = @load(entry + 8)
+            if other == key || @same_text(other, key) == 1 {
+                let old = @load(entry + 16)
+                @store(entry + 16, value)
+                return old
+            }
+        }
+        at = @load(entry + 24)
+    }
+    let own = @keep_text(key)
+    if @load(map + 16) == room {
+        let next = @map_next_room(map)
+        let larger = @own_growing(@map_size(next))
+        @map_clear(larger, next)
         @map_move(map, larger)
         @disown(map, @load(map))
         @store(place, larger)
@@ -1146,6 +1323,11 @@ fn @map_set(place: int, key: int, kind: int, value: int): int {
     }
     @map_add(map, hash, own, value)
     0
+}
+
+// Puts an owned value in an owned map, and gives what was there before, or 0.
+fn @map_set(place: int, key: int, kind: int, value: int): int {
+    if kind == 0 { @map_set_int(place, key, value) } else { @map_set_text(place, key, value) }
 }
 
 // The same in scratch memory, where a map that grows gets another address.
@@ -1174,13 +1356,11 @@ fn @map_of(entries: int, count: int, kind: int): int {
 
 // Where the value for this key is, or 0.
 fn @map_find(map: int, key: int, kind: int): int {
-    let entry = @map_entry(map, @map_hash(key, kind), key, kind)
-    if entry == 0 { 0 } else { entry + 16 }
+    if kind == 0 { @map_find_int(map, key) } else { @map_find_text(map, key) }
 }
 
 fn @map_get(map: int, key: int, kind: int): int {
-    let entry = @map_entry(map, @map_hash(key, kind), key, kind)
-    if entry == 0 { 0 } else { @load(entry + 16) }
+    if kind == 0 { @map_get_int(map, key) } else { @map_get_text(map, key) }
 }
 
 fn @map_has(map: int, key: int, kind: int): int { if @map_find(map, key, kind) == 0 { 0 } else { 1 } }
@@ -1258,6 +1438,13 @@ fn @show_text(at: int, text: int): int {
 
 fn @begin_json(): int { @get(0) + 16 }
 
+fn @write_str(at: int, text: int): int {
+    let length = @load(text + 8)
+    if at + length > @get(48) { @no_memory() }
+    @copy_bytes(at, text + 16, length)
+    at + length
+}
+
 fn @end_json(end: int): int {
     let size = end - @get(0)
     let text = @scratch(size)
@@ -1267,10 +1454,27 @@ fn @end_json(end: int): int {
 }
 
 fn @write_json_int(at: int, number: int): int {
+    if number >= 0 && number < 10 {
+        @store_byte(at, 48 + number)
+        return at + 1
+    }
+    let pairs = @word("00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899") + 16
+    if number >= 10 && number < 100 {
+        @store_byte(at, @load_byte(pairs + number * 2))
+        @store_byte(at + 1, @load_byte(pairs + number * 2 + 1))
+        return at + 2
+    }
     // Counts the digits by comparing, below 0 as the smallest int has no positive counterpart.
     let below = if number < 0 { number } else { -number }
     var digits = 1
     var limit = -10
+    if below <= -100000000 {
+        digits = 9
+        limit = -1000000000
+    } else if below <= -10000 {
+        digits = 5
+        limit = -100000
+    }
     while below <= limit {
         digits += 1
         if digits == 19 { break }
@@ -1280,11 +1484,21 @@ fn @write_json_int(at: int, number: int): int {
     let end = at + digits + if number < 0 { 1 } else { 0 }
     var place = end
     var rest = below
-    for i in 0..digits {
-        place -= 1
-        let next = rest / 10
-        @store_byte(place, 48 + next * 10 - rest)
+    while rest <= -100 {
+        let next = rest / 100
+        let pair = (next * 100 - rest) * 2
+        place -= 2
+        @store_byte(place, @load_byte(pairs + pair))
+        @store_byte(place + 1, @load_byte(pairs + pair + 1))
         rest = next
+    }
+    if rest <= -10 {
+        let pair = -rest * 2
+        place -= 2
+        @store_byte(place, @load_byte(pairs + pair))
+        @store_byte(place + 1, @load_byte(pairs + pair + 1))
+    } else {
+        @store_byte(place - 1, 48 - rest)
     }
     end
 }

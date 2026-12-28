@@ -41,6 +41,15 @@ final class Library
     /** @var array<string, list<string>> */
     private static array $names = [];
 
+    /** @var array<string, array<string, true>> */
+    private static array $nameSets = [];
+
+    /** @var array<string, list<string>> */
+    private static array $namesInCache = [];
+
+    /** @var array<string, string> */
+    private static array $sources = [];
+
     /** @var array<string, list<Node>> What stands in each file that was read. */
     private static array $statements = [];
 
@@ -56,6 +65,12 @@ final class Library
         return self::$names[$module];
     }
 
+    /** @return array<string, true> */
+    public static function nameSet(string $module): array
+    {
+        return self::$nameSets[$module] ??= array_fill_keys(self::names($module), true);
+    }
+
     /** @return list<string> The files in src/std with what a program can name of a part. */
     public static function files(string $module): array
     {
@@ -65,9 +80,16 @@ final class Library
     /** @return list<string> */
     private static function namesIn(string $file, string $module, string $kinds = 'fn|struct|error|enum'): array
     {
-        preg_match_all("/^(?:{$kinds}) {$module}\.(\w+)/m", (string) file_get_contents(__DIR__ . "/std/{$file}.pep"), $found);
+        return self::$namesInCache["{$file}:{$module}:{$kinds}"] ??= (static function () use ($file, $module, $kinds): array {
+            preg_match_all("/^(?:{$kinds}) {$module}\.(\w+)/m", self::source($file), $found);
 
-        return $found[1];
+            return $found[1];
+        })();
+    }
+
+    private static function source(string $file): string
+    {
+        return self::$sources[$file] ??= (string) file_get_contents(__DIR__ . "/std/{$file}.pep");
     }
 
     /** `file.read(...)` below a `let file` is about that variable. Who meant the library has to hear why it is not. */
@@ -273,7 +295,7 @@ final class Library
     {
         return self::$statements[$module . implode($marks)] ??= (static function () use ($module, $marks): array {
             $file = "{$module}.pep";
-            $source = (string) file_get_contents(__DIR__ . "/std/{$file}");
+            $source = self::source($module);
             $lexer = new Lexer(str_replace($marks, "\n", $source), true, $file);
             $parser = new Parser($lexer->tokens());
             $statements = $parser->script()->statements;

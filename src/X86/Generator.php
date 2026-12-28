@@ -87,6 +87,9 @@ final class Generator
     /** @var array<int, int> */
     private array $registers = [];
 
+    /** @var array<int, int> Assigned XMM registers for float values. */
+    private array $floats = [];
+
     /** @var array<int, int> The place on the stack of each value that has one, from 0 on. */
     private array $places = [];
     private int $placeCount = 0;
@@ -157,7 +160,17 @@ final class Generator
         if (in_array('@release', $names, true)) {
             $this->slowRelease();
         }
-        Routines::write($this->assembler, $hides || in_array('http.mistake', $names, true), $hides);
+        $used = [];
+        foreach ($routines as $routine) {
+            foreach ($routine->blocks as $block) {
+                foreach ($block->steps as $step) {
+                    if ($step instanceof Call && isset(self::FIXED[$step->function])) {
+                        $used[$step->function] = true;
+                    }
+                }
+            }
+        }
+        Routines::write($this->assembler, $hides || in_array('http.mistake', $names, true), $hides, $used);
         if (in_array('@stopping_start', $names, true)) {
             Routines::signalEnd($this->assembler);
         }
@@ -201,7 +214,7 @@ final class Generator
     {
         $this->routine = $routine;
         $this->constants = self::constants($routine);
-        [$this->registers, $this->places, $this->placeCount] = Registers::assign($routine, $this->constants, self::isCall(...));
+        [$this->registers, $this->floats, $this->places, $this->placeCount] = Registers::assign($routine, $this->constants, self::isCall(...));
         $this->saved = array_values(array_intersect(Registers::KEPT, $this->registers));
         $this->hasFrame = $this->placeCount > 0 || $this->saved !== [];
 
@@ -284,7 +297,9 @@ final class Generator
             if ($index >= $this->routine->parameters) {
                 break;
             }
-            if (isset($this->registers[$index])) {
+            if (isset($this->floats[$index])) {
+                $a->registers('66 0F 6E', $this->floats[$index], $register); // movq xmm, register
+            } elseif (isset($this->registers[$index])) {
                 $moves[$this->registers[$index]] = $register;
             } elseif (isset($this->places[$index])) {
                 $a->memory('89', $register, self::RBP, $this->at($index)); // mov [place], register
@@ -298,7 +313,9 @@ final class Generator
         }
         $this->moveRegisters($moves, self::RAX);
         for ($index = count(Registers::PARAMETERS); $index < $this->routine->parameters; $index++) {
-            if (isset($this->registers[$index])) {
+            if (isset($this->floats[$index])) {
+                $a->memory('F2 0F 10', $this->floats[$index], self::RBP, $this->at($index), false); // movsd xmm, [place]
+            } elseif (isset($this->registers[$index])) {
                 $a->memory('8B', $this->registers[$index], self::RBP, $this->at($index)); // mov register, [place]
             }
         }
@@ -419,6 +436,8 @@ final class Generator
     {
         if (isset($this->constants[$value])) {
             $this->number($register, $this->constants[$value]);
+        } elseif (isset($this->floats[$value])) {
+            $this->assembler->registers('66 0F 7E', $this->floats[$value], $register); // movq register, xmm
         } elseif (($this->registers[$value] ?? null) !== $register) {
             $this->with('8B', $register, $value);           // mov register, value
         }
@@ -468,7 +487,9 @@ final class Generator
 
     private function finish(int $result, int $register): void
     {
-        if (isset($this->registers[$result])) {
+        if (isset($this->floats[$result])) {
+            $this->assembler->registers('66 0F 6E', $this->floats[$result], $register); // movq xmm, register
+        } elseif (isset($this->registers[$result])) {
             if ($this->registers[$result] !== $register) {
                 $this->assembler->registers('8B', $this->registers[$result], $register); // mov result, register
             }
@@ -554,6 +575,15 @@ final class Generator
             // Part of the instructions that use it.
             return;
         }
+        if (isset($this->floats[$step->result])) {
+            $xmm = $this->floats[$step->result];
+            if ($step->value === 0) {
+                $this->assembler->registers('0F 57', $xmm, $xmm, false); // xorps xmm, xmm
+            } else {
+                $this->assembler->textRegister('F2 0F 10', $xmm, pack('P', $step->value)); // movsd xmm, [rip + data]
+            }
+            return;
+        }
         $register = $this->resultIn($step->result);
         $this->number($register, $step->value);
         $this->finish($step->result, $register);
@@ -561,6 +591,14 @@ final class Generator
 
     private function copy(Copy $step): void
     {
+        if (isset($this->floats[$step->result])) {
+            $this->moveFloat($this->floats[$step->result], $step->value);
+            return;
+        }
+        if (isset($this->floats[$step->value]) && !isset($this->registers[$step->result]) && isset($this->places[$step->result])) {
+            $this->assembler->memory('F2 0F 11', $this->floats[$step->value], self::RBP, $this->at($step->result), false); // movsd [result], xmm
+            return;
+        }
         $register = $this->registers[$step->result] ?? $this->registers[$step->value] ?? self::RAX;
         $this->move($register, $step->value);
         $this->finish($step->result, $register);
@@ -595,14 +633,22 @@ final class Generator
         }
         $this->move($register, $step->left);
         if ($by !== null) {
-            match ($step->operator) {
-                Operator::Add => $this->assembler->withNumber(0, $register, $by),
-                Operator::Subtract => $this->assembler->withNumber(5, $register, $by),
-                Operator::And => $this->assembler->withNumber(4, $register, $by),
-                Operator::Or => $this->assembler->withNumber(1, $register, $by),
-                Operator::Xor => $this->assembler->withNumber(6, $register, $by),
-                default => $this->assembler->multiply($register, $register, $by),
-            };
+            if ($step->operator === Operator::Multiply && ($this->inRuntime() || $step->unchecked) && $by > 0 && ($by & ($by - 1)) === 0) {
+                $shift = strlen(decbin($by - 1));
+                if ($shift > 0) {
+                    $this->assembler->registers('C1', 4, $register); // shl register, shift
+                    $this->assembler->emit(sprintf('%02X', $shift));
+                }
+            } else {
+                match ($step->operator) {
+                    Operator::Add => $this->assembler->withNumber(0, $register, $by),
+                    Operator::Subtract => $this->assembler->withNumber(5, $register, $by),
+                    Operator::And => $this->assembler->withNumber(4, $register, $by),
+                    Operator::Or => $this->assembler->withNumber(1, $register, $by),
+                    Operator::Xor => $this->assembler->withNumber(6, $register, $by),
+                    default => $this->assembler->multiply($register, $register, $by),
+                };
+            }
         } else {
             $opcode = match ($step->operator) {
                 Operator::Add => '03',                      // add register, right
@@ -614,7 +660,7 @@ final class Generator
             };
             isset($right) ? $this->assembler->registers($opcode, $register, $right) : $this->with($opcode, $register, $step->right);
         }
-        if (!$this->inRuntime() && !$step->operator->isOfBits()) {
+        if (!$this->inRuntime() && !$step->unchecked && !$step->operator->isOfBits()) {
             // The runtime only calculates with addresses and lengths, which are far from too large.
             $this->stopIf('0F 80', $step->position, 'This result does not fit in an int.'); // jo
         }
@@ -636,7 +682,7 @@ final class Generator
         }
         $this->move(self::RCX, $step->right);
         $this->move(self::RAX, $step->left);
-        if (!$this->inRuntime()) {
+        if (!$this->inRuntime() && !$step->unchecked) {
             $a->withNumber(7, self::RCX, 63);               // cmp rcx, 63
             $this->stopIf('0F 87', $step->position, 'A shift goes from 0 to 63 places.'); // ja
         }
@@ -646,6 +692,7 @@ final class Generator
 
     /**
      * Multiplies by 2^k / $by instead, which is several times faster than dividing.
+     * Powers of two use shifts directly.
      * Granlund and Montgomery, "Division by invariant integers using
      * multiplication", figure 5.2.
      */
@@ -653,6 +700,27 @@ final class Generator
     {
         $a = $this->assembler;
         $bits = strlen(decbin($by - 1));
+        if (($by & ($by - 1)) === 0) {
+            $this->move(self::RCX, $step->left);            // mov rcx, left
+            $a->emit('48 89 C8');                           // mov rax, rcx
+            $a->emit('48 89 CA');                           // mov rdx, rcx
+            if ($bits === 1) {
+                $a->emit('48 C1 EA 3F');                    // shr rdx, 63: 1 if negative
+            } else {
+                $a->emit('48 C1 FA 3F');                    // sar rdx, 63: -1 if negative
+                $a->emit(sprintf('48 C1 EA %02X', 64 - $bits)); // shr rdx, 64 - bits: (by - 1) if negative
+            }
+            $a->emit('48 01 D0');                           // add rax, rdx
+            $a->emit(sprintf('48 C1 F8 %02X', $bits));      // sar rax, bits
+            if ($step->operator === Operator::Remainder) {
+                $a->emit(sprintf('48 C1 E0 %02X', $bits));  // shl rax, bits
+                $a->emit('48 29 C1');                       // sub rcx, rax
+                $this->finish($step->result, self::RCX);
+                return;
+            }
+            $this->finish($step->result, self::RAX);
+            return;
+        }
         $this->move(self::RCX, $step->left);                // mov rcx, left
         $a->emit('48 B8');                                  // mov rax, multiplier - 2^64
         $a->int64(self::multiplier($by, 63 + $bits));
@@ -745,7 +813,12 @@ final class Generator
 
     private function testNumber(Comparison $comparison, int $value, int $number): Comparison
     {
-        $this->assembler->withNumber(7, $this->inRegister($value, self::RAX), $number); // cmp value, number
+        $register = $this->inRegister($value, self::RAX);
+        if ($number === 0) {
+            $this->assembler->registers('85', $register, $register); // test register, register
+        } else {
+            $this->assembler->withNumber(7, $register, $number); // cmp value, number
+        }
 
         return $comparison;
     }
@@ -758,7 +831,7 @@ final class Generator
         $this->finish($step->result, self::RAX);
     }
 
-    // Floats. One is in a register or on the stack as its 64 bits, and in xmm0 or xmm1 only for a calculation.
+    // Floats. Values not live across calls live in xmm2..xmm15; xmm0 and xmm1 stay scratch.
 
     private function isFloat(int $value): bool
     {
@@ -770,7 +843,9 @@ final class Generator
     {
         $a = $this->assembler;
         if (isset($this->constants[$value])) {
-            $a->text(sprintf('%s %02X', $opcode, 5 + 8 * $register), pack('P', $this->constants[$value]));
+            $a->textRegister($opcode, $register, pack('P', $this->constants[$value]));
+        } elseif (isset($this->floats[$value])) {
+            $a->registers($opcode, $register, $this->floats[$value], false);
         } elseif (isset($this->registers[$value])) {
             $a->registers('66 0F 6E', 1, $this->registers[$value]); // movq xmm1, value
             $a->registers($opcode, $register, 1, false);
@@ -781,19 +856,33 @@ final class Generator
 
     private function moveFloat(int $register, int $value): void
     {
-        if (isset($this->registers[$value]) && !isset($this->constants[$value])) {
+        if (isset($this->constants[$value])) {
+            if ($this->constants[$value] === 0) {
+                $this->assembler->registers('0F 57', $register, $register, false); // xorps xmm, xmm
+            } else {
+                $this->assembler->textRegister('F2 0F 10', $register, pack('P', $this->constants[$value]));
+            }
+        } elseif (isset($this->floats[$value])) {
+            if ($this->floats[$value] !== $register) {
+                $this->assembler->registers('66 0F 28', $register, $this->floats[$value], false); // movapd xmm, src
+            }
+        } elseif (isset($this->registers[$value])) {
             $this->assembler->registers('66 0F 6E', $register, $this->registers[$value]); // movq xmm, value
         } else {
-            $this->withFloat('F2 0F 10', $register, $value); // movsd xmm, value
+            $this->assembler->memory('F2 0F 10', $register, self::RBP, $this->at($value), false); // movsd xmm, [value]
         }
     }
 
-    private function finishFloat(int $result): void
+    private function finishFloat(int $result, int $xmm = 0): void
     {
-        if (isset($this->registers[$result])) {
-            $this->assembler->registers('66 0F 7E', 0, $this->registers[$result]); // movq result, xmm0
+        if (isset($this->floats[$result])) {
+            if ($this->floats[$result] !== $xmm) {
+                $this->assembler->registers('66 0F 28', $this->floats[$result], $xmm, false); // movapd dst, xmm
+            }
+        } elseif (isset($this->registers[$result])) {
+            $this->assembler->registers('66 0F 7E', $xmm, $this->registers[$result]); // movq result, xmm
         } elseif (isset($this->places[$result])) {
-            $this->assembler->memory('F2 0F 11', 0, self::RBP, $this->at($result), false); // movsd [result], xmm0
+            $this->assembler->memory('F2 0F 11', $xmm, self::RBP, $this->at($result), false); // movsd [result], xmm
         }
     }
 
@@ -804,15 +893,25 @@ final class Generator
             $this->assembler->emit('48 01 C9');             // add rcx, rcx: without its sign
             $this->stopIf('0F 84', $step->position, 'Division by zero.'); // jz
         }
-        $this->moveFloat(0, $step->left);
+        $left = $step->left;
+        $right = $step->right;
+        $dst = $this->floats[$step->result] ?? 0;
+        if ($dst === ($this->floats[$right] ?? null) && $dst !== ($this->floats[$left] ?? null)) {
+            if ($step->operator === Operator::Add || $step->operator === Operator::Multiply) {
+                [$left, $right] = [$right, $left];
+            } else {
+                $dst = 0;
+            }
+        }
+        $this->moveFloat($dst, $left);
         $this->withFloat(match ($step->operator) {
-            Operator::Add => 'F2 0F 58',                    // addsd xmm0, right
-            Operator::Subtract => 'F2 0F 5C',               // subsd xmm0, right
-            Operator::Multiply => 'F2 0F 59',               // mulsd xmm0, right
-            Operator::Divide => 'F2 0F 5E',                 // divsd xmm0, right
+            Operator::Add => 'F2 0F 58',                    // addsd xmm, right
+            Operator::Subtract => 'F2 0F 5C',               // subsd xmm, right
+            Operator::Multiply => 'F2 0F 59',               // mulsd xmm, right
+            Operator::Divide => 'F2 0F 5E',                 // divsd xmm, right
             default => throw new \LogicException("No code for {$step->operator->value} with floats."),
-        }, 0, $step->right);
-        $this->finishFloat($step->result);
+        }, $dst, $right);
+        $this->finishFloat($step->result, $dst);
     }
 
     /**
@@ -824,8 +923,11 @@ final class Generator
         if ($comparison === Comparison::Less || $comparison === Comparison::LessOrEqual) {
             [$left, $right] = [$right, $left];
         }
-        $this->moveFloat(0, $left);
-        $this->withFloat('66 0F 2E', 0, $right);            // ucomisd xmm0, right
+        $lhs = $this->floats[$left] ?? 0;
+        if (!isset($this->floats[$left])) {
+            $this->moveFloat(0, $left);
+        }
+        $this->withFloat('66 0F 2E', $lhs, $right);         // ucomisd xmm, right
 
         return match ($comparison) {
             Comparison::Equal => 0x4,
@@ -855,11 +957,14 @@ final class Generator
     {
         $a = $this->assembler;
         $site = $this->sites++;
-        $this->moveFloat(0, $step->value);
-        $a->emit('F2 48 0F 2C C0');                         // cvttsd2si rax, xmm0
+        $src = $this->floats[$step->value] ?? 0;
+        if (!isset($this->floats[$step->value])) {
+            $this->moveFloat(0, $step->value);
+        }
+        $a->registers('F2 0F 2C', self::RAX, $src);         // cvttsd2si rax, xmm
         $a->emit('48 83 F8 01');                            // cmp rax, 1
         $a->jump('0F 81', "fits{$site}");                   // jno
-        $a->text('66 0F 2E 05', pack('d', -(2.0 ** 63)));   // ucomisd xmm0, that one
+        $a->textRegister('66 0F 2E', $src, pack('d', -(2.0 ** 63))); // ucomisd xmm, that one
         $this->stopIf('0F 85', $step->position, 'This float does not fit in an int.'); // jne
         $this->stopIf('0F 8A', $step->position, 'This float does not fit in an int.'); // jp
         $a->label("fits{$site}");
@@ -870,29 +975,35 @@ final class Generator
     private function changeFloat(Call $step): void
     {
         $a = $this->assembler;
+        $result = $step->result ?? throw new \LogicException();
         $value = $step->arguments[0];
         if ($step->function === '@float_of') {
-            $a->emit('0F 57 C0');                           // xorps xmm0, xmm0: so that it does not wait for what was there
-            $a->registers('F2 0F 2A', 0, $this->inRegister($value, self::RAX)); // cvtsi2sd xmm0, value
-        } elseif ($step->function === '@float_sqrt') {
-            $this->moveFloat(0, $value);
-            $a->emit('F2 0F 51 C0');                        // sqrtsd xmm0, xmm0
-        } else {
-            $this->moveFloat(0, $value);
-            if ($step->function === '@float_round') {
-                // Just below a half away from zero, and then what is behind the point goes.
-                $this->move(self::RAX, $value);
-                $this->number(self::RCX, PHP_INT_MIN);
-                $a->emit('48 21 C8');                       // and rax, rcx: the sign
-                $this->number(self::RCX, 0x3FDFFFFFFFFFFFFF);
-                $a->emit('48 09 C8');                       // or rax, rcx: 0.49999999999999994
-                $a->registers('66 0F 6E', 1, self::RAX);    // movq xmm1, rax
-                $a->emit('F2 0F 58 C1');                    // addsd xmm0, xmm1
-            }
-            $mode = ['@float_floor' => 9, '@float_ceil' => 10, '@float_round' => 11][$step->function];
-            $a->emit(sprintf('66 0F 3A 0B C0 %02X', $mode)); // roundsd xmm0, xmm0: down, up or towards zero
+            $dst = $this->floats[$result] ?? 0;
+            $a->registers('0F 57', $dst, $dst, false);      // xorps xmm, xmm: breaks false dependency
+            $a->registers('F2 0F 2A', $dst, $this->inRegister($value, self::RAX)); // cvtsi2sd xmm, value
+            $this->finishFloat($result, $dst);
+            return;
         }
-        $this->finishFloat($step->result ?? throw new \LogicException());
+        if ($step->function === '@float_sqrt') {
+            $dst = $this->floats[$result] ?? 0;
+            $this->withFloat('F2 0F 51', $dst, $value);     // sqrtsd xmm, value
+            $this->finishFloat($result, $dst);
+            return;
+        }
+        $this->moveFloat(0, $value);
+        if ($step->function === '@float_round') {
+            // Just below a half away from zero, and then what is behind the point goes.
+            $this->move(self::RAX, $value);
+            $this->number(self::RCX, PHP_INT_MIN);
+            $a->emit('48 21 C8');                           // and rax, rcx: the sign
+            $this->number(self::RCX, 0x3FDFFFFFFFFFFFFF);
+            $a->emit('48 09 C8');                           // or rax, rcx: 0.49999999999999994
+            $a->registers('66 0F 6E', 1, self::RAX);        // movq xmm1, rax
+            $a->emit('F2 0F 58 C1');                        // addsd xmm0, xmm1
+        }
+        $mode = ['@float_floor' => 9, '@float_ceil' => 10, '@float_round' => 11][$step->function];
+        $a->emit(sprintf('66 0F 3A 0B C0 %02X', $mode));    // roundsd xmm0, xmm0: down, up or towards zero
+        $this->finishFloat($result, 0);
     }
 
     private function call(Call $step): void
@@ -1025,10 +1136,31 @@ final class Generator
             case '@and':
             case '@or':
             case '@xor':
-                $this->move(self::RCX, $arguments[1]);
-                $this->move(self::RAX, $arguments[0]);
-                $a->emit(['@and' => '48 21 C8', '@or' => '48 09 C8', '@xor' => '48 31 C8'][$step->function]); // and, or or xor rax, rcx
-                $this->finish($step->result ?? throw new \LogicException(), self::RAX);
+                $res = $step->result ?? throw new \LogicException();
+                $left = $arguments[0];
+                $right = $arguments[1];
+                $by = $this->constants[$right] ?? null;
+                if ($by === null && isset($this->constants[$left])) {
+                    [$left, $right] = [$right, $left];
+                    $by = $this->constants[$right];
+                }
+                $register = $this->resultIn($res);
+                if ($register === ($this->registers[$right] ?? null) && $register !== ($this->registers[$left] ?? null)) {
+                    $register = self::RAX;
+                }
+                if ($by !== null && !self::fits($by)) {
+                    $this->move(self::RCX, $right);
+                    $by = null;
+                    $rightReg = self::RCX;
+                }
+                $this->move($register, $left);
+                if ($by !== null) {
+                    $a->withNumber(['@and' => 4, '@or' => 1, '@xor' => 6][$step->function], $register, $by);
+                } else {
+                    $opcode = ['@and' => '23', '@or' => '0B', '@xor' => '33'][$step->function];
+                    isset($rightReg) ? $a->registers($opcode, $register, $rightReg) : $this->with($opcode, $register, $right);
+                }
+                $this->finish($res, $register);
                 break;
             case '@fold':
                 $this->move(self::RCX, $arguments[1]);
@@ -1071,25 +1203,54 @@ final class Generator
                 $this->changeFloat($step);
                 break;
             case '@shift_right':
+                $res = $step->result ?? throw new \LogicException();
+                $by = $this->constants[$arguments[1]] ?? null;
+                if ($by !== null && $by >= 0 && $by < 64) {
+                    $register = $this->resultIn($res);
+                    $this->move($register, $arguments[0]);
+                    if ($by > 0) {
+                        $a->registers('C1', 5, $register);  // shr register, by
+                        $a->emit(sprintf('%02X', $by));
+                    }
+                    $this->finish($res, $register);
+                    break;
+                }
                 $this->move(self::RCX, $arguments[1]);
                 $this->move(self::RAX, $arguments[0]);
                 $a->emit('48 D3 E8');                       // shr rax, cl
-                $this->finish($step->result ?? throw new \LogicException(), self::RAX);
+                $this->finish($res, self::RAX);
                 break;
             case '@signal_end':
                 $a->jump('48 8D 05', 'signal.end');         // lea rax, signal.end
                 $this->finish($step->result ?? throw new \LogicException(), self::RAX);
                 break;
             case '@log2':
-            case '@double':
-                $this->move(self::RAX, $arguments[0]);
-                if ($step->function === '@log2') {
-                    $a->emit('48 0F BD C0');                // bsr rax, rax
+                $res = $step->result ?? throw new \LogicException();
+                $register = $this->resultIn($res);
+                if (isset($this->constants[$arguments[0]])) {
+                    $a->registers('0F BD', $register, $this->inRegister($arguments[0], self::RAX));
                 } else {
-                    $this->move(self::RCX, $arguments[1]);
-                    $a->emit('48 D3 E0');                   // shl rax, cl
+                    $this->with('0F BD', $register, $arguments[0]); // bsr register, value
                 }
-                $this->finish($step->result ?? throw new \LogicException(), self::RAX);
+                $this->finish($res, $register);
+                break;
+            case '@double':
+                $res = $step->result ?? throw new \LogicException();
+                $by = $this->constants[$arguments[1]] ?? null;
+                if ($by !== null && $by >= 0 && $by < 64) {
+                    $register = $this->resultIn($res);
+                    $this->move($register, $arguments[0]);
+                    if ($by > 0) {
+                        $a->registers('C1', 4, $register);  // shl register, by
+                        $a->emit(sprintf('%02X', $by));
+                    }
+                    $this->finish($res, $register);
+                    break;
+                }
+                $this->move(self::RCX, $arguments[1]);
+                $this->move(self::RAX, $arguments[0]);
+                $a->emit('48 D3 E0');                       // shl rax, cl
+                $this->finish($res, self::RAX);
                 break;
             default:
                 throw new \LogicException("No code for {$step->function}.");
@@ -1226,6 +1387,10 @@ final class Generator
     /** Uses rcx when it has to. */
     private function storeValue(int $address, int $offset, int $value): void
     {
+        if (isset($this->floats[$value])) {
+            $this->assembler->memory('F2 0F 11', $this->floats[$value], $address, $offset, false); // movsd [address + offset], xmm
+            return;
+        }
         $number = $this->constants[$value] ?? null;
         if (self::fits($number)) {
             $this->storeNumber($address, $offset, $number);
@@ -1243,6 +1408,10 @@ final class Generator
     private function load(Load $step): void
     {
         $address = $this->inRegister($step->address, self::RAX);
+        if (isset($this->floats[$step->result])) {
+            $this->assembler->memory('F2 0F 10', $this->floats[$step->result], $address, $step->offset, false); // movsd xmm, [address + offset]
+            return;
+        }
         $register = $this->resultIn($step->result);
         $this->assembler->memory('8B', $register, $address, $step->offset); // mov result, [address + offset]
         $this->finish($step->result, $register);
@@ -1254,6 +1423,10 @@ final class Generator
         $index = $this->inRegister($step->index, self::RCX);
         if ($step->position !== null) {
             $this->checkIndex($list, $index, $step->position);
+        }
+        if (isset($this->floats[$step->result])) {
+            $this->assembler->item('F2 0F 10', $this->floats[$step->result], $list, $index, false); // movsd xmm, [list + index * 8 + 16]
+            return;
         }
         $register = $this->resultIn($step->result);
         $this->assembler->item('8B', $register, $list, $index); // mov result, [list + index * 8 + 16]
@@ -1294,7 +1467,9 @@ final class Generator
                 $a->memory('8B', self::RAX, self::RAX, 0);  // mov rax, [rax]
             }
             if (is_int($part)) {
-                $a->withNumber(0, self::RAX, 8 * $part);    // add rax, place of the field
+                if ($part !== 0) {
+                    $a->withNumber(0, self::RAX, 8 * $part); // add rax, place of the field
+                }
                 continue;
             }
             $item = $this->inRegister($part[0], self::RCX);

@@ -7,6 +7,9 @@ namespace Pep\X86;
 /** Collects machine code, and fills in the distances to labels and data at the end. */
 final class Assembler
 {
+    /** @var array<string, string> Cached hex-to-bytes encodings for emit(). */
+    private static array $hexBytes = [];
+
     private string $code = '';
     private string $data = '';
 
@@ -28,7 +31,7 @@ final class Assembler
     /** Instruction bytes, in hexadecimal. */
     public function emit(string $hex): void
     {
-        $this->code .= pack('H*', str_replace(' ', '', $hex));
+        $this->code .= self::$hexBytes[$hex] ??= pack('H*', str_replace(' ', '', $hex));
     }
 
     public function int32(int $value): void
@@ -51,19 +54,29 @@ final class Assembler
     /** An instruction with a register and what is in memory at another register and an offset. */
     public function memory(string $opcode, int $register, int $base, int $offset, bool $wide = true): void
     {
-        $this->prefix($opcode, $register, 0, $base, $wide || $register > 3);
+        $forceRex = !$wide && $opcode === '88' && $register > 3;
+        $this->prefix($opcode, $register, 0, $base, $wide, $forceRex);
+        $baseLow = $base & 7;
+        $regBits = ($register & 7) << 3;
+        if ($offset === 0 && $baseLow !== Registers::RBP) {
+            $this->code .= chr($regBits + $baseLow);
+            if ($baseLow === Registers::RSP) {
+                $this->code .= "\x24";
+            }
+            return;
+        }
         $short = $offset >= -128 && $offset <= 127;
-        $this->code .= chr(($short ? 0x40 : 0x80) + (($register & 7) << 3) + ($base & 7));
-        if (($base & 7) === Registers::RSP) {
+        $this->code .= chr(($short ? 0x40 : 0x80) + $regBits + $baseLow);
+        if ($baseLow === Registers::RSP) {
             $this->code .= "\x24";
         }
         $this->code .= $short ? pack('c', $offset) : pack('V', $offset);
     }
 
     /** The same with an item of a list: [list + index * 8 + 16]. */
-    public function item(string $opcode, int $register, int $list, int $index): void
+    public function item(string $opcode, int $register, int $list, int $index, bool $wide = true): void
     {
-        $this->prefix($opcode, $register, $index, $list, true);
+        $this->prefix($opcode, $register, $index, $list, $wide);
         $this->code .= chr(0x44 + (($register & 7) << 3)) . chr(0xC0 + (($index & 7) << 3) + ($list & 7)) . "\x10";
     }
 
@@ -96,18 +109,21 @@ final class Assembler
     }
 
     /** The prefix that says which registers are among the upper eight, and that the operation has 64 bits. */
-    private function prefix(string $opcode, int $register, int $index, int $base, bool $wide): void
+    private function prefix(string $opcode, int $register, int $index, int $base, bool $wide, bool $forceRex = false): void
     {
-        if (in_array(substr($opcode, 0, 3), ['66 ', 'F2 ', 'F3 '], true)) {
-            // In front of the other prefix, or the processor reads another instruction.
-            $this->emit(substr($opcode, 0, 2));
-            $opcode = substr($opcode, 3);
+        if (isset($opcode[2]) && $opcode[2] === ' ') {
+            $lead = $opcode[0] . $opcode[1];
+            if ($lead === '66' || $lead === 'F2' || $lead === 'F3') {
+                // In front of the other prefix, or the processor reads another instruction.
+                $this->code .= match ($lead) { '66' => "\x66", 'F2' => "\xF2", default => "\xF3" };
+                $opcode = substr($opcode, 3);
+            }
         }
         $prefix = 0x40 + ($wide ? 8 : 0) + ($register > 7 ? 4 : 0) + ($index > 7 ? 2 : 0) + ($base > 7 ? 1 : 0);
-        if ($prefix !== 0x40) {
+        if ($prefix !== 0x40 || $forceRex) {
             $this->code .= chr($prefix);
         }
-        $this->emit($opcode);
+        $this->code .= self::$hexBytes[$opcode] ??= pack('H*', str_replace(' ', '', $opcode));
     }
 
     public function label(string $name): void
@@ -134,6 +150,19 @@ final class Assembler
             $this->data .= $text;
         }
         $this->emit($hex);
+        $this->reads[] = [strlen($this->code), $this->texts[$text]];
+        $this->int32(0);
+    }
+
+    /** An SSE/register instruction reading RIP-relative data into $register (0..15). */
+    public function textRegister(string $opcode, int $register, string $text): void
+    {
+        if (!isset($this->texts[$text])) {
+            $this->texts[$text] = strlen($this->data);
+            $this->data .= $text;
+        }
+        $this->prefix($opcode, $register, 0, 0, false);
+        $this->code .= chr(0x05 + (($register & 7) << 3));
         $this->reads[] = [strlen($this->code), $this->texts[$text]];
         $this->int32(0);
     }
@@ -178,8 +207,10 @@ final class Assembler
     /** Byte by byte, since replacing part of a string copies all of it. */
     private static function patch(string &$code, int $at, int $distance): void
     {
-        foreach (str_split(pack('V', $distance)) as $index => $byte) {
-            $code[$at + $index] = $byte;
-        }
+        $bytes = pack('V', $distance);
+        $code[$at] = $bytes[0];
+        $code[$at + 1] = $bytes[1];
+        $code[$at + 2] = $bytes[2];
+        $code[$at + 3] = $bytes[3];
     }
 }

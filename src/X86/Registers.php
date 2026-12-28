@@ -9,6 +9,7 @@ use Pep\Ir\BuildOwned;
 use Pep\Ir\Copy;
 use Pep\Ir\Routine;
 use Pep\Ir\Step;
+use Pep\Type;
 
 /**
  * Decides where every value lives: in a register, by linear scan, or else at a
@@ -37,6 +38,9 @@ final class Registers
     /** Every function gives these back as it found them. */
     public const array KEPT = [self::RBX, 12, 13, 14, 15];
 
+    /** Dedicated XMM registers for float values not live across calls. xmm0 and xmm1 stay scratch. */
+    public const array XMM = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+
     /** @var array<int, int> */
     private array $first = [];
 
@@ -52,19 +56,37 @@ final class Registers
     /** @var array<int, int> */
     private array $assigned = [];
 
+    /** @var array<int, int> Assigned XMM registers for float values. */
+    private array $floats = [];
+
     /**
      * @param array<int, int> $constants Values that need no place at all.
      * @param \Closure(Step): bool $isCall
-     * @return array{array<int, int>, array<int, int>, int} The register of each value that has one, the place
-     *     on the stack of each other, and how many places there are.
+     * @return array{array<int, int>, array<int, int>, array<int, int>, int} GPRs, XMMs, stack places, and place count.
      */
     public static function assign(Routine $routine, array $constants, \Closure $isCall): array
     {
         $registers = new self();
         $callsBefore = $registers->measure($routine, $isCall);
-        $registers->scan(array_diff_key($registers->first, $constants, self::onStack($routine)), $callsBefore);
+        $eligible = array_diff_key($registers->first, $constants, self::onStack($routine));
+        $ints = $floats = [];
+        foreach ($eligible as $value => $start) {
+            if ($routine->types[$value] === Type::float()) {
+                $floats[$value] = $start;
+            } else {
+                $ints[$value] = $start;
+            }
+        }
+        $registers->scan($ints, $callsBefore);
+        if ($floats !== []) {
+            $registers->scanFloats($floats, $callsBefore);
+        }
 
-        return [$registers->assigned, ...$registers->places(array_diff_key($registers->first, $constants, $registers->assigned), $routine->parameters)];
+        return [
+            $registers->assigned,
+            $registers->floats,
+            ...$registers->places(array_diff_key($registers->first, $constants, $registers->assigned, $registers->floats), $routine->parameters),
+        ];
     }
 
     /**
@@ -250,6 +272,60 @@ final class Registers
         }
         $lightest = null;
         foreach ($allowed as $register) {
+            if (!isset($holders[$register])) {
+                return $register;
+            }
+            if ($lightest === null || $this->weight[$holders[$register]] < $this->weight[$holders[$lightest]]) {
+                $lightest = $register;
+            }
+        }
+
+        return $lightest !== null && $this->weight[$holders[$lightest]] < $this->weight[$value] ? $lightest : null;
+    }
+
+    /**
+     * Linear scan over XMM registers for floats that do not cross calls.
+     *
+     * @param array<int, int> $first
+     * @param list<int> $callsBefore
+     */
+    private function scanFloats(array $first, array $callsBefore): void
+    {
+        asort($first);
+        $holders = [];
+        foreach ($first as $value => $start) {
+            $from = intdiv($this->first[$value], 2);
+            $to = intdiv($this->last[$value] + 1, 2) - 1;
+            $calls = $to >= $from ? $callsBefore[$to] - $callsBefore[$from] : 0;
+            if ($calls > 0) {
+                continue;
+            }
+            foreach ($holders as $register => $holder) {
+                if ($this->last[$holder] < $start) {
+                    unset($holders[$register]);
+                }
+            }
+            $register = $this->chooseFloat($value, $holders);
+            if ($register === null) {
+                continue;
+            }
+            if (isset($holders[$register])) {
+                unset($this->floats[$holders[$register]]);
+            }
+            $holders[$register] = $value;
+            $this->floats[$value] = $register;
+        }
+    }
+
+    /** @param array<int, int> $holders */
+    private function chooseFloat(int $value, array $holders): ?int
+    {
+        $wanted = $this->floats[$this->partner[$value] ?? -1] ?? null;
+        if ($wanted !== null && !isset($holders[$wanted])) {
+            return $wanted;
+        }
+        $lightest = null;
+        foreach (self::XMM as $register) {
             if (!isset($holders[$register])) {
                 return $register;
             }

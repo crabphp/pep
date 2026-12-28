@@ -10,23 +10,37 @@ final class Routines
     /**
      * @param bool $keeps Whether the program asks for what a mistake said.
      * @param bool $hides Whether it has async.attempt, whose caller gets that in place of standard error.
+     * @param array<string, true> $used Which hand-written routines the program calls.
      */
-    public static function write(Assembler $a, bool $keeps, bool $hides): void
+    public static function write(Assembler $a, bool $keeps, bool $hides, array $used): void
     {
-        self::stop($a, $keeps, $hides);
+        $hasGuard = isset($used['@guarded']) || isset($used['@guarded_value']);
+        self::stop($a, $keeps, $hides, $hasGuard);
         self::print($a);
         self::flush($a);
         self::copy($a);
-        self::equal($a);
-        self::findByte($a);
-        self::find($a, '@find_escape', [0x22, 0x5C]);
-        self::find($a, '@find_control', [0x7F]);
-        self::guarded($a);
-        self::switch($a);
+        if (isset($used['@equal'])) {
+            self::equal($a);
+        }
+        if (isset($used['@find_byte'])) {
+            self::findByte($a);
+        }
+        if (isset($used['@find_escape'])) {
+            self::find($a, '@find_escape', [0x22, 0x5C]);
+        }
+        if (isset($used['@find_control'])) {
+            self::find($a, '@find_control', [0x7F]);
+        }
+        if ($hasGuard) {
+            self::guarded($a);
+        }
+        if (isset($used['@switch'])) {
+            self::switch($a);
+        }
     }
 
     /** Ends the program with the message at rbx, of r14 bytes. What was printed before the mistake comes out first. */
-    private static function stop(Assembler $a, bool $keeps, bool $hides): void
+    private static function stop(Assembler $a, bool $keeps, bool $hides, bool $hasGuard): void
     {
         $a->label('stop');
         $a->jump('E8', 'flush');                            // call flush
@@ -68,9 +82,11 @@ final class Routines
             $a->jump('E8', 'stop.keep');                    // call stop.keep
         }
         $a->label('fail');
-        $a->absolute('83', 7, Layout::GUARD);               // cmp qword [guard], 0
-        $a->emit('00');
-        $a->jump('0F 85', 'guard.stopped');                 // jne
+        if ($hasGuard) {
+            $a->absolute('83', 7, Layout::GUARD);           // cmp qword [guard], 0
+            $a->emit('00');
+            $a->jump('0F 85', 'guard.stopped');             // jne
+        }
         $a->emit('BF 01 00 00 00');                         // mov edi, 1
         $a->label('exit');
         $a->emit('B8 E7 00 00 00');                         // mov eax, 231 (exit_group)
@@ -269,34 +285,52 @@ final class Routines
     /** Copies rcx bytes from rsi to rdi. Front to back, so moving something down over itself works, by any distance. */
     private static function copy(Assembler $a): void
     {
-        // Most texts are short, and rep movsb takes long to get going.
         $a->label('@copy');
-        $a->emit('48 83 F9 08');                            // cmp rcx, 8
-        $a->jump('0F 82', 'copy.short');                    // jb
-        $a->emit('48 83 F9 40');                            // cmp rcx, 64
+        $a->emit('48 83 F9 10');                            // cmp rcx, 16
+        $a->jump('0F 82', 'copy.lt16');                     // jb
+        $a->emit('48 81 F9 80 00 00 00');                   // cmp rcx, 128
         $a->jump('0F 87', 'copy.long');                     // ja
-        // The last 8 bytes come last, and some of them again. Read now, as moving down may write over them.
-        $a->emit('48 8B 54 0E F8');                         // mov rdx, [rsi + rcx - 8]
-        $a->label('copy.word');
-        $a->emit('48 8B 06');                               // mov rax, [rsi]
-        $a->emit('48 89 07');                               // mov [rdi], rax
-        $a->emit('48 83 C6 08');                            // add rsi, 8
-        $a->emit('48 83 C7 08');                            // add rdi, 8
-        $a->emit('48 83 E9 08');                            // sub rcx, 8
+        // Read the tail 16 bytes first so downward overlap stays intact.
+        $a->emit('F3 0F 6F 4C 0E F0');                      // movdqu xmm1, [rsi + rcx - 16]
+        $a->label('copy.v16');
+        $a->emit('F3 0F 6F 06');                            // movdqu xmm0, [rsi]
+        $a->emit('F3 0F 7F 07');                            // movdqu [rdi], xmm0
+        $a->emit('48 83 C6 10');                            // add rsi, 16
+        $a->emit('48 83 C7 10');                            // add rdi, 16
+        $a->emit('48 83 E9 10');                            // sub rcx, 16
+        $a->emit('48 83 F9 10');                            // cmp rcx, 16
+        $a->jump('0F 83', 'copy.v16');                      // jae
+        $a->emit('F3 0F 7F 4C 0F F0');                      // movdqu [rdi + rcx - 16], xmm1
+        $a->emit('C3');                                     // ret
+        $a->label('copy.lt16');
         $a->emit('48 83 F9 08');                            // cmp rcx, 8
-        $a->jump('0F 83', 'copy.word');                     // jae
+        $a->jump('0F 82', 'copy.lt8');                      // jb
+        $a->emit('48 8B 06');                               // mov rax, [rsi]
+        $a->emit('48 8B 54 0E F8');                         // mov rdx, [rsi + rcx - 8]
+        $a->emit('48 89 07');                               // mov [rdi], rax
         $a->emit('48 89 54 0F F8');                         // mov [rdi + rcx - 8], rdx
         $a->emit('C3');                                     // ret
-        $a->label('copy.short');
+        $a->label('copy.lt8');
+        $a->emit('48 83 F9 04');                            // cmp rcx, 4
+        $a->jump('0F 82', 'copy.lt4');                      // jb
+        $a->emit('8B 06');                                  // mov eax, [rsi]
+        $a->emit('8B 54 0E FC');                            // mov edx, [rsi + rcx - 4]
+        $a->emit('89 07');                                  // mov [rdi], eax
+        $a->emit('89 54 0F FC');                            // mov [rdi + rcx - 4], edx
+        $a->emit('C3');                                     // ret
+        $a->label('copy.lt4');
+        $a->emit('48 83 F9 02');                            // cmp rcx, 2
+        $a->jump('0F 82', 'copy.lt2');                      // jb
+        $a->emit('0F B7 06');                               // movzx eax, word [rsi]
+        $a->emit('0F B7 54 0E FE');                         // movzx edx, word [rsi + rcx - 2]
+        $a->emit('66 89 07');                               // mov [rdi], ax
+        $a->emit('66 89 54 0F FE');                         // mov [rdi + rcx - 2], dx
+        $a->emit('C3');                                     // ret
+        $a->label('copy.lt2');
         $a->emit('48 85 C9');                               // test rcx, rcx
         $a->jump('0F 84', 'copy.done');                     // jz
-        $a->label('copy.byte');
         $a->emit('8A 06');                                  // mov al, [rsi]
         $a->emit('88 07');                                  // mov [rdi], al
-        $a->emit('48 FF C6');                               // inc rsi
-        $a->emit('48 FF C7');                               // inc rdi
-        $a->emit('48 FF C9');                               // dec rcx
-        $a->jump('0F 85', 'copy.byte');                     // jnz
         $a->label('copy.done');
         $a->emit('C3');                                     // ret
         $a->label('copy.long');
@@ -308,25 +342,71 @@ final class Routines
     private static function equal(Assembler $a): void
     {
         $a->label('@equal');
-        $a->emit('48 83 F9 08');                            // cmp rcx, 8
-        $a->jump('0F 82', 'equal.rest');                    // jb
-        $a->emit('48 8B 06');                               // mov rax, [rsi]
-        $a->emit('48 3B 07');                               // cmp rax, [rdi]
+        $a->emit('48 83 F9 10');                            // cmp rcx, 16
+        $a->jump('0F 82', 'equal.lt16');                    // jb
+        $a->label('equal.v16');
+        $a->emit('F3 0F 6F 07');                            // movdqu xmm0, [rdi]
+        $a->emit('F3 0F 6F 0E');                            // movdqu xmm1, [rsi]
+        $a->emit('66 0F 74 C1');                            // pcmpeqb xmm0, xmm1
+        $a->emit('66 0F D7 C0');                            // pmovmskb eax, xmm0
+        $a->emit('3D FF FF 00 00');                         // cmp eax, 0xFFFF
         $a->jump('0F 85', 'equal.no');                      // jne
-        $a->emit('48 83 C6 08');                            // add rsi, 8
-        $a->emit('48 83 C7 08');                            // add rdi, 8
-        $a->emit('48 83 E9 08');                            // sub rcx, 8
-        $a->jump('E9', '@equal');                           // jmp
-        $a->label('equal.rest');
+        $a->emit('48 83 C7 10');                            // add rdi, 16
+        $a->emit('48 83 C6 10');                            // add rsi, 16
+        $a->emit('48 83 E9 10');                            // sub rcx, 16
+        $a->emit('48 83 F9 10');                            // cmp rcx, 16
+        $a->jump('0F 83', 'equal.v16');                     // jae
         $a->emit('48 85 C9');                               // test rcx, rcx
         $a->jump('0F 84', 'equal.yes');                     // jz
-        $a->emit('8A 06');                                  // mov al, [rsi]
-        $a->emit('3A 07');                                  // cmp al, [rdi]
+        $a->emit('F3 0F 6F 44 0F F0');                      // movdqu xmm0, [rdi + rcx - 16]
+        $a->emit('F3 0F 6F 4C 0E F0');                      // movdqu xmm1, [rsi + rcx - 16]
+        $a->emit('66 0F 74 C1');                            // pcmpeqb xmm0, xmm1
+        $a->emit('66 0F D7 C0');                            // pmovmskb eax, xmm0
+        $a->emit('3D FF FF 00 00');                         // cmp eax, 0xFFFF
         $a->jump('0F 85', 'equal.no');                      // jne
-        $a->emit('48 FF C6');                               // inc rsi
-        $a->emit('48 FF C7');                               // inc rdi
-        $a->emit('48 FF C9');                               // dec rcx
-        $a->jump('E9', 'equal.rest');                       // jmp
+        $a->emit('B8 01 00 00 00');                         // mov eax, 1
+        $a->emit('C3');                                     // ret
+        $a->label('equal.lt16');
+        $a->emit('48 83 F9 08');                            // cmp rcx, 8
+        $a->jump('0F 82', 'equal.lt8');                     // jb
+        $a->emit('48 8B 07');                               // mov rax, [rdi]
+        $a->emit('48 3B 06');                               // cmp rax, [rsi]
+        $a->jump('0F 85', 'equal.no');                      // jne
+        $a->emit('48 8B 44 0F F8');                         // mov rax, [rdi + rcx - 8]
+        $a->emit('48 3B 44 0E F8');                         // cmp rax, [rsi + rcx - 8]
+        $a->jump('0F 85', 'equal.no');                      // jne
+        $a->emit('B8 01 00 00 00');                         // mov eax, 1
+        $a->emit('C3');                                     // ret
+        $a->label('equal.lt8');
+        $a->emit('48 83 F9 04');                            // cmp rcx, 4
+        $a->jump('0F 82', 'equal.lt4');                     // jb
+        $a->emit('8B 07');                                  // mov eax, [rdi]
+        $a->emit('3B 06');                                  // cmp eax, [rsi]
+        $a->jump('0F 85', 'equal.no');                      // jne
+        $a->emit('8B 44 0F FC');                            // mov eax, [rdi + rcx - 4]
+        $a->emit('3B 44 0E FC');                            // cmp eax, [rsi + rcx - 4]
+        $a->jump('0F 85', 'equal.no');                      // jne
+        $a->emit('B8 01 00 00 00');                         // mov eax, 1
+        $a->emit('C3');                                     // ret
+        $a->label('equal.lt4');
+        $a->emit('48 83 F9 02');                            // cmp rcx, 2
+        $a->jump('0F 82', 'equal.lt2');                     // jb
+        $a->emit('0F B7 07');                               // movzx eax, word [rdi]
+        $a->emit('0F B7 16');                               // movzx edx, word [rsi]
+        $a->emit('39 D0');                                  // cmp eax, edx
+        $a->jump('0F 85', 'equal.no');                      // jne
+        $a->emit('0F B7 44 0F FE');                         // movzx eax, word [rdi + rcx - 2]
+        $a->emit('0F B7 54 0E FE');                         // movzx edx, word [rsi + rcx - 2]
+        $a->emit('39 D0');                                  // cmp eax, edx
+        $a->jump('0F 85', 'equal.no');                      // jne
+        $a->emit('B8 01 00 00 00');                         // mov eax, 1
+        $a->emit('C3');                                     // ret
+        $a->label('equal.lt2');
+        $a->emit('48 85 C9');                               // test rcx, rcx
+        $a->jump('0F 84', 'equal.yes');                     // jz
+        $a->emit('8A 07');                                  // mov al, [rdi]
+        $a->emit('3A 06');                                  // cmp al, [rsi]
+        $a->jump('0F 85', 'equal.no');                      // jne
         $a->label('equal.yes');
         $a->emit('B8 01 00 00 00');                         // mov eax, 1
         $a->emit('C3');                                     // ret
@@ -340,6 +420,30 @@ final class Routines
     {
         $a->label('@find_byte');
         $a->emit('31 D2');                                  // xor edx, edx
+        $a->emit('48 85 C9');                               // test rcx, rcx
+        $a->jump('0F 8E', 'find.done');                     // jle
+        $a->emit('48 83 F9 10');                            // cmp rcx, 16
+        $a->jump('0F 82', 'find.next');                     // jb
+        // Broadcast al into xmm1 using r8d, leaving al untouched for the scalar tail.
+        $a->emit('44 0F B6 C0');                            // movzx r8d, al
+        $a->emit('45 69 C0 01 01 01 01');                   // imul r8d, r8d, 0x01010101
+        $a->emit('66 41 0F 6E C8');                         // movd xmm1, r8d
+        $a->emit('66 0F 70 C9 00');                         // pshufd xmm1, xmm1, 0
+        $a->label('find.many');
+        $a->emit('4C 8D 4A 10');                            // lea r9, [rdx + 16]
+        $a->emit('4C 39 C9');                               // cmp rcx, r9
+        $a->jump('0F 8C', 'find.next');                     // jl
+        $a->emit('F3 0F 6F 04 17');                         // movdqu xmm0, [rdi + rdx]
+        $a->emit('66 0F 74 C1');                            // pcmpeqb xmm0, xmm1
+        $a->emit('66 44 0F D7 C0');                         // pmovmskb r8d, xmm0
+        $a->emit('45 85 C0');                               // test r8d, r8d
+        $a->jump('0F 85', 'find.found');                    // jnz
+        $a->emit('48 83 C2 10');                            // add rdx, 16
+        $a->jump('E9', 'find.many');                        // jmp
+        $a->label('find.found');
+        $a->emit('41 0F BC C0');                            // bsf eax, r8d
+        $a->emit('48 01 D0');                               // add rax, rdx
+        $a->emit('C3');                                     // ret
         $a->label('find.next');
         $a->emit('48 39 CA');                               // cmp rdx, rcx
         $a->jump('0F 8D', 'find.done');                     // jge

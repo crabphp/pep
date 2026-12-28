@@ -1,7 +1,7 @@
 # Architecture
 
 ```
-source -> tokens -> tree -> types -> IR -> memory -> machine code -> ELF
+source -> tokens -> tree -> types -> IR -> memory -> optimize -> machine code -> ELF
 ```
 
 | Stage | Takes | Gives |
@@ -11,6 +11,7 @@ source -> tokens -> tree -> types -> IR -> memory -> machine code -> ELF
 | Type checker | tree | the tree with a type on every expression, or errors |
 | Lowering | typed tree | IR: simple steps, in blocks, per function |
 | Memory pass | IR | the IR with every copy and free in it |
+| Optimizer | IR | simplified IR with small helpers inlined |
 | Code generator | IR | x86-64 machine code |
 | ELF writer | machine code | a program Linux can run |
 
@@ -168,11 +169,13 @@ A function that can fail leaves the number of the error in a fixed word of memor
 
 A function as a value is its address, and calling it differs from any other call in one instruction. 500 million calls through a variable took 0.9 seconds and direct ones 1.2, so other things around the call count for more. In a program where a function [remembers variables](memory.md#functions-that-remember), a value is the address of a word with that address, for all functions, and a call reads one word more. 500 million calls of a function that adds a number it remembers took 1.03 seconds, and as many direct ones of one that adds a fixed number 0.64. The compiler decides this once for the whole program, so all other programs are the same as without it. Only functions that something calls or has as a value are in the program. `map`, `filter` and the others are one function each in the runtime for all types, as an item is one word whatever it is. A function whose result can also go straight into owned memory is there twice, and a value is always the usual form: so it is one address, and a `var` gets a copy of what it gives.
 
-`Registers` decides which values live in a register, by linear scan: every value has one stretch of the code from its first use to its last, the ones used most in loops go first, and what does not fit lives on the stack. A fixed number has no place at all; it becomes a part of the instructions. Dividing by one becomes a multiplication.
+`Optimize` works on the IR after memory management and runtime generation, so every CPU backend benefits: it folds constants and dead branches, removes unreachable blocks, propagates single-definition copies, folds fixed offsets into raw loads and stores, drops unused pure steps, and inlines small runtime helpers and leaf functions.
 
-A float is an ordinary word with the 64 bits of its number, so memory, lists and calls know nothing about it. It goes to one of two SSE registers for a calculation and comes back after it. That costs a few moves that a compiler with registers for floats would not need.
+`Registers` decides which values live in a register, by linear scan: every value has one stretch of the code from its first use to its last, the ones used most in loops go first, and what does not fit lives on the stack. A fixed number has no place at all; it becomes a part of the instructions. Dividing by a power of two uses shifts, and dividing by any other fixed number becomes a multiplication.
 
-There is nothing beyond that yet: no inlining of functions, no moving of work out of loops, and every calculation checks for overflow.
+A float is still an ordinary 64-bit word in memory, lists and calls, so those know nothing about it. Inside a function, floats that do not cross a call live in dedicated SSE registers (`xmm2` to `xmm15`, with `xmm0` and `xmm1` as scratch), avoiding moves between general-purpose and SSE registers inside loops. `@find_byte`, `@equal` and `@copy` use SSE2 16-byte operations and overlapping word loads/stores for short lengths.
+
+There is still no moving of work out of loops, and every user integer calculation checks for overflow.
 
 ## The compiler is written in PHP 8.4, at first
 
@@ -226,18 +229,18 @@ Measured on 2026-12-25 on the development machine, which was busy with other wor
 | `pep run` of `hello.pep` | 16 ms |
 | `pep run` of `users.pep`, with text and structs | 20 ms |
 
-**Goal 2 is met for numbers, and not yet for text.** `php bench/run.php`, against PHP 8.4 without its JIT, as the median of 5 runs. Every pair gives the same answer:
+**Goal 2 is met for both numbers and text.** Measured on 2026-12-28 with `php bench/run.php`, against PHP 8.4 without its JIT, as the median of 5 runs. Every pair gives the same answer:
 
 | Program | PHP | Pep | |
 | --- | --- | --- | --- |
-| `fib`: calls | 546 ms | 54 ms | 10 times as fast |
-| `loop`: 50 million rounds with `%` | 1072 ms | 107 ms | 10 times as fast |
-| `sieve`: a list of 5 million | 489 ms | 125 ms | 3.9 times as fast |
-| `page`: building long texts | 67 ms | 21 ms | 3.2 times as fast |
-| `share`: storing long texts again and again | 34 ms | 15 ms | 2.2 times as fast |
-| `requests`: many small texts, structs and lists | 244 ms | 248 ms | the same |
-| `split`: splitting long texts | 143 ms | 137 ms | the same |
-| `words`: 600,000 changes in maps, and one of 500,000 numbers | 132 ms | 144 ms | 0.9 times as fast |
-| `float`: the Mandelbrot set, and planets that pull at each other | 620 ms | 156 ms | 4.0 times as fast |
-| `calls`: a list of structs filtered, sorted by a field and changed | 510 ms | 54 ms | 9.4 times as fast |
-| `remember`: 3.2 million functions that remember something, made, called and dropped, and a million numbers filtered with one | 1614 ms | 193 ms | 8.4 times as fast |
+| `fib`: calls | 551 ms | 54 ms | 10.2 times as fast |
+| `loop`: 50 million rounds with `%` | 1075 ms | 92 ms | 11.6 times as fast |
+| `sieve`: a list of 5 million | 483 ms | 122 ms | 4.0 times as fast |
+| `page`: building long texts | 68 ms | 11 ms | 6.2 times as fast |
+| `share`: storing long texts again and again | 33 ms | 15 ms | 2.2 times as fast |
+| `requests`: many small texts, structs and lists | 246 ms | 134 ms | 1.8 times as fast |
+| `split`: splitting long texts | 143 ms | 56 ms | 2.6 times as fast |
+| `words`: 600,000 changes in maps, and one of 500,000 numbers | 131 ms | 121 ms | 1.1 times as fast |
+| `float`: the Mandelbrot set, and planets that pull at each other | 605 ms | 67 ms | 9.1 times as fast |
+| `calls`: a list of structs filtered, sorted by a field and changed | 405 ms | 46 ms | 8.9 times as fast |
+| `remember`: 3.2 million functions that remember something, made, called and dropped, and a million numbers filtered with one | 1531 ms | 138 ms | 11.1 times as fast |
