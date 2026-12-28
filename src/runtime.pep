@@ -1133,8 +1133,8 @@ fn @push(place: int, value: int) {
 //
 // [size of its block][length][places used][room], then a place of four words
 // for each entry: [hash][key][value][the next place of its chain], and then the
-// first place of each chain (room * 2 chains, which still fits in the same
-// power-of-two owned block and halves chain lengths). Places are counted from 1
+// first place of each chain (room * 2 chains, trading 8 * room extra bytes in
+// the bucket table for half the average chain length). Places are counted from 1
 // on, so that 0 is none, and place n is at map + n * 32. The room is 0 or a
 // power of two. What is removed has the hash -1 and stays until the map grows.
 //

@@ -454,7 +454,11 @@ final class Optimize
                 if (
                     $step instanceof Copy && !$step->replaces
                     && ($writes[$step->result] ?? 0) === 1
-                    && !isset($onStack[$step->result], $onStack[$step->value], $changedVars[$step->result], $changedVars[$step->value], $routine->owners[$step->result])
+                    && !isset($onStack[$step->result])
+                    && !isset($onStack[$step->value])
+                    && !isset($changedVars[$step->result])
+                    && !isset($changedVars[$step->value])
+                    && !isset($routine->owners[$step->result])
                     && (($writes[$step->value] ?? 0) === 0 || isset($constants[$step->value]))
                     && ($routine->types[$step->result] === $floatType) === ($routine->types[$step->value] === $floatType)
                 ) {
@@ -510,7 +514,9 @@ final class Optimize
                 if (
                     $step instanceof Copy && !$step->replaces
                     && $step->result !== $step->value
-                    && !isset($onStack[$step->result], $onStack[$step->value], $routine->owners[$step->result])
+                    && !isset($onStack[$step->result])
+                    && !isset($onStack[$step->value])
+                    && !isset($routine->owners[$step->result])
                     && !isset($changedVars[$step->result])
                     && ($routine->types[$step->result] === $floatType) === ($routine->types[$step->value] === $floatType)
                 ) {
@@ -1243,7 +1249,7 @@ final class Optimize
             }
             $iv = $ending->left;
             $bound = $ending->right;
-            if (isset($onStack[$iv], $onStack[$bound]) || ($writes[$iv] ?? 0) !== 2) {
+            if (isset($onStack[$iv]) || isset($onStack[$bound]) || ($writes[$iv] ?? 0) !== 2) {
                 continue;
             }
             // Header must not modify $iv or $bound before the comparison.
@@ -1343,7 +1349,7 @@ final class Optimize
             $boundList = null;
             if (isset($lengthLoads[$bound])) {
                 [$listVar, $loadBlock] = $lengthLoads[$bound];
-                if (!isset($loopWritten[$listVar], $loopResized[$listVar])) {
+                if (!isset($loopWritten[$listVar]) && !isset($loopResized[$listVar])) {
                     if ($loadBlock === $pre) {
                         // Ensure $listVar is not resized after the Load in $pre.
                         $seenLoad = false;
@@ -1386,7 +1392,7 @@ final class Optimize
                         continue;
                     }
                     $list = $step->list;
-                    if (isset($loopWritten[$list], $loopResized[$list])) {
+                    if (isset($loopWritten[$list]) || isset($loopResized[$list])) {
                         continue;
                     }
                     $inBounds = $list === $boundList
@@ -1513,7 +1519,7 @@ final class Optimize
 
                 // 2. Check CSE hit before invalidating written value.
                 $w = $step->writes();
-                $canReplace = $w !== null && !isset($onStack[$w], $routine->owners[$w]);
+                $canReplace = $w !== null && !isset($onStack[$w]) && !isset($routine->owners[$w]);
                 $pureKey = null;
                 if ($canReplace) {
                     if ($step instanceof Calculate || $step instanceof Compare || ($step instanceof Call && isset(self::PURE_RAW_CSE[$step->function]))) {
@@ -1635,7 +1641,7 @@ final class Optimize
                                 $pureByVar[$op][$pureKey] = true;
                             }
                         }
-                    } elseif ($step instanceof LoadItem && !isset($onStack[$step->list], $onStack[$step->index])) {
+                    } elseif ($step instanceof LoadItem && !isset($onStack[$step->list]) && !isset($onStack[$step->index])) {
                         $mk = "I:{$step->list}:{$step->index}";
                         $mem[$mk] = [$w, $routine->types[$w], null, -1];
                         $memByVar[$w][$mk] = $memByVar[$step->list][$mk] = $memByVar[$step->index][$mk] = true;
@@ -1684,6 +1690,7 @@ final class Optimize
     {
         if ($step instanceof Calculate) {
             $isFloat = $routine->types[$step->result] === Type::float() ? 1 : 0;
+            $unchecked = $step->unchecked ? 1 : 0;
             $l = $step->left;
             $r = $step->right;
             if (
@@ -1698,7 +1705,7 @@ final class Optimize
                 }
             }
 
-            return "C:{$isFloat}:{$step->operator->value}:{$l}:{$r}";
+            return "C:{$isFloat}:{$unchecked}:{$step->operator->value}:{$l}:{$r}";
         }
         if ($step instanceof Compare) {
             $isFloat = $routine->types[$step->left] === Type::float() ? 1 : 0;
@@ -1851,7 +1858,8 @@ final class Optimize
                         if (
                             $w === null
                             || ($writes[$w] ?? 0) !== 1
-                            || isset($onStack[$w], $routine->owners[$w])
+                            || isset($onStack[$w])
+                            || isset($routine->owners[$w])
                             || !self::canHoistStep($step, $routine, $isRuntime, $hasNonPureCall, $anyStoreType, $structStoreOffsets, $provenInBounds, $bi === $from || $bi === $directBody)
                         ) {
                             $kept[] = $step;
@@ -1859,7 +1867,7 @@ final class Optimize
                         }
                         $invariant = true;
                         foreach ($step->reads() as $op) {
-                            if (isset($writtenInLoop[$op], $onStack[$op]) || isset($writtenInLoop[$op]) || isset($onStack[$op])) {
+                            if (isset($writtenInLoop[$op]) || isset($onStack[$op])) {
                                 $invariant = false;
                                 break;
                             }

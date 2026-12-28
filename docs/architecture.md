@@ -233,14 +233,14 @@ Measured on 2026-12-25 on the development machine, which was busy with other wor
 
 | Program | PHP | Pep | |
 | --- | --- | --- | --- |
-| `fib`: calls | 551 ms | 54 ms | 10.2 times as fast |
-| `loop`: 50 million rounds with `%` | 1075 ms | 92 ms | 11.6 times as fast |
-| `sieve`: a list of 5 million | 483 ms | 122 ms | 4.0 times as fast |
-| `page`: building long texts | 68 ms | 11 ms | 6.2 times as fast |
-| `share`: storing long texts again and again | 33 ms | 15 ms | 2.2 times as fast |
-| `requests`: many small texts, structs and lists | 246 ms | 134 ms | 1.8 times as fast |
+| `fib`: calls | 550 ms | 54 ms | 10.1 times as fast |
+| `loop`: 50 million rounds with `%` | 1073 ms | 92 ms | 11.7 times as fast |
+| `sieve`: a list of 5 million | 482 ms | 120 ms | 4.0 times as fast |
+| `page`: building long texts | 67 ms | 11 ms | 6.0 times as fast |
+| `share`: storing long texts again and again | 33 ms | 15 ms | 2.3 times as fast |
+| `requests`: many small texts, structs and lists | 245 ms | 107 ms | 2.3 times as fast |
 | `split`: splitting long texts | 143 ms | 56 ms | 2.6 times as fast |
-| `words`: 600,000 changes in maps, and one of 500,000 numbers | 131 ms | 121 ms | 1.1 times as fast |
-| `float`: the Mandelbrot set, and planets that pull at each other | 605 ms | 67 ms | 9.1 times as fast |
-| `calls`: a list of structs filtered, sorted by a field and changed | 405 ms | 46 ms | 8.9 times as fast |
-| `remember`: 3.2 million functions that remember something, made, called and dropped, and a million numbers filtered with one | 1531 ms | 138 ms | 11.1 times as fast |
+| `words`: 600,000 changes in maps, and one of 500,000 numbers | 131 ms | 108 ms | 1.2 times as fast |
+| `float`: the Mandelbrot set, and planets that pull at each other | 606 ms | 58 ms | 10.5 times as fast |
+| `calls`: a list of structs filtered, sorted by a field and changed | 403 ms | 45 ms | 8.9 times as fast |
+| `remember`: 3.2 million functions that remember something, made, called and dropped, and a million numbers filtered with one | 1526 ms | 132 ms | 11.6 times as fast |

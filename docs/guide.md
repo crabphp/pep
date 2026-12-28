@@ -64,6 +64,8 @@ print(count)         // -> 10
 
 Also `-=`, `*=`, `/=` and `%=`, and `&=`, `|=`, `^=`, `<<=` and `>>=` for [bits](#whole-numbers). There is no `++`. A name cannot be used again while the first one can still be seen.
 
+`_` throws a value away instead of giving it a name. It can stand anywhere a variable or parameter name does, and more than once in the same place, as in `fn(_, x, _) { x }` or `let _ = ...`. It cannot be read.
+
 ### Constants
 
 A function sees no variable of the script. What never changes and all of them need is a `const`:
@@ -599,7 +601,7 @@ print(fib(10))       // -> 55
 show(7, true)        // -> 7 7
 ```
 
-Functions stand at the top level, in any order. A function sees its parameters and other functions, not the variables of the script. Parameters cannot change.
+Functions stand at the top level, in any order. A function sees its parameters and other functions, not the variables of the script. Parameters cannot change; one that is not used can be called `_`, more than once.
 
 A parameter can have a default, for a call that leaves it out:
 

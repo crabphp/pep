@@ -426,13 +426,37 @@ final class RandomMore
     private function loop(string $id, array $scope, int $depth): array
     {
         $from = array_values(array_filter($scope, static fn(array $v): bool => self::isList($v[1]) || self::isMap($v[1])));
+        $mutableLists = array_values(array_filter($scope, static fn(array $v): bool => $v[2] && self::isList($v[1])));
         $count = 'k' . $this->names++;
         $most = mt_rand(2, 5);
         $leave = ['break', 'continue'][mt_rand(0, 1)];
         $this->loops++;
+        if ($mutableLists !== [] && mt_rand(0, 3) === 0) {
+            [$name, $type] = $mutableLists[array_rand($mutableLists)];
+            $item = (string) self::inner($type);
+            $idx = 'i' . $this->names++;
+            [$nv, $nvPhp] = $this->value($item, $scope, 1);
+            [$a, $b] = $this->block([...$scope, [$id, $item, false], [$idx, 'int', false]], $depth - 1, mt_rand(1, 3));
+            $this->loops--;
+            if (mt_rand(0, 1)) {
+                return [
+                    "for {$idx} in 0..{$name}.len {\nif {$idx} >= {$name}.len { break }\nlet {$id} = {$name}[{$idx}]\n{$name}[{$idx}] = {$nv}\n{$a}}\n",
+                    "for (\${$idx} = 0, \$l{$idx} = count(\${$name}); \${$idx} < \$l{$idx}; \${$idx}++) {\nif (\${$idx} >= count(\${$name})) break;\n\${$id} = \${$name}[\${$idx}];\n\${$name}[\${$idx}] = {$nvPhp};\n{$b}}\n",
+                ];
+            }
+            $cur = 'c' . $this->names++;
+            return [
+                "var {$idx} = 0\nlet {$count} = {$name}.len\nwhile {$idx} < {$count} {\nlet {$cur} = {$idx}\n{$idx} += 1\nif {$cur} >= {$name}.len { break }\nlet {$id} = {$name}[{$cur}]\n{$name}[{$cur}] = {$nv}\n{$a}}\n",
+                "\${$idx} = 0;\n\${$count} = count(\${$name});\nwhile (\${$idx} < \${$count}) {\n\${$cur} = \${$idx};\n\${$idx}++;\nif (\${$cur} >= count(\${$name})) break;\n\${$id} = \${$name}[\${$cur}];\n\${$name}[\${$cur}] = {$nvPhp};\n{$b}}\n",
+            ];
+        }
         if ($from === [] || mt_rand(0, 3) === 0) {
             [$a, $b] = $this->block([...$scope, [$id, 'int', false]], $depth - 1, mt_rand(1, 4));
             $this->loops--;
+            if (mt_rand(0, 2) === 0) {
+                [$c, $d] = $this->block($scope, $depth - 1, 1);
+                return ["for _ in 0..{$most} {\n{$c}}\n", "for (\$i{$id} = 0; \$i{$id} < {$most}; \$i{$id}++) {\n{$d}}\n"];
+            }
             if (mt_rand(0, 1)) {
                 return ["for {$id} in 0..{$most} {\n{$a}}\n", "for (\$i{$id} = 0; \$i{$id} < {$most}; \$i{$id}++) { \${$id} = \$i{$id};\n{$b}}\n"];
             }
@@ -658,6 +682,13 @@ final class RandomMore
             ["{$i}.min(-1).pow({$i}.min(-1))", 'The power of an `int` is not below 0. A fraction needs a `float`: write `x.toFloat().pow(y)`.'],
         ][mt_rand(0, 13)];
         $mark = $this->names++;
+        if (mt_rand(0, 14) === 0) {
+            // Shrinking a list inside an index loop must still trap on out-of-bounds access.
+            $u = 'u' . $this->names++;
+            $pep = "var {$u} = [1, 2, 3]\nfor i{$mark} in 0..{$u}.len {\nif i{$mark} == 0 { let _ = {$u}.pop() }\nlet _ = {$u}[i{$mark}] // !{$mark}\n}";
+            $said = "'There is no place 2 in this list, whose `len` is 2.'";
+            return ["if ({$c}) {\n{$pep}\n}\n", "if ({$d}) { throw new Mistake({$mark}, {$said}); }\n"];
+        }
         if (str_contains($message, '256')) {
             $mistake = '[' . mt_rand(0, 255) . ', 256].fromBytes().len';
         }

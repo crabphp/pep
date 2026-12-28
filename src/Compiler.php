@@ -32,6 +32,7 @@ final class Compiler
         private readonly bool $tests = false,
         private readonly bool $isBeside = false,
         private readonly bool $isTested = false,
+        private readonly bool $optimize = true,
     ) {}
 
     /**
@@ -54,10 +55,10 @@ final class Compiler
         Library::load(new Program($this->source, $this->file)->tokens(), $this->tests, $this->isBeside);
     }
 
-    /** The same program under other rules for memory, without reading it again. */
-    public function with(int $checking, bool $copyAll): self
+    /** The same program under other rules for memory or optimization, without reading it again. */
+    public function with(int $checking, bool $copyAll, ?bool $optimize = null): self
     {
-        $other = new self($this->source, $this->file, $checking, $copyAll, $this->tests, $this->isBeside);
+        $other = new self($this->source, $this->file, $checking, $copyAll, $this->tests, $this->isBeside, $this->isTested, $optimize ?? $this->optimize);
         $other->front = $this->front();
         $other->program = $this->program;
 
@@ -85,8 +86,11 @@ final class Compiler
         foreach ($routines as $routine) {
             Memory::manage($routine, $this->copyAll);
         }
-        array_push($routines, ...Runtime::routines($routines, $checked, $this->checking, false));
-        Optimize::all($routines);
+        $optimize = $this->optimize && !in_array(getenv('PEP_NO_OPTIMIZE'), ['1', 'true'], true);
+        array_push($routines, ...Runtime::routines($routines, $checked, $this->checking, !$optimize));
+        if ($optimize) {
+            Optimize::all($routines);
+        }
         $assembler = (new Generator($this->file, $place, $this->checking !== 0))->generate($routines);
 
         return Elf::build($assembler);

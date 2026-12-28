@@ -1921,13 +1921,15 @@ final class Lowering
         // Evaluate all parts BEFORE opening the single scratch output buffer, so any
         // calls or allocations in sub-expressions run before @begin_json().
         $items = [];
+        $expressions = array_values(array_filter($nonEmpty, static fn(string|Expression $p): bool => $p instanceof Expression));
+        $exprIndex = 0;
         foreach ($nonEmpty as $part) {
             if (is_string($part)) {
                 $items[] = [Type::string(), $this->staticText($part)];
                 continue;
             }
             $type = $this->type($part);
-            $val = $this->value($part);
+            $val = $this->operand($part, array_slice($expressions, ++$exprIndex));
             if ($type->isEnum) {
                 $name = $this->allocate(Type::string());
                 $this->add(new Ir\Call($name, Runtime::nameOf($type), [$val]));

@@ -9,6 +9,7 @@ use Pep\Compiler;
 use Pep\Lexer;
 use Pep\Lowering;
 use Pep\Memory;
+use Pep\Optimize;
 use Pep\Parser;
 use Pep\Runtime;
 use Pep\X86\Elf;
@@ -153,12 +154,12 @@ function modes(string $name, string $source, string $expected, int $copiedAtMost
 {
     global $directory;
     $compiler = new Compiler($source, $file);
-    foreach (['normal' => [0, false], 'copy all' => [0, true], 'junk' => [1, false], 'junk and reuse' => [2, false], 'junk, copy all' => [2, true]] as $mode => [$checking, $copyAll]) {
+    foreach (['normal' => [0, false, true], 'no optimize' => [0, false, false], 'copy all' => [0, true, true], 'junk' => [1, false, true], 'junk and reuse' => [2, false, true], 'junk, copy all' => [2, true, true]] as $mode => [$checking, $copyAll, $optimize]) {
         if ($copyAll && str_starts_with($name, 'large')) {
             // Copies all of a large list for every item that is read, which takes hours.
             continue;
         }
-        $program = $compiler->with($checking, $copyAll)->compile();
+        $program = $compiler->with($checking, $copyAll, $optimize)->compile();
         if (is_array($program)) {
             same("{$name}: compiles", '', $program[0]->position->file . ':' . $program[0]->position->line . ': ' . $program[0]->getMessage());
             return false;
@@ -207,7 +208,11 @@ function raw(string $source, array $parts = [], ?string $input = null): array
     foreach ($routines as $routine) {
         Memory::manage($routine, false);
     }
-    array_push($routines, ...Runtime::routines($routines, $checked, 0));
+    $optimize = !in_array(getenv('PEP_NO_OPTIMIZE'), ['1', 'true'], true);
+    array_push($routines, ...Runtime::routines($routines, $checked, 0, !$optimize));
+    if ($optimize) {
+        Optimize::all($routines);
+    }
     file_put_contents("{$directory}/program", Elf::build((new Generator('raw.pep'))->generate($routines)));
     chmod("{$directory}/program", 0o700);
 
