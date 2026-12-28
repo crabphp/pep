@@ -237,6 +237,10 @@ class Checker
 
     public function check(Block $script): Checked
     {
+        // The constants ask for values and types, and those look at what has a `T`.
+        $problems = $this->problems;
+        $this->withoutGeneric($script);
+        $this->problems = $problems;
         $this->constants = new Constants($script, $this->program, $this->value(...), $this->type(...));
         $script = $this->constants->putIn();
         array_push($this->problems, ...$this->constants->problems);
@@ -486,16 +490,25 @@ class Checker
     /** A struct inside itself would have no end. In a list it can, as a list may be empty, and behind a `?`. */
     protected function refuseEndless(StructDeclaration $struct, Type $type): void
     {
-        $seen = [];
-        $next = [$type];
-        while ($next !== []) {
-            foreach (array_pop($next)->fields as $field) {
-                if ($field['type'] === $type) {
-                    throw new Problem($struct->position, "`{$struct->name}` contains itself, without end. Put it in a list, or let it be missing with `?`.", "list<{$type->name}>");
+        // All structs that are in it, at any depth, and each of them must not be in itself: `struct A<T> { x: A<int> }` is not
+        // in itself as it is written, but what it has is.
+        $inside = static function (Type $of): array {
+            $seen = [];
+            $next = [$of];
+            while ($next !== []) {
+                foreach (array_pop($next)->fields as $field) {
+                    if ($field['type']->isStruct && !in_array($field['type'], $seen, true)) {
+                        $seen[] = $next[] = $field['type'];
+                    }
                 }
-                if ($field['type']->isStruct && !in_array($field['type'], $seen, true)) {
-                    $seen[] = $next[] = $field['type'];
-                }
+            }
+
+            return $seen;
+        };
+        foreach ([$type, ...$inside($type)] as $one) {
+            // Another struct as it is written says so at its own place.
+            if (($one === $type || ($one->arguments !== [] && !$one->isOpen())) && in_array($one, $inside($one), true)) {
+                throw new Problem($struct->position, "`{$struct->name}` contains itself, without end. Put it in a list, or let it be missing with `?`.", "list<{$type->name}>");
             }
         }
     }

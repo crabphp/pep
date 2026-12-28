@@ -109,7 +109,8 @@ final class Constants
             match (true) {
                 $node instanceof FunctionDeclaration => $this->functions[$node->name] = true,
                 $node instanceof Declaration => $this->variables[$node->name] = true,
-                $node instanceof TypeDeclaration => $this->types[$node->name] = $node->type,
+                // One with a `T` is no other name for one type: the checker says what it is with its `< >`.
+                $node instanceof TypeDeclaration => $node->types === [] ? $this->types[$node->name] = $node->type : null,
                 $node instanceof StructDeclaration, $node instanceof EnumDeclaration => $this->larger[$node->name] = true,
                 default => null,
             };
@@ -296,8 +297,11 @@ final class Constants
         }
 
         if (!isset($this->larger[$name->name])) {
-            // It says what is wrong with this one.
-            ($this->type)($name);
+            // It says what is wrong with this one, or knows a name with a `T` in it for one of the four.
+            $type = ($this->type)($name);
+            if (in_array($type, [Type::int(), Type::float(), Type::bool(), Type::string()], true)) {
+                return $type;
+            }
         }
         throw new Problem($written->position, self::WHAT . ' Let a function give any other value.');
     }

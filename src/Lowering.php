@@ -458,7 +458,14 @@ final class Lowering
         } elseif ($node instanceof Propagate && !isset($this->program->wrapped[$node])) {
             $this->propagate($node, $result);
         } elseif (isset($this->program->callees[$node])) {
-            $result !== null && $this->type($node)->hasValue() ? $this->into($result, $node) : $this->callValue($node, null);
+            if ($result !== null && $this->type($node)->hasValue()) {
+                $this->into($result, $node);
+            } elseif ($this->type($node)->hasValue() && $this->type($node)->isInMemory()) {
+                // Nobody takes it, but it is somewhere: with a name, the memory passes see where, and give that back.
+                $this->value($node);
+            } else {
+                $this->callValue($node, null);
+            }
         } elseif ($node instanceof MethodCall && $node->method === 'push') {
             $this->push($node);
         } elseif ($node instanceof MethodCall && $node->method === 'insert') {
@@ -471,7 +478,8 @@ final class Lowering
         } elseif ($node instanceof Expression) {
             if ($result !== null && $this->type($node)->hasValue()) {
                 $this->into($result, $node);
-            } elseif ($node instanceof MethodCall) {
+            } elseif ($node instanceof MethodCall || ($this->type($node)->hasValue() && $this->type($node)->isInMemory())) {
+                // Also a call whose value nobody takes, when that is in memory: see above.
                 $this->value($node);
             } else {
                 $this->call($node instanceof Ast\Call ? $node : throw new \LogicException('An unused value got through.'), null);

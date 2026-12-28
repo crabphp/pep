@@ -680,6 +680,34 @@ modes('a value that nobody takes, in every round of a long loop, does not stay i
     }
     PEP, "ok\n");
 
+modes('a value that nobody takes does not stay with who asked: in a function, one that is given, and one that asks itself', <<<'PEP'
+    fn big(): string { "x".repeat(2000) }
+    fn wrap(x: int): string {
+        big()
+        "ok"
+    }
+    fn asked(f: fn(): string, x: int): int {
+        f()
+        x
+    }
+    fn tree(d: int): list<int> {
+        if d == 0 { return [1] }
+        tree(d - 1)
+        tree(d - 1)
+        [d, d, d, d, d, d, d, d]
+    }
+    let out = async.attempt(fn() {
+        var xs: list<int> = []
+        for i in 0..200000 { xs.push(i) }
+        let f = fn(): string { "y".repeat(3000) }
+        "{xs.map(wrap).len} {xs.map(fn(x: int): int { asked(f, x) }).len} {tree(18).len}"
+    })
+    match out {
+        Done { value } -> print(value)
+        Mistake { message } -> print(message)
+    }
+    PEP, "200000 200000 8\n");
+
 // 6. PEP_NO_OPTIMIZE environment switch disables optimization cleanly.
 putenv('PEP_NO_OPTIMIZE=1');
 try {

@@ -442,3 +442,27 @@ same('no types', ["true false\n", '', 0], program("fn both(x: bool, y: bool): st
 same('shown', "test.pep:3:1  This is not so: Page { items: [1] } == Page { items: [2] }\n", $errors);
 [, $errors] = program("fn at<T>(items: list<T>, i: int): T {\n    items[i]\n}\nprint(at([\"a\"], 4))");
 same('a mistake in a copy', true, str_starts_with($errors, 'test.pep:2:'));
+
+// What rounds of review found: a constant in a program with a `T` somewhere, also in the name of its type; a struct with a `T` whose
+// parts are in each other but not in itself; a `T?` that is given a value which can be missing itself.
+modes('constants beside what has a `T`, and a `T?` from a value that may be missing', <<<'PEP'
+    type Id<T> = T
+    const size: Id<int> = 3
+    const name = "n"
+    struct A<T> { x: B<T>, v: T }
+    struct B<T> { y: list<A<T>>, z: A<int>? }
+    struct S { name: string? }
+    fn pick<T>(all: list<T>): T { all[size - 3] }
+    fn keepIf<T>(value: T, ok: bool): T? {
+        if ok { value } else { none }
+    }
+    fn maybeGet(x: int?, ok: bool): int? { keepIf(x, ok) }
+    fn plain(x: int, ok: bool): int? { keepIf(x, ok) }
+    fn wide(x: int, ok: bool): float? { keepIf(x.toFloat(), ok) }
+    let s = S { name: keepIf("a", true) }
+    let t: string? = keepIf(s.name, false)
+    let l: list<int>? = keepIf([], true)
+    let piece = async.start(fn() { size })
+    print("{pick([A { x: B { y: [], z: none }, v: name }]).v} {async.wait(piece)}")
+    print("{maybeGet(5, true) ?? -1} {maybeGet(none, true) ?? -1} {plain(1, true) ?? 0} {plain(1, false) ?? 0} {wide(2, true) ?? 0.0} {s.name ?? "-"} {t ?? "-"} {(l ?? [1]).len}")
+    PEP, "n 3\n5 -1 1 0 2.0 a - 0\n");

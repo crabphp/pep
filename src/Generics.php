@@ -705,7 +705,9 @@ final class Generics
             }][] = $index;
         }
         foreach ($rounds as $round => $indexes) {
-            if ($round === 1 && $expected !== null && $expected->hasValue() && $expected !== Type::anything()) {
+            // Not for a `T?` when a value with a type of its own is the `T`: that says it, and can be a `string?` itself.
+            $isSaid = $result->inner?->isParameter === true && array_any($indexes, static fn(int $index): bool => $given[$index][1] === $result->inner);
+            if ($round === 1 && !$isSaid && $expected !== null && $expected->hasValue() && $expected !== Type::anything()) {
                 $more = $types;
                 $wanted = $result->isParameter || $result->inner !== null ? $expected : $expected->inner ?? $expected;
                 if (self::match($result, $wanted, $more)) {

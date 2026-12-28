@@ -118,6 +118,10 @@ foreach ([
     "let a = [1]\na[0] = 2" => [[2, 1, '`a` cannot change. Only a `var` can.', 'var a = ...']],
     'print([1])' => [[1, 7, '`print` can show `string`, `int`, `float`, `bool` and an enum without data, and this is a `list<int>`.', null]],
     'print("a".length)' => [[1, 11, 'A `string` has no `length`.', 'len']],
+    "struct A<T> { x: A<int>, v: T }\nprint(1)" => [[1, 8, '`A` contains itself, without end. Put it in a list, or let it be missing with `?`.', 'list<A<T>>']],
+    "struct A { x: B }\nstruct B { y: C }\nstruct C { y: B }" => [[2, 8, '`B` contains itself, without end. Put it in a list, or let it be missing with `?`.', 'list<B>'], [3, 8, '`C` contains itself, without end. Put it in a list, or let it be missing with `?`.', 'list<C>']],
+    "const x = nope\nlet t = async.start(fn() { 1 })\nprint(async.wait(t))" => [[1, 11, 'There is nothing called `nope`.', null]],
+    "struct B<T> { v: T }\nconst x: B<int> = 5" => [[2, 10, 'A constant is an `int`, a `float`, a `bool` or a `string`. Let a function give any other value.', null]],
     'struct A { b: B }
 struct B { a: A }' => [[1, 8, '`A` contains itself, without end. Put it in a list, or let it be missing with `?`.', 'list<A>'], [2, 8, '`B` contains itself, without end. Put it in a list, or let it be missing with `?`.', 'list<B>']],
     "struct A { n: int }\nlet a = A { }" => [[2, 9, '`A` needs its field `n`.', 'n: ...']],
