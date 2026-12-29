@@ -20,7 +20,8 @@ foreach (range(4, 60, 4) as $milliseconds) {
     execute('timeout ' . $milliseconds / 1000 . " {$pep} run {$directory}/forever.pep > /dev/null");
 }
 // Another test run may have a program starting right now, but not the same one for two seconds.
-$left = glob('/dev/shm/pep-*') ?: [];
+// Only what `pep run` makes: a program that runs on this machine may have joined shared numbers, whose file has another name.
+$left = preg_grep('~^/dev/shm/pep-[0-9a-f]+$~', glob('/dev/shm/pep-*') ?: []) ?: [];
 if ($left !== []) {
     sleep(2);
 }
