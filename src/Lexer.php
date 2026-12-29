@@ -827,7 +827,7 @@ final class Lexer
             str_starts_with($rest, '=>') && preg_match('/\(\s*\w+\s*$|[(,]\s*\([\w\s,]*\)\s*$|\bfn\s*\([^()]*\)[^(){}\n]*$/', substr($this->source, max(0, $this->offset - 80), min(80, $this->offset))) === 1 => Habits::FUNCTION,
             // The word says more than the sign in it.
             str_starts_with($rest, '=>') && preg_match('/(?:^|\n)\s*foreach\b[^\n]*$/', substr($this->source, 0, $this->offset)) === 1 => ['Pep has no `foreach`.', 'for key, value in items {'],
-            str_starts_with($rest, '=>') && preg_match('/\[\s*(?:"[^"\n]*"|\w+)\s*$|\[[^\[\]\n{}]*,\s*(?:"[^"\n]*"|\w+)\s*$/', substr($this->source, max(0, $this->offset - 200), min(200, $this->offset))) === 1 => ['A map has a `:` between a key and its value.', '["a": 1]'],
+            str_starts_with($rest, '=>') && preg_match('/\[\s*(?:"[^"\n]*"|\'[^\'\n]*\'|\w+)\s*$|\[[^\[\]\n{}]*,\s*(?:"[^"\n]*"|\'[^\'\n]*\'|\w+)\s*$/', substr($this->source, max(0, $this->offset - 200), min(200, $this->offset))) === 1 => ['A map has a `:` between a key and its value.', '["a": 1]'],
             str_starts_with($rest, '=>') => ['Pep writes `->`.', '->'],
             default => null,
         };

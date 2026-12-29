@@ -95,6 +95,8 @@ final class Parser
         'class' => ['Pep has no classes.', 'struct User {'],
         'throw' => ['Pep has no exceptions.', 'fail NotFound'],
         'try' => ['Pep has no `try`. Handle a failure right after the call.', 'find(1) catch {'],
+        'async' => ['Pep has no `async` functions. Any function can be a piece of work, which `async.start` runs beside the rest.', 'let task = async.start(fn() { work() })'],
+        'await' => ['Pep has no `await`. `async.wait` gives what a piece of work made.', 'async.wait(task)'],
         'static' => self::CONSTANT,
         'final' => self::CONSTANT,
         'switch' => ['Pep has no `switch`.', 'match status {'],
@@ -781,7 +783,7 @@ final class Parser
         $isError = $kind === 'error';
         $name = $this->newName("a name for the {$kind}");
         if (!self::isCapital($name->text)) {
-            throw new Problem($name->position, "The name of a {$kind} starts with a capital.", "{$kind} " . ucfirst($name->text) . ($isError ? '' : ' {'));
+            throw new Problem($name->position, 'The name of ' . ($isError ? 'an' : 'a') . " {$kind} starts with a capital.", "{$kind} " . ucfirst($name->text) . ($isError ? '' : ' {'));
         }
         if ($isError && $this->at(TokenKind::Less)) {
             throw new Problem($this->current()->position, 'An error takes no types in `< >`, as a `fails` names it alone. Say in its fields what it has.', "error {$name->text} { problem: string }");

@@ -152,7 +152,7 @@ fn @url_host(given: string): string fails url.Invalid {
     }
     // `127.1`, `0177.0.0.1`, `0x7f000001` and `2130706433` are all 127.0.0.1 for some programs.
     let last = parts[parts.len - 1]
-    if (last.byteAt(0) >= 48 && last.byteAt(0) <= 57 && last.toInt() != none) || last.startsWith("0x") {
+    if last.bytes().all(fn(byte) { byte >= 48 && byte <= 57 }) || last.startsWith("0x") {
         if parts.len != 4 || parts.any(fn(part) { @url_byte(part) < 0 }) { fail url.Invalid { problem: "has a number as its host that is not written like 127.0.0.1" } }
     }
     host

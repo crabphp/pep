@@ -207,6 +207,8 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
     let around = @run_environment(env)
     if given == 0 || (files.len > 0 && @load(places) == 0) { fail program.Problem { command: name, problem: "there is a byte 0 in its name or an argument, where Linux would end it" } }
     if around == 0 { fail program.Problem { command: name, problem: "a variable of `env` has a byte 0 in it, or a name that is empty or has a `=`" } }
+    // From here on files, a process and memory are open that only the end of this function gives back, so nothing in between may run out of memory.
+    if @get(48) - @get(0) < 16384 { @no_memory() }
     // Two numbers for each: to read and to write. The last one says why the program could not start, and closes when it did.
     let pipes = @scratch(64)
     for i in 0..4 {

@@ -403,7 +403,12 @@ fn @stream_head(r: int, from: int, size: int) {
     @store(s + 240, @load(task + 144))
     @store(s + 256, @load(task + 152))
     let before = @load(s + 48) // ENDED: @ended_begins(r)
-    @http_respond(s, @value(@load(r + 48)), false) // ENDED: @store(r + 208, @load(s + 48) - before)
+    let hasHead = @http_respond(s, @value(@load(r + 48)), false) // ENDED: @store(r + 208, @load(s + 48) - before)
+    // Without a head nothing may follow, as that would be taken for one.
+    if !hasHead {
+        @stream_lost(r)
+        return
+    }
     // From here on the client counts on it that the connection stays, also when the server is told to stop meanwhile.
     if @load(task + 144) == 1 && @load(s + 96) == 0 { @store(task + 144, 2) }
     @store(r + 144, @load(s + 48) - before)

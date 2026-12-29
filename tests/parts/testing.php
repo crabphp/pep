@@ -163,6 +163,22 @@ foreach ([
     $line = 10 + substr_count($source, "\n");
     same($source, ['', "test.pep:{$line}:1  {$message}\n", 1], program("{$handle}\n{$source}"));
 }
+// It is killed two seconds after it was told to stop, so its own limit is shorter: the files of a request that is not finished are deleted before.
+mkdir("{$directory}/left-beside");
+same('a server beside a program leaves no file of a body behind', ["The time to stop is over, and not all requests were finished.\n2 0\n", '', 0], program(str_replace('FOLDER', "{$directory}/left-beside", <<<'PEP'
+    let server = http.start(fn(request) {
+        time.sleep(10)
+        http.text("ok")
+    }, http.Settings { bodyLimit: 10000000, folder: http.Folder { path: "FOLDER", fileLimit: 10000000 } }, 1)
+    let task = async.start(fn() {
+        http.send(http.Call { url: server.address + "/", method: "POST", seconds: 5, uploads: [http.Upload { name: "a", file: "a.txt", body: "x".repeat(5000) }, http.Upload { name: "b", file: "b.txt", body: "y".repeat(5000) }] }) catch { _ -> http.Response { status: 0 } }
+    })
+    time.sleep(0.3)
+    let before = (file.list("FOLDER") catch { _ -> [] }).len
+    http.stop(server)
+    print("{before} {(file.list("FOLDER") catch { _ -> [] }).len}")
+    async.wait(task)
+    PEP)));
 
 // Who asks.
 

@@ -651,7 +651,8 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
     @store(s + 480, parent)
     // MISTAKE: @set(33, @map_memory(4096))
     // FILES: @set(35, 1) // STREAM: @set(35, 1)
-    @store(s + 504, settings.stopLimit)
+    // Beside a program it is killed two seconds after it was told to stop, and has to be done with its own end before that.
+    @store(s + 504, if parent == 0 && settings.stopLimit > 1 { 1 } else { settings.stopLimit })
     // The one before it may have ended with some.
     @http_count(s, 0)
     if settings.log { @store(s + 120, @map_memory(4096)) }

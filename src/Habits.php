@@ -143,7 +143,7 @@ final class Habits
         if ($first === Type::string() && ($method === 'toInt' || $method === 'toFloat') && strtolower($name) !== 'trunc') {
             return new Problem($position, "Pep has no function `{$name}`. It is a method of the value, and gives nothing for a text that is no number.", self::calculated($arguments[0]) . ".{$method}() ?? " . ($method === 'toInt' ? '0' : '0.0'));
         }
-        if ($first !== null && in_array($name, ['var_dump', 'print_r'], true) && !$first->isNumber() && $first !== Type::string() && $first !== Type::bool()) {
+        if ($first !== null && in_array($name, ['var_dump', 'print_r'], true) && $first->function === null && !$first->isNumber() && $first !== Type::string() && $first !== Type::bool()) {
             return new Problem($position, "There is no function `{$name}`. `print` takes a text, a number or a bool, and `json.write` makes a text of all else.", 'print(json.write(' . self::text($arguments[0]) . '))');
         }
         // Of one value they are about a list: `max(l)`. With more, and for all else that calculates, about numbers.

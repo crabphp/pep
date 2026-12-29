@@ -89,6 +89,44 @@ same('environment', ["outside other -\ninside other new=1\n", '', 0], program(<<
     print(program.run("sh", show)?.output.trim())
     print(program.run("sh", show, "", ["PEP_RUN": "inside", "PEP_NEW": "new=1"])?.output.trim())
     PEP));
+// With memory for almost nothing left: no step between the first pipe and the end may be the one that runs out, as the pipes, the two places for what is
+// printed and the new process itself would stay. That process once went on as a second copy of this program.
+same('no memory in the middle of it', ["0 0 true true\n", '', 0], program(<<<'PEP'
+    fn large(): int {
+        let text = file.read("/proc/self/maps") catch { _ -> "" }
+        var all = 0
+        for line in text.lines() {
+            let dash = line.indexOf("-") ?? -1
+            let space = line.indexOf(" ") ?? -1
+            if dash > 0 && space > dash {
+                let a = line.slice(0, dash).toInt(16) ?? 0
+                let b = line.slice(dash + 1, space).toInt(16) ?? 0
+                if b - a >= 100000000 && !line.contains("/") { all += (b - a) / 1048576 }
+            }
+        }
+        all
+    }
+    fn open(): int { (file.list("/proc/self/fd") catch { _ -> [] }).len }
+    let warm = async.attempt(fn() { (program.run("/bin/true", [], "", [], 104857600, 0) catch { _ -> program.Result { status: 0, output: "", errors: "" } }).status })
+    match warm {
+        Mistake -> print("warm")
+        Done -> {}
+    }
+    let before = [large(), open()]
+    var mistakes = 0
+    for left in 0..12 {
+        let attempt = async.attempt(fn() {
+            let pad = "a".repeat(268369920 - 100 - left * 2000)
+            let r = program.run("/bin/true", [], "", [], 104857600, 0) catch { _ -> program.Result { status: 0, output: "", errors: "" } }
+            pad.len + r.status
+        })
+        match attempt {
+            Mistake -> mistakes += 1
+            Done -> {}
+        }
+    }
+    print("{large() - before[0]} {open() - before[1]} {mistakes > 0} {mistakes < 12}")
+    PEP));
 // What is thrown away is not copied first, into memory that may not have the room.
 same('too much, with little memory left', ["it printed more than 10000000 bytes, and was stopped 260000000\n", '', 0], program(<<<'PEP'
     let pad = "a".repeat(260000000)

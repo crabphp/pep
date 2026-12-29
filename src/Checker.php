@@ -3159,7 +3159,11 @@ class Checker
             }
         }
 
-        return new Problem($node->position, ucfirst($object->described()) . " has no `{$node->method}(...)`." . ($object->function !== null ? '' : " What does something with it is a function that takes it, as in `{$node->method}(" . Habits::text($node->object) . ')`.'));
+        // A function of the library has the name of its module before it.
+        $module = strstr($object->name, '.', true);
+        $function = $module !== false && isset($this->functions["{$module}.{$node->method}"]) ? "{$module}.{$node->method}" : $node->method;
+        $takesMore = count($this->functions[$function]->parameters ?? []) > 1;
+        return new Problem($node->position, ucfirst($object->described()) . " has no `{$node->method}(...)`." . ($object->function !== null ? '' : " What does something with it is a function that takes it, as in `{$function}(" . Habits::text($node->object) . ($takesMore ? ', ...' : '') . ')`.'), $function === $node->method ? null : "{$function}(" . Habits::text($node->object) . ($takesMore ? ', ...' : '') . ')');
     }
 
     /** What a list does with a function: `map`, `filter`, `find`, `any`, `all` and `sorted`. */
@@ -3315,17 +3319,32 @@ class Checker
         $write = match (strtolower($node->name)) {
             'true' => 'true',
             'false' => 'false',
-            'null', 'nil', 'undefined' => 'none',
+            'null', 'nil', 'undefined', 'none' => 'none',
             // In the braces of a text it is more likely no name at all.
             default => $this->inText !== null ? null : $this->elsewhere($node->name, $node->position) ?? $this->program?->fileToUse($node->name, $node->position),
         };
+        if (isset($this->structs[$node->name]) && $this->structs[$node->name]->isStruct) {
+            $write = $this->written($node->name);
+        }
         $raw = $this->inText === null ? null : $this->raw($this->inText);
         throw new Problem($node->position, match (true) {
             $this->program?->fileCalled($node->name, $node->position) !== null => "`{$node->name}` is the file `{$this->program->fileCalled($node->name, $node->position)}`. Say what in it, such as `{$node->name}.find(...)`.",
             in_array($node->name, Lexer::MODULES, true) => Library::noSuch($node->name),
+            isset($this->structs[$node->name]) && $this->structs[$node->name]->isStruct => self::NO_VALUE,
+            strtolower($node->name) === 'none' => 'What is missing is written `none`, in small letters.',
             in_array(strtolower($node->name), ['null', 'nil', 'undefined'], true) => 'Pep has no null. What may be missing has a type like `string?`, and is `none` then.',
             default => "There is nothing called `{$node->name}`.",
         } . ($this->inText === null ? '' : ' If this `{` is meant as it is, write `\{`' . ($raw === null ? '.' : ', or put the text in `\'`.')), $write ?? $raw, isset($this->broken[$function]));
+    }
+
+    private const string NO_VALUE = 'This is the name of a struct. A value of it has its fields in `{ }`, each with its name.';
+
+    /** A struct as it is made, with `...` for what only the author knows. */
+    private function written(string $struct): string
+    {
+        $fields = array_map(static fn(string $name): string => "{$name}: ...", array_keys($this->structs[$struct]->fields));
+
+        return $fields === [] ? "{$struct} {}" : "{$struct} { " . implode(', ', $fields) . ' }';
     }
 
     /** `'/users/{id}'` for `"/users/{id}"`, when nothing in its braces is there. */
@@ -3388,8 +3407,9 @@ class Checker
                 $this->statement = $outside;
             }
         }
-        $text = $node->function === 'mysql.run' && isset($this->functions['@mysql_rows']) ? Rows::whole($sql) : null;
-        $rows = $text === null ? null : Rows::place($text);
+        // Also in a program without any rows, which has no `rows.pep`: `values (?)` with a list is the same mistake there.
+        $text = $node->function === 'mysql.run' ? Rows::whole($sql) : null;
+        $rows = $text === null || !isset($this->functions['@mysql_rows']) ? null : Rows::place($text);
         $types = array_map(function (Expression $value, int $index) use ($rows): Type {
             if ($index === $rows) {
                 // The values of a row that is written there can be of several types.
@@ -3693,6 +3713,9 @@ class Checker
         }
         if ($signature === null) {
             $elsewhere = $this->elsewhere($node->function, $node->position);
+            if ($elsewhere === null && isset($this->structs[$node->function]) && $this->structs[$node->function]->isStruct) {
+                throw new Problem($node->position, self::NO_VALUE, $this->written($node->function));
+            }
             // What the first value is says which way of writing it is right here.
             $first = null;
             if ($elsewhere === null && count($node->arguments) === 1) {

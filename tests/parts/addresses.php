@@ -37,6 +37,10 @@ $cases = [
     'https://example.com#@evil.example/' => 'https|||example.com|443|/||@evil.example/ https://example.com https://example.com/#@evil.example/',
     'https://example.com?@evil.example/' => 'https|||example.com|443|/|@evil.example/| https://example.com https://example.com/?@evil.example/',
     'mysql://root:x@127.0.0.1:3306/shop' => 'mysql|root|x|127.0.0.1|3306|/shop|| mysql://127.0.0.1:3306 mysql://root:x@127.0.0.1:3306/shop',
+    // A number that no int holds is still a number.
+    'http://99999999999999999999/' => $number,
+    'http://1.2.99999999999999999999/' => $number,
+    'http://a.99999999999999999999x/' => 'http|||a.99999999999999999999x|80|/|| http://a.99999999999999999999x http://a.99999999999999999999x/',
     'mysql://db_1/shop' => 'mysql|||db_1|0|/shop|| mysql://db_1 mysql://db_1/shop',
     'https://example.com/a/../b//c/%2e%2E?#' => 'https|||example.com|443|/a/../b//c/%2e%2E|| https://example.com https://example.com/a/../b//c/%2e%2E',
     'https://vi.example/Cà_phê?q="é"<|>#ü' => 'https|||vi.example|443|/C%C3%A0_ph%C3%AA|q=%22%C3%A9%22%3C%7C%3E|%C3%BC https://vi.example https://vi.example/C%C3%A0_ph%C3%AA?q=%22%C3%A9%22%3C%7C%3E#%C3%BC',
