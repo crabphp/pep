@@ -83,10 +83,31 @@ fn file.write(path: string, text: string, mode: string = "") fails file.Problem 
 // The same for a file that others may read right now: they get the old one or the new one, and never a half. The text goes into a
 // file beside it, on the disk and not only in memory, which then takes its name. Without a mode it keeps the one it had.
 fn file.replace(path: string, text: string, mode: string = "") fails file.Problem {
-    // Where a link leads, or that would be gone. Nothing is left of one that leads nowhere.
-    let target = if file.isLink(path) { @file_real(path) } else { path }
+    // Only "there is no such file" means that nothing is there. After any other answer of Linux nobody knows what is, and a
+    // guess could put a file where a link was, or give a file that was for one person to all.
     let about = @scratch(144)
-    let isThere = @file_call(4, target, about, 0) == 0
+    // lstat
+    let seen = @file_call(6, path, about, 0)
+    if seen < 0 && seen != -2 { fail file.Problem { path: path, problem: @file_problem(seen) } }
+    // Where a link leads, or that would be gone. Nothing is left of one that leads nowhere.
+    let mut target = path
+    if seen == 0 && @load_byte(about + 25) / 16 == 10 {
+        @room(16384)
+        // open: only its place.
+        let place = @file_call(2, path, 2621440, 0)
+        if place < 0 && place != -2 { fail file.Problem { path: path, problem: @file_problem(place) } }
+        if place >= 0 {
+            let room = @scratch(4096)
+            // readlink
+            let length = @file_call(89, "/proc/self/fd/{place}", room, 4096)
+            @syscall(3, place, 0, 0, 0, 0, 0)
+            if length < 1 || length > 4095 { fail file.Problem { path: path, problem: @file_problem(if length < 0 { length } else { -36 }) } }
+            target = @value(@copied_text(room, length))
+        }
+    }
+    let there = @file_call(4, target, about, 0)
+    if there < 0 && there != -2 { fail file.Problem { path: path, problem: @file_problem(there) } }
+    let isThere = there == 0
     if isThere && @load_byte(about + 25) / 16 == 4 { fail file.Problem { path: path, problem: @file_problem(-21) } }
     let rights = if mode != "" { @file_mode(mode) } else if isThere { @and(@load(about + 24), 511) } else { -1 }
     let random = @scratch(8)
@@ -111,6 +132,13 @@ fn file.replace(path: string, text: string, mode: string = "") fails file.Proble
     if problem < 0 {
         @file_call(87, beside, 0, 0)
         fail file.Problem { path: path, problem: @file_problem(problem) }
+    }
+    // The new name is in the folder, which is written to the disk too: or after a power cut the old file could be back.
+    let cut = target.lastIndexOf("/") ?? -1
+    let folder = @file_call(2, if cut < 0 { "." } else if cut == 0 { "/" } else { target.slice(0, cut) }, 589824, 0)
+    if folder >= 0 {
+        @syscall(74, folder, 0, 0, 0, 0, 0)
+        @syscall(3, folder, 0, 0, 0, 0, 0)
     }
 }
 
@@ -205,19 +233,6 @@ fn @file_mode(mode: string): int {
     number
 }
 
-// Where a path with links in it leads, or the path itself when that is nowhere.
-fn @file_real(path: string): string {
-    @room(16384)
-    // open: only its place.
-    let opened = @file_call(2, path, 2621440, 0)
-    if opened < 0 { return path }
-    let room = @scratch(4096)
-    // readlink
-    let length = @file_call(89, "/proc/self/fd/{opened}", room, 4096)
-    @syscall(3, opened, 0, 0, 0, 0, 0)
-    if length < 1 || length > 4095 { path } else { @value(@copied_text(room, length)) }
-}
-
 // What Linux says it is, with stat (4) or, for a link itself, lstat (6): 4 is a folder, 8 a file and 10 a link. 0 when nothing is there.
 fn @file_kind(call: int, path: string): int {
     let about = @scratch(144)
@@ -267,8 +282,12 @@ fn file.lock(path: string) fails file.Problem {
     if @get(16) == 0 { @set(16, @map_memory(2097152)) }
     let locks = @get(16)
     let about = @scratch(144)
-    // fstat
-    @syscall(5, opened, about, 0, 0, 0, 0)
+    // fstat. Without its answer nobody could find this lock again, and the next one would wait for it for ever.
+    let known = @syscall(5, opened, about, 0, 0, 0, 0)
+    if known < 0 {
+        @syscall(3, opened, 0, 0, 0, 0, 0)
+        fail file.Problem { path: name, problem: @file_problem(known) }
+    }
     if @file_lock(about) != 0 {
         @syscall(3, opened, 0, 0, 0, 0, 0)
         @stop(@place(@word("")), @word("This program has the lock on `{path}` already, and would wait for itself. Give it back with `file.unlock` first."))
