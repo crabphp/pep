@@ -241,8 +241,6 @@ same('closing an answer that a piece reads', ["first\nAnother piece of work is r
 foreach ([
     "let answer = http.open(http.Call { url: \"http://127.0.0.1:1/\" })?\nprint(http.read(http.Response { stream: answer.stream })? ?? \"\")" => 'Only the library sets `stream` of `http.Response`, and the running program trusts what is in it. Leave it out.',
     "let answer = http.open(http.Call { url: \"http://127.0.0.1:1/\" })?\nlet mut other = http.text(\"\")\nother.stream = answer.stream" => 'Only the library sets `stream` of `http.Response`, and the running program trusts what is in it.',
-    "let server = http.start(fn(request) { http.text(\"\") })\nhttp.stop(http.Server { address: \"\", processes: [0] })" => 'Only the library sets `processes` of `http.Server`, and the running program trusts what is in it. Leave it out.',
-    "let mut server = http.start(fn(request) { http.text(\"\") })\nserver.processes.push(0)" => 'Only the library sets `processes` of `http.Server`, and the running program trusts what is in it.',
     "let a = async.start(fn(): int { 42 })\nlet mut b = async.start(fn(): string { \"x\" })\nb.id = a.id" => 'Only the library sets `id` of `async.Task`, and the running program trusts what is in it.',
     "let mut raw = json.rawOf(1)\nraw.text = \"}\"" => 'Only the library sets `text` of `json.Raw`, and the running program trusts what is in it.',
     "let answer = http.open(http.Call { url: \"http://127.0.0.1:1/\" })?\nlet other: http.Response = json.read(\"{}\")?" => null,
@@ -255,3 +253,5 @@ same('an answer with the fields of another', ["201 a\n", '', 0], program("let an
 
 // Nothing else of the client is named: the files that the client needs were not taken along, and the compiler ended with a trace.
 same('http.close alone', ["fine\n", '', 0], program("http.close(http.Response {})\nprint(\"fine\")"));
+// An `http.Server` can be made by hand, for a server that another program started: then it has no processes. Numbers that are none do nothing.
+same('http.stop with a number that is no process', ["before\nafter\n", '', 0], program("let server = http.start(fn(request) { http.text(\"\") })\nprint(\"before\")\nhttp.stop(http.Server { address: \"\", processes: [0, 1, -5, 4294967296, 4611686018427387904] })\nprint(\"after\")\nhttp.stop(server)"));

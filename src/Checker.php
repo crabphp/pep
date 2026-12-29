@@ -3648,7 +3648,6 @@ class Checker
         'async.Task' => ['id'],
         'json.Raw' => ['text'],
         'test.Process' => ['id', 'files'],
-        'http.Server' => ['processes'],
     ];
 
     private static function isKept(?Type $type, string $field): bool
