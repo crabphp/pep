@@ -34,11 +34,13 @@ static Cell **tail;
 static size_t used;
 static _Alignas(8) char result[16<<20], heap[32<<20];
 static sqlite3 *db;
+static sqlite3_stmt *cursor;
+static long cursorKey;
 static int initialized, pid, internal;
 static long generation, key, transaction;
 static char path[512];
 
-enum { OPEN, CLOSE, EXEC, RUN, QUERY, ONE, BEGIN, COMMIT, ROLLBACK, STATS };
+enum { OPEN, CLOSE, EXEC, RUN, QUERY, ONE, BEGIN, COMMIT, ROLLBACK, STATS, EACH, NEXT, FINISH };
 
 static int issue(int code, const char *s) {
     sqlite3_snprintf(sizeof reply.problem,reply.problem,"%s",s);
@@ -86,7 +88,9 @@ static int row(sqlite3_stmt *s, int header) {
     reply.rows++;
     return SQLITE_OK;
 }
-static int bindAll(sqlite3_stmt *s, List *list) {
+static int bindAll(sqlite3_stmt *s, List *list, int keep) {
+    // A cursor may outlive this call. Never keep pointers into Pep memory.
+    sqlite3_destructor_type lifetime=keep ? SQLITE_TRANSIENT : SQLITE_STATIC;
     if (list->n!=sqlite3_bind_parameter_count(s))
         return issue(SQLITE_RANGE,"Supply one parameter per SQL placeholder.");
     for (int i=1; i<=list->n; i++) {
@@ -96,12 +100,12 @@ static int bindAll(sqlite3_stmt *s, List *list) {
         case 0: rc=sqlite3_bind_null(s,i); break;
         case 1: case 3: rc=sqlite3_bind_int64(s,i,v->i); break;
         case 2: rc=sqlite3_bind_double(s,i,v->f); break;
-        case 4: rc=sqlite3_bind_text64(s,i,v->text->data,v->text->n,SQLITE_STATIC,SQLITE_UTF8); break;
+        case 4: rc=sqlite3_bind_text64(s,i,v->text->data,v->text->n,lifetime,SQLITE_UTF8); break;
         case 8:
             // sqlite.bytes wraps the bytes in a singleton mysql.Value.Texts.
             if (v->list->n==1) {
                 Text *b=v->list->items[0];
-                rc=sqlite3_bind_blob64(s,i,b->data,b->n,SQLITE_STATIC);
+                rc=sqlite3_bind_blob64(s,i,b->data,b->n,lifetime);
                 break;
             }
             // fall through
@@ -134,12 +138,19 @@ static int statement(Request *r) {
     int rc=sqlite3_prepare_v2(db,sql->data,sql->n,&s,&end);
     if (rc) return rc;
     while (end<sql->data+sql->n && strchr(" \r\n\t",*end)) end++;
-    int query=r->op==QUERY || r->op==ONE;
+    int query=r->op==QUERY || r->op==ONE || r->op==EACH;
     if (!s || end!=sql->data+sql->n) {
         rc=issue(SQLITE_ERROR,"Give one statement at a time.");
     } else if (query!=(sqlite3_column_count(s)>0)) {
         rc=issue(SQLITE_ERROR,"Use query or one for rows and run or exec for writes.");
-    } else if (!(rc=bindAll(s,r->values))) {
+    } else if (r->op==EACH && !sqlite3_stmt_readonly(s)) {
+        rc=issue(SQLITE_ERROR,"Use a read-only statement for each.");
+    } else if (!(rc=bindAll(s,r->values,r->op==EACH))) {
+        if (r->op==EACH) {
+            cursor=s;
+            reply.id=cursorKey=++generation;
+            return SQLITE_OK;
+        }
         sqlite3_int64 before=sqlite3_total_changes64(db);
         rc=sqlite3_step(s);
         if (query && (rc==SQLITE_ROW || rc==SQLITE_DONE)) {
@@ -210,6 +221,23 @@ static int execute(Request *r) {
     }
     if (db && getpid()!=pid)
         return issue(SQLITE_MISUSE,"Close SQLite before starting workers. Open it inside the handler.");
+    // Keep the connection exclusively until the visitor returns or fails.
+    // Only the generation number crosses calls. It never becomes an address.
+    if (cursor) {
+        if (r->key!=cursorKey || (r->op!=NEXT && r->op!=FINISH))
+            return issue(SQLITE_BUSY,"Finish each before using the connection again.");
+        if (r->op==FINISH) {
+            int rc=sqlite3_finalize(cursor);
+            cursor=NULL;
+            return rc;
+        }
+        int rc=sqlite3_step(cursor);
+        if (rc==SQLITE_DONE) return SQLITE_OK;
+        if (rc!=SQLITE_ROW) return rc;
+        reply.columns=sqlite3_column_count(cursor);
+        rc=row(cursor,1);
+        return rc ? rc : row(cursor,0);
+    }
     if (r->op==OPEN) return openFile(r);
     if (!db || r->key!=(transaction ? transaction : key))
         return issue(SQLITE_BUSY,"Use the current database or the handle passed to the transaction.");
@@ -219,7 +247,7 @@ static int execute(Request *r) {
         if (sqlite3_close(db)) return SQLITE_BUSY;
         db=NULL;
         return SQLITE_OK;
-    case EXEC: case RUN: case QUERY: case ONE: return statement(r);
+    case EXEC: case RUN: case QUERY: case ONE: case EACH: return statement(r);
     case BEGIN:
         if (transaction) return issue(SQLITE_BUSY,"Finish the current transaction first.");
         {

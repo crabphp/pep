@@ -83,7 +83,12 @@ final class Compiler
         }
         Type::$canRemember = $checked->remembering !== [];
         $routines = (new Lowering($checked))->lower($this->tests);
+        $sqlite = null;
         foreach ($routines as $routine) {
+            // Check reachability before optimization, including an owned result.
+            if ($routine->position->isLibrary && $routine->position->file === 'sqliteBridge.pep') {
+                $sqlite = $this->program?->sqlite;
+            }
             Memory::manage($routine, $this->copyAll);
         }
         $optimize = $this->optimize && !in_array(getenv('PEP_NO_OPTIMIZE'), ['1', 'true'], true);
@@ -93,7 +98,7 @@ final class Compiler
         }
         $assembler = (new Generator($this->file, $place, $this->checking !== 0))->generate($routines);
 
-        return Elf::build($assembler);
+        return Elf::build($assembler, $sqlite);
     }
 
     /** @return list<string> The files that the program is made of, the one that is started first. */
@@ -142,7 +147,7 @@ final class Compiler
      */
     private function checked(Ast\Block $script, array $tokens): array
     {
-        $library = Library::load($tokens, $this->tests, $this->isBeside, $this->isTested);
+        $library = Library::load($tokens, $this->tests, $this->isBeside, $this->isTested, $this->program?->sqlite !== null);
         $isGeneric = array_any([...$script->statements, ...$library], static fn(Ast\Node $node): bool => ($node->types ?? []) !== []);
         $checker = new ($isGeneric ? GenericChecker::class : Checker::class)($library === [] ? [] : Runtime::signatures(), $this->program);
         $checked = $checker->check($library === [] ? $script : new Ast\Block($script->position, [...$script->statements, ...$library]));

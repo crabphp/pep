@@ -18,5 +18,5 @@ before any change to the compiler's pin. A different toolchain may produce
 different bytes. Consumers never run this build.
 
 ```
-5c045dc252a87d06997b797feca273ed3e4b01c06ef36cc0e3c3ef816efa6e30  sqlite.bin
+ce88cb0012db26d3b75b2460906da6b2a2138b885eddc9bbbd1093610c0808c1  sqlite.bin
 ```

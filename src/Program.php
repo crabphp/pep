@@ -48,6 +48,9 @@ final class Program
 
     private readonly Project $project;
 
+    /** Only the experimental package requests the compiler-owned bridge. */
+    public private(set) ?string $sqlite = null;
+
     /** @param string $path Of the file that is started. It does not have to be there. */
     public function __construct(string $source, string $path)
     {
@@ -222,6 +225,9 @@ final class Program
     private function add(string $source, string $path, ?string $shown, ?string $package): int
     {
         [$tokens, $problems] = self::$read["{$shown}\n{$source}"] ??= self::read($source, $shown);
+        if ($package === 'sqlite' && basename($path) === 'sqlite.pep' && str_starts_with($source, '// Pep SQLite ABI 1')) {
+            $this->sqlite = $this->project->top($package) . '/native/sqlite.bin';
+        }
         $number = count($this->files);
         $this->files[] = new SourceFile($number, $path, $tokens, $package);
         $this->numbers[realpath($path) ?: $path] = $number;
