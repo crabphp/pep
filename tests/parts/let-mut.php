@@ -123,3 +123,8 @@ $folder = files(['a.pep' => $old]);
 same('refused before', '`var` is now `let mut`.', (new Compiler($old, 'a.pep'))->check()[0]->getMessage());
 $convert($folder, 'a.pep');
 same('runs after', ["4 var 1\n", '', 0], program((string) file_get_contents("{$folder}/a.pep")));
+
+// A Markdown file with the mark that some editors put before the first byte: its first block was left as it was.
+$marked = files(['marked.md' => "\xEF\xBB\xBF```pep\nvar x = 1\n```\n"]);
+$convert($marked, 'marked.md');
+same('a block right after a byte order mark', "\xEF\xBB\xBF```pep\nlet mut x = 1\n```\n", (string) file_get_contents("{$marked}/marked.md"));

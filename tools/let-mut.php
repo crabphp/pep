@@ -68,7 +68,8 @@ function convertedMarkdown(string $text): array
     $lines = explode("\n", $text);
     foreach ($lines as $number => $line) {
         if ($marks === null) {
-            if (preg_match('/^\s*(`{3,}|~{3,})\s*([^\s`]*)/', $line, $found) === 1) {
+            // Some editors put a mark before the first byte of a file.
+            if (preg_match('/^\s*(`{3,}|~{3,})\s*([^\s`]*)/', $number === 0 && str_starts_with($line, "\xEF\xBB\xBF") ? substr($line, 3) : $line, $found) === 1) {
                 [$marks, $isPep] = [$found[1], $found[2] === 'pep'];
             }
         } elseif (preg_match('/^\s*(' . $marks[0] . '{' . strlen($marks) . ',})\s*$/', $line) === 1) {

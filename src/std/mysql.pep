@@ -1058,12 +1058,13 @@ fn @mysql_leaves(sql: int): bool {
     at = to
     while at + 1 < end {
         if @load_byte(at) == 58 && @load_byte(at + 1) == 61 { return true }
-        if at + 4 <= end && @mysql_is_word(at, 4, @word("into")) {
+        if at + 4 <= end && !@mysql_is_letter(@load_byte(at - 1)) && @mysql_is_word(at, 4, @word("into")) {
             let then = @mysql_gap(at + 4, end)
             if then < end && @load_byte(then) == 64 { return true }
         }
-        if at + 4 <= end && @mysql_is_word(at, 4, @word("lock")) {
-            let then = @mysql_gap(at + 4, end)
+        // Not a table that is called `block` or `clock`.
+        if at + 8 <= end && !@mysql_is_letter(@load_byte(at - 1)) && @mysql_is_word(at, 8, @word("get_lock")) {
+            let then = @mysql_gap(at + 8, end)
             if then < end && @load_byte(then) == 40 { return true }
         }
         at += 1

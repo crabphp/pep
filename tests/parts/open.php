@@ -235,3 +235,32 @@ same('and a request with a path beside one', "\"size\":1}\n", substr(program('pr
     print(http.read(answer)? ?? "closed")
     PEP);
 same('closing an answer that a piece reads', ["first\nAnother piece of work is reading this answer. Wait for it before `http.close`.\nsecond\nclosed\n", '', 0], [$output, $errors, $status]);
+
+// The same when an attempt that opened the answer ends by a mistake while a piece reads it: closing it took the reader's memory away.
+[$output, $errors, $status] = program(<<<'PEP'
+    let server = http.start(fn(request) {
+        http.stream([], fn(send) {
+            send("first")
+            time.sleep(0.4)
+            send("second")
+        })
+    })
+    let zero = [0][0]
+    let reader = async.start(fn() {
+        let id = shared.wait("opened", 0, 5)
+        http.read(http.Response { stream: id }) catch { _ -> "failed" } ?? "end"
+    })
+    let outcome = async.attempt(fn() {
+        let answer = http.open(http.Call { url: server.address }) catch { _ -> return 0 }
+        let _ = http.read(answer) catch { _ -> none }
+        let _ = shared.add("opened", answer.stream, 60)
+        time.sleep(0.1)
+        1 / zero
+    })
+    match outcome {
+        Mistake { message } -> print(message)
+        Done -> print("done")
+    }
+    print(async.wait(reader))
+    PEP);
+same('an attempt that ends while a piece reads what it opened', ["Division by zero.\nsecond\n", '', 0], [$output, $errors, $status]);

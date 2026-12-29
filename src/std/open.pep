@@ -177,7 +177,9 @@ fn @opens_give_back(attempt: int, isRight: bool) {
         let next = @load(o)
         if @load(o + 176) == attempt {
             // ATTEMPT OPEN: if isRight { @async_hand_on(o + 176) }
-            if !isRight { @open_close(o) }
+            // One that a piece reads at this moment is the memory that piece works in. It stays until the request is over.
+            // ATTEMPT OPEN: if !isRight && @load(o + 184) == 1 { @async_let_go(o + 176) }
+            if !isRight && @load(o + 184) == 0 { @open_close(o) }
         }
         o = next
     }

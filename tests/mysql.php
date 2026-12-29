@@ -1268,6 +1268,10 @@ $program = build(strtr(<<<'PEP'
                 let one = async.wait(piece)
                 let count: int = mysql.one("select count(*) from pep_lend") catch { _ -> -1 }
                 send("{one} {count}")
+            } else if request.path == "/block" {
+                mysql.run("insert into pep_block (id) values (?)", 1) catch { _ -> return }
+                let number: int = mysql.one("select connection_id()") catch { _ -> -1 }
+                send("{number}")
             } else if request.path == "/write" {
                 mysql.run("update pep_stock set amount = 777 where id = 5") catch { _ -> return }
                 let auto: int = mysql.one("select @@autocommit") catch { _ -> -1 }
@@ -1342,6 +1346,13 @@ foreach (range(1, 8) as $number) {
 }
 same('in every spelling', [['0 false true'], 1], [array_values(array_unique($found)), (int) $pdo->query("select is_free_lock('pep_s')")->fetchColumn()]);
 same('a request keeps what it set while it waits for a piece', '1 1', $body($ask('/lend')));
+usleep(100_000);
+// A table whose name ends in `lock` is no `get_lock(`: each such request once took a new connection.
+$pdo->exec('create table if not exists pep_block (id int)');
+$first = $body($ask('/block'));
+usleep(100_000);
+same('a table called pep_block keeps the connection', [true, $first], [(int) $first > 0, $body($ask('/block'))]);
+$pdo->exec('drop table pep_block');
 usleep(100_000);
 $left = $body($ask('/leave'));
 usleep(100_000);
