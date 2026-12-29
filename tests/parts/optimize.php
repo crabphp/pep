@@ -37,8 +37,8 @@ function compareOpt(string $name, string $source, string $expectedError, string 
 
 compareOpt('for loop shrinking list with remove (strings)', <<<'PEP'
     fn go(words: list<string>): string {
-        var xs = words
-        var out = ""
+        let mut xs = words
+        let mut out = ""
         for i in 0..xs.len {
             if xs[i] == "drop" { let _ = xs.remove(i) }
             out += xs[i]
@@ -49,8 +49,8 @@ compareOpt('for loop shrinking list with remove (strings)', <<<'PEP'
     PEP, 'There is no place 2 in this list, whose `len` is 2.');
 
 compareOpt('for loop shrinking list with remove (ints)', <<<'PEP'
-    var xs = [1, 2, 3, 4]
-    var sum = 0
+    let mut xs = [1, 2, 3, 4]
+    let mut sum = 0
     for i in 0..xs.len {
         if xs[i] % 2 == 0 { let _ = xs.remove(i) }
         sum += xs[i]
@@ -60,8 +60,8 @@ compareOpt('for loop shrinking list with remove (ints)', <<<'PEP'
 
 compareOpt('for loop shrinking list of structs with pop', <<<'PEP'
     struct Item { name: string }
-    var xs = [Item { name: "a" }, Item { name: "b" }, Item { name: "c" }]
-    var out = ""
+    let mut xs = [Item { name: "a" }, Item { name: "b" }, Item { name: "c" }]
+    let mut out = ""
     for i in 0..xs.len {
         if i == 0 {
             let _ = xs.pop()
@@ -73,8 +73,8 @@ compareOpt('for loop shrinking list of structs with pop', <<<'PEP'
     PEP, 'There is no place 1 in this list, whose `len` is 1.');
 
 compareOpt('for loop clearing list', <<<'PEP'
-    var xs = [10, 20, 30]
-    var sum = 0
+    let mut xs = [10, 20, 30]
+    let mut sum = 0
     for i in 0..xs.len {
         if i == 1 { xs.clear() }
         sum += xs[i]
@@ -83,8 +83,8 @@ compareOpt('for loop clearing list', <<<'PEP'
     PEP, 'There is no place 1 in this list, whose `len` is 0.');
 
 compareOpt('for loop reassigning list to shorter one', <<<'PEP'
-    var xs = [10, 20, 30]
-    var sum = 0
+    let mut xs = [10, 20, 30]
+    let mut sum = 0
     for i in 0..xs.len {
         if i == 0 { xs = [99] }
         sum += xs[i]
@@ -93,10 +93,10 @@ compareOpt('for loop reassigning list to shorter one', <<<'PEP'
     PEP, 'There is no place 1 in this list, whose `len` is 1.');
 
 compareOpt('while loop with saved len shrinking via remove', <<<'PEP'
-    var xs = [1, 2, 3, 4]
+    let mut xs = [1, 2, 3, 4]
     let n = xs.len
-    var i = 0
-    var sum = 0
+    let mut i = 0
+    let mut sum = 0
     while i < n {
         if xs[i] % 2 == 0 { let _ = xs.remove(i) }
         sum += xs[i]
@@ -106,10 +106,10 @@ compareOpt('while loop with saved len shrinking via remove', <<<'PEP'
     PEP, 'There is no place 2 in this list, whose `len` is 2.');
 
 compareOpt('while loop with saved len shrinking via pop', <<<'PEP'
-    var xs = ["a", "b", "c"]
+    let mut xs = ["a", "b", "c"]
     let n = xs.len
-    var i = 0
-    var out = ""
+    let mut i = 0
+    let mut out = ""
     while i < n {
         if i == 0 { let _ = xs.pop() }
         out += xs[i]
@@ -120,8 +120,8 @@ compareOpt('while loop with saved len shrinking via pop', <<<'PEP'
 
 compareOpt('for loop shrinking list inside struct field via pop', <<<'PEP'
     struct Box { xs: list<int> }
-    var b = Box { xs: [1, 2, 3] }
-    var sum = 0
+    let mut b = Box { xs: [1, 2, 3] }
+    let mut sum = 0
     for i in 0..b.xs.len {
         if i == 0 { let _ = b.xs.pop() }
         sum += b.xs[i]
@@ -131,8 +131,8 @@ compareOpt('for loop shrinking list inside struct field via pop', <<<'PEP'
 
 compareOpt('for loop shrinking list inside struct field via remove', <<<'PEP'
     struct Box { xs: list<string> }
-    var b = Box { xs: ["a", "b", "c"] }
-    var out = ""
+    let mut b = Box { xs: ["a", "b", "c"] }
+    let mut out = ""
     for i in 0..b.xs.len {
         if i == 0 { let _ = b.xs.remove(0) }
         out += b.xs[i]
@@ -142,8 +142,8 @@ compareOpt('for loop shrinking list inside struct field via remove', <<<'PEP'
 
 compareOpt('for loop replacing struct field list with empty list', <<<'PEP'
     struct Box { xs: list<int> }
-    var b = Box { xs: [1, 2, 3] }
-    var sum = 0
+    let mut b = Box { xs: [1, 2, 3] }
+    let mut sum = 0
     for i in 0..b.xs.len {
         if i == 0 { b.xs = [] }
         sum += b.xs[i]
@@ -152,8 +152,8 @@ compareOpt('for loop replacing struct field list with empty list', <<<'PEP'
     PEP, 'There is no place 0 in this list, whose `len` is 0.');
 
 modes('for loop growing list with push and insert stays valid', <<<'PEP'
-    var xs = [1, 2, 3]
-    var sum = 0
+    let mut xs = [1, 2, 3]
+    let mut sum = 0
     for i in 0..xs.len {
         xs.push(xs[i] * 10)
         xs.insert(0, 99)
@@ -164,17 +164,17 @@ modes('for loop growing list with push and insert stays valid', <<<'PEP'
 
 modes('list passed to function and captured in closure keeps value semantics in loop', <<<'PEP'
     fn shrink(l: list<int>): int {
-        var copy = l
+        let mut copy = l
         let _ = copy.pop()
         copy.len
     }
-    var xs = [10, 20, 30, 40]
+    let mut xs = [10, 20, 30, 40]
     let f = fn(): int {
-        var copy = xs
+        let mut copy = xs
         let _ = copy.remove(0)
         copy.len
     }
-    var sum = 0
+    let mut sum = 0
     for i in 0..xs.len {
         sum += xs[i] + shrink(xs) + f()
     }
@@ -208,7 +208,7 @@ $checkedIr = static function (string $source): array {
 };
 same('bounds check elided on read-only 0..xs.len loop', [0], $checkedIr(<<<'PEP'
     fn sum(xs: list<int>): int {
-        var total = 0
+        let mut total = 0
         for i in 0..xs.len { total += xs[i] }
         total
     }
@@ -216,8 +216,8 @@ same('bounds check elided on read-only 0..xs.len loop', [0], $checkedIr(<<<'PEP'
     PEP));
 same('bounds check kept when loop calls pop', [1], $checkedIr(<<<'PEP'
     fn sum(words: list<int>): int {
-        var xs = words
-        var total = 0
+        let mut xs = words
+        let mut total = 0
         for i in 0..xs.len {
             if i == 0 { let _ = xs.pop() }
             total += xs[i]
@@ -230,7 +230,7 @@ same('bounds check kept when loop calls pop', [1], $checkedIr(<<<'PEP'
 // 2. Text interpolation evaluation order: earlier interpolated values must be read before later blocks mutate them.
 
 modes('interpolation reads int before later block mutates it', <<<'PEP'
-    var x = 1
+    let mut x = 1
     let none1: int? = none
     let t = """
       {x} {none1 ?? {
@@ -242,10 +242,10 @@ modes('interpolation reads int before later block mutates it', <<<'PEP'
     PEP, "1 7 5\n");
 
 modes('interpolation reads float, bool, int, string in left-to-right order', <<<'PEP'
-    var i = 1
-    var f = 1.5
-    var b = true
-    var s = "old"
+    let mut i = 1
+    let mut f = 1.5
+    let mut b = true
+    let mut s = "old"
     let n: int? = none
     let out = """
       {i}|{f}|{b}|{s}|{n ?? {
@@ -278,13 +278,13 @@ modes('constant folding and signed power-of-two div/rem', <<<'PEP'
     PEP, "-7 -3 -1 -1 -3 0 -7\n7 3 1 1 3 0 7\n-8 -4 0 -2 0 -1 0\n0 0 0 0 0 0 0\n");
 
 compareOpt('constant folding keeps integer overflow trap', <<<'PEP'
-    var x = int.max
+    let mut x = int.max
     let y = x + 1
     print(y)
     PEP, 'This result does not fit in an int.');
 
 compareOpt('constant folding keeps shift range trap', <<<'PEP'
-    var s = 64
+    let mut s = 64
     let y = 1 << s
     print(y)
     PEP, 'A shift goes from 0 to 63 places.');
@@ -292,17 +292,17 @@ compareOpt('constant folding keeps shift range trap', <<<'PEP'
 modes('CSE respects struct field aliasing and unique-predecessor reuse', <<<'PEP'
     struct Pair { x: float, y: float }
     fn run(sameIndex: bool): string {
-        var ps = [Pair { x: 1.0, y: 2.0 }, Pair { x: 3.0, y: 4.0 }]
+        let mut ps = [Pair { x: 1.0, y: 2.0 }, Pair { x: 3.0, y: 4.0 }]
         let i = 0
         let j = if sameIndex { 0 } else { 1 }
         // Mutating ps[j].x must invalidate CSE of ps[i].x when i == j, while preserving ps[i].y.
         let before = ps[i].x + ps[i].y
         ps[j].x += 10.0
         let after = ps[i].x + ps[i].y
-        var zr = 1.5
-        var zi = 0.5
-        var acc = 0.0
-        var n = 4
+        let mut zr = 1.5
+        let mut zi = 0.5
+        let mut acc = 0.0
+        let mut n = 4
         while n > 0 && zr * zr + zi * zi <= 100.0 {
             acc += zr * zr - zi * zi
             zr += 0.25
@@ -326,7 +326,7 @@ compareOpt('CSE does not replace checked overflow with unchecked result', <<<'PE
 modes('LICM does not hoist trapping ops out of zero-trip loops and handles register promotion', <<<'PEP'
     struct Pt { x: int, y: int }
     fn zeroTrip(n: int, d: int): int {
-        var sum = 0
+        let mut sum = 0
         for i in 0..n {
             // If n == 0, dividing by d == 0 must never run.
             sum += 10 / d
@@ -334,9 +334,9 @@ modes('LICM does not hoist trapping ops out of zero-trip loops and handles regis
         sum
     }
     fn promoteAndMutate(): string {
-        var xs: list<Pt> = []
+        let mut xs: list<Pt> = []
         for i in 0..4 { xs.push(Pt { x: i + 1, y: (i + 1) * 10 }) }
-        var total = 0
+        let mut total = 0
         for i in 0..4 {
             for j in i + 1..4 {
                 xs[i].x += xs[j].y
@@ -360,19 +360,19 @@ modes('inlining small leaf functions preserves behavior and recursion terminates
 // 4. A value that was worked out before a change is not used after it: `x += y` changes what `x + y` is, and `i = xs[i]` what `xs[i]` is.
 
 modes('an int that changes by itself', <<<'PEP'
-    var x = 2
+    let mut x = 2
     let y = [3][0]
     x += y
     print(x + y)
     PEP, "8\n");
 modes('a float that changes by itself', <<<'PEP'
-    var x = 2.0
+    let mut x = 2.0
     let y = [3.0][0]
     x *= y
     print(x * y)
     PEP, "18.0\n");
 modes('an index that comes from its own list', <<<'PEP'
-    var i = 0
+    let mut i = 0
     let xs = [1, 2]
     i = xs[i]
     print(xs[i])
@@ -383,7 +383,7 @@ $around = static fn(string $body, string $type, string $y): array => [
     'at the top' => "let y = [{$y}][0]\n{$body}",
     'in a function' => "fn go(y: {$type}) {\n{$body}}\ngo({$y})\n",
     'in a loop' => "let y = [{$y}][0]\nfor _ in 0..2 {\n{$body}}\n",
-    'in a loop in a function' => "fn go(y: {$type}) {\nvar n = 0\nwhile n < 2 {\n{$body}n += 1\n}\n}\ngo({$y})\n",
+    'in a loop in a function' => "fn go(y: {$type}) {\nlet mut n = 0\nwhile n < 2 {\n{$body}n += 1\n}\n}\ngo({$y})\n",
 ];
 foreach (['int' => ['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>'], 'float' => ['+', '-', '*', '/']] as $type => $signs) {
     foreach ($signs as $sign) {
@@ -398,7 +398,7 @@ foreach (['int' => ['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>'], 'float'
         $text = implode('', array_map(static fn(int|float $value): string => json_encode($value, JSON_PRESERVE_ZERO_FRACTION) . "\n", $said));
         [$x, $z, $y] = array_map(static fn(int|float $value): string => json_encode($value, JSON_PRESERVE_ZERO_FRACTION), [$x, $z, $y]);
         // `y % 0` and `y / 0` stop the program, so z stays above 0 there.
-        $body = "var x = {$x}\nprint(x {$sign} y)\nx {$sign}= y\nprint(x {$sign} y)\nx = x {$sign} y\nprint(x {$sign} y)\nvar z = {$z}\nprint(y {$sign} z)\nz = y {$sign} z\nprint(y {$sign} z)\n";
+        $body = "let mut x = {$x}\nprint(x {$sign} y)\nx {$sign}= y\nprint(x {$sign} y)\nx = x {$sign} y\nprint(x {$sign} y)\nlet mut z = {$z}\nprint(y {$sign} z)\nz = y {$sign} z\nprint(y {$sign} z)\n";
         foreach ($around($body, $type, $y) as $where => $source) {
             modes("`{$sign}` of {$type} with a variable that it changes, {$where}", $source, str_repeat($text, str_contains($where, 'loop') ? 2 : 1));
         }
@@ -407,9 +407,9 @@ foreach (['int' => ['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>'], 'float'
 
 modes('bools, texts and lists that change by themselves', <<<'PEP'
     fn go(no: bool, more: string, two: list<int>) {
-        var b = true
-        var s = "a"
-        var all = [1]
+        let mut b = true
+        let mut s = "a"
+        let mut all = [1]
         for _ in 0..2 {
             print(b == no)
             b = b == no
@@ -426,9 +426,9 @@ modes('bools, texts and lists that change by themselves', <<<'PEP'
         }
     }
     go(false, "x", [2, 3])
-    var x = 1
+    let mut x = 1
     let y = [2][0]
-    var isLess = x < y
+    let mut isLess = x < y
     x += y
     isLess = x < y
     print(isLess)
@@ -438,10 +438,10 @@ modes('what is read again after it was changed: fields, items, keys and what is 
     struct In { v: int, w: int }
     struct P { x: int, f: float, t: string, in2: In, all: list<int> }
     fn go(n: int, i: int, j: int) {
-        var p = P { x: 1, f: 1.5, t: "t", in2: In { v: 2, w: 3 }, all: [1, 2] }
-        var ps = [p, P { ...p, x: 5 }]
-        var m = ["a": 1]
-        var xs = [1, 0, 2]
+        let mut p = P { x: 1, f: 1.5, t: "t", in2: In { v: 2, w: 3 }, all: [1, 2] }
+        let mut ps = [p, P { ...p, x: 5 }]
+        let mut m = ["a": 1]
+        let mut xs = [1, 0, 2]
         for _ in 0..n {
             print("{p.x + p.in2.v} {p.f} {p.t} {p.all[i]} {ps[i].x} {ps[i].in2.w} {m["a"] ?? 0} {xs[i]}")
             p.x += p.in2.v
@@ -464,8 +464,8 @@ modes('what is read again after it was changed: fields, items, keys and what is 
 modes('a place that comes from the place before it', <<<'PEP'
     struct Node { next: int, name: string }
     fn walk(all: list<Node>, from: int): string {
-        var at = from
-        var out = ""
+        let mut at = from
+        let mut out = ""
         while all[at].next != at {
             out += all[at].name
             at = all[at].next
@@ -475,8 +475,8 @@ modes('a place that comes from the place before it', <<<'PEP'
     }
     print(walk([Node { next: 2, name: "a" }, Node { next: 1, name: "b" }, Node { next: 1, name: "c" }], 0))
     let rows = [[1, 2, 0], [2, 0, 1], [0, 1, 2]]
-    var i = 0
-    var j = 1
+    let mut i = 0
+    let mut j = 1
     for _ in 0..3 {
         i = rows[i][j]
         j = rows[i][j]
@@ -487,15 +487,15 @@ modes('a place that comes from the place before it', <<<'PEP'
 modes('a variable that a call, a method or a function that remembers it has to do with', <<<'PEP'
     struct P { n: int, all: list<int> }
     fn moved(p: P, by: int): P {
-        var c = p
+        let mut c = p
         c.n += by
         c.all[0] = c.n
         c
     }
     fn add(x: int, y: int): int { x + y }
     fn go(y: int) {
-        var p = P { n: 1, all: [1, 2] }
-        var x = 10
+        let mut p = P { n: 1, all: [1, 2] }
+        let mut x = 10
         for _ in 0..2 {
             let was = fn(): int { x + y + p.all[0] }
             print("{p.n + y} {p.all[0]} {p.all.len} {add(x, y)}")
@@ -512,7 +512,7 @@ modes('a variable that a call, a method or a function that remembers it has to d
 
 modes('a value of an `if`, and one in only one of the ways to a place', <<<'PEP'
     fn go(y: int, n: int) {
-        var x = 1
+        let mut x = 1
         for i in 0..n {
             let before = x + y
             if i % 2 == 0 { x += y } else { let same = x + y
@@ -529,7 +529,7 @@ modes('a value of an `if`, and one in only one of the ways to a place', <<<'PEP'
 
 modes('what would stop the program does not in a loop without a round', <<<'PEP'
     fn go(a: int, b: int, n: int): int {
-        var sum = 0
+        let mut sum = 0
         for _ in 0..n {
             sum += a / b
             sum += a * a
@@ -564,13 +564,13 @@ compareOpt('a product that nobody needs still stops, also in a loop', <<<'PEP'
 modes('a list that changes in each way during a loop over its places', <<<'PEP'
     struct Box { all: list<int> }
     fn longer(l: list<int>): list<int> {
-        var c = l
+        let mut c = l
         c.push(100)
         c
     }
     fn go(start: list<int>): string {
-        var xs = start
-        var out = ""
+        let mut xs = start
+        let mut out = ""
         for i in 0..xs.len {
             if i == 0 { xs.push(7) }
             if i == 1 { xs.insert(0, 8) }
@@ -578,9 +578,9 @@ modes('a list that changes in each way during a loop over its places', <<<'PEP'
             xs[i] = xs[i] + 1
             out += "{xs[i]} "
         }
-        var box = Box { all: xs }
+        let mut box = Box { all: xs }
         let grow = fn(l: list<int>): list<int> { l + xs }
-        var i = 0
+        let mut i = 0
         let n = box.all.len
         while i < n {
             if i == 1 {
@@ -602,10 +602,10 @@ modes('a function in a field or a list, where another of a different type was', 
     fn twice(x: int): int { x * 2 }
     fn next(x: int): int { x + 1 }
     fn go(k: int): string {
-        var h = H { by: twice, n: 1 }
-        var all = [twice, next]
-        var t = T { name: none, plain: "p" }
-        var out = ""
+        let mut h = H { by: twice, n: 1 }
+        let mut all = [twice, next]
+        let mut t = T { name: none, plain: "p" }
+        let mut out = ""
         for i in 0..3 {
             out += "{h.by(i)} {all[0](i)} {t.name ?? "-"} "
             h.by = fn(x: int): int { x + k + i }
@@ -622,8 +622,8 @@ modes('a function in a field or a list, where another of a different type was', 
 
 compareOpt('a counter that goes one too far', <<<'PEP'
     let xs = [1, 2, 3]
-    var i = 0
-    var sum = 0
+    let mut i = 0
+    let mut sum = 0
     while i <= xs.len {
         sum += xs[i]
         print(sum)
@@ -633,7 +633,7 @@ compareOpt('a counter that goes one too far', <<<'PEP'
 
 compareOpt('a counter that starts below 0', <<<'PEP'
     fn go(xs: list<int>, from: int) {
-        var i = from
+        let mut i = from
         while i < xs.len {
             print(xs[i])
             i += 1
@@ -645,8 +645,8 @@ compareOpt('a counter that starts below 0', <<<'PEP'
 
 compareOpt('an item that is read after the counter went on', <<<'PEP'
     fn go(xs: list<int>): int {
-        var sum = 0
-        var i = 0
+        let mut sum = 0
+        let mut i = 0
         while i < xs.len {
             sum += xs[i]
             i += 1
@@ -697,7 +697,7 @@ modes('a value that nobody takes does not stay with who asked: in a function, on
         [d, d, d, d, d, d, d, d]
     }
     let out = async.attempt(fn() {
-        var xs: list<int> = []
+        let mut xs: list<int> = []
         for i in 0..200000 { xs.push(i) }
         let f = fn(): string { "y".repeat(3000) }
         "{xs.map(wrap).len} {xs.map(fn(x: int): int { asked(f, x) }).len} {tree(18).len}"
@@ -713,7 +713,7 @@ modes('a map that is written with a key twice does not leave the first value wit
     fn two(i: int): map<string, string> { ["a": "x".repeat(100), "b": "{i}"] }
     let out = async.attempt(fn() {
         let l = (0..100000).map(fn(i) { one("k", "k") }).len
-        var sum = 0
+        let mut sum = 0
         for i in 0..100000 { sum += (two(i)["b"] ?? "").len + one("p", "q").len }
         "{l} {sum}"
     })
@@ -727,7 +727,7 @@ modes('a map that is written with a key twice does not leave the first value wit
 putenv('PEP_NO_OPTIMIZE=1');
 try {
     same('PEP_NO_OPTIMIZE=1 runs identically', ["1 7 5\n", '', 0], program(<<<'PEP'
-        var x = 1
+        let mut x = 1
         let n: int? = none
         let t = """
           {x} {n ?? {

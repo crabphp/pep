@@ -12,8 +12,8 @@ require __DIR__ . '/../support.php';
 same('a struct called like a list', ["a1\nq0\nq1\nq2\n5\n", '', 0], program(<<<'PEP'
     struct S { t: string }
     struct S_list { n: int }
-    var a = [S { t: "a" + "1" }]
-    var c = S_list { n: 1 }
+    let mut a = [S { t: "a" + "1" }]
+    let mut c = S_list { n: 1 }
     c.n = 5
     for i in 0..3 { a.push(S { t: "q{i}" }) }
     let b = a
@@ -27,7 +27,7 @@ $ways = [
     'list' => [
         static fn(string $type): string => "list<{$type}>",
         static fn(string $value): string => "[{$value}, {$value}]",
-        static fn(string $show): string => "var out = \"[\"\nfor x in v { out += {$show}(x) }\nout + \"]\"",
+        static fn(string $show): string => "let mut out = \"[\"\nfor x in v { out += {$show}(x) }\nout + \"]\"",
         static fn(string $shown): string => "[{$shown}{$shown}]",
     ],
     'maybe' => [
@@ -39,13 +39,13 @@ $ways = [
     'map_int' => [
         static fn(string $type): string => "map<int, {$type}>",
         static fn(string $value): string => "[7: {$value}]",
-        static fn(string $show): string => "var out = \"\"\nfor k, x in v { out += \"{k}:\" + {$show}(x) }\nout",
+        static fn(string $show): string => "let mut out = \"\"\nfor k, x in v { out += \"{k}:\" + {$show}(x) }\nout",
         static fn(string $shown): string => "7:{$shown}",
     ],
     'map_string' => [
         static fn(string $type): string => "map<string, {$type}>",
         static fn(string $value): string => "[\"k\" + \"{(1)}\": {$value}]",
-        static fn(string $show): string => "var out = \"\"\nfor k, x in v { out += k + \":\" + {$show}(x) }\nout",
+        static fn(string $show): string => "let mut out = \"\"\nfor k, x in v { out += k + \":\" + {$show}(x) }\nout",
         static fn(string $shown): string => "k1:{$shown}",
     ],
 ];
@@ -75,10 +75,10 @@ foreach ($bases as $kind => [$declare, $value, $show, $shown, $isJson]) {
                     $types[$new] = [$real, $ofValue($made), $ofText($text)];
                     $source .= $declareOther($new) . "\nfn show_{$new}(v: {$real}): string { " . $ofShow("show_{$name}") . " }\nfn look_{$new}(v: {$new}): string { {$showOther} }\n"
                         // Each of them leaves a function, is stored, copied, freed and taken out of a list.
-                        . "fn make_{$new}(): {$real} { var v: {$real} = {$types[$new][1]}\n v }\nfn like_{$new}(): {$new} { var v = {$valueOther($new)}\n v }\n"
+                        . "fn make_{$new}(): {$real} { let mut v: {$real} = {$types[$new][1]}\n v }\nfn like_{$new}(): {$new} { let mut v = {$valueOther($new)}\n v }\n"
                         . "struct Both_{$new} { a: {$real}, b: {$new} }\n"
-                        . "fn try_{$new}() {\nvar a = make_{$new}()\nvar b = like_{$new}()\nlet c = a\nlet d = b\na = make_{$new}()\nb = like_{$new}()\n"
-                        . "var all = [Both_{$new} { a: a, b: b }]\nall.push(Both_{$new} { a: c, b: d })\nvar maps = [\"x\": b]\n"
+                        . "fn try_{$new}() {\nlet mut a = make_{$new}()\nlet mut b = like_{$new}()\nlet c = a\nlet d = b\na = make_{$new}()\nb = like_{$new}()\n"
+                        . "let mut all = [Both_{$new} { a: a, b: b }]\nall.push(Both_{$new} { a: c, b: d })\nlet mut maps = [\"x\": b]\n"
                         . "if let last = all.pop() { print(show_{$new}(last.a) + \" \" + look_{$new}(last.b)) }\nif let gone = maps.remove(\"x\") { print(look_{$new}(gone)) }\n"
                         . ($isJson && $isJsonToo ? "let r: Both_{$new} = json.read(json.write(all[0])) catch { _ -> return }\nprint(show_{$new}(r.a) + \" \" + look_{$new}(r.b))\n" : '')
                         . "}\n";
@@ -93,8 +93,8 @@ foreach ($bases as $kind => [$declare, $value, $show, $shown, $isJson]) {
 }
 
 // The same in two files, which may both have such names.
-$like = static fn(string $t): string => "pub struct S { t: string = \"{$t}\" + \"{(1)}\" }\npub struct S_list { n: int }\npub enum S_maybe { A, B { t: string } }\npub fn text(l: list<S>, one: S?, m: S_maybe): string { var out = \"{l.len}\"\n for s in l { out += s.t }\n out + (one ?? S { t: \"no\" }).t + match m { A -> \"A\", B { t } -> t } }\n";
-$use = static fn(string $of): string => "var {$of}l = [{$of}.S { }]\nvar {$of}n = {$of}.S_list { n: 1 }\nvar {$of}m = {$of}.S_maybe.B { t: \"b\" + \"{(2)}\" }\nvar {$of}o: {$of}.S? = {$of}.S { t: \"o\" + \"{(3)}\" }\n"
+$like = static fn(string $t): string => "pub struct S { t: string = \"{$t}\" + \"{(1)}\" }\npub struct S_list { n: int }\npub enum S_maybe { A, B { t: string } }\npub fn text(l: list<S>, one: S?, m: S_maybe): string { let mut out = \"{l.len}\"\n for s in l { out += s.t }\n out + (one ?? S { t: \"no\" }).t + match m { A -> \"A\", B { t } -> t } }\n";
+$use = static fn(string $of): string => "let mut {$of}l = [{$of}.S { }]\nlet mut {$of}n = {$of}.S_list { n: 1 }\nlet mut {$of}m = {$of}.S_maybe.B { t: \"b\" + \"{(2)}\" }\nlet mut {$of}o: {$of}.S? = {$of}.S { t: \"o\" + \"{(3)}\" }\n"
     . "for i in 0..2 { {$of}l.push({$of}l[i])\n {$of}n.n += {$of}l.len }\nlet {$of}c = {$of}l\n{$of}l = []\nprint({$of}.text({$of}c, {$of}o, {$of}m) + {$of}.text({$of}l, none, {$of}.S_maybe.A) + \"{{$of}n.n}\")\n";
 modes('names in several files', "use \"one\"\nuse \"two\"\n" . $use('one') . $use('two'), "3x1x1x1o3b20noA6\n3y1y1y1o3b20noA6\n", file: files(['one.pep' => $like('x'), 'two.pep' => $like('y')]) . '/main.pep');
 
@@ -121,7 +121,7 @@ modes('variables called like the library', <<<'PEP'
     print("{early} {file.read} {-file.read}")
     print(file.write
         .toString())
-    var math = Thing { }
+    let mut math = Thing { }
     math.pi = -math.pi
     math.pi += 1
     print("{math.pi} {math.e} {-math.e}")
@@ -139,7 +139,7 @@ modes('variables called like the library', <<<'PEP'
     print(wrong() catch { Wrong { crypto } -> crypto.token })
     print(crypto.token().len)
     if early {
-        var http = [Thing { }]
+        let mut http = [Thing { }]
         http.push(http[0])
         print(http.len)
     }

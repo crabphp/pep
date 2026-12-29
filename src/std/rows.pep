@@ -25,7 +25,7 @@ fn @mysql_rows(sql: int, number: int, list: int, about: int): int {
 // or nothing: in a transaction with a savepoint, and otherwise in one of their own, which begins again after a deadlock like mysql.transaction.
 fn @mysql_run_rows(sql: int, kinds: int, values: int, duplicate: int): int {
     let given = @load(kinds + 8)
-    var which = 0
+    let mut which = 0
     while which < given && (@load_byte(kinds + 16 + which) != 116 || @load(@item(values, which)) != -2) { which += 1 }
     if which == given { return @mysql_run(sql, kinds, values, duplicate) }
     @mysql_called()
@@ -43,15 +43,15 @@ fn @mysql_run_rows(sql: int, kinds: int, values: int, duplicate: int): int {
         @set(6, 0)
         return done
     }
-    var most = (65536 - given) / width
+    let mut most = (65536 - given) / width
     if most > 1000 { most = 1000 }
     if most > (60000 - @load(sql + 8)) / (width * 2 + 2) { most = (60000 - @load(sql + 8)) / (width * 2 + 2) }
     if most < 1 { most = 1 }
     // The one that is sent again and again.
     let full = if count > most { @mysql_with_rows(sql, place, width, most) } else { 0 }
-    var way = 0
-    var from = 0
-    var tries = 1
+    let mut way = 0
+    let mut from = 0
+    let mut tries = 1
     while from < count {
         let mark = @get(0)
         let room = given - 1 + most * width
@@ -61,9 +61,9 @@ fn @mysql_run_rows(sql: int, kinds: int, values: int, duplicate: int): int {
             @store_byte(newKinds + 16 + i, @load_byte(kinds + 16 + i))
             @set_item(newValues, i, @item(values, i))
         }
-        var to = which
-        var size = 0
-        var rows = 0
+        let mut to = which
+        let mut size = 0
+        let mut rows = 0
         while rows < most && from + rows < count {
             size += @mysql_put_row(@item(list, from + rows), from + rows, columns, @item(values, which), newKinds, newValues, to)
             if rows > 0 && size > 1048576 { break }
@@ -131,7 +131,7 @@ fn @mysql_with_rows(sql: int, place: int, width: int, rows: int): int {
     @store(text, 0)
     @store(text + 8, @load(sql + 8) - 1 + size)
     @copy(text + 16, sql + 16, place)
-    var to = text + 16 + place
+    let mut to = text + 16 + place
     for i in 0..rows {
         for j in 0..width {
             @store_byte(to, if j == 0 { 40 } else { 44 })
@@ -155,11 +155,11 @@ fn @mysql_put_row(row: int, number: int, columns: int, about: int, kinds: int, v
         let start = @join(@join(@word("These rows have values for "), @int_text(width)), @word(" columns, and the one at "))
         @mysql_stop(@join(@join(start, @int_text(number)), @join(@join(@word(" for "), @int_text(@load(row + 8))), @word("."))))
     }
-    var size = 0
+    let mut size = 0
     for j in 0..width {
         let column = columns + 8 + j * 24
-        var kind = @load(column + 8)
-        var value = if first == 45 { row } else { @load(row + @load(column)) }
+        let mut kind = @load(column + 8)
+        let mut value = if first == 45 { row } else { @load(row + @load(column)) }
         if kind == 118 {
             // A `mysql.Value`, in the order of its variants. A list in it is JSON.
             let one = value
@@ -202,8 +202,8 @@ fn @mysql_places(sql: int, place: int, about: int, list: int): int {
     for j in 0..width {
         let name = @item(names, j)
         let end = fields + 16 + @load(fields + 8)
-        var line = fields + 16
-        var number = 0
+        let mut line = fields + 16
+        let mut number = 0
         while line < end {
             let size = @find_byte(line, 10, end - line)
             if size - 1 == @load(name + 8) && @equal(line + 1, name + 16, size - 1) == 1 { break }
@@ -224,12 +224,12 @@ fn @mysql_columns(sql: int, place: int): int {
     // and a comma or a `(` in one is no part of the list.
     let text = sql + 16
     let from = @scratch(place + 8)
-    var at = 0
+    let mut at = 0
     while at < place {
         let byte = @load_byte(text + at)
         let next = if at + 1 < place { @load_byte(text + at + 1) } else { 0 }
-        var after = at + 1
-        var fill = byte
+        let mut after = at + 1
+        let mut fill = byte
         if byte == 35 || (byte == 45 && next == 45 && (at + 2 == place || @load_byte(text + at + 2) <= 32)) {
             after = at + @find_byte(text + at, 10, place - at)
             fill = 32
@@ -252,17 +252,17 @@ fn @mysql_columns(sql: int, place: int): int {
         at = after
     }
     // The `)` before the `?` that has only the word and spaces after it.
-    var end = place - 1
+    let mut end = place - 1
     while end >= 0 && (@load_byte(from + end) <= 32 || @mysql_is_letter(@load_byte(from + end))) { end -= 1 }
     if end < 0 || @load_byte(from + end) != 41 { return 0 }
     at = end
-    var count = 1
+    let mut count = 1
     while at >= 0 && @load_byte(from + at) != 40 {
         if @load_byte(from + at) == 44 { count += 1 }
         at -= 1
     }
     // `partition (p0)` names no columns.
-    var word = at
+    let mut word = at
     while word > 0 && @load_byte(from + word - 1) <= 32 { word -= 1 }
     if word >= 9 && @mysql_is_word(from + word - 9, 9, @word("partition")) && (word == 9 || !@mysql_is_letter(@load_byte(from + word - 10))) { return 0 }
     let names = @scratch(16 + count * 8)
@@ -270,11 +270,11 @@ fn @mysql_columns(sql: int, place: int): int {
     @store(names + 8, count)
     at += 1
     for i in 0..count {
-        var last = at
+        let mut last = at
         while last < end && @load_byte(from + last) != 44 { last += 1 }
         let next = last + 1
         while last > at && (@load_byte(from + last - 1) <= 32 || @load_byte(from + last - 1) == 96) { last -= 1 }
-        var start = last
+        let mut start = last
         while start > at && @mysql_is_letter(@load_byte(from + start - 1)) { start -= 1 }
         @set_item(names, i, @copied_text(from + start, last - start))
         at = next

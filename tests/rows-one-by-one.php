@@ -60,8 +60,8 @@ for ($round = 0; $round < 12; $round++) {
         $way = mt_rand(0, 5);
         $body = [
             'show(row)',
-            "var copy = row\ncopy.l.push(more + row.t)\nif let sub = copy.s { copy.l += sub.l.map(fn(x) { \"{x}\" + more }) }\ncopy.s = none\nshow(copy)",
-            "var all = kept\nall.push(row)\nall += all\nprint(all.map(fn(x) { x.t + more }).join(\"|\"))",
+            "let mut copy = row\ncopy.l.push(more + row.t)\nif let sub = copy.s { copy.l += sub.l.map(fn(x) { \"{x}\" + more }) }\ncopy.s = none\nshow(copy)",
+            "let mut all = kept\nall.push(row)\nall += all\nprint(all.map(fn(x) { x.t + more }).join(\"|\"))",
             "let other: Row = mysql.one(\"select * from pep_each where id = ?\", 3001 - row.id) catch { _ -> row }\nprint(json.write([other.t, row.t, more]))",
             "let count = mysql.each(\"select l from pep_each where id < ?\", row.id % 4, fn(l: string) { print(l + more + row.t) })\nprint(count)",
             "let all: list<string> = mysql.transaction(fn() { mysql.query(\"select t from pep_each where id in (?) order by id\", [row.id, 1]) })\nprint(json.write(all + row.l))",

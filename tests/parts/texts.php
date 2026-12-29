@@ -30,7 +30,7 @@ foreach ([
             enum Kind { Small = 'the {small} one', Large }
             fn one(path: string): string { if path == '' { return '{}' }
              path + '!' }
-            var routes = [Route { name: 'a' }, Route { path: '/users/{id}', name: "b" }]
+            let mut routes = [Route { name: 'a' }, Route { path: '/users/{id}', name: "b" }]
             for route in routes { print(route.path + ' ' + route.name) }
             routes[0].path += '{more}'
             print(routes[0].path)
@@ -53,7 +53,7 @@ foreach ([
         <<<'PEP'
             fn matching(pattern: string, path: string): map<string, string>? {
                 let parts = path.split("/")
-                var found: map<string, string> = []
+                let mut found: map<string, string> = []
                 if parts.len != pattern.split("/").len { return none }
                 for i, part in pattern.split("/") {
                     if part.startsWith('{') && part.endsWith('}') {

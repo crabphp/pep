@@ -41,7 +41,7 @@ same('delete a folder', ["the folder is not empty\nfalse\nthere is no such file\
     PEP, ['DIR' => $directory])));
 $source = <<<'PEP'
     fn say(path: string): string { file.read(path) catch { file.Problem { problem } -> problem } }
-    var text = ""
+    let mut text = ""
     for i in 0..3 {
         file.write("DIR/new", "n{i}\n")?
         file.append("DIR/new", text)?
@@ -51,7 +51,7 @@ $source = <<<'PEP'
     print("{file.exists("DIR/new")} {file.exists("DIR/nothing")} {file.exists("DIR/more")}")
     file.delete("DIR/new")?
     for name in ["new", "", "bytes", "locked", "long/x"] { print(say("DIR/" + name)) }
-    var name = "x"
+    let mut name = "x"
     while name.len < 300 { name += name }
     print(say("DIR/" + name))
     print(file.list("DIR/more")?.join(" "))
@@ -59,7 +59,7 @@ $source = <<<'PEP'
     file.write("DIR/none/x", "") catch { file.Problem { problem } -> print(problem) }
     file.write("/dev/full", "x") catch { file.Problem { path, problem } -> print(path + ": " + problem) }
     file.delete("DIR/nothing") catch { _ -> print("not deleted") }
-    var all = file.read("DIR/long")?
+    let mut all = file.read("DIR/long")?
     all += all
     file.write("DIR/long2", all)?
     print("{all.len} {file.read("DIR/long2")?.split("\n").len}")
@@ -166,7 +166,7 @@ $source = <<<'PEP'
     }
     // Every folder once, as links are left out.
     fn below(folder: string): list<string> {
-        var found: list<string> = []
+        let mut found: list<string> = []
         for name in file.list(folder) catch { _ -> return [] } {
             let path = folder + "/" + name
             if file.isLink(path) { continue }
@@ -175,7 +175,7 @@ $source = <<<'PEP'
         found
     }
     print(below("tree").join(" "))
-    var kept = ""
+    let mut kept = ""
     for i in 0..1000 { if file.isFolder("tree") { kept = "{i} {file.size("tree/five")?}" } }
     print(kept)
     PEP;
@@ -222,7 +222,7 @@ $source = <<<'PEP'
     }
     test "numbers" { assert take(5, 2)? > 3 }
     test "texts" {
-        var text = "a"
+        let mut text = "a"
         text += "b"
         assert text == "a" + "\"c"
     }
@@ -277,7 +277,7 @@ sort($sorted, SORT_STRING);
 $numbers = array_map(static fn(): int => [mt_rand(-9, 9), mt_rand(), -mt_rand(), PHP_INT_MIN, PHP_INT_MAX][mt_rand(0, 4)], range(1, 777));
 $ordered = $numbers;
 sort($ordered);
-$source = 'var texts: list<string> = [' . implode(', ', array_map(static fn(string $t): string => "\"{$t}\"", $texts)) . "]\n"
+$source = 'let mut texts: list<string> = [' . implode(', ', array_map(static fn(string $t): string => "\"{$t}\"", $texts)) . "]\n"
     . 'let numbers = [' . implode(', ', $numbers) . "]\n"
     . "let sorted = texts.sorted()\ntexts[0] = \"changed\"\ntexts = []\nprint(json.write(sorted))\nprint(json.write(numbers.sorted()))\nlet none1: list<int> = []\nprint(none1.sorted().len + [1].sorted().len)\n";
 modes('sorted', $source, json_encode($sorted, JSON_UNESCAPED_UNICODE) . "\n" . json_encode($ordered) . "\n1\n");
@@ -292,7 +292,7 @@ for ($i = 0; $i < 300; $i++) {
 same('order of texts', [$expected, '', 0], program($source));
 
 // The script may end in a loop without an end, or in a failure. What the library and the program declare comes after it.
-$loop = "var n = 0\nwhile true { n += 1\n if n == 3 { print(time.now() > 0)\n program.exit(n) } }";
+$loop = "let mut n = 0\nwhile true { n += 1\n if n == 3 { print(time.now() > 0)\n program.exit(n) } }";
 foreach ([
     'a loop' => [$loop, "true\n", '', 3],
     'a loop before all declarations' => ["{$loop}\nfn f(): S { S { a: E.A } }\nstruct S { a: E }\nenum E { A }\nerror Bad\ntest \"f\" { f() }", "true\n", '', 3],
@@ -318,7 +318,7 @@ foreach ([
     'test "a{(1)}" { }' => '1:6 The name of a test is a plain text. Write: test "adds two numbers" {',
     'assert 1' => '1:8 An `assert` needs a `bool`, and this is an `int`.',
     'let test = 1' => '',
-    "var l = [2, 1]\nl.sort()" => '2:3 A list is not sorted where it is. `sorted` gives a new one. Write: l.sorted()',
+    "let mut l = [2, 1]\nl.sort()" => '2:3 A list is not sorted where it is. `sorted` gives a new one. Write: l.sorted()',
     'print("a" < 1)' => '1:13 `<` needs a `string`, and this is an `int`. Write: "1"',
     'print([true].sorted())' => '1:14 A `list<bool>` has no `sorted(...)`. Write: (...).sorted(fn(a, b) { ... })',
 ] as $source => $expected) {

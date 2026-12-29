@@ -94,7 +94,7 @@ fn @test_seconds(): int {
 
 // What a script has from the test that started it, in its environment, or "".
 fn @test_given(name: string): string {
-    var at = @get(9) + 16 + @load(@get(9)) * 8
+    let mut at = @get(9) + 16 + @load(@get(9)) * 8
     while @load(at) != 0 {
         let from = @load(at)
         if @find_byte(from, 0, name.len) == name.len && @equal(from, @word(name) + 16, name.len) == 1 {
@@ -120,7 +120,7 @@ fn @test_children(): list<string> {
     let opened = @syscall(2, place, 524288, 0, 0, 0, 0)
     if opened < 0 { return [] }
     let room = @scratch(65536)
-    var length = 0
+    let mut length = 0
     while length < 65536 {
         let count = @syscall(0, opened, room + length, 65536 - length, 0, 0, 0)
         if count <= 0 { break }
@@ -172,8 +172,8 @@ fn @test_scripts() {
 // All that is in a file in memory, below a line that says what it is, if there is anything.
 fn @test_shows(file: int, title: string) {
     let room = @scratch(65536)
-    var from = 0
-    var last = 10
+    let mut from = 0
+    let mut last = 10
     while true {
         // pread64
         let count = @syscall(17, file, room, 65536, from, 0, 0)

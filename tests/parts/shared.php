@@ -67,11 +67,11 @@ modes('shared: how long a number is kept', <<<'PEP'
 // Every length of keys and texts, with any bytes, and what a mistake says.
 modes('shared: any bytes', <<<'PEP'
     fn some(length: int, by: int): string {
-        var all: list<int> = []
+        let mut all: list<int> = []
         for i in 0..length { all.push((i * by + length) % 256) }
         all.fromBytes()
     }
-    var wrong = 0
+    let mut wrong = 0
     for length in 0..150 {
         if !shared.put(some(length, 7), some(length * 3, 5), 60) { wrong += 1 }
         if shared.add(some(length, 7), length, 60) != length { wrong += 1 }
@@ -104,7 +104,7 @@ modes('shared: waiting for a change', <<<'PEP'
         if now >= least && now < most { "in time" } else { "after {now}" }
     }
     // A script that has no loop yet. Nobody else is there, so only what it sees at once or the time ends it.
-    var from = time.milliseconds()
+    let mut from = time.milliseconds()
     print("{shared.wait("a", 1, 60)} {shared.wait("a", 0, 0)} {took(from, 0, 500)}")
     print("{shared.wait("a", 0, 1)} {took(from, 1000, 1800)}")
     shared.add("short", 3, 1)
@@ -165,15 +165,15 @@ foreach ([1048576, 1500001, 2097152] as $size) {
     $seed = mt_rand(1, 1_000_000);
     same("shared: a full region of {$size} bytes (seed {$seed})", ["wrong: 0, too large: true, kept: true, gone: true\n", '', 0], program(<<<PEP
         shared.reserve({$size})
-        var random = {$seed}
+        let mut random = {$seed}
         fn next(random: int): int { (random * 1103515245 + 12345) % 2147483648 }
         fn made(key: int, version: int): string { "{key} {version};" }
-        var versions: map<int, int> = []
-        var lengths: map<int, int> = []
-        var wrong = 0
-        var tooLarge = 0
-        var kept = 0
-        var gone = 0
+        let mut versions: map<int, int> = []
+        let mut lengths: map<int, int> = []
+        let mut wrong = 0
+        let mut tooLarge = 0
+        let mut kept = 0
+        let mut gone = 0
         shared.add("year", 7, 31536000)
         for i in 0..30000 {
             random = next(random)
@@ -246,7 +246,7 @@ $processes = <<<'PEP'
     // The locks that a process which died has left.
     fn left(): int {
         let page = @get(13)
-        var count = 0
+        let mut count = 0
         for i in 0..@load(page + 56) + 1 { if @load(@load(page + 40) + i * 512) != 0 { count += 1 } }
         for i in 0..8 { if @load(@load(page + 96) + i * @load(page + 104)) != 0 { count += 1 } }
         count
@@ -255,17 +255,17 @@ $processes = <<<'PEP'
     PEP;
 
 same('shared: many processes lose nothing', ["statuses 0, all 48000, own 8000 8000 8000 8000 8000 8000, some 1920 1920, locks 0\n", '', 0], raw($processes . <<<'PEP'
-    var ids: list<int> = []
+    let mut ids: list<int> = []
     for n in 0..6 {
         let id = start()
         if id == 0 {
-            var wrong = 0
+            let mut wrong = 0
             for i in 0..8000 { wrong += work("{n}", i) }
             end(if wrong > 0 { 1 } else { 0 })
         }
         ids.push(id)
     }
-    var statuses = 0
+    let mut statuses = 0
     for id in ids { statuses += wait(id) }
     let own = [0, 1, 2, 3, 4, 5].map(fn(n) { "{shared.count("own {n}")}" }).join(" ")
     print("statuses {statuses}, all {shared.count("all")}, own {own}, some {shared.count("one of 0")} {shared.count("one of 49")}, locks {left()}")
@@ -273,11 +273,11 @@ same('shared: many processes lose nothing', ["statuses 0, all 48000, own 8000 80
 
 // kill -9 at any moment, while others go on. They lose nothing and never wait for the dead.
 [$output, $held, $status] = raw($processes . <<<'PEP'
-    var ids: list<int> = []
+    let mut ids: list<int> = []
     for n in 0..3 {
         let id = start()
         if id == 0 {
-            var wrong = 0
+            let mut wrong = 0
             for i in 0..30000 { wrong += work("{n}", i) }
             end(if wrong > 0 { 1 } else { 0 })
         }
@@ -290,7 +290,7 @@ same('shared: many processes lose nothing', ["statuses 0, all 48000, own 8000 80
         @syscall(62, id, 9, 0, 0, 0, 0)
         wait(id)
     }
-    var statuses = 0
+    let mut statuses = 0
     for id in ids { statuses += wait(id) }
     let own = [0, 1, 2].map(fn(n) { "{shared.count("own {n}")}" }).join(" ")
     let dead = shared.count("own dead")
@@ -298,7 +298,7 @@ same('shared: many processes lose nothing', ["statuses 0, all 48000, own 8000 80
     // Each may have died between the two.
     print("statuses {statuses}, own {own}, all {all >= 90000 + dead && all <= 90400 + dead}, dead {dead > 400}")
     // Alone, so that a lock that was held stays as Linux left it.
-    var held = 0
+    let mut held = 0
     // The last of those above may have left some that nobody has taken since.
     for i in 0..350 { work("dead", i) }
     let a = "a".repeat(200000)

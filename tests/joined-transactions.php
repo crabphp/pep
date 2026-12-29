@@ -129,7 +129,7 @@ foreach ([0, 2] as $checking) {
         let level = mysql.Level.Serializable
         mysql.transaction(fn() { mysql.transaction(fn() { add(3, 1) }, 3, level) }, 3, level)
         // Rows that need several statements in one that is inside: only what they are is taken back.
-        var rows: list<int> = []
+        let mut rows: list<int> = []
         for i in 0..2500 { rows.push(i) }
         rows.push(5)
         mysql.transaction(fn() {

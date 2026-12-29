@@ -26,7 +26,7 @@ fn @mysql_each_try(sql: int, kinds: int, values: int, fields: int, convert: int,
     let size = if isPlain { 1 } else { @mysql_lines(fields) }
     // As in @mysql_query.
     let map = @scratch(columns * 64)
-    var found = 0
+    let mut found = 0
     for i in 0..columns { found += @mysql_column(c, map + i * 64, fields, isPlain && i == 0, isPlain) }
     if @load(c + 32) == 1 { @mysql_packet(c) }
     if found < size { @mysql_missing(c, map, columns, fields) }
@@ -37,7 +37,7 @@ fn @mysql_each_try(sql: int, kinds: int, values: int, fields: int, convert: int,
     }
     let task = @get(46)
     let isOpen = @load(c + 24) % 2 == 1
-    var count = 0
+    let mut count = 0
     while true {
         @store(c + 144, 0)
         // Not again when the function has had a row.
@@ -45,7 +45,7 @@ fn @mysql_each_try(sql: int, kinds: int, values: int, fields: int, convert: int,
         if row == 0 { break }
         if row == 1 { return @mysql_each_try(sql, kinds, values, fields, convert, work, mayFail, tries + 1) }
         let mark = @get(0)
-        var value = @mysql_row(c, row, map, columns, size, isPlain)
+        let mut value = @mysql_row(c, row, map, columns, size, isPlain)
         if convert != 0 { value = @invoke_code(convert, value, 0, 0) }
         count += 1
         if !isOpen {
@@ -105,8 +105,8 @@ fn @mysql_leave_rows(c: int, isNeeded: bool) {
     // For @mysql_wait. No MB gives more time.
     @store(c + 144, end)
     @store(c + 152, 1073741824)
-    var rest = 0
-    var count = 0
+    let mut rest = 0
+    let mut count = 0
     while isNeeded || rest < 4194304 {
         if @mysql_next(c, 0, 0) == 0 { return }
         rest += @load(c + 80)
@@ -138,7 +138,7 @@ fn @mysql_refuse_busy(c: int) {
 
 // Those whose rows a script has when it gets a loop: see @mysql_watch in async.pep.
 fn @mysql_watch_busy() {
-    var c = @load(@get(46) + 840)
+    let mut c = @load(@get(46) + 840)
     while c != 0 {
         @watch(@load(c))
         c = @load(c + 56)

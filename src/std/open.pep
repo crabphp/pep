@@ -63,7 +63,7 @@ fn http.download(call: http.Call, path: string, limit: int = 1073741824): http.R
     let answer = http.open(call)?
     defer { http.close(answer) }
     if !http.isOk(answer) {
-        var body = ""
+        let mut body = ""
         while true {
             body += http.read(answer)? ?? break
             if body.len > call.limit { fail http.Failed { reason: http.Reason.Size, problem: "The answer has more than {call.limit} bytes. If that is right, give the call a larger `limit`.", tries: answer.tries } }
@@ -112,12 +112,12 @@ fn @open_save(answer: http.Response, opened: int, limit: int, path: string): int
     let isTooMuch = "The answer has more than {limit} bytes. If that is right, give http.download a larger limit."
     let known = @open_known(answer.stream)
     if known > limit { fail http.Failed { reason: http.Reason.Size, problem: isTooMuch } }
-    var size = 0
+    let mut size = 0
     while true {
         let piece = http.read(answer)? ?? break
         size += piece.len
         if size > limit { fail http.Failed { reason: http.Reason.Size, problem: isTooMuch } }
-        var at = 0
+        let mut at = 0
         while at < piece.len {
             let count = @call(1, opened, @word(piece) + 16 + at, piece.len - at)
             if count == -4 { continue }
@@ -131,7 +131,7 @@ fn @open_save(answer: http.Response, opened: int, limit: int, path: string): int
 // The answer with this number, if it is open and belongs to who asks, or 0.
 fn @open_of(id: int): int {
     if id == 0 { return 0 }
-    var o = @load(@stream_request() + 432)
+    let mut o = @load(@stream_request() + 432)
     while o != 0 && @load(o + 8) != id { o = @load(o) }
     o
 }
@@ -144,7 +144,7 @@ fn @open_known(id: int): int {
 
 // Takes it out of the row, and gives everything back.
 fn @open_close(o: int) {
-    var place = @stream_request() + 432
+    let mut place = @stream_request() + 432
     while @load(place) != 0 && @load(place) != o { place = @load(place) }
     if @load(place) == o { @store(place, @load(o)) }
     @open_end(o)
@@ -160,7 +160,7 @@ fn @open_end(o: int) {
 
 // A request is over, with all that it has opened.
 fn @opens_over(task: int) {
-    var o = @load(task + 432)
+    let mut o = @load(task + 432)
     @store(task + 432, 0)
     while o != 0 {
         let next = @load(o)
@@ -172,7 +172,7 @@ fn @opens_over(task: int) {
 
 // Those of an async.attempt that is over: closed after a mistake.
 fn @opens_give_back(attempt: int, isRight: bool) {
-    var o = @load(@stream_request() + 432)
+    let mut o = @load(@stream_request() + 432)
     while o != 0 {
         let next = @load(o)
         if @load(o + 176) == attempt {
@@ -185,7 +185,7 @@ fn @opens_give_back(attempt: int, isRight: bool) {
 
 // The script gets a loop. From now on that says when something has come.
 fn @opens_watch() {
-    var o = @load(@get(46) + 432)
+    let mut o = @load(@get(46) + 432)
     while o != 0 {
         if @load(o + 1024) != 0 { @watch(@load(o + 1024) - 1) }
         o = @load(o)
@@ -217,11 +217,11 @@ fn @open_inside(o: int, function: int) {
 
 // One try, like @client_follow, up to the head of the answer.
 fn @open_follow(call: http.Call, tries: int): http.Response fails http.Failed {
-    var address = call.url
-    var method = call.method.upper()
-    var hasBody = true
-    var isSame = true
-    var count = 0
+    let mut address = call.url
+    let mut method = call.method.upper()
+    let mut hasBody = true
+    let mut isSame = true
+    let mut count = 0
     let start = @client_clock()
     while true {
         let place = @client_place(@word(address))
@@ -328,7 +328,7 @@ fn @open_head(o: int) {
     // Whoever reads says when it is too much.
     @store(s + 112, 4611686018427387904)
     @store(o + 152, -1)
-    var start = 0
+    let mut start = 0
     while true {
         let total = @load(o + 144)
         if total > start {
@@ -395,8 +395,8 @@ fn @open_piece(o: int): int {
             return 1
         }
         if there > 0 {
-            var size = there
-            var used = there
+            let mut size = there
+            let mut used = there
             if how == 1 {
                 size = there.min(@load(o + 56))
                 used = size
@@ -494,7 +494,7 @@ fn @open_request(call: http.Call, text: string, hasType: bool): int {
     let task = @get(46)
     @room(16384 + text.len * 2)
     let opened = @file_call(2, call.file, 526336, 0)
-    var size = 0
+    let mut size = 0
     if opened >= 0 {
         // fstat: its size is at 48.
         let about = @scratch(144)
@@ -540,7 +540,7 @@ fn @open_give_file(c: int, isSecure: bool): bool {
     }
     let mark = @get(0)
     let room = @scratch(65536)
-    var at = 0
+    let mut at = 0
     while at < size {
         let count = @call(0, opened, room, 65536.min(size - at))
         if count == -4 { continue }

@@ -22,11 +22,11 @@ modes('an error as a value', <<<'PEP'
         "found {id}"
     }
     fn stored(rule: Rule, at: int): int fails Stop, NotFound {
-        var all = rule.more
+        let mut all = rule.more
         all.push(rule.problem)
         let one = all.get(at) ?? fail rule.gone ?? NotFound { }
         if at == 1 {
-            var changed = one
+            let mut changed = one
             changed.tags.push("changed")
             changed.message += "!"
             fail changed
@@ -35,7 +35,7 @@ modes('an error as a value', <<<'PEP'
     }
     fn either(isFirst: bool): int fails Stop { fail if isFirst { Stop { status: 1 } } else { notFound("x") } }
     fn last(n: int): int fails NotFound {
-        var gone = NotFound
+        let mut gone = NotFound
         if n > 0 { gone = missing() }
         fail gone
     }
@@ -110,9 +110,9 @@ modes('an error as a value', <<<'PEP'
 modes('an error made in a round', <<<'PEP'
     error Bad { l: list<string>, inner: list<Bad> = [] }
     fn deep(n: int): int fails Bad {
-        var all: list<Bad> = []
+        let mut all: list<Bad> = []
         for i in 0..n {
-            var bad = Bad { l: ["{i}"] }
+            let mut bad = Bad { l: ["{i}"] }
             bad.l.push("x" + "{i}")
             all.push(bad)
             if i == 3 {

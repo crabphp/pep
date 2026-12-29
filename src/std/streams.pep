@@ -32,8 +32,8 @@ struct http.Piece { text: string, after: int }
 
 // An answer that `work` makes while it is sent, with what it gives to its `send`. `headers` can have the `Content-Type`.
 fn http.stream<E>(headers: map<string, string>, work: fn(fn(string)) fails E): http.Response {
-    var type = "text/plain; charset=utf-8"
-    var others: list<http.Header> = []
+    let mut type = "text/plain; charset=utf-8"
+    let mut others: list<http.Header> = []
     for name, value in headers { if name.lower() == "content-type" { type = value } else { others.push(http.Header { name, value }) } }
     let function = fn(_: int) {
         // Only the word that comes back, which is what is known about a failure.
@@ -50,14 +50,14 @@ fn http.stream<E>(headers: map<string, string>, work: fn(fn(string)) fails E): h
 
 // The pieces of an answer that a test got from its handler, as they were given to `send`.
 fn http.pieces(answer: http.Response): list<http.Piece> {
-    var pieces: list<http.Piece> = []
-    var stream = @get(38)
+    let mut pieces: list<http.Piece> = []
+    let mut stream = @get(38)
     while stream != 0 && @load(stream + 8) != answer.stream { stream = @load(stream) }
     if stream == 0 || answer.stream == 0 {
         @stop(@place(@word("")), @word("`http.pieces` takes the answer of `http.stream` that a test got by calling the handler. What a server answers comes in the pieces that the network makes of it."))
     }
     let all = @load(stream + 16)
-    var at = 0
+    let mut at = 0
     for i in 0..@load(all + 8) / 16 {
         let length = @load(all + 16 + i * 16)
         pieces.push(http.Piece { text: answer.body.slice(at, at + length), after: @load(all + 24 + i * 16) })
@@ -138,7 +138,7 @@ fn @stream_clock(): int {
 
 // The task of the request that this one works for.
 fn @stream_request(): int {
-    var task = @get(46)
+    let mut task = @get(46)
     // STREAM ASYNC: if @load(task + 344) != 0 { task = @load(task + 344) }
     task
 }
@@ -164,7 +164,7 @@ fn @stream_keep(function: int): int {
 
 // The stream with this number, if this request has made it, or 0.
 fn @stream_kept(id: int): int {
-    var stream = @load(@get(46) + 424)
+    let mut stream = @load(@get(46) + 424)
     while stream != 0 && @load(stream + 8) != id { stream = @load(stream) }
     // OPEN: if stream == 0 { return @open_of(id) }
     stream
@@ -205,7 +205,7 @@ fn @stream_answer(s: int, response: http.Response): int {
     // What happened at the end of the handler, such as to its connection, is over.
     // STREAM MYSQL: @store(task + 160, 0)
     let stream = @stream_kept(response.stream)
-    var isRight = @guarded(@code(@stream_work), stream) == 1
+    let mut isRight = @guarded(@code(@stream_work), stream) == 1
     // STREAM MYSQL: if !isRight && @load(task + 160) == 0 { @store(task + 160, 2) }
     // MISTAKE: if !isRight && @load(r + 24) == 0 { @said_keep(@load(task + 416)) }
     @set(60, 0)
@@ -228,10 +228,10 @@ fn @stream_answer(s: int, response: http.Response): int {
         @store(task + 144, 0)
         if @load(r + 64) == 0 { @stream_reset(r) }
     }
-    var isHeard = @load(s + 2328) != 0 // ENDED: if @load(task + 248) != 0 { isHeard = true }
+    let mut isHeard = @load(s + 2328) != 0 // ENDED: if @load(task + 248) != 0 { isHeard = true }
     if isHeard {
         let isBroken = @load(r + 24) == 0 && !isRight
-        var isAwaited = @load(r + 24) == 0 && isRight // ENDED: if isBroken && @load(r + 64) != 0 { isAwaited = true }
+        let mut isAwaited = @load(r + 24) == 0 && isRight // ENDED: if isBroken && @load(r + 64) != 0 { isAwaited = true }
         if isAwaited {
             // Until then the client can still leave.
             @store(task + 448, r)
@@ -354,7 +354,7 @@ fn @stream_send_bytes(r: int, from: int, size: int) {
 
 // The stream whose function has called this, also from a piece of work.
 fn @stream_running(): int {
-    var task = @get(46)
+    let mut task = @get(46)
     // STREAM ASYNC: while @load(task + 448) == 0 && @load(task + 296) != 0 { task = @load(task + 296) }
     @load(task + 448)
 }
@@ -364,7 +364,7 @@ fn @stream_give(r: int, from: int, size: int) {
     let c = @http_connection(s, @load(r + 16))
     if @load(r + 64) == 2 && @load(r + 72) + size > @load(r + 80) { @stop(@place(@word("")), @word("This answer is longer than its `Content-Length` says.")) }
     @store(r + 72, @load(r + 72) + size)
-    var at = 0
+    let mut at = 0
     if @load(r + 56) == 0 {
         // The first piece goes at once, with the head.
         at = size.min(65536)
@@ -436,8 +436,8 @@ fn @stream_frame(r: int, from: int, size: int): int {
     @store_byte(from - 1, 10)
     @store_byte(from + size, 13)
     @store_byte(from + size + 1, 10)
-    var start = from - 2
-    var left = size
+    let mut start = from - 2
+    let mut left = size
     while left > 0 {
         start -= 1
         @store_byte(start, @http_digit(left % 16))
@@ -461,7 +461,7 @@ fn @stream_out(r: int, from: int, size: int) {
     let s = @load(r + 8)
     let socket = @load(r + 16)
     let c = @http_connection(s, socket)
-    var at = 0
+    let mut at = 0
     if @load(c + 24) == 0 {
         while at < size {
             let count = @syscall(44, socket, from + at, size - at, 16384, 0, 0)
@@ -514,7 +514,7 @@ fn @stream_wait(r: int) {
     @store(r + 32, task)
     if @task_wait(3600) == 0 {
         // Nobody has woken it, so it is still in the row.
-        var place = r + 32
+        let mut place = r + 32
         while @load(place) != 0 && @load(place) != task { place = @load(place) + 456 }
         if @load(place) == task { @store(place, @load(task + 456)) }
     }
@@ -522,7 +522,7 @@ fn @stream_wait(r: int) {
 }
 
 fn @stream_wake(r: int) {
-    var next = @load(r + 32)
+    let mut next = @load(r + 32)
     @store(r + 32, 0)
     while next != 0 {
         let task = next

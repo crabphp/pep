@@ -119,8 +119,8 @@ fn @shared_lock(lock: int) {
 
 fn @shared_wait(page: int, lock: int) {
     let me = @load(page + 24)
-    var mine = me
-    var tries = 0
+    let mut mine = me
+    let mut tries = 0
     while true {
         let now = @load(lock)
         let owner = @and(now, 1073741823)
@@ -168,9 +168,9 @@ fn @shared_hash(key: int, secrets: int): int {
     let second = @load(secrets + 8)
     let length = @load(key + 8)
     let end = key + 16 + length
-    var hash = @xor(second, length)
+    let mut hash = @xor(second, length)
     if length >= 8 {
-        var at = key + 16
+        let mut at = key + 16
         while at + 8 < end {
             hash = @fold(@xor(@load(at), first), @xor(hash, second))
             at += 8
@@ -196,9 +196,9 @@ fn @shared_add(key: int, amount: int, seconds: int): int {
     let end = @shared_end(now, seconds)
     @shared_lock(set)
     // A row that is free, or else the one whose time is over first.
-    var place = 0
-    var soonest = 9223372036854775807
-    var row = set + 32
+    let mut place = 0
+    let mut soonest = 9223372036854775807
+    let mut row = set + 32
     while row < set + 512 {
         let ends = @load(row + 16)
         if ends <= now {
@@ -237,9 +237,9 @@ fn @shared_count(key: int): int {
     let second = @shared_hash(key, page + 80)
     let set = @shared_set(page, first)
     let now = @shared_now(page)
-    var number = 0
+    let mut number = 0
     @shared_lock(set)
-    var row = set + 32
+    let mut row = set + 32
     while row < set + 512 {
         if @load(row) == first && @load(row + 8) == second && @load(row + 16) > now {
             number = @load(row + 24)
@@ -257,9 +257,9 @@ fn @shared_left(key: int): int {
     let second = @shared_hash(key, page + 80)
     let set = @shared_set(page, first)
     let now = @shared_now(page)
-    var end = now
+    let mut end = now
     @shared_lock(set)
-    var row = set + 32
+    let mut row = set + 32
     while row < set + 512 {
         if @load(row) == first && @load(row + 8) == second && @load(row + 16) > now {
             end = @load(row + 16)
@@ -277,7 +277,7 @@ fn @shared_forget_number(key: int) {
     let second = @shared_hash(key, page + 80)
     let set = @shared_set(page, first)
     @shared_lock(set)
-    var row = set + 32
+    let mut row = set + 32
     while row < set + 512 {
         // Also one whose time is over: another process may have looked at the clock a moment before.
         if @load(row) == first && @load(row + 8) == second { @store(row + 16, 0) }
@@ -301,7 +301,7 @@ fn @shared_row(page: int, part: int, hash: int, key: int): int {
     let rows = @shared_rows(page, part, hash)
     let start = @load(part + 16)
     let length = @load(key + 8)
-    var row = rows
+    let mut row = rows
     while row < rows + 128 {
         if @load(row) == hash && @load(row + 8) > start {
             let entry = @shared_entry(page, part, @load(row + 8) - 1)
@@ -314,7 +314,7 @@ fn @shared_row(page: int, part: int, hash: int, key: int): int {
 
 // Takes the oldest entries out of the ring until it can go on up to here.
 fn @shared_make_room(page: int, part: int, end: int) {
-    var start = @load(part + 16)
+    let mut start = @load(part + 16)
     while start + @load(page + 128) < end {
         start += @load(@shared_entry(page, part, start))
         @store(part + 16, start)
@@ -332,14 +332,14 @@ fn @shared_put(key: int, text: int, seconds: int): int {
     let size = (toText + textLength + 15) / 16 * 16
     let ring = @load(page + 128)
     @shared_lock(part)
-    var row = @shared_row(page, part, hash, key)
+    let mut row = @shared_row(page, part, hash, key)
     if size > ring {
         // What was there before is out of date.
         if row != 0 { @store(row + 8, 0) }
         @shared_unlock(part)
         return 0
     }
-    var position = @load(part + 8)
+    let mut position = @load(part + 8)
     let left = ring - position % ring
     if left < size {
         // An entry is in one piece, so what is left before the end of the ring is one that no row knows.

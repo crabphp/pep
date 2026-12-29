@@ -88,8 +88,8 @@ fn @parts_write(c: int, isSecure: bool, from: int, size: int): bool { if isSecur
 fn @parts_give_file(c: int, isSecure: bool, path: string, size: int, room: int): bool {
     @room(16384)
     let opened = @file_call(2, path, 526336, 0)
-    var at = 0
-    var isRight = true
+    let mut at = 0
+    let mut isRight = true
     while at < size && isRight {
         let count = if opened < 0 { 0 } else { @call(0, opened, room, 65536.min(size - at)) }
         if count == -4 { continue }

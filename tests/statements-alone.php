@@ -12,7 +12,7 @@ foreach ([0, 2] as $checking) {
         struct Row { id: int, amount: int }
         fn run(sql: mysql.Sql): int { (mysql.run(sql) catch { mysql.Duplicate -> mysql.Done { changed: -1, id: 0 } }).changed }
         fn until(work: fn(): bool) {
-            var tries = 0
+            let mut tries = 0
             while !work() {
                 tries += 1
                 if tries > 4000 { program.exit(9) }

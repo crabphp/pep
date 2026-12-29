@@ -94,10 +94,10 @@ modes('CSV and memory', <<<'PEP'
     struct F { tag: string, state: State?, most: int? }
     fn any<T>(line: string, header: list<string>): T fails csv.Invalid { csv.read(line, header)? }
     let header = csv.fields("most,\"tag\",state")?
-    var kept: list<F> = []
-    var bad = ""
+    let mut kept: list<F> = []
+    let mut bad = ""
     for i in 0..60 {
-        var line = csv.line([if i % 7 == 0 { "x" } else { "{i}" }, "a,{i}\"" + "b".repeat(i), if i % 2 == 0 { "" } else { "done" }])
+        let mut line = csv.line([if i % 7 == 0 { "x" } else { "{i}" }, "a,{i}\"" + "b".repeat(i), if i % 2 == 0 { "" } else { "done" }])
         let f: F = any(line, header) catch {
             csv.Invalid { problem } -> {
                 bad = problem
@@ -119,10 +119,10 @@ file_put_contents("{$directory}/orders.csv", "name,price\r\n" . str_repeat("\"Te
     struct Order { name: string, price: float }
     let orders = file.open("{$directory}/orders.csv")?
     let header = csv.fields(file.line(orders) ?? "")?
-    var record = 0
-    var bad = 0
-    var last = 0
-    var total = 0.0
+    let mut record = 0
+    let mut bad = 0
+    let mut last = 0
+    let mut total = 0.0
     while true {
         let line = file.line(orders) ?? break
         record += 1

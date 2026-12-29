@@ -116,7 +116,7 @@ for ($i = 0; $i < 12_000; $i++) {
     // Two pages, and no more: what comes behind them is not there.
     let edge = @map_memory(12288) + 8192
     @call(11, edge, 4096, 0)
-    var count = 0
+    let mut count = 0
     for line in program.input().trim().split("\n") {
         let bytes = line.slice(2).fromHex() ?? ""
         let place = edge - 16 - bytes.len

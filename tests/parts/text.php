@@ -61,7 +61,7 @@ function random(array $from): mixed
 
 $source = <<<'PEP'
     fn at(place: int?): string { "{place ?? -1}" }
-    fn all(texts: list<string>): string { var out = "{texts.len}:"
+    fn all(texts: list<string>): string { let mut out = "{texts.len}:"
         for text in texts { out += text.hex() + "," }
         out }
     fn go(a: string, b: string, from: int, to: int) {
@@ -113,8 +113,8 @@ $expected = str_replace(' false false ', ' -1 -1 ', $expected);
 modes('any bytes', $source, $expected);
 
 // Every byte alone, and every pair of the first two of a character.
-$source = "var kept: list<string> = []\nfor i in 0..256 {\nlet s = [i].fromBytes()\nkept.push(s)\nprint(\"{s.hex()} {s.isUtf8()} {s.charLen} {s.byteAt(0)} {s.urlEncode()} {s.base64()}\")\n"
-    . "var line = \"\"\nfor j in 0..256 { let t = [i, j, 128, 191].fromBytes()\nline += \"{t.charLen}{if t.isUtf8() { \"+\" } else { \"-\" }}\" }\nprint(line) }\nprint(kept.join(\"\").hex())";
+$source = "let mut kept: list<string> = []\nfor i in 0..256 {\nlet s = [i].fromBytes()\nkept.push(s)\nprint(\"{s.hex()} {s.isUtf8()} {s.charLen} {s.byteAt(0)} {s.urlEncode()} {s.base64()}\")\n"
+    . "let mut line = \"\"\nfor j in 0..256 { let t = [i, j, 128, 191].fromBytes()\nline += \"{t.charLen}{if t.isUtf8() { \"+\" } else { \"-\" }}\" }\nprint(line) }\nprint(kept.join(\"\").hex())";
 $expected = '';
 for ($i = 0; $i < 256; $i++) {
     $s = chr($i);
@@ -129,7 +129,7 @@ same('every byte', [$expected . bin2hex(implode('', array_map(chr(...), range(0,
 
 // A part is a value of its own, whatever happens to where it came from.
 modes('parts stay', <<<'PEP'
-    var s = "one two " + "three"
+    let mut s = "one two " + "three"
     let first = s.slice(0, 3)
     let letters = s.chars()
     let same = s.replace("", "x")
@@ -139,7 +139,7 @@ modes('parts stay', <<<'PEP'
     for i in 0..3 { s += s }
     print(first + letters.slice(-2).join("") + "|" + same + "|" + lines.join(";"))
     fn half(s: string): string { s.slice(0, s.len / 2) }
-    var t = "abcdefgh" + "ijklmnop"
+    let mut t = "abcdefgh" + "ijklmnop"
     while t.len > 1 { t = half(t) }
     print(t)
     let words = "b a".split(" ")
@@ -215,7 +215,7 @@ foreach ([
     'print([1, 256].fromBytes())' => '1:16  256 is not a byte. Those go from 0 to 255.',
     'print([1, -1].fromBytes())' => '1:15  -1 is not a byte. Those go from 0 to 255.',
     "struct T { m: map<string, int> }\nprint(json.write([T { m: [[255].fromBytes(): 1] }]))" => '2:7  JSON is UTF-8 text, and this string has other bytes in it. Write it as `.base64()`.',
-    "var s: string? = [255].fromBytes()\nprint(json.write([\"a\"]))\nprint(json.write(s))" => '3:7  JSON is UTF-8 text, and this string has other bytes in it. Write it as `.base64()`.',
+    "let mut s: string? = [255].fromBytes()\nprint(json.write([\"a\"]))\nprint(json.write(s))" => '3:7  JSON is UTF-8 text, and this string has other bytes in it. Write it as `.base64()`.',
 ] as $source => $expected) {
     [$output, $errors, $status] = program($source);
     same($source, ['test.pep' . ($expected === null ? '  There is not enough memory.' : ":{$expected}") . "\n", 1], [$errors, $status]);
@@ -269,6 +269,6 @@ $refused = [
     'let a = nothing(s)' => '1:9 There is no function `nothing`.',
 ];
 foreach ($refused as $source => $expected) {
-    $problems = (new Compiler("var s = \"abc\"\nlet i = 1\n{$source}", 'test.pep'))->check();
+    $problems = (new Compiler("let mut s = \"abc\"\nlet i = 1\n{$source}", 'test.pep'))->check();
     same("refuse {$source}", $expected, implode(' + ', array_map(static fn(Pep\Problem $p): string => $p->position->line - 2 . ":{$p->position->column} {$p->getMessage()}" . ($p->write === null ? '' : " Write: {$p->write}"), $problems)));
 }

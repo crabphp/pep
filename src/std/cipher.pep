@@ -52,14 +52,14 @@ fn @sha512(size: int, from: int, length: int): int {
             let s1 = ((@shift_right(b, 19) | (b << 45)) ^ (@shift_right(b, 61) | (b << 3))) ^ @shift_right(b, 6)
             @store(at, @load(at - 128) + s0 + @load(at - 56) + s1)
         }
-        var a = @item(h, 0)
-        var b = @item(h, 1)
-        var c = @item(h, 2)
-        var d = @item(h, 3)
-        var e = @item(h, 4)
-        var f = @item(h, 5)
-        var g = @item(h, 6)
-        var last = @item(h, 7)
+        let mut a = @item(h, 0)
+        let mut b = @item(h, 1)
+        let mut c = @item(h, 2)
+        let mut d = @item(h, 3)
+        let mut e = @item(h, 4)
+        let mut f = @item(h, 5)
+        let mut g = @item(h, 6)
+        let mut last = @item(h, 7)
         for i in 0..80 {
             let s1 = ((@shift_right(e, 14) | (e << 50)) ^ (@shift_right(e, 18) | (e << 46))) ^ (@shift_right(e, 41) | (e << 23))
             let one = last + s1 + (((f ^ g) & e) ^ g) + @item(k, i) + @load(w + i * 8)
@@ -124,14 +124,14 @@ fn @quick_sha256(from: int, length: int): int {
             let s1 = ((bb >> 17) ^ (bb >> 19)) ^ (b >> 10)
             @store(at, (@load(at - 128) + s0 + @load(at - 56) + s1) & 4294967295)
         }
-        var a = @item(h, 0)
-        var b = @item(h, 1)
-        var c = @item(h, 2)
-        var d = @item(h, 3)
-        var e = @item(h, 4)
-        var f = @item(h, 5)
-        var g = @item(h, 6)
-        var last = @item(h, 7)
+        let mut a = @item(h, 0)
+        let mut b = @item(h, 1)
+        let mut c = @item(h, 2)
+        let mut d = @item(h, 3)
+        let mut e = @item(h, 4)
+        let mut f = @item(h, 5)
+        let mut g = @item(h, 6)
+        let mut last = @item(h, 7)
         for i in 0..64 {
             let ee = e | (e << 32)
             let s1 = ((ee >> 6) ^ (ee >> 11)) ^ (ee >> 25)
@@ -191,8 +191,8 @@ fn @hmac(size: int, key: int, keyLength: int, from: int, length: int): int {
 fn @hkdf_expand(size: int, key: int, about: int, aboutLength: int, count: int): int {
     let result = @scratch(count + size)
     let input = @scratch(size + aboutLength + 1)
-    var done = 0
-    var round = 1
+    let mut done = 0
+    let mut round = 1
     while done < count {
         // Each part is made of the one before it.
         let before = if done == 0 { 0 } else { size }
@@ -208,7 +208,7 @@ fn @hkdf_expand(size: int, key: int, about: int, aboutLength: int, count: int): 
 
 // Whether these bytes are the same, without stopping at the first that differs.
 fn @same_bytes(a: int, b: int, length: int): bool {
-    var difference = 0
+    let mut difference = 0
     for i in 0..length { difference |= @load_byte(a + i) ^ @load_byte(b + i) }
     difference == 0
 }
@@ -338,9 +338,9 @@ fn @aes_keys(k: int, key: int, words: int) {
     let w = @scratch(count * 8)
     let block = @scratch(64)
     for i in 0..words { @store(w + i * 8, @load(key + i * 4) & 4294967295) }
-    var power = 1
+    let mut power = 1
     for i in words..count {
-        var word = @load(w + i * 8 - 8)
+        let mut word = @load(w + i * 8 - 8)
         if i % words == 0 {
             word = @aes_word(block, (word >> 8) | ((word & 255) << 24)) ^ power
             power = if power == 128 { 27 } else { power * 2 }
@@ -565,8 +565,8 @@ fn @aes_counted(k: int, nonce: int, first: int, from: int, length: int, to: int)
     let block = @scratch(64)
     let start = @load(nonce)
     let rest = @load(nonce + 4) & 0xffffffff00000000
-    var at = 0
-    var count = first
+    let mut at = 0
+    let mut count = first
     while at < length {
         for i in 0..4 {
             @store(block + i * 16, start)
@@ -616,11 +616,11 @@ fn @ghash(k: int, y: int, from: int, length: int) {
     let h1 = @load(k + 16)
     let t0 = @load(k + 24)
     let t1 = @load(k + 32)
-    var at = 0
-    var y0 = @load(y)
-    var y1 = @load(y + 8)
+    let mut at = 0
+    let mut y0 = @load(y)
+    let mut y1 = @load(y + 8)
     while at < length {
-        var data = from + at
+        let mut data = from + at
         if length - at < 16 {
             @store(last, 0)
             @store(last + 8, 0)
@@ -686,8 +686,8 @@ fn @turned(x: int): int {
 
 fn @chacha(k: int, nonce: int, first: int, from: int, length: int, to: int) {
     let block = @scratch(64)
-    var at = 0
-    var count = first
+    let mut at = 0
+    let mut count = first
     while at < length {
         @chacha_block(k + 64, count, nonce, block)
         @mix_in(block, from + at, length - at, to + at)
@@ -698,22 +698,22 @@ fn @chacha(k: int, nonce: int, first: int, from: int, length: int, to: int) {
 
 // Only the lower 32 bits of each number count. What is above them is left there until something moves down.
 fn @chacha_block(key: int, count: int, nonce: int, to: int) {
-    var x0 = 0x61707865
-    var x1 = 0x3320646e
-    var x2 = 0x79622d32
-    var x3 = 0x6b206574
-    var x4 = @load(key)
-    var x5 = @load(key + 8)
-    var x6 = @load(key + 16)
-    var x7 = @load(key + 24)
-    var x8 = @load(key + 32)
-    var x9 = @load(key + 40)
-    var x10 = @load(key + 48)
-    var x11 = @load(key + 56)
-    var x12 = count
-    var x13 = @load(nonce)
-    var x14 = @shift_right(x13, 32)
-    var x15 = @shift_right(@load(nonce + 4), 32)
+    let mut x0 = 0x61707865
+    let mut x1 = 0x3320646e
+    let mut x2 = 0x79622d32
+    let mut x3 = 0x6b206574
+    let mut x4 = @load(key)
+    let mut x5 = @load(key + 8)
+    let mut x6 = @load(key + 16)
+    let mut x7 = @load(key + 24)
+    let mut x8 = @load(key + 32)
+    let mut x9 = @load(key + 40)
+    let mut x10 = @load(key + 48)
+    let mut x11 = @load(key + 56)
+    let mut x12 = count
+    let mut x13 = @load(nonce)
+    let mut x14 = @shift_right(x13, 32)
+    let mut x15 = @shift_right(@load(nonce + 4), 32)
     for round in 0..10 {
         x0 += x4
         x12 = (x12 ^ x0) & 4294967295
@@ -860,14 +860,14 @@ fn @poly(p: int, from: int, length: int) {
     let s2 = r2 * 5
     let s3 = r3 * 5
     let s4 = r4 * 5
-    var h0 = @load(p + 40)
-    var h1 = @load(p + 48)
-    var h2 = @load(p + 56)
-    var h3 = @load(p + 64)
-    var h4 = @load(p + 72)
-    var at = 0
+    let mut h0 = @load(p + 40)
+    let mut h1 = @load(p + 48)
+    let mut h2 = @load(p + 56)
+    let mut h3 = @load(p + 64)
+    let mut h4 = @load(p + 72)
+    let mut at = 0
     while at < length {
-        var data = from + at
+        let mut data = from + at
         if length - at < 16 {
             @store(last, 0)
             @store(last + 8, 0)
@@ -904,7 +904,7 @@ fn @poly(p: int, from: int, length: int) {
 
 fn @poly_end(p: int, more: int, tag: int) {
     // Twice, so that every part has 26 bits for sure.
-    var over = 0
+    let mut over = 0
     for i in 0..10 {
         let place = p + 40 + i % 5 * 8
         let part = @load(place) + if i == 5 { over * 5 } else { over }

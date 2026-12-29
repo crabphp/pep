@@ -12,21 +12,21 @@ $errors = "error Bad { t: string, l: list<string> }\nerror Plain\nfn plain() fai
 foreach ([
     'the end, in the opposite order' => ["fn f() { defer { print(1) }\ndefer { print(2) }\nprint(3) }\nf()", "3\n2\n1\n"],
     'return, and one that was not reached' => ["fn f(n: int): int { defer { print(1) }\nif n == 0 { return 7 }\ndefer { print(2) }\nn }\nprint(f(0))\nprint(f(5))", "1\n7\n2\n1\n5\n"],
-    'a number that goes out does not change' => ["fn f(n: int): int { var a = n\ndefer { a = 9\nprint(a) }\nif n == 0 { return a }\na += 1\na }\nprint(f(0))\nprint(f(1))", "9\n0\n9\n2\n"],
-    'nor does a text' => ["fn f(n: int): string { var a = \"a{n}\"\ndefer { a += \"!\"\nprint(a) }\nif n == 0 { return a }\na += \"b\"\na }\nprint(f(0))\nprint(f(1))\nvar s = f(1)\ns = f(0)\nprint(s)", "a0!\na0\na1b!\na1b\na1b!\na0!\na0\n"],
-    'nor a list in a struct' => ["struct S { l: list<string> }\nfn f(): S { var l = [\"a\" + \"1\"]\ndefer { l.push(\"b\")\nl[0] = \"c\"\nprint(l.join(\"\")) }\nS { l } }\nvar s = f()\ns.l.push(\"d\")\nprint(s.l.join(\"\"))", "cb\na1d\n"],
-    'fail, with what is in the error' => ["fn f(n: int): int fails Bad, Plain { var t = \"t{n}\"\ndefer { t = t + \"-\"\nprint(t) }\nif n == 0 { fail Bad { t, l: [t, t] } }\nif n == 1 { fail Plain }\nn }\nfor i in 0..3 { print(f(i) catch { Bad { t, l } -> t.len + l.len * 10, Plain -> -1 }) }", "t0-\n22\nt1-\n-1\nt2-\n2\n"],
-    'a failure that is passed on' => ["fn f(n: int): string fails Bad, Plain { var t = \"t{n}\"\ndefer { t = \"gone\"\nprint(\"one\") }\nif n == 0 { plain()? }\nlet u = bad(t) catch { Bad { t: other } -> if n == 1 { other + t } else { bad(other)? } }\ndefer { print(u)\nplain() catch { _ -> {} } }\nu }\nfor i in 0..3 { print(f(i) catch { Bad { t } -> \"bad {t}\", Plain -> \"plain\" }) }", "one\nplain\nt1t1\none\nt1t1\none\nbad t2\n"],
-    'break and continue' => ["for i in 0..5 { var w = \"w{i}\"\ndefer { print(w)\nw = \"\" }\nif i == 1 { continue }\nif i == 3 { break }\nw += \"+\" }\nvar n = 0\nwhile n < 2 { n += 1\ndefer { print(n) } }", "w0+\nw1\nw2+\nw3\n1\n2\n"],
-    'out of several blocks at once' => ["fn f(): string { let l = [\"a\", \"b\"]\ndefer { print(\"f\") }\nfor x in l { defer { print(\"for {x}\") }\nif x == \"b\" { defer { print(\"if\") }\nvar y = x + \"y\"\nreturn y } }\n\"\" }\nprint(f())", "for a\nif\nfor b\nf\nby\n"],
-    'a block that gives a value' => ["var t = \"t\" + \"1\"\nlet u = if t.len == 2 { var x = t\ndefer { x += \"-\"\nt = x }\nx } else { \"\" }\nprint(u + t)\nlet m = match t { \"t1-\" -> { defer { print(\"arm\") }\nt.len }, _ -> 0 }\nprint(m)\nlet o: string? = none\nprint(o ?? { defer { print(\"or\") }\nt })", "t1t1-\narm\n3\nor\nt1-\n"],
-    'the script' => ["var l = [\"a\" + \"1\"]\ndefer { print(l.join(\",\")) }\nif l.len == 1 { defer { l.push(\"b\") }\nprint(\"if\") }\nprint(\"end\")", "if\nend\na1,b\n"],
-    'a function without a name' => ["var t = \"t\" + \"1\"\nlet f = fn(x: string): string { defer { print(x + t) }\nif x == \"a\" { return x }\n\"no\" }\nprint(f(\"a\") + f(\"b\"))\ndefer { print([1, 2].map(fn(n) { if n == 1 { t } else { \"{n}\" } }).join(\"\")) }\nt = \"u\"", "at1\nbt1\nano\nu2\n"],
+    'a number that goes out does not change' => ["fn f(n: int): int { let mut a = n\ndefer { a = 9\nprint(a) }\nif n == 0 { return a }\na += 1\na }\nprint(f(0))\nprint(f(1))", "9\n0\n9\n2\n"],
+    'nor does a text' => ["fn f(n: int): string { let mut a = \"a{n}\"\ndefer { a += \"!\"\nprint(a) }\nif n == 0 { return a }\na += \"b\"\na }\nprint(f(0))\nprint(f(1))\nlet mut s = f(1)\ns = f(0)\nprint(s)", "a0!\na0\na1b!\na1b\na1b!\na0!\na0\n"],
+    'nor a list in a struct' => ["struct S { l: list<string> }\nfn f(): S { let mut l = [\"a\" + \"1\"]\ndefer { l.push(\"b\")\nl[0] = \"c\"\nprint(l.join(\"\")) }\nS { l } }\nlet mut s = f()\ns.l.push(\"d\")\nprint(s.l.join(\"\"))", "cb\na1d\n"],
+    'fail, with what is in the error' => ["fn f(n: int): int fails Bad, Plain { let mut t = \"t{n}\"\ndefer { t = t + \"-\"\nprint(t) }\nif n == 0 { fail Bad { t, l: [t, t] } }\nif n == 1 { fail Plain }\nn }\nfor i in 0..3 { print(f(i) catch { Bad { t, l } -> t.len + l.len * 10, Plain -> -1 }) }", "t0-\n22\nt1-\n-1\nt2-\n2\n"],
+    'a failure that is passed on' => ["fn f(n: int): string fails Bad, Plain { let mut t = \"t{n}\"\ndefer { t = \"gone\"\nprint(\"one\") }\nif n == 0 { plain()? }\nlet u = bad(t) catch { Bad { t: other } -> if n == 1 { other + t } else { bad(other)? } }\ndefer { print(u)\nplain() catch { _ -> {} } }\nu }\nfor i in 0..3 { print(f(i) catch { Bad { t } -> \"bad {t}\", Plain -> \"plain\" }) }", "one\nplain\nt1t1\none\nt1t1\none\nbad t2\n"],
+    'break and continue' => ["for i in 0..5 { let mut w = \"w{i}\"\ndefer { print(w)\nw = \"\" }\nif i == 1 { continue }\nif i == 3 { break }\nw += \"+\" }\nlet mut n = 0\nwhile n < 2 { n += 1\ndefer { print(n) } }", "w0+\nw1\nw2+\nw3\n1\n2\n"],
+    'out of several blocks at once' => ["fn f(): string { let l = [\"a\", \"b\"]\ndefer { print(\"f\") }\nfor x in l { defer { print(\"for {x}\") }\nif x == \"b\" { defer { print(\"if\") }\nlet mut y = x + \"y\"\nreturn y } }\n\"\" }\nprint(f())", "for a\nif\nfor b\nf\nby\n"],
+    'a block that gives a value' => ["let mut t = \"t\" + \"1\"\nlet u = if t.len == 2 { let mut x = t\ndefer { x += \"-\"\nt = x }\nx } else { \"\" }\nprint(u + t)\nlet m = match t { \"t1-\" -> { defer { print(\"arm\") }\nt.len }, _ -> 0 }\nprint(m)\nlet o: string? = none\nprint(o ?? { defer { print(\"or\") }\nt })", "t1t1-\narm\n3\nor\nt1-\n"],
+    'the script' => ["let mut l = [\"a\" + \"1\"]\ndefer { print(l.join(\",\")) }\nif l.len == 1 { defer { l.push(\"b\") }\nprint(\"if\") }\nprint(\"end\")", "if\nend\na1,b\n"],
+    'a function without a name' => ["let mut t = \"t\" + \"1\"\nlet f = fn(x: string): string { defer { print(x + t) }\nif x == \"a\" { return x }\n\"no\" }\nprint(f(\"a\") + f(\"b\"))\ndefer { print([1, 2].map(fn(n) { if n == 1 { t } else { \"{n}\" } }).join(\"\")) }\nt = \"u\"", "at1\nbt1\nano\nu2\n"],
     'names that come again after it' => ["fn f(n: int): int { defer { let t = \"in\"\nprint(t) }\nlet t = n\nif n == 1 { return t }\nt + n }\nprint(f(1) + f(2))", "in\nin\n5\n"],
     'loops in it' => ["fn f(): int { for i in 0..3 { defer { for j in 0..5 { if j == 1 { continue }\nif j == 3 { break }\nprint(i * 10 + j) } }\nif i == 1 { return i } }\n9 }\nprint(f())", "0\n2\n10\n12\n1\n"],
-    'any type' => ["fn f<T>(x: T, y: T): T { var z = x\ndefer { z = y }\nif x == y { return z }\nz }\nprint(f(1, 2))\nprint(f([\"a\"], [\"b\"])[0])", "1\na\n"],
+    'any type' => ["fn f<T>(x: T, y: T): T { let mut z = x\ndefer { z = y }\nif x == y { return z }\nz }\nprint(f(1, 2))\nprint(f([\"a\"], [\"b\"])[0])", "1\na\n"],
     'a constant' => ["const last = \"bye\"\ndefer { print(last) }\nprint(1)", "1\nbye\n"],
-    'a loop with a lot of memory' => ["var n = 0\nfor i in 0..20000 { var t = \"t{i}\"\ndefer { n += t.len }\nif i % 2 == 0 { continue }\nt += \"-\" }\nprint(n)", "118890\n"],
+    'a loop with a lot of memory' => ["let mut n = 0\nfor i in 0..20000 { let mut t = \"t{i}\"\ndefer { n += t.len }\nif i % 2 == 0 { continue }\nt += \"-\" }\nprint(n)", "118890\n"],
 ] as $name => [$source, $expected]) {
     modes("defer: {$name}", $errors . $source, $expected);
 }
@@ -56,10 +56,10 @@ $folder = files(['a.pep' => <<<'PEP'
     if 1 == 1 { return }
     print("never") }
     test "fails" {
-        var l = ["a"]
+        let mut l = ["a"]
         defer { print("outer {l.len}") }
         for i in 0..3 {
-            var t = "t{i}"
+            let mut t = "t{i}"
             defer { l.push(t)
             t = "gone" }
             assert i < 2

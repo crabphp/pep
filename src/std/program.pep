@@ -6,7 +6,7 @@
 // What stands after the name of the file: `pep run hello.pep Dau`.
 fn program.args(): list<string> {
     let start = @get(9)
-    var all: list<string> = []
+    let mut all: list<string> = []
     for i in 1..@load(start) {
         let from = @load(start + 8 + i * 8)
         let length = @find_byte(from, 0, 1048576)
@@ -19,7 +19,7 @@ fn program.args(): list<string> {
 // A variable of the environment, such as `DATABASE_URL`.
 fn program.env(name: string): string? {
     let wanted = @word(name + "=")
-    var at = @get(9) + 16 + @load(@get(9)) * 8
+    let mut at = @get(9) + 16 + @load(@get(9)) * 8
     while @load(at) != 0 {
         let from = @load(at)
         let length = @find_byte(from, 0, 1048576)
@@ -37,7 +37,7 @@ fn program.processId(): int { @call(39, 0, 0, 0) }
 // All that comes in on standard input, up to its end, whatever bytes it has.
 fn program.input(): string {
     let text = @scratch(16)
-    var length = 0
+    let mut length = 0
     // LINES: length = @lines_rest(text + 16)
     while true {
         let to = @scratch(65536)
@@ -59,7 +59,7 @@ fn program.warn(text: string) {
     @flush()
     let line = text + "\n"
     let from = @word(line) + 16
-    var at = 0
+    let mut at = 0
     while at < line.len {
         let count = @syscall(1, 2, from + at, line.len - at, 0, 0, 0)
         if count > 0 { at += count } else if count != -4 { return }

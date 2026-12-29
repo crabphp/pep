@@ -54,11 +54,11 @@ modes('constants', <<<'PEP'
     let add = fn(n: int): int { n + maxUsers }
     print(add(1))
     print([hour, 2].map(fn(n) { "{n + hour}{name.len}" }).join(table))
-    var all = [table, path]
+    let mut all = [table, path]
     all.push(name)
     all[0] += name
     print(all.join("|") + table)
-    var changes = table
+    let mut changes = table
     changes += "!"
     print(changes + table)
     let whole: float = hour
@@ -221,7 +221,7 @@ foreach ([
     'not there' => [['main.pep' => "use \"a\"\nprint(a.size)", 'a.pep' => "pub const limit = 5\npub const rate = 0.5"], ['main.pep:2:7 There is no `size` in a.pep. It has `limit`, `rate`.']],
     'in a circle' => [['main.pep' => "use \"a\"\npub const x = a.limit\nprint(x)", 'a.pep' => "use \"b\"\npub const limit = b.size + 1", 'b.pep' => "use \"a\"\npub const size = a.limit"], ['a.pep:2:11 `limit` has itself in its value, by way of `b.size`. One of them has to be a value of its own.']],
     'a variable with its name in another file' => [['main.pep' => "use \"a\"\nlet limit = a.limit\nprint(limit)", 'a.pep' => "pub const limit = 5\nfn f(limit: int): int { limit }"], ['a.pep:2:6 There is already a constant `limit` in this file, which every function sees. Choose another name.']],
-    'changed from outside' => [['main.pep' => "use \"a\"\na.limit = 6\na.limit()", 'a.pep' => 'pub const limit = 5'], ['main.pep:2:1 `a.limit` is a constant, and never changes. Only a `var` can. Write: var other = a.limit', 'main.pep:3:1 `a.limit` is a constant, and only a function is called. Remove the `( )`. Write: a.limit']],
+    'changed from outside' => [['main.pep' => "use \"a\"\na.limit = 6\na.limit()", 'a.pep' => 'pub const limit = 5'], ['main.pep:2:1 `a.limit` is a constant, and never changes. Only a `let mut` can. Write: let mut other = a.limit', 'main.pep:3:1 `a.limit` is a constant, and only a function is called. Remove the `( )`. Write: a.limit']],
     'a mistake in the value' => [['main.pep' => "use \"a\"\nprint(a.limit + a.other)\nconst b = a.other", 'a.pep' => "pub const limit = 5 / (3 - 3)\npub const other = limit"], ['a.pep:1:21 Division by zero.']],
     'the name of a file' => [['main.pep' => "use \"a\"\nconst a = 5\nprint(1)", 'a.pep' => 'pub const limit = 5'], ['main.pep:2:7 `a` is the file `a.pep` here. Choose another name for the constant, or for the file with `as`.']],
     'a variable of a file that is used' => [['main.pep' => "use \"a\"\nprint(1)", 'a.pep' => "let limit = 24 * 60\nlet all = [1]"], ['a.pep:1:5 main.pep uses this file, so it cannot run code of its own. A value that never changes is a `const`. Write: const limit = 24 * 60']],

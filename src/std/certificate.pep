@@ -17,8 +17,8 @@
 fn @der(at: int, end: int): int {
     if at + 2 > end || (@load_byte(at) & 31) == 31 { return 0 }
     let first = @load_byte(at + 1)
-    var from = at + 2
-    var length = first
+    let mut from = at + 2
+    let mut length = first
     if first > 127 {
         let count = first - 128
         if count < 1 || count > 3 || from + count > end { return 0 }
@@ -77,7 +77,7 @@ fn @certificate(at: int, length: int): int {
     @store(x + 136, bits + 1)
     @store(x + 144, end - bits - 1)
     @certificate_way(x, way, wayEnd)
-    var from = signed
+    let mut from = signed
     @store(x + 224, 1)
     let version = @der_of(160, from, signedEnd)
     if version != 0 {
@@ -244,8 +244,8 @@ fn @certificate_key(x: int, from: int, end: int): bool {
 fn @certificate_rules(x: int, at: int, end: int): bool {
     let start = @der_of(48, at, end)
     if start == 0 || @get(61) != end { return false }
-    var from = start
-    var count = 0
+    let mut from = start
+    let mut count = 0
     while from < end {
         let rule = @der_of(48, from, end)
         if rule == 0 { return false }
@@ -253,9 +253,9 @@ fn @certificate_rules(x: int, at: int, end: int): bool {
         let name = @der_of(6, rule, ruleEnd)
         if name == 0 { return false }
         let nameEnd = @get(61)
-        var place = nameEnd
+        let mut place = nameEnd
         // Whether one that does not know this rule has to refuse all of it.
-        var isNeeded = false
+        let mut isNeeded = false
         if @der_of(1, place, ruleEnd) != 0 {
             if !@is_hex(place, @get(61), "0101ff") { return false }
             isNeeded = true
@@ -266,7 +266,7 @@ fn @certificate_rules(x: int, at: int, end: int): bool {
         count += 1
         if count > 100 { return false }
         // None may be there twice.
-        var other = start
+        let mut other = start
         while other < from {
             let otherRule = @der_of(48, other, end)
             other = @get(61)
@@ -302,7 +302,7 @@ fn @certificate_rules(x: int, at: int, end: int): bool {
 
 // Whether these are whole things, one after the other.
 fn @der_fits(from: int, end: int): bool {
-    var at = from
+    let mut at = from
     while at < end {
         if @der(at, end) == 0 { return false }
         at = @get(61)
@@ -315,7 +315,7 @@ fn @certificate_basics(x: int, at: int, end: int): bool {
     if from == 0 || @get(61) != end { return false }
     @store(x + 152, 0)
     if from == end { return true }
-    var place = from
+    let mut place = from
     if @load_byte(from) == 1 {
         if @der_of(1, from, end) == 0 || !@is_hex(from, @get(61), "0101ff") { return false }
         @store(x + 152, 1)
@@ -332,7 +332,7 @@ fn @certificate_uses(x: int, at: int, end: int): bool {
     let from = @der_of(48, at, end)
     if from == 0 || @get(61) != end || !@der_fits(from, end) { return false }
     @store(x + 176, 0)
-    var place = from
+    let mut place = from
     while place < end {
         let name = @der(place, end)
         place = @get(61)
@@ -377,7 +377,7 @@ fn @read_into(path: int, to: int, room: int): int {
     // open: to read, and closed in programs that this one starts.
     let file = @call(2, name + 16, 524288, 0)
     if file < 0 { return file }
-    var length = 0
+    let mut length = 0
     while length < room {
         let count = @call(0, file, to + length, room - length)
         if count == -4 { continue }
@@ -392,10 +392,10 @@ fn @read_into(path: int, to: int, room: int): int {
 fn @roots_of(from: int, length: int, to: int) {
     let start = @word("-----BEGIN CERTIFICATE-----")
     let entries = to + 64
-    var bytes = entries + length / 2 + 1024
+    let mut bytes = entries + length / 2 + 1024
     let end = from + length
-    var at = from
-    var count = 0
+    let mut at = from
+    let mut count = 0
     while at < end {
         let line = @find_byte(at, 10, end - at)
         if line < 27 || @equal(at, start + 16, 27) == 0 {
@@ -404,8 +404,8 @@ fn @roots_of(from: int, length: int, to: int) {
         }
         at += line + 1
         let first = bytes
-        var letters = 0
-        var bits = 0
+        let mut letters = 0
+        let mut bits = 0
         while at < end && @load_byte(at) != 45 {
             let letter = @load_byte(at)
             let value = if letter >= 97 && letter <= 122 { letter - 71 } else if letter >= 65 && letter <= 90 { letter - 65 } else if letter >= 48 && letter <= 57 { letter + 4 } else if letter == 43 { 62 } else if letter == 47 { 63 } else { -1 }
@@ -424,9 +424,9 @@ fn @roots_of(from: int, length: int, to: int) {
         let signed = if all == 0 { 0 } else { @der_of(48, all, bytes) }
         if signed != 0 {
             let last = @get(61)
-            var place = signed
+            let mut place = signed
             if @der_of(160, place, last) != 0 { place = @get(61) }
-            var isRight = true
+            let mut isRight = true
             for i in 0..4 { if @der(place, last) == 0 { isRight = false } else { place = @get(61) } }
             if isRight && @der_of(48, place, last) != 0 && count < 1000 && count * 32 + 32 < length / 2 {
                 let entry = entries + count * 32
@@ -497,11 +497,11 @@ fn @certificate_wrong(c: int, alert: int, host: int, problem: int): int {
 // Looks at the certificates in this message of the server. Gives its own one, or 0 when it is not to be trusted.
 fn @certificate_check(c: int, message: int, host: int, isVerified: bool, trust: int): int {
     let end = message + 4 + @tls_length(message)
-    var at = message + 8
+    let mut at = message + 8
     if at > end || @load_byte(message + 4) != 0 || (@load_four(message + 4) & 16777215) != end - at { return @tls_nothing(c, 50, @tls_rules()) }
     let v = @scratch(88)
     let list = @scratch(16 * 8)
-    var count = 0
+    let mut count = 0
     while at < end {
         if end - at < 5 { return @tls_nothing(c, 50, @tls_rules()) }
         let length = @load_byte(at) * 65536 + @load_two(at + 1)
@@ -676,9 +676,9 @@ fn @chain_goes_on(v: int, signer: int, x: int, between: int, isRoot: bool): bool
 // it is and how long. What comes from a stranger only has letters that do nothing to a terminal.
 fn @certificate_whose(place: int): int {
     let end = @load(place) + @load(place + 8)
-    var from = @der(@load(place), end)
-    var found = @word("somebody without a name")
-    var isBest = false
+    let mut from = @der(@load(place), end)
+    let mut found = @word("somebody without a name")
+    let mut isBest = false
     while from != 0 && from < end {
         let set = @der_of(49, from, end)
         if set == 0 { break }
@@ -712,9 +712,9 @@ fn @certificate_shown(from: int, length: int): int {
 // For whom it is, when that is not the one that was asked for.
 fn @certificate_names(x: int): int {
     let end = @load(x + 184) + @load(x + 192)
-    var at = @load(x + 184)
-    var shown = 0
-    var count = 0
+    let mut at = @load(x + 184)
+    let mut shown = 0
+    let mut count = 0
     while at < end {
         let kind = @load_byte(at)
         let from = @der(at, end)
@@ -732,7 +732,7 @@ fn @certificate_names(x: int): int {
 fn @certificate_is_for(x: int, host: int): bool {
     let ip = @client_ip(host)
     let end = @load(x + 184) + @load(x + 192)
-    var at = @load(x + 184)
+    let mut at = @load(x + 184)
     while at < end {
         let kind = @load_byte(at)
         let from = @der(at, end)
@@ -767,7 +767,7 @@ fn @is_small(from: int, small: int, length: int): bool {
 fn @certificate_may_name(signer: int, v: int): bool {
     let from = @load(signer + 200)
     let end = from + @load(signer + 208)
-    var at = from
+    let mut at = from
     if at == end { return false }
     while at < end {
         // 160 is what is allowed, and 161 what is not.
@@ -787,7 +787,7 @@ fn @certificate_names_fit(list: int, listEnd: int, isAllowed: bool, v: int): boo
     if !(if ip == 0 { @certificate_name_fits(list, listEnd, isAllowed, 130, host + 16, @load(host + 8)) } else { @certificate_name_fits(list, listEnd, isAllowed, 135, ip + 8, if @load(ip) == 2 { 4 } else { 16 }) }) { return false }
     if !@certificate_name_fits(list, listEnd, isAllowed, 164, @load(leaf + 48), @load(leaf + 56)) { return false }
     let end = @load(leaf + 184) + @load(leaf + 192)
-    var at = @load(leaf + 184)
+    let mut at = @load(leaf + 184)
     while at < end {
         let kind = @load_byte(at)
         let from = @der(at, end)
@@ -799,8 +799,8 @@ fn @certificate_names_fit(list: int, listEnd: int, isAllowed: bool, v: int): boo
 
 // One name against all rules of one kind. Rules for another kind of name do not count for it, and if there are none, all is well.
 fn @certificate_name_fits(list: int, listEnd: int, isAllowed: bool, kind: int, name: int, length: int): bool {
-    var at = list
-    var isThere = false
+    let mut at = list
+    let mut isThere = false
     // Whoever has no name at all breaks no rule about it.
     if kind == 164 && length == 2 { return true }
     while at < listEnd {
@@ -818,7 +818,7 @@ fn @certificate_name_fits(list: int, listEnd: int, isAllowed: bool, kind: int, n
             if @certificate_is_below(name, length, from, size) { return isAllowed }
         } else if kind == 135 {
             if size != 8 && size != 32 { return false }
-            var isInside = length * 2 == size
+            let mut isInside = length * 2 == size
             if isInside { for i in 0..length { if ((@load_byte(name + i) ^ @load_byte(from + i)) & @load_byte(from + length + i)) != 0 { isInside = false } } }
             if isInside { return isAllowed }
         } else if kind == 164 && isAllowed {

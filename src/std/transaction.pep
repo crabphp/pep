@@ -48,7 +48,7 @@ fn @transaction_joins(tries: int, level: int): bool {
 
 fn @transaction_joined<T, E>(work: fn(): T fails E): T fails E {
     let point = @transaction_point()
-    var isRight = false
+    let mut isRight = false
     defer { @transaction_leave(point, isRight) }
     let value = work()?
     isRight = true
@@ -97,13 +97,13 @@ fn @transaction_lends(task: int): bool {
 
 // The task whose transaction this one works in: the piece of a `mysql.transaction`, or who has begun it by hand.
 fn @transaction_root(task: int): int {
-    var root = task
+    let mut root = task
     while @load(root + 384) == 3 { root = @load(root + 296) }
     root
 }
 
 fn @transaction_take(task: int): int {
-    var from = @load(task + 296)
+    let mut from = @load(task + 296)
     while @transaction_lends(from) { from = @load(from + 296) }
     if @load(from + 168) == 0 { @mysql_unavailable()
     @mysql_stop(@word("The transaction around this `async.attempt` is over, as its connection to the database is gone.")) } // EACH: @mysql_refuse_busy(@load(from + 168))
@@ -189,7 +189,7 @@ fn @transaction_goes_on(attempt: int) {
 fn @transaction(work: int, tries: int, level: int): int {
     let place = @get(60)
     let group = @scratch(72)
-    var left = tries
+    let mut left = tries
     while true {
         @fill(group, 0, 72)
         left -= 1
@@ -286,7 +286,7 @@ fn @transaction_over(c: int) {
 
 // MySQL has refused a statement. When that was because of others, and a try is left, this does not come back.
 fn @mysql_again(c: int, packet: int) {
-    var task = @get(46)
+    let mut task = @get(46)
     let root = @transaction_root(task)
     if @load(root + 384) != 1 { return }
     let code = @mysql_code(packet)
@@ -306,9 +306,9 @@ fn @mysql_again(c: int, packet: int) {
 fn @transaction_allows(sql: int) {
     if @load(@get(46) + 384) == 0 { return }
     let end = sql + 16 + @load(sql + 8)
-    var from = sql + 16
+    let mut from = sql + 16
     while from < end && @is_blank(@load_byte(from)) { from += 1 }
-    var to = from
+    let mut to = from
     while to < end && @mysql_is_letter(@load_byte(to)) { to += 1 }
     let isRollback = @mysql_is_word(from, to - from, @word("rollback"))
     if !isRollback && !@mysql_is_word(from, to - from, @word("commit")) && !@mysql_is_word(from, to - from, @word("start")) && !@mysql_is_word(from, to - from, @word("begin")) { return }

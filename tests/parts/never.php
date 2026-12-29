@@ -13,7 +13,7 @@ $start = <<<'PEP'
     }
     struct App { name: string, stop: fn(string): never = fn(text) { say(text, 0) } }
     fn say(text: string, status: int): never {
-        var all = [text, "!"]
+        let mut all = [text, "!"]
         all.push("")
         print(all.join(""))
         program.exit(status)
@@ -38,7 +38,7 @@ modes('in every place that wants a value', $start . <<<'PEP'
     fn found(app: App, words: list<string>, i: int): string { words.get(i) ?? app.stop("nothing at {i}") }
     fn size(path: string): int { (file.size(path) catch { _ -> usage(1) }).max(0) }
     fn loop(n: int): never {
-        var i = 0
+        let mut i = 0
         while true {
             i += 1
             if i < n { continue }
@@ -46,7 +46,7 @@ modes('in every place that wants a value', $start . <<<'PEP'
         }
     }
     let app = App { name: "a" + "b" }
-    var text = first(["a" + "b", "c"])
+    let mut text = first(["a" + "b", "c"])
     text += found(app, [text], 0)
     let end: fn(int): never = loop
     print(text + sized(1)[0] + sized(5).join(","))

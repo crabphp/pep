@@ -32,7 +32,7 @@ fn work(request: http.Request): string {
     }
     if request.path == "/big" {
         let all: list<Row> = mysql.query("select id, repeat('x', ?) text from pep_rows where id <= 100", n)
-        var size = 0
+        let mut size = 0
         for row in all { size += row.text.len }
         return "{size}"
     }

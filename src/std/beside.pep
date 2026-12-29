@@ -33,7 +33,7 @@ fn http.start(handle: fn(http.Request): http.Response, settings: http.Settings =
     // Or each worker would print again what waits here.
     @flush()
     let parent = @call(39, 0, 0, 0)
-    var processes: list<int> = []
+    let mut processes: list<int> = []
     for i in 0..workers {
         let id = @http_beside(listener, @word(handle), settings, counts, i, workers, parent)
         if id < 0 { @stop(@place(@word("")), @word("Linux gives no more processes for a server, with error {-id}.")) }

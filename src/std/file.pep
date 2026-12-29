@@ -9,9 +9,9 @@ fn file.read(path: string): string fails file.Problem {
     if opened < 0 { fail file.Problem { path: path, problem: @file_problem(opened) } }
     // MOMENT: @store(@get(46) + 360, opened)
     let text = @scratch(16)
-    var length = 0
-    var step = 65536
-    var problem = 0
+    let mut length = 0
+    let mut step = 65536
+    let mut problem = 0
     // Nothing else uses scratch memory in this loop, so what comes in goes on where the last ended.
     while true {
         let to = @scratch(step)
@@ -46,10 +46,10 @@ fn file.part(path: string, from: int, length: int): string fails file.Problem {
     if opened < 0 { fail file.Problem { path: path, problem: @file_problem(opened) } }
     // MOMENT: @store(@get(46) + 360, opened)
     let text = @scratch(16)
-    var size = 0
-    var problem = 0
+    let mut size = 0
+    let mut problem = 0
     // Room only for what is there, as `length` can be anything. As in file.read it goes on where the last ended.
-    var step = 65536
+    let mut step = 65536
     // No file is that long.
     let start = from.min(4611686018427387904)
     while size < length {
@@ -101,7 +101,7 @@ fn file.replace(path: string, text: string, mode: string = "") fails file.Proble
     if opened < 0 { fail file.Problem { path: path, problem: @file_problem(opened) } }
     // fchown: who may not give it to the old owner stays the owner. fchmod
     if isThere { @syscall(93, opened, @and(@load(about + 28), 4294967295), @and(@load(about + 32), 4294967295), 0, 0, 0) }
-    var problem = if rights < 0 { 0 } else { @syscall(91, opened, rights, 0, 0, 0, 0) }
+    let mut problem = if rights < 0 { 0 } else { @syscall(91, opened, rights, 0, 0, 0, 0) }
     // A second number for the open file, as the first is closed when all is written. fsync
     let again = @syscall(32, opened, 0, 0, 0, 0, 0)
     let written = @file_fill(opened, if problem < 0 { "" } else { text })
@@ -132,7 +132,7 @@ fn file.deleteFolder(path: string) fails file.Problem {
 
 // With the folders above it. One that is there already is fine.
 fn file.makeFolder(path: string) fails file.Problem {
-    var problem = if path == "" { -2 } else { 0 }
+    let mut problem = if path == "" { -2 } else { 0 }
     for i in 1..path.len + 1 {
         // Up to each `/`, and then all of it.
         if i < path.len && @load_byte(@word(path) + 16 + i) != 47 { continue }
@@ -172,7 +172,7 @@ fn file.isLink(path: string): bool { @file_kind(6, path) == 10 }
 // How many bytes a file has.
 fn file.size(path: string): int fails file.Problem {
     let about = @scratch(144)
-    var problem = @file_call(4, path, about, 0)
+    let mut problem = @file_call(4, path, about, 0)
     if problem == 0 && @load_byte(about + 25) / 16 == 4 { problem = -21 }
     if problem < 0 { fail file.Problem { path: path, problem: @file_problem(problem) } }
     @load(about + 48)
@@ -229,7 +229,7 @@ fn file.list(path: string): list<string> fails file.Problem {
     let directory = @file_call(2, path, 589824, 0)
     if directory < 0 { fail file.Problem { path: path, problem: @file_problem(directory) } }
     // MOMENT: @store(@get(46) + 360, directory)
-    var names: list<string> = []
+    let mut names: list<string> = []
     let room = @scratch(32768)
     while true {
         // getdents64: for each its number, the next place, its own length in two bytes, its type, and its name up to a 0.
@@ -240,7 +240,7 @@ fn file.list(path: string): list<string> fails file.Problem {
             if size < 0 { fail file.Problem { path: path, problem: @file_problem(size) } }
             break
         }
-        var at = 0
+        let mut at = 0
         while at < size {
             let entry = room + at
             at += @load_byte(entry + 16) + @load_byte(entry + 17) * 256
@@ -274,7 +274,7 @@ fn file.lock(path: string) fails file.Problem {
         @stop(@place(@word("")), @word("This program has the lock on `{path}` already, and would wait for itself. Give it back with `file.unlock` first."))
     }
     // flock
-    var problem = -4
+    let mut problem = -4
     while problem == -4 { problem = @syscall(73, opened, 2, 0, 0, 0, 0) }
     let count = @load(locks)
     if problem == 0 && count == 40000 { problem = -24 }
@@ -313,7 +313,7 @@ fn @file_unlock(lock: int) { // HOLDS: @http_lets_go(lock + 32)
 // The locks of an async.attempt that is over: given back after a mistake.
 fn @file_give_back(attempt: int, isRight: bool) {
     if @get(16) == 0 { return }
-    var i = @load(@get(16)) - 1
+    let mut i = @load(@get(16)) - 1
     // From the last one on, as that takes the place of one that goes.
     while i >= 0 {
         let lock = @get(16) + 8 + i * 40
@@ -328,7 +328,7 @@ fn @file_give_back(attempt: int, isRight: bool) {
 // The locks of a request that is over, or of what it has left them to: given back, or left to `next`.
 fn @file_held_by(owner: int, next: int) {
     if @get(16) == 0 { return }
-    var i = @load(@get(16)) - 1
+    let mut i = @load(@get(16)) - 1
     while i >= 0 {
         let lock = @get(16) + 8 + i * 40
         if @load(lock + 32) == owner {
@@ -370,7 +370,7 @@ fn @file_put(path: string, text: string, how: int, mode: int): int {
     if opened < 0 { return opened }
     if mode >= 0 {
         // fchmod and ftruncate
-        var problem = @syscall(91, opened, mode, 0, 0, 0, 0)
+        let mut problem = @syscall(91, opened, mode, 0, 0, 0, 0)
         if problem == 0 { problem = @syscall(77, opened, 0, 0, 0, 0, 0) }
         if problem < 0 {
             @syscall(3, opened, 0, 0, 0, 0, 0)
@@ -383,7 +383,7 @@ fn @file_put(path: string, text: string, how: int, mode: int): int {
 // Writes all of the text and closes the file.
 fn @file_fill(opened: int, text: string): int {
     let from = @word(text) + 16
-    var at = 0
+    let mut at = 0
     while at < text.len {
         let count = @syscall(1, opened, from + at, text.len - at, 0, 0, 0)
         if count == -4 { continue }

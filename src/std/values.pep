@@ -50,7 +50,7 @@ fn @mysql_given(sql: int, all: int): int {
         let number = @load(one)
         let isList = number > 4
         let kind = if number == 0 { 84 } else { @load_byte(@word("ifbtifbt") + 15 + number) }
-        var value = if number == 0 { 0 } else { @load(one + 8) }
+        let mut value = if number == 0 { 0 } else { @load(one + 8) }
         if isList {
             let json = if number == 5 { @code(@mysql_ints) } else if number == 6 { @code(@mysql_floats) } else if number == 7 { @code(@mysql_bools) } else { @code(@mysql_texts) }
             value = @mysql_list(sql, i, value, kind, json, 0)

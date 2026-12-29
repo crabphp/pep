@@ -6,10 +6,10 @@
 // The number times itself so many times. All products are read without sign, and only the last one gets it back.
 fn @int_pow(number: int, power: int, place: int): int {
     if power < 0 { @stop(place, @word("The power of an `int` is not below 0. A fraction needs a `float`: write `x.toFloat().pow(y)`.")) }
-    var result = 1
-    var square = if number < 0 { -number } else { number }
-    var left = power
-    var isTooLarge = false
+    let mut result = 1
+    let mut square = if number < 0 { -number } else { number }
+    let mut left = power
+    let mut isTooLarge = false
     while left > 0 {
         if (left & 1) == 1 {
             if @high(result, square) != 0 { isTooLarge = true }
@@ -37,9 +37,9 @@ fn @check_base(base: int, place: int) {
 fn @int_in_base(number: int, base: int, place: int): int {
     @check_base(base, place)
     let end = @scratch(72) + 72
-    var at = end
+    let mut at = end
     // Below 0, as the smallest int has no counterpart above it.
-    var rest = if number < 0 { number } else { -number }
+    let mut rest = if number < 0 { number } else { -number }
     while true {
         at -= 1
         let digit = -(rest % base)
@@ -58,13 +58,13 @@ fn @int_in_base(number: int, base: int, place: int): int {
 fn @to_int_in_base(text: int, base: int, place: int): int {
     @check_base(base, place)
     let end = text + 16 + @load(text + 8)
-    var at = text + 16
+    let mut at = text + 16
     let isNegative = at < end && @load_byte(at) == 45
     if isNegative { at += 1 }
     if at == end { return 0 }
     let smallest = 0x8000000000000000
     let most = smallest / base
-    var value = 0
+    let mut value = 0
     while at < end {
         // A large letter is a small one without this bit, and no digit is.
         let byte = @load_byte(at)
@@ -192,8 +192,8 @@ fn @logarithm(bits: int, ofTwo: int, ofE: int): int {
     let sign = if two < 0 || (two == 0 && isBelow) { 0x8000000000000000 } else { 0 }
     let times = if two < 0 { -two } else { two }
     // In units of 2^-63.
-    var high = @high(times, ofTwo)
-    var low = times * ofTwo
+    let mut high = @high(times, ofTwo)
+    let mut low = times * ofTwo
     let over = @from_one(number, isBelow)
     if over != 0 {
         let by = @get(31)
@@ -283,10 +283,10 @@ fn @long_log2(number: int, isBelow: bool, two: int, isLess: bool): int {
     let sLow = @divide(-(s * under), 0, under)
     // s^2 / 3 with all bits, and then the rest of the sum, which is 200 times smaller.
     let square = @long_product(s, sLow, s, sLow)
-    var third = @divide(0, square, 3)
-    var thirdLow = @divide(square - third * 3, @get(31), 3)
-    var sum = 0
-    var sumLow = 0
+    let mut third = @divide(0, square, 3)
+    let mut thirdLow = @divide(square - third * 3, @get(31), 3)
+    let mut sum = 0
+    let mut sumLow = 0
     if by < 32 {
         let z = @shift_right(square, by * 2)
         let rest = @high(@high(square, square), 0x3333333333333333 + @high(z, 0x2492492492492492 + @high(z, 0x1c71c71c71c71c71 + @high(z, 0x1745d1745d1745d1 + @high(z,
@@ -306,9 +306,9 @@ fn @long_log2(number: int, isBelow: bool, two: int, isLess: bool): int {
     let allLow = halfLow + @get(31)
     let all = half + more + if @is_below(allLow, halfLow) { 1 } else { 0 }
     // From the logarithm to base e to that to base 2.
-    var high = @long_product(all, allLow, 0xb8aa3b295c17f0bb, 0xbe87fed0691d3e88)
-    var low = @get(31)
-    var at = 2 - by
+    let mut high = @long_product(all, allLow, 0xb8aa3b295c17f0bb, 0xbe87fed0691d3e88)
+    let mut low = @get(31)
+    let mut at = 2 - by
     if two != 0 {
         let less = by + 8
         low = (high << (64 - less)) | @shift_right(low, less)
@@ -347,9 +347,9 @@ fn @from_quarter(size: int): int {
     let more = @high(number, second) + if @is_below(low, carried) { 1 } else { 0 }
     let middle = number * first + more
     let high = @high(number, first) + if @is_below(middle, more) { 1 } else { 0 }
-    var part = if isLarge { @shifted(middle, low, 2) } else { @shifted(high, middle, exponent + 1) }
-    var quarters = @get(31)
-    var partLow = if isLarge { low << 2 } else { @shifted(middle, low, exponent + 1) }
+    let mut part = if isLarge { @shifted(middle, low, 2) } else { @shifted(high, middle, exponent + 1) }
+    let mut quarters = @get(31)
+    let mut partLow = if isLarge { low << 2 } else { @shifted(middle, low, exponent + 1) }
     let isOver = part < 0
     if isOver {
         quarters += 1
@@ -367,7 +367,7 @@ fn @from_quarter(size: int): int {
 // 64 of the bits of 2 / pi, from this one on. In front are four zeros. The largest float needs 1154 of them.
 fn @bits_of_angle(from: int): int {
     let digits = @word("0a2f9836e4e441529fc2757d1f534ddc0db6295993c439041fe5163abdebbc561b7246e3a424dd2e006492eea09d1921cfe1deb1cb129a73ee88235f52ebb4484e99c7026b45f7e413991d639835339f49c845f8bbdf9283b1ff897ffde05980fef2f118b5a0a6d1f6d367ecf27cb09b74f463f669e5fea2d7527bac7ebe5f17b3d0739f78a5292ea6bfb5fb11f8d5d0856033046fc7b6babf0c") + 16 + (from >> 2)
-    var bits = 0
+    let mut bits = 0
     for i in 0..16 { bits = (bits << 4) | @angle_digit(@load_byte(digits + i)) }
     let more = from & 3
     if more == 0 { bits } else { (bits << more) | (@angle_digit(@load_byte(digits + 16)) >> (4 - more)) }
@@ -431,8 +431,8 @@ fn @float_tan(bits: int): int {
     let sign = (bits & 0x8000000000000000) ^ (found << 63)
     let cosine = @cosine(number, found >> 3)
     let cosineAt = @get(31)
-    var sine = @sine(number, found >> 3)
-    var sineAt = found >> 3
+    let mut sine = @sine(number, found >> 3)
+    let mut sineAt = found >> 3
     if sine > 0 {
         sine <<= 1
         sineAt -= 1
@@ -460,13 +460,13 @@ fn @float_atan2(y: int, x: int): int {
     if up == inf { return sign | if x < 0 { 0x4002d97c7f3321d2 } else { 0x3fe921fb54442d18 } }
     let isSteep = up > side
     let large = @wide(if isSteep { up } else { side })
-    var at = @get(31)
-    var small = @wide(if isSteep { side } else { up })
+    let mut at = @get(31)
+    let mut small = @wide(if isSteep { side } else { up })
     at = @get(31) - at
-    var under = large
+    let mut under = large
     // Times 2^62, as all angles that are added up here.
-    var angle = 0
-    var isLess = false
+    let mut angle = 0
+    let mut isLess = false
     if at > -3 {
         // Not a bit is lost: the last eleven are always 0.
         let a = @shift_right(small, 4 - at)
@@ -488,7 +488,7 @@ fn @float_atan2(y: int, x: int): int {
             }
         }
     }
-    var more = 0
+    let mut more = 0
     if small != 0 {
         let ratio = @divide(@shift_right(small, 1), 0, under)
         let z = @square(ratio, at)
@@ -515,8 +515,8 @@ fn @float_remainder(x: int, y: int, place: int): int {
     let sign = x & 0x8000000000000000
     let divisor = @wide(by)
     let at = @get(31)
-    var rest = @wide(size)
-    var left = @get(31) - at
+    let mut rest = @wide(size)
+    let mut left = @get(31) - at
     if !@is_below(rest, divisor) { rest -= divisor }
     while left > 0 && rest != 0 {
         let step = if left > 63 { 63 } else { left }
@@ -543,7 +543,7 @@ fn @float_format(bits: int, digits: int, place: int): int {
     let zeros = if count > digits { 0 } else { digits + 1 - count }
     let new = @scratch(16 + 2 + zeros + count)
     @store(new, 0)
-    var to = new + 16
+    let mut to = new + 16
     if isBelow {
         @store_byte(to, 45)
         to += 1
@@ -565,7 +565,7 @@ fn @float_format(bits: int, digits: int, place: int): int {
 fn @float_rounded(value: float, digits: int): int {
     @set(32, 1000000000000000)
     // Up to 10^22 each is exact.
-    var ten = 1.0
+    let mut ten = 1.0
     if digits < 23 {
         for i in 0..digits { ten *= 10.0 }
     } else {
@@ -573,7 +573,7 @@ fn @float_rounded(value: float, digits: int): int {
         ten = @value(@float_near(1, digits) + @get(31) + if digits == 23 { 1 } else { 0 })
     }
     // Cutting can give one too few, as the product is rounded. Then the way back shows it.
-    var whole = (value * ten).floor()
+    let mut whole = (value * ten).floor()
     if digits == 0 && whole == value {
         if whole < 1e15 { @set(32, whole.toInt()) }
         return @word(value)
@@ -606,11 +606,11 @@ fn @float_digits_to(bits: int, digits: int): int {
     @copy(new + 17, all + 16, if kept < count { kept } else { count })
     if kept < count {
         let next = @load_byte(all + 16 + kept)
-        var isMore = next > 53 || (next == 53 && (@load_byte(new + 16 + kept) & 1) == 1)
+        let mut isMore = next > 53 || (next == 53 && (@load_byte(new + 16 + kept) & 1) == 1)
         if next == 53 {
             for i in kept + 1..count { if @load_byte(all + 16 + i) != 48 { isMore = true } }
         }
-        var at = new + 16 + kept
+        let mut at = new + 16 + kept
         while isMore {
             let digit = @load_byte(at)
             isMore = digit == 57

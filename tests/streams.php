@@ -11,7 +11,7 @@ $source = <<<'PEP'
     // Middleware: it changes a response as any other.
     fn marked(next: fn(http.Request): http.Response): fn(http.Request): http.Response {
         fn(request) {
-            var response = next(request)
+            let mut response = next(request)
             response.headers.push(http.Header { name: "X-Marked", value: "{response.body.len}" })
             if request.query.endsWith("copy") { response = http.Response { ...response, status: 203 } }
             if request.query.endsWith("other") { response = http.Response { ...response, body: "other" } }
@@ -51,9 +51,9 @@ $source = <<<'PEP'
             "/nothing" -> http.Response { ...made([5]), status: 204 }
             "/own" -> http.stream(["Transfer-Encoding": "chunked"], fn(send) { send("a") })
             "/lines" -> http.stream([], fn(send) { for i in 0..numbers[0] { send("line {i}\n") } })
-            // What each round makes is as large as what it sends, and in a var too.
+            // What each round makes is as large as what it sends, and in a let mut too.
             "/rounds" -> http.stream([], fn(send) {
-                var last = ""
+                let mut last = ""
                 for i in 0..numbers[0] {
                     last = bytes(100000) + "{i}"
                     let all = last.split("\n")
@@ -117,7 +117,7 @@ $source = <<<'PEP'
                 send("second")
             })
             "/events" -> http.stream(["Content-Type": "text/event-stream"], fn(send) {
-                var i = 0
+                let mut i = 0
                 while !program.stopping() {
                     send("data: {i}\n\n")
                     i += 1

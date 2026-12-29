@@ -161,7 +161,7 @@ fn @http_start_new(listener: int, memory: int) {
     if @load(memory + 520) != 0 { @call(62, @load(memory + 520), 9, 0) }
     @store(memory + 520, 0)
     let start = memory + 1024 + @load(memory + 568) * 8
-    var place = 0
+    let mut place = 0
     for i in 0..64 { if @load(start + i * 8) == 0 { place = start + i * 8 } }
     if place == 0 {
         print("Too many old versions still work, so no new one starts.")
@@ -182,7 +182,7 @@ fn @http_start_new(listener: int, memory: int) {
     @call(72, listener, 2, 0)
     @syscall(14, 2, memory + 560, 0, 8, 0, 0)
     let first = @get(9) + 16 + @load(@get(9)) * 8
-    var count = 0
+    let mut count = 0
     while @load(first + count * 8) != 0 { count += 1 }
     let around = @scratch(count * 8 + 16)
     let said = @word("PEP_LISTENER={parent} {listener}")
@@ -192,7 +192,7 @@ fn @http_start_new(listener: int, memory: int) {
     @store(around, given)
     @copy(around + 8, first, count * 8 + 8)
     // Behind the environment Linux says more in pairs: 31 is the path that this program was started with.
-    var at = first + count * 8 + 8
+    let mut at = first + count * 8 + 8
     while @load(at) != 0 && @load(at) != 31 { at += 16 }
     let path = @load(at + 8)
     // execve, which comes back only when it did not work.
@@ -207,7 +207,7 @@ fn @http_start_new(listener: int, memory: int) {
 // another address.
 fn @http_given(place: int): int {
     let name = @word("PEP_LISTENER=")
-    var at = @get(9) + 16 + @load(@get(9)) * 8
+    let mut at = @get(9) + 16 + @load(@get(9)) * 8
     while @load(at) != 0 && @equal(@load(at), name + 16, 13) == 0 { at += 8 }
     if @load(at) == 0 { return 0 }
     let from = @load(at) + 13
@@ -221,7 +221,7 @@ fn @http_given(place: int): int {
     // getsockname
     if listener < 0 || @call(51, listener, memory, memory + 16) < 0 { return 0 }
     // The port comes first there, and then the address.
-    var bound = 0
+    let mut bound = 0
     for i in [4, 5, 6, 7, 2, 3] { bound = bound * 256 + @load_byte(memory + i) }
     // One that takes any port goes on with that.
     if bound != place && (place % 65536 != 0 || bound / 65536 != place / 65536) { return -1 }

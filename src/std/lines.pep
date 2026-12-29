@@ -13,7 +13,7 @@ struct file.Reader { id: int }
 fn file.open(path: string): file.Reader fails file.Problem {
     @room(16384)
     // open: to read, and closed when another program starts.
-    var opened = @file_call(2, path, 524288, 0)
+    let mut opened = @file_call(2, path, 524288, 0)
     if opened == 0 {
         // This program was started without standard input. That number stays free, as it means a reader that is closed. fcntl:
         // the next one from 3 on.
@@ -65,7 +65,7 @@ fn @lines_close(opened: int) {
 
 // The files of an async.attempt that is over: closed after a mistake. Linux gives the lowest numbers first, so they come soon.
 fn @lines_give_back(attempt: int, isRight: bool) {
-    var opened = 1
+    let mut opened = 1
     while @load(attempt + 32) > 0 && @get(15) != 0 && opened < 1048576 {
         let place = @get(15) + opened * 64
         if @load(place) != 0 && @load(place + 48) == attempt {
@@ -78,7 +78,7 @@ fn @lines_give_back(attempt: int, isRight: bool) {
 
 // The files of a request that is over, or of what it has left them to: closed, or left to `next`.
 fn @lines_held_by(owner: int, next: int) {
-    var opened = 1
+    let mut opened = 1
     while @load(owner + 496) > 0 && @get(15) != 0 && opened < 1048576 {
         let place = @get(15) + opened * 64
         if @load(place) != 0 && @load(place + 56) == owner {
@@ -133,7 +133,7 @@ fn @lines_more(opened: int): int {
     }
     // Who is to answer has to see the question first.
     if opened == 0 { @flush() }
-    var count = -4
+    let mut count = -4
     while count == -4 || count == -11 {
         // Reading never waits when whoever started this program has said so. // ASYNC: if count == -11 { @async_watch(opened) }
         if count == -11 { @wait_for(opened, 0, 3600) }
@@ -146,7 +146,7 @@ fn @lines_more(opened: int): int {
 fn @lines_next(opened: int): string? {
     let place = @get(15) + opened * 64
     // How much of the line was looked at already.
-    var seen = 0
+    let mut seen = 0
     while true {
         let from = @load(place + 8) + @load(place + 24)
         let length = @load(place + 32) - @load(place + 24)

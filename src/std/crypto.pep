@@ -74,7 +74,7 @@ fn crypto.sign(text: string, key: string): string {
 // Whether two texts are the same, in a time that does not tell how much of them is.
 fn crypto.same(a: string, b: string): bool {
     if a.len != b.len { return false }
-    var difference = 0
+    let mut difference = 0
     for i in 0..a.len { difference = @or(difference, @xor(@load_byte(@word(a) + 16 + i), @load_byte(@word(b) + 16 + i))) }
     difference == 0
 }
@@ -113,9 +113,9 @@ fn @bcrypt(password: string, like: string): string {
     // The password and a zero, again and again, as 18 words.
     let key = @scratch(144)
     let length = password.len + 1
-    var at = 0
+    let mut at = 0
     for i in 0..18 {
-        var word = 0
+        let mut word = 0
         for j in 0..4 {
             word = word * 256 + if at < length - 1 { @load_byte(@word(password) + 16 + at) } else { 0 }
             at += 1
@@ -163,7 +163,7 @@ fn @bcrypt_mix(state: int, key: int, salt: int) {
     let pair = @scratch(16)
     @store(pair, 0)
     @store(pair + 8, 0)
-    var at = 0
+    let mut at = 0
     while at < 1042 {
         let half = at / 2 % 2 * 16
         @store(pair, @xor(@load(pair), @load(salt + half)))
@@ -177,9 +177,9 @@ fn @bcrypt_mix(state: int, key: int, salt: int) {
 
 // Blowfish itself, for two words. Two of its 16 rounds at a time, so that they need not change places.
 fn @bcrypt_lock(state: int, pair: int) {
-    var left = @load(pair)
-    var right = @load(pair + 8)
-    var place = state
+    let mut left = @load(pair)
+    let mut right = @load(pair + 8)
+    let mut place = state
     let end = state + 128
     while place < end {
         left = @xor(left, @load(place))

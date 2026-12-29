@@ -862,14 +862,14 @@ limit()
 limit
 greeting.push("a")
 ----
-4:1 `limit` is a constant, and never changes. Only a `var` can.
-Write: var other = limit
-5:1 `limit` is a constant, and never changes. Only a `var` can.
-Write: var other = limit
-6:1 `greeting` is a constant, and never changes. Only a `var` can.
-Write: var other = greeting
-7:10 `on` is a constant, and never changes. Only a `var` can.
-Write: var other = on
+4:1 `limit` is a constant, and never changes. Only a `let mut` can.
+Write: let mut other = limit
+5:1 `limit` is a constant, and never changes. Only a `let mut` can.
+Write: let mut other = limit
+6:1 `greeting` is a constant, and never changes. Only a `let mut` can.
+Write: let mut other = greeting
+7:10 `on` is a constant, and never changes. Only a `let mut` can.
+Write: let mut other = on
 8:1 `limit` is a constant, and only a function is called. Remove the `( )`.
 Write: limit
 9:1 This value is not used. Put it in a variable, show it with `print`, or remove it.
@@ -1228,7 +1228,7 @@ print(order.user)
 2:22 There is no type `Usr`.
 ====
 # Values that nothing uses.
-var total = 5
+let mut total = 5
 total == 6
 total + 1
 fn small(n: int): int {
@@ -1244,15 +1244,15 @@ Write: return n
 ====
 # Smaller habits.
 let name: string
-var names: list<string>
-var count
+let mut names: list<string>
+let mut count
 ----
 1:17 A variable needs a value from the start.
 Write: let name: string = ""
-2:24 A variable needs a value from the start.
-Write: var names: list<string> = []
-3:10 A variable needs a value from the start.
-Write: var count = ...
+2:28 A variable needs a value from the start.
+Write: let mut names: list<string> = []
+3:14 A variable needs a value from the start.
+Write: let mut count = ...
 ====
 # What can change was once a `var`.
 var count = 5
@@ -1411,7 +1411,7 @@ Write: day
 ====
 let day = 86400
 let name = "Dau"
-var count = 5
+let mut count = 5
 let all = [1]
 fn f(): int { day }
 fn g(): string { name }
@@ -2124,7 +2124,7 @@ print(save(page))
 8:7 `save` does not work with `T` as `Page<fn(int): int>`. In line 4: `Page<fn(int): int>` has a function in it, which is code and nothing to write down. Leave it out, in a struct of its own.
 ====
 fn count<K>(words: list<K>): int {
-    var all: map<K, int> = []
+    let mut all: map<K, int> = []
     for word in words { all[word] = 1 }
     all.len
 }
@@ -2546,7 +2546,7 @@ Write: note: string?
 Write: let other = json.changed(c.note, "a")
 ====
 # A statement is only what the source says: `mysql.Sql`.
-var where = "user_id = ?"
+let mut where = "user_id = ?"
 where += " and state = ?"
 let values: list<mysql.Value> = [1, "a"]
 let ids: list<int> = mysql.query("select id from links where " + where, values)
@@ -2561,9 +2561,9 @@ mysql.run("delete from links limit " + 5)?
 mysql.run(5)?
 ----
 4:66 `where` is a `string`, which can be anything, and a statement is only what the source says. Give `where` the type `mysql.Sql` in line 1. If it is a value, write `?` and give it after the statement.
-Write: var where: mysql.Sql = "user_id = ?"
+Write: let mut where: mysql.Sql = "user_id = ?"
 5:64 `where` is a `string`, which can be anything, and a statement is only what the source says. Give `where` the type `mysql.Sql` in line 1. If it is a value, write `?` and give it after the statement.
-Write: var where: mysql.Sql = "user_id = ?"
+Write: let mut where: mysql.Sql = "user_id = ?"
 7:35 `all` is a `string`, which can be anything, and a statement is only what the source says. Give `all` the type `mysql.Sql` in line 6. If it is a value, write `?` and give it after the statement.
 Write: let all: mysql.Sql = "select id from links"
 9:35 Values do not go into the text of a statement. Write `?` for each, and give them after it. A part that is no value, such as what to sort by, is chosen with `match` between texts, as a `mysql.Sql`.
@@ -2585,7 +2585,7 @@ fn rows(sql: string, filter: Filter, conditions: list<string>): list<int> {
     let e: list<int> = mysql.query(order(sql))
     let f: list<int> = mysql.query("select id from a order by {order(sql)}")
     let g: list<int> = mysql.query(conditions.join(" and "))
-    var some: list<string> = []
+    let mut some: list<string> = []
     let h: list<int> = mysql.query("select id from a where " + some.join(" and "))
     let i: list<int> = mysql.query("select id from a order by {filter.by}")
     for one in conditions { mysql.run(one)? }
@@ -2607,7 +2607,7 @@ Write: mysql.query("... where id = ?", id)
 10:47 This is a `string`, which can be anything, and a statement is only what the source says. Give `conditions` the type `list<mysql.Sql>` in line 3.
 Write: conditions: list<mysql.Sql>
 12:69 This is a `string`, which can be anything, and a statement is only what the source says. Give `some` the type `list<mysql.Sql>` in line 11.
-Write: var some: list<mysql.Sql> = []
+Write: let mut some: list<mysql.Sql> = []
 13:71 This may be missing: it is a `mysql.Sql?`. Use `if let`, or give another value with `??`.
 Write: if let value = filter.by {
 14:39 `one` is a `string`, which can be anything, and a statement is only what the source says. Choose between texts with `if` or `match`. For a statement from a file of your own there is `mysql.raw`, and whoever writes that answers for what is in it.
@@ -2621,7 +2621,7 @@ let d = if sort == "new" { where } else { "b = ?" }
 let e = match sort { "new" -> where, _ -> "b = ?" }
 let f = ["b = ?", where]
 let g = where == sort
-var h: mysql.Sql = "a"
+let mut h: mysql.Sql = "a"
 h += sort
 h += 5
 let i: string = "ran " + where
@@ -2697,7 +2697,7 @@ Write: Bad -> ...
 ====
 # Lists of several types for MySQL.
 let ids = [1, 2]
-var values: list<mysql.Value> = []
+let mut values: list<mysql.Value> = []
 values.push(ids.map(fn(x): mysql.Value { x }))
 let more = ids.map(fn(x): mysql.Value { x + 1 })
 values.push(more)
@@ -2896,8 +2896,8 @@ let later = 1
 let a = 1
 defer { a = 2 }
 ----
-2:9 `a` cannot change. Only a `var` can.
-Write: var a = ...
+2:9 `a` cannot change. Only a `let mut` can.
+Write: let mut a = ...
 ====
 defer print("bye")
 ----
@@ -3689,12 +3689,12 @@ Write: file.finish(out)?
 ====
 # The last line of a transaction, where a failure is only handled: no arm gives anything, or one gives a value.
 error Lost
-var count = 0
+let mut count = 0
 fn note() { print(1) }
 fn find(): int fails Lost { fail Lost }
 mysql.transaction(fn() { mysql.run("insert into a values (1)") catch { mysql.Duplicate -> note() } })
 mysql.transaction(fn() {
-    var tries = 0
+    let mut tries = 0
     if count == 0 { mysql.run("insert into a values (1)") catch { mysql.Duplicate -> { tries += 1 } } }
     mysql.run("insert into a values (1)") catch { mysql.Duplicate -> { tries += 1 } }
 })
@@ -3800,7 +3800,7 @@ fn f(t: string): int fails json.Invalid {
     fields.seats
 }
 fn g(t: string): string {
-    var one = body(t) catch { _ -> return "" }
+    let mut one = body(t) catch { _ -> return "" }
     one.seats
 }
 fn h(t: string) {
@@ -3808,8 +3808,8 @@ fn h(t: string) {
 }
 let x = if true { json.read("1")? } else { json.read("2")? }
 let y = body("1")?.name
-var best = none
-var all = []
+let mut best = none
+let mut all = []
 let m = match 1 { 1 -> 1, _ -> 2.0 }
 let long = body("a text that is far too long to be shown in what a message says")?
 fn i(l: array, m: dict<int>, h: hash) {}
@@ -3817,8 +3817,8 @@ fn j(l: map<string>) {}
 ----
 5:18 Nothing here says what `T` of `body` is. Write the type on the `let`.
 Write: let fields: Body = body(t)?
-10:15 Nothing here says what `T` of `body` is. Write the type on the `let`.
-Write: var one: ... = body(t) catch { ... }
+10:19 Nothing here says what `T` of `body` is. Write the type on the `let`.
+Write: let mut one: ... = body(t) catch { ... }
 14:15 `json.read` has to know what to give. Write the type.
 Write: let one: ... = json.read(t)?
 16:19 `json.read` has to know what to give. Write the type.
@@ -3827,10 +3827,10 @@ Write: let x: ... = if ... {
 Write: let x: ... = if ... {
 17:9 Nothing here says what `T` of `body` is. Write the type on the `let`.
 Write: let value: ... = body(...)?
-18:12 `none` alone does not tell what is missing. Write the type.
-Write: var best: ...? = none
-19:11 An empty list or map does not tell what goes in it. Write the type.
-Write: var all: list<...> = []
+18:16 `none` alone does not tell what is missing. Write the type.
+Write: let mut best: ...? = none
+19:15 An empty list or map does not tell what goes in it. Write the type.
+Write: let mut all: list<...> = []
 20:27 This arm gives a `float`, and those before it an `int`.
 Write: let m: float = match ... {
 21:12 Nothing here says what `T` of `body` is. Write the type on the `let`.

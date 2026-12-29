@@ -23,7 +23,7 @@ foreach ([
     'print(-0)' => "0\n",
     // The end of a type and the `=` behind it are one sign: `>=`, `>>=` or `>>`.
     "struct A { a: map<string, list<int>>=[], b: list<int>=[1], c: list<list<list<int>>>=[], d: list<list<int>>?=none }\nlet a = A {}\nprint(a.a.len + a.b[0] + a.c.len)\nprint(a.d == none)" => "1\ntrue\n",
-    "fn f(a: map<string, list<int>>=[\"a\": [1, 2]], b: list<string>=[\"b\"], c: int=5): int { a.len + b.len + c }\nlet m: map<string, list<int>>=[\"b\": [3]]\nvar l: list<int>=[7, 8]\nl[0] >>=1\nprint(f() + m.len * 10 + l[0] * 100)\nprint(l[1] >= 8 && 9>=l[1])" => "317\ntrue\n",
+    "fn f(a: map<string, list<int>>=[\"a\": [1, 2]], b: list<string>=[\"b\"], c: int=5): int { a.len + b.len + c }\nlet m: map<string, list<int>>=[\"b\": [3]]\nlet mut l: list<int>=[7, 8]\nl[0] >>=1\nprint(f() + m.len * 10 + l[0] * 100)\nprint(l[1] >= 8 && 9>=l[1])" => "317\ntrue\n",
     "type Work<T, E>=fn(T): T fails E\nlet w: Work<int>=fn(x) { x + 1 }\nprint(w(1))" => "2\n",
     // A line that starts with `catch` goes on with the one before it.
     "error E\nfn f(n: int): int fails E {\n if n == 0 { fail E }\n n\n}\nlet a = f(0)\n\n  // why\n  catch { E -> 5 }\nprint(a)\nf(0)\ncatch { E -> print(6) }\nfn g(): int {\n f(0)\n  catch { _ -> 7 }\n}\nprint(g() + f(0)\n catch { _ -> 1 })\nprint(match 1 {\n 1 -> f(0)\n   catch { _ -> 8 }\n _ -> 0\n})" => "5\n6\n8\n8\n",
@@ -34,17 +34,17 @@ foreach ([
     "print(\n  1\n  + 2\n)\n" => "3\n",
     "// note\n\nprint(1) // one\r\nprint(2)" => "1\n2\n",
     '' => '',
-    "let a = 2\nvar b: int = a\nb += 3\nb -= 1\nb *= 5\nb /= 3\nb %= 4\nprint(b)" => "2\n",
+    "let a = 2\nlet mut b: int = a\nb += 3\nb -= 1\nb *= 5\nb /= 3\nb %= 4\nprint(b)" => "2\n",
     "print(true)\nprint(!true)\nprint(1 < 2 && 2 <= 2)\nprint(1 > 2 || 2 >= 3)\nprint(true == false)\nprint(true != false)" => "true\nfalse\ntrue\nfalse\nfalse\ntrue\n",
     "fn t(n: int): bool {\n print(n)\n true }\nprint(false && t(1))\nprint(true || t(2))\nprint(t(3) && !t(4))" => "false\ntrue\n3\n4\nfalse\n",
-    "var x = 1\nprint(x + if true { x = 10\n x } else { 0 })\nprint(x)" => "11\n10\n",
-    "fn add(a: int, b: int): int { a * 100 + b }\nvar x = 1\nprint(add(x, if x == 1 { x = 7\n x } else { 0 }))" => "107\n",
-    "var x = 1\nx += if true { x = 50\n 2 } else { 0 }\nprint(x)" => "3\n",
-    "var x = 5\nx = if x == 5 { x + 1 } else { x }\nprint(x)" => "6\n",
+    "let mut x = 1\nprint(x + if true { x = 10\n x } else { 0 })\nprint(x)" => "11\n10\n",
+    "fn add(a: int, b: int): int { a * 100 + b }\nlet mut x = 1\nprint(add(x, if x == 1 { x = 7\n x } else { 0 }))" => "107\n",
+    "let mut x = 1\nx += if true { x = 50\n 2 } else { 0 }\nprint(x)" => "3\n",
+    "let mut x = 5\nx = if x == 5 { x + 1 } else { x }\nprint(x)" => "6\n",
     "for i in 0..3 { for j in i..3 { if j == 1 { continue }\n print(i * 10 + j) } }" => "0\n2\n12\n22\n",
     "let a = 1 == 2\nif a { print(1) }\nprint(a)" => "false\n",
     "for i in 5..2 { print(i) }\nfor i in 9223372036854775806..9223372036854775807 { print(i) }" => "9223372036854775806\n",
-    "var n = 3\nfor i in 0..n { n = 10\n print(i) }" => "0\n1\n2\n",
+    "let mut n = 3\nfor i in 0..n { n = 10\n print(i) }" => "0\n1\n2\n",
     // `mut` is a word only between `let` and a name. Anywhere else it is a name like any other.
     "let mut a = 1\na += 1\nlet mut b: list<int> = [a]\nb.push(3)\nprint(a + b.len)" => "4\n",
     "let mut = 1\nprint(mut)" => "1\n",
@@ -54,7 +54,7 @@ foreach ([
     "struct S { mut: int }\nfn mut(mut: int): S { S { mut } }\nlet mut s = mut(2)\ns.mut += 1\nprint(s.mut)\nfor mut in 0..1 { print(mut) }\nif let mut = [7].first() { print(mut) }" => "3\n0\n7\n",
     // A range as a value is a list.
     "let n = 3\nfn count(all: list<int>): int { all.len }\nprint(json.write(0..n) + json.write((1..n + 1).map(fn(i) { i * i })) + json.write(-2..1))\nprint(count(5..2) + count(3..3) + count(-2..2))\nprint((0..2) == [0, 1])" => "[0,1,2][1,4,9][-2,-1,0]\n4\ntrue\n",
-    "var a = 0..2\nlet b = a\na.push(9)\na += 5..7\nlet c: list<list<int>> = [a, 0..1, b, 7..7]\nprint(json.write(c))\nfor i in (0..2) { print(i) }" => "[[0,1,9,5,6],[0],[0,1],[]]\n0\n1\n",
+    "let mut a = 0..2\nlet b = a\na.push(9)\na += 5..7\nlet c: list<list<int>> = [a, 0..1, b, 7..7]\nprint(json.write(c))\nfor i in (0..2) { print(i) }" => "[[0,1,9,5,6],[0],[0,1],[]]\n0\n1\n",
     // The range is the last to be worked out, so without parentheses `??` is about its start.
     "let a: int? = none\nlet b: list<int>? = none\nfor i in a ?? 1..3 { print(i) }\nprint((b ?? (4..6)).sum())\nprint((9223372036854775806..9223372036854775807)[0])" => "1\n2\n9\n9223372036854775806\n",
     "print(json.write(async.map(0..5, fn(i) { i * 10 })))\nprint((0..\n 1000000).sum())" => "[0,10,20,30,40]\n499999500000\n",
@@ -80,7 +80,7 @@ foreach ([
     'print(-9223372036854775808 / -1)' => ['', "test.pep:1:28  This result does not fit in an int.\n", 1],
     'print(-(-9223372036854775808))' => ['', "test.pep:1:7  This result does not fit in an int.\n", 1],
     "fn f(n: int): int { f(n + 1) + 1 }\nprint(1)\nprint(f(0))" => ["1\n", "test.pep:1:4  Too many calls inside each other.\n", 1],
-    "var x = 9223372036854775807\nx += 1" => ['', "test.pep:2:1  This result does not fit in an int.\n", 1],
+    "let mut x = 9223372036854775807\nx += 1" => ['', "test.pep:2:1  This result does not fit in an int.\n", 1],
     'print(4294967296 * 4294967296)' => ['', "test.pep:1:18  This result does not fit in an int.\n", 1],
 ] as $source => $expected) {
     same($source, $expected, program($source));
@@ -121,8 +121,8 @@ foreach ([
     "let n = 5\nprint(\"a\" + n)" => [[2, 13, '`+` joins two texts, and this is an `int`.', '"{n}"']],
     'let a = []' => [[1, 9, 'An empty list or map does not tell what goes in it. Write the type.', 'let a: list<...> = []']],
     'let a = [1, true]' => [[1, 13, 'This list has an `int` in it, and this is a `bool`.', null]],
-    "let a = [1]\na.push(2)" => [[2, 1, '`a` cannot change. Only a `var` can.', 'var a = ...']],
-    "let a = [1]\na[0] = 2" => [[2, 1, '`a` cannot change. Only a `var` can.', 'var a = ...']],
+    "let a = [1]\na.push(2)" => [[2, 1, '`a` cannot change. Only a `let mut` can.', 'let mut a = ...']],
+    "let a = [1]\na[0] = 2" => [[2, 1, '`a` cannot change. Only a `let mut` can.', 'let mut a = ...']],
     'print([1])' => [[1, 7, '`print` can show `string`, `int`, `float`, `bool` and an enum without data, and this is a `list<int>`.', null]],
     'print("a".length)' => [[1, 11, 'A `string` has no `length`.', 'len']],
     "error E1\ntype Errs = E1\ntype Id<T> = T\nconst x: Id<fn(): int fails Errs> = 5" => [[4, 10, 'A constant is an `int`, a `float`, a `bool` or a `string`. Let a function give any other value.', null]],
@@ -130,9 +130,9 @@ foreach ([
     "type MyInt = int\ntype Id<T> = T\nconst x: Id<fn(): MyInt> = 5" => [[3, 10, 'A constant is an `int`, a `float`, a `bool` or a `string`. Let a function give any other value.', null]],
     "fn id<T>(v: T): T { v }\nlet x: int? = 5\nlet y: int = id(x)\nprint(y)" => [[3, 17, '`id` needs an `int`, and this is an `int?`.', 'x ?? ...']],
     "struct B<X, Y> { next: B<X, X>, x: X, y: Y }\nprint(1)" => [[1, 8, '`B` contains itself, without end. Put it in a list, or let it be missing with `?`.', 'list<B<X, Y>>']],
-    "var b: bool? = none\nb += true" => [[2, 1, '`+=` works on `int` and `float`, and `b` is a `bool?`.', null]],
-    "var s: string? = none\ns -= \"a\"" => [[2, 1, '`-=` works on `int` and `float`, and `s` is a `string?`.', null]],
-    "var n: int? = none\nn += 1" => [[2, 1, '`n` may be missing. Say what it starts from.', '(n ?? 0) += ...']],
+    "let mut b: bool? = none\nb += true" => [[2, 1, '`+=` works on `int` and `float`, and `b` is a `bool?`.', null]],
+    "let mut s: string? = none\ns -= \"a\"" => [[2, 1, '`-=` works on `int` and `float`, and `s` is a `string?`.', null]],
+    "let mut n: int? = none\nn += 1" => [[2, 1, '`n` may be missing. Say what it starts from.', '(n ?? 0) += ...']],
     "let xs = [1, 2]\nprint(xs.toString())" => [[2, 10, 'A `list<int>` has no `toString(...)`.', null]],
     "let m = [\"a\": \"b\"]\nprint(m.sum())" => [[2, 9, 'A `map<string, string>` has no `sum(...)`.', null]],
     "struct S { n: int }\nlet xs = [S { n: 1 }]\nprint(xs.distinct().len)" => [[3, 10, 'A `list<S>` has no `distinct(...)`.', null]],
@@ -190,23 +190,23 @@ struct B { a: A }' => [[1, 8, '`A` contains itself, without end. Put it in a lis
     'struct user { }' => [[1, 8, 'The name of a struct starts with a capital.', 'struct User {']],
     'let Name = 1' => [[1, 5, 'Only the names of your types start with a capital.', 'name']],
     'let a: list = [1]' => [[1, 8, 'A list needs the type of its items.', 'list<...>']],
-    "let x = 1\nx = 2" => [[2, 1, '`x` cannot change. Only a `var` can.', 'var x = ...']],
-    "fn f(a: int) { a = 2 }" => [[1, 16, '`a` cannot change. Only a `var` can.', 'var a = ...']],
-    "x = 2" => [[1, 1, 'There is no variable `x`.', 'var x = ...']],
-    "var x = 1\nx = true" => [[2, 5, '`x` is an `int`, but this is a `bool`.', null]],
+    "let x = 1\nx = 2" => [[2, 1, '`x` cannot change. Only a `let mut` can.', 'let mut x = ...']],
+    "fn f(a: int) { a = 2 }" => [[1, 16, '`a` cannot change. Only a `let mut` can.', 'let mut a = ...']],
+    "x = 2" => [[1, 1, 'There is no variable `x`.', 'let mut x = ...']],
+    "let mut x = 1\nx = true" => [[2, 5, '`x` is an `int`, but this is a `bool`.', null]],
     "struct User { n: int }\nlet x: int = User { n: 1 }" => [[2, 14, '`x` is an `int`, but this is `User`.', null]],
     "let x: bool = 1" => [[1, 15, '`x` is a `bool`, but this is an `int`.', null]],
     "let x: Int = 1" => [[1, 8, 'There is no type `Int`.', 'int']],
     "let x = 1\nlet x = 2" => [[2, 5, 'There is already a variable `x` here. Choose another name.', null]],
     "let x = y\nprint(x)" => [[1, 9, 'There is nothing called `y`.', null]],
     "if 1 { print(1) }" => [[1, 4, 'The condition of an `if` needs a `bool`, and this is an `int`.', null]],
-    "var x = 1\nif x = 1 { print(1) }" => [[2, 6, 'To compare, use `==`.', '==']],
+    "let mut x = 1\nif x = 1 { print(1) }" => [[2, 6, 'To compare, use `==`.', '==']],
     "if true { print(1) }\nelse { print(2) }" => [[2, 1, 'An `else` goes on the line of the `}` before it.', '} else {']],
     "print(1 === 1)" => [[1, 9, 'Pep compares with `==`. It never converts types.', '==']],
     "print(1 == true)" => [[1, 9, '`==` compares two of the same type, not `int` and `bool`.', null]],
     "print(1 < 2 < 3)" => [[1, 13, 'Comparisons cannot be chained.', 'a < b && b < c']],
-    "var i = 0\ni++" => [[2, 2, 'Pep has no `++`.', 'i += 1']],
-    "var i = 0\nif true { i-- }" => [[2, 12, 'Pep has no `--` after a variable.', 'i -= 1']],
+    "let mut i = 0\ni++" => [[2, 2, 'Pep has no `++`.', 'i += 1']],
+    "let mut i = 0\nif true { i-- }" => [[2, 12, 'Pep has no `--` after a variable.', 'i -= 1']],
     "let x = if true { 1 }" => [[1, 9, 'An `if` used as a value needs an `else`.', null]],
     "let x = if true { 1 } else { false }" => [[1, 9, 'One side of this `if` is `int` and the other `bool`.', null]],
     "break" => [[1, 1, '`break` works only in a loop.', null]],
@@ -336,7 +336,7 @@ $many = range(0, 29);
 $names = array_map(static fn(int $i): string => "v{$i}", $many);
 $source = "fn same(n: int): int { n }\nfn twice(n: int): int { same(n) + same(n) }\n";
 foreach ($many as $i) {
-    $source .= ($i % 2 === 0 ? 'let' : 'var') . " v{$i} = twice({$i} + 1)\n";
+    $source .= ($i % 2 === 0 ? 'let' : 'let mut') . " v{$i} = twice({$i} + 1)\n";
 }
 $source .= 'print(' . implode(' + ', $names) . ")\n"
     . 'print(' . implode(' - (', $names) . str_repeat(')', 29) . ")\n"

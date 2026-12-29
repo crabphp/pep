@@ -40,7 +40,7 @@ foreach ([
 }
 
 // The same with values that the compiler does not know, in every mode of the memory.
-modes('texts of numbers', "fn all(i: int, f: float, b: bool): list<string> { [i.toString(), i.toString(16), f.toString(), f.format(2), b.toString()] }\nvar kept: list<string> = []\nfor i in -2..3 { for t in all(i * 1000, i / 8.0, i > 0) { kept.push(t) } }\nprint(kept.join(\" \"))\nvar last = \"\"\nfor t in kept { last = (t.toInt(16) ?? 0).toString() + last }\nprint(last.len)", (static function (): string {
+modes('texts of numbers', "fn all(i: int, f: float, b: bool): list<string> { [i.toString(), i.toString(16), f.toString(), f.format(2), b.toString()] }\nlet mut kept: list<string> = []\nfor i in -2..3 { for t in all(i * 1000, i / 8.0, i > 0) { kept.push(t) } }\nprint(kept.join(\" \"))\nlet mut last = \"\"\nfor t in kept { last = (t.toInt(16) ?? 0).toString() + last }\nprint(last.len)", (static function (): string {
     $all = [];
     for ($i = -2; $i < 3; $i++) {
         array_push($all, (string) ($i * 1000), ($i < 0 ? '-' : '') . dechex(abs($i * 1000)), shown((float) $i / 8), number_format($i / 8, 2, '.', ''), $i > 0 ? 'true' : 'false');
@@ -49,13 +49,13 @@ modes('texts of numbers', "fn all(i: int, f: float, b: bool): list<string> { [i.
 
     return implode(' ', $all) . "\n" . strlen(implode('', $numbers)) . "\n";
 })());
-same('changing', ["58\n-59\n1.5\n0.5\n1\n4\n", '', 0], program("var x = 3\nx &= 1 | 2\nx <<= 3\nx |= 0x20\nx ^= 2\nprint(x)\nx = ~x\nprint(x)\nvar f = 7.5\nf %= 2\nprint(f)\nvar l = [6.5]\nl[0] %= 2\nprint(l[0])\nvar m = [\"a\": 9]\n(m[\"a\"] ?? 0) >>= 3\nprint(m[\"a\"] ?? 0)\nstruct S { n: int }\nvar s = S { n: 6 }\ns.n &= ~2\nprint(s.n)"));
+same('changing', ["58\n-59\n1.5\n0.5\n1\n4\n", '', 0], program("let mut x = 3\nx &= 1 | 2\nx <<= 3\nx |= 0x20\nx ^= 2\nprint(x)\nx = ~x\nprint(x)\nlet mut f = 7.5\nf %= 2\nprint(f)\nlet mut l = [6.5]\nl[0] %= 2\nprint(l[0])\nlet mut m = [\"a\": 9]\n(m[\"a\"] ?? 0) >>= 3\nprint(m[\"a\"] ?? 0)\nstruct S { n: int }\nlet mut s = S { n: 6 }\ns.n &= ~2\nprint(s.n)"));
 same('types that end in >>', ["2 1 5\n", '', 0], program("let a: list<list<int>> = [[1, 2], [5 >> 1]]\nlet b: map<string, list<list<int>>> = [\"a\": a]\nfn f(x: list<list<int>>?): int { (x ?? []).len }\nprint(\"{a.len} {b.len} {f(a) + 3}\")"));
-same('a variable that changes in the middle', ["3 10 1 9 4\n", '', 0], program("var x = 3\nlet a = x.min(if true { x = 10\n x } else { 0 })\nlet b = x\nx = 1\nlet c = x & if true { x = 9\n 3 } else { 0 }\nlet d = x\nx = 2\nx = x.pow(x)\nprint(\"{a} {b} {c} {d} {x}\")"));
+same('a variable that changes in the middle', ["3 10 1 9 4\n", '', 0], program("let mut x = 3\nlet a = x.min(if true { x = 10\n x } else { 0 })\nlet b = x\nx = 1\nlet c = x & if true { x = 9\n 3 } else { 0 }\nlet d = x\nx = 2\nx = x.pow(x)\nprint(\"{a} {b} {c} {d} {x}\")"));
 same('names of your own', ["3 5 6 7\n", '', 0], program("fn abs(x: int): int { x + 1 }\nfn min(a: int, b: int): int { a + b }\nstruct P { pi: int, e: int }\nlet math = P { pi: 6, e: 7 }\nlet shape = math\nlet pi = 3\nprint(\"{abs(2)} {min(2, pi)} {shape.pi} {shape.e}\")"));
 
-same('next to lists, maps and texts', ["4 7 11 7 4 2 true true false 255 255 [ff,1f]\n", '', 0], program("var l = [4, 7]\nprint(\"{l.min() ?? 0} {l.max() ?? 0} {l.sum()} {(l.max() ?? int.min).min(int.max)} {(l.first() ?? 0) & 6} {(l + [1 << 3]).indexOf(8) ?? -1} {l + [6 & 3] == [4, 7, 2]} {[1.5.max(2)] == [2.0]} {[\"a\": 1 | 2] == [\"a\": 1]} {(\"xff\").slice(1).toInt(16) ?? 0} {[\"f\", \"f\"].join(\"\").toInt(16) ?? 0} [{[255.toString(16), 31.toString(16)].join(\",\")}]\")"));
-same('what a list gets of numbers', ["9 27 10 3 1.50,2.00\n", '', 0], program("var l = [1]\nl += [2, 3 << 1]\nl.push(9.min(20))\nvar sizes: list<string> = []\nfor x in [1.5, 2] { sizes.push(x.format(2)) }\nprint(\"{l.max() ?? 0} {l.sum() + (l.last() ?? 0)} {l.sum() ^ 24} {l.sorted().slice(1, 4).len} {sizes.join(\",\")}\")"));
+same('next to lists, maps and texts', ["4 7 11 7 4 2 true true false 255 255 [ff,1f]\n", '', 0], program("let mut l = [4, 7]\nprint(\"{l.min() ?? 0} {l.max() ?? 0} {l.sum()} {(l.max() ?? int.min).min(int.max)} {(l.first() ?? 0) & 6} {(l + [1 << 3]).indexOf(8) ?? -1} {l + [6 & 3] == [4, 7, 2]} {[1.5.max(2)] == [2.0]} {[\"a\": 1 | 2] == [\"a\": 1]} {(\"xff\").slice(1).toInt(16) ?? 0} {[\"f\", \"f\"].join(\"\").toInt(16) ?? 0} [{[255.toString(16), 31.toString(16)].join(\",\")}]\")"));
+same('what a list gets of numbers', ["9 27 10 3 1.50,2.00\n", '', 0], program("let mut l = [1]\nl += [2, 3 << 1]\nl.push(9.min(20))\nlet mut sizes: list<string> = []\nfor x in [1.5, 2] { sizes.push(x.format(2)) }\nprint(\"{l.max() ?? 0} {l.sum() + (l.last() ?? 0)} {l.sum() ^ 24} {l.sorted().slice(1, 4).len} {sizes.join(\",\")}\")"));
 
 // Mistakes while running.
 $overflow = 'This result does not fit in an int.';
@@ -72,13 +72,13 @@ foreach ([
     "let n = -1\nprint(2.pow(n))" => '2:9  The power of an `int` is not below 0. A fraction needs a `float`: write `x.toFloat().pow(y)`.',
     'print(1 << 64)' => "1:9  {$shift}",
     'print(1 >> -1)' => "1:9  {$shift}",
-    "var n = 64\nprint(5 >> n)" => "2:9  {$shift}",
-    "var n = 5\nn <<= -n" => "2:1  {$shift}",
+    "let mut n = 64\nprint(5 >> n)" => "2:9  {$shift}",
+    "let mut n = 5\nn <<= -n" => "2:1  {$shift}",
     'print(5.toString(1))' => '1:9  A base goes from 2 to 36.',
     'print(5.toString(37))' => '1:9  A base goes from 2 to 36.',
     'print("5".toInt(0) ?? 0)' => '1:11  A base goes from 2 to 36.',
     'print(5.5 % 0)' => '1:11  Division by zero.',
-    "var x = 5.5\nx %= -0.0" => '2:1  Division by zero.',
+    "let mut x = 5.5\nx %= -0.0" => '2:1  Division by zero.',
     'print(5.5.format(-1))' => '1:11  A float is shown with 0 to 100 digits after its point.',
     'print(5.5.format(101))' => '1:11  A float is shown with 0 to 100 digits after its point.',
 ] as $source => $expected) {
@@ -119,8 +119,8 @@ foreach ([
     'print(1.5 & 1)' => [1, 7, '`&` needs an `int`, and this is a `float`.', '1.5.toInt()'],
     'print(1 << 1.0)' => [1, 12, '`<<` needs an `int`, and this is a `float`.', '1'],
     'print(~1.5)' => [1, 8, '`~` needs an `int`, and this is a `float`.', '1.5.toInt()'],
-    "var x = 1.5\nx &= 1" => [2, 1, '`&=` works on `int`, and `x` is a `float`.', null],
-    "var x = \"a\"\nx %= 1" => [2, 1, '`%=` works on `int` and `float`, and `x` is a `string`.', null],
+    "let mut x = 1.5\nx &= 1" => [2, 1, '`&=` works on `int`, and `x` is a `float`.', null],
+    "let mut x = \"a\"\nx %= 1" => [2, 1, '`%=` works on `int` and `float`, and `x` is a `string`.', null],
     "let a = -5\nprint(abs(a))" => [2, 7, $method('abs'), 'a.abs()'],
     "let a = 1\nprint(min(a, 2))" => [2, 7, $method('min'), 'a.min(2)'],
     "let a = 1\nprint(max(a, 2, 3))" => [2, 7, $method('max'), 'a.max(2).max(3)'],
@@ -142,7 +142,7 @@ foreach ([
     "let l = [1]\nprint(l | [2])" => [2, 7, '`|` needs an `int`, and this is a `list<int>`.', null],
     "let l = [1]\nprint((l + [2] & 1).len)" => [2, 16, $both('+', '&'), '(a + b) & c'],
     "let l = [1]\nprint(l.max() ?? 0 | 1)" => [2, 20, $both('??', '|'), 'a ?? (b | c)'],
-    "var l = [1]\nl |= [2]" => [2, 1, '`|=` works on `int`, and `l` is a `list<int>`.', null],
+    "let mut l = [1]\nl |= [2]" => [2, 1, '`|=` works on `int`, and `l` is a `list<int>`.', null],
     'print(strval(5))' => [1, 7, $method('strval'), '5.toString()'],
     'print(floatval("1.5"))' => [1, 7, substr($method('floatval'), 0, -1) . ', and gives nothing for a text that is no number.', '"1.5".toFloat() ?? 0.0'],
     'print(strlen("ab"))' => [1, 7, 'There is no function `strlen`.', '"ab".len'],

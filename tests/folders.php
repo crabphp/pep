@@ -31,7 +31,7 @@ $source = <<<'PEP'
             }
             return http.text("kept")
         }
-        var fields: map<string, string> = []
+        let mut fields: map<string, string> = []
         for name, value in http.fields(request) { fields[shown(name)] = shown(value) }
         // A copy is as good, and in a piece of work too.
         let copy = http.Request { ...request, method: "COPY" }

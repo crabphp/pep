@@ -58,7 +58,7 @@ foreach ([
         print(of(async.attempt(fn() { [[mark], [mark, mark]] }), [])[1].len)
         print(match of(async.attempt(fn() { Shape.Named { name: mark, sides: [1, 2] } }), Shape.Empty) { Named { name, sides } -> "{name}{sides[1]}", Empty -> "empty" })
         print(of(async.attempt(fn() { fn(x: string): string { x + mark } }), fn(x) { x })("f"))
-        var kept = of(async.attempt(fn() { ["k": [mark]] }), [])
+        let mut kept = of(async.attempt(fn() { ["k": [mark]] }), [])
         kept["l"] = [mark, mark]
         print("{kept.len} {(kept["k"] ?? []).len}")
         let outcome = async.attempt(fn() { [mark] })
@@ -68,9 +68,9 @@ foreach ([
         print(match task { Done { value } -> value.name, _ -> "other" })
         PEP, null],
     'the work has copies, and the caller goes on with its own' => [<<<'PEP'
-        var list = ["a" + "b"]
+        let mut list = ["a" + "b"]
         let first = async.attempt(fn() { turn()
-            var own = list
+            let mut own = list
             own.push("mine")
             own[2 + zero] })
         list.push("c")
@@ -143,7 +143,7 @@ foreach ([
         }
         for n in 0..4 { print(failing(n) catch { Gone { name, seen } -> name + seen.join(",") }) }
         PEP, "ab<2ab<2ab< aba 100>abab-abab!<1ab!<1ab!< ab! 300>ab!ab!-ab!\ncd<0cd<0Division by zero.18>cdcd-cdcd!<1cd!<1cd!< cd! 300>cd!cd!-cd!\nef<2ef<2ef< efe 100>efef-efef!<1ef!<1ef!< ef! 300>ef!ef!-ef!\ngh<2gh<2gh< ghg 100>ghgh-ghgh!<1gh!<1gh!< gh! 300>gh!gh!-gh!\n543210x012345\nown02\nown12\nown2?own2,own2?\nown3?own3,own3?\n"],
-    'large ones' => ["let all = async.attempt(fn() { \"x\".repeat(3000000) })\nmatch all { Done { value } -> print(value.len), Mistake -> {} }\nlet broken = async.attempt(fn() { var l = [\"a\".repeat(3000000)]\nl.push(l[0])\nl[2 + zero] })\nprint(match broken { Done -> \"done\", Mistake { line } -> \"{line}\" })", "3000000\n16\n"],
+    'large ones' => ["let all = async.attempt(fn() { \"x\".repeat(3000000) })\nmatch all { Done { value } -> print(value.len), Mistake -> {} }\nlet broken = async.attempt(fn() { let mut l = [\"a\".repeat(3000000)]\nl.push(l[0])\nl[2 + zero] })\nprint(match broken { Done -> \"done\", Mistake { line } -> \"{line}\" })", "3000000\n16\n"],
     // It leaves the function without a name, as it would one with a name.
     'a return in the work' => [<<<'PEP'
         fn of<T>(outcome: async.Outcome<T>, other: T): T { match outcome { Done { value } -> value, Mistake -> other } }

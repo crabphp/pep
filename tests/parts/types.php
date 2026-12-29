@@ -30,10 +30,10 @@ foreach ([
         fn loud(next: Handler): Handler { fn(request) { let found = next(request)
             Response { status: found.status, body: found.body + "!" } } }
         let around: list<Middleware> = [loud, loud]
-        var handle: Handler = home
+        let mut handle: Handler = home
         for one in around { handle = one(handle) }
         let plain: fn(Request): Response = handle
-        var known: ById = [5: plain(Request { path: "/a", tags: ["x"] })]
+        let mut known: ById = [5: plain(Request { path: "/a", tags: ["x"] })]
         (known[6] ?? Response { body: "new" }).status = 404
         for id, found in known { print("{id} {found.status} {found.body}") }
         let note: Note = "n"
@@ -58,8 +58,8 @@ foreach ([
         fn make(word: string, count: int): Count { Count { word, count } }
         fn lose(word: string): int fails Broken { let count = word.len
             fail Broken { word, count } }
-        var word = "crab" + "s"
-        var tags = ["a", "b"]
+        let mut word = "crab" + "s"
+        let mut tags = ["a", "b"]
         let first = Count { word, tags }
         word += "!"
         tags.push("c")
@@ -95,7 +95,7 @@ foreach ([
             stock.slice(0, count)
         }
         fn check(n: int) fails NotFound { if n == 0 { fail NotFound } }
-        var stock = ["a" + "b", "c" + "d"]
+        let mut stock = ["a" + "b", "c" + "d"]
         for i in 0..3 {
             assert take(stock, 0) fails NotFound
             assert take(stock + ["e{i}"], 9) fails TooFew
@@ -117,12 +117,12 @@ foreach ([
         error Gone
         fn find(n: int): string fails Gone { if n > 3 { fail Gone }
             "found {n}" }
-        var kept = ["a" + "b"]
+        let mut kept = ["a" + "b"]
         let maybe: string? = kept.first()
         let there = maybe ?? program.exit(3)
         print(there + pick(1))
         for i in 0..9 {
-            var more = kept + ["{i}"]
+            let mut more = kept + ["{i}"]
             let found = find(i) catch { Gone -> { print("gone at {i}")
                 more = []
                 program.exit(0) } }
@@ -182,7 +182,7 @@ $source = <<<'PEP'
     test "none" { assert number(2) fails NotFound }
     test "a function" { assert handler(2) fails NotFound }
     test "leaves" {
-        var seen = ["a"]
+        let mut seen = ["a"]
         for id in [3, 1] {
             seen.push("b")
             find(id) catch { NotFound -> return, _ -> {} }

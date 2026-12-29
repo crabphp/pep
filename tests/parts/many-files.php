@@ -46,14 +46,14 @@ $program = [
 
         fn show(user: users.User): string { user.name + user.tags.join(",") + "{user.level}" }
         fn all(ids: list<int>): list<users.User> fails users.NotFound, users.Closed {
-            var found: list<users.User> = []
+            let mut found: list<users.User> = []
             for id in ids { found.push(users.find(id)?) }
             found
         }
 
         let mine = User { }
         print(mine.mine)
-        var one = users.find(3)?
+        let mut one = users.find(3)?
         let before = one
         one.level = users.Level.High
         one.tags.push("x")
@@ -86,7 +86,7 @@ $program = [
         pub struct User { id: int = 1 }
         pub struct Order { by: users.User, own: User = User { }, more: map<string, list<users.User>> = [], left: users.User? = none }
         pub fn describe(order: Order): string {
-            var out = "{order.by.name}/{order.own.id}/{(order.more["a"] ?? []).len}"
+            let mut out = "{order.by.name}/{order.own.id}/{(order.more["a"] ?? []).len}"
             if let left = order.left { out += left.name }
             out
         }
@@ -261,7 +261,7 @@ foreach ([
     'mistakes in the tokens and in the tree of a used file' => [['main.pep' => "use \"b\"\nprint(", 'b.pep' => "let a = `x`"], ["b.pep:1:9 A text stands in `\"`, and values in it in `{ }`. Write: \"Hello {name}\""]],
     'a used file that is no text' => [['main.pep' => 'use "b"', 'b.pep' => "\xFF"], ['b.pep:1:1 This file is not valid UTF-8 text.']],
     'a test of a used file is checked' => [['main.pep' => 'use "b"', 'b.pep' => 'test "a" { assert 1 }'], ['b.pep:1:19 An `assert` needs a `bool`, and this is an `int`.']],
-    'nothing is wrong with these words' => [['main.pep' => "let use = 1\nvar pub = use\npub = 2\nprint(use + pub)\nlet page = Page { users: [1] }\nprint(page.users.len)\nstruct Page { users: list<int> }"], []],
+    'nothing is wrong with these words' => [['main.pep' => "let use = 1\nlet mut pub = use\npub = 2\nprint(use + pub)\nlet page = Page { users: [1] }\nprint(page.users.len)\nstruct Page { users: list<int> }"], []],
     'a field and a function with the name of a file' => [['main.pep' => "use \"users\"\nstruct Page { users: list<users.User> }\nlet page = Page { users: [users.find()] }\nprint(page.users.len)\nfn users(): int { 1 }\nprint(users())"], []],
     'a script that never ends' => [['main.pep' => "use \"users\"\nwhile true { users.find() }"], []],
     'a script that never ends, with the library' => [['main.pep' => "use \"users\"\nwhile true { users.find()\n let now = time.now() }\nfn own() { }\ntest \"own\" { own() }"], []],

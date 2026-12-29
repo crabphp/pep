@@ -88,9 +88,9 @@ foreach ([0, 2] as $checking) {
 
 // Several lists in one statement, in a loop of all lengths, and in what changes rows. Lengths share statements.
 $source = $start . <<<'PEP'
-    var ids: list<int> = []
-    var names: list<string> = []
-    var wrong = 0
+    let mut ids: list<int> = []
+    let mut names: list<string> = []
+    let mut wrong = 0
     for i in 0..400 {
         let count: int = mysql.one("select count(*) from pep_lists where (id in (?) or id not in (?)) and id not in (?) and 'x' not in (?)", ids, ids, ids, names)?
         if count != 6000 - i { wrong += 1 }

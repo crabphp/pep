@@ -57,7 +57,7 @@ const PROGRAM = <<<'PEP'
         for row in small { print("{row.id} {text(row.t)}") }
     }
     fn each() {
-        var count = 0
+        let mut count = 0
         let seen = mysql.each("select row, ?", 1, fn(row: Row) { show(row) })
         print(seen)
         print(mysql.each("select small", fn(row: Small) {

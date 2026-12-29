@@ -13,7 +13,7 @@ $source = <<<'PEP'
     // Middleware: it changes a response as any other.
     fn marked(next: fn(http.Request): http.Response): fn(http.Request): http.Response {
         fn(request) {
-            var response = next(request)
+            let mut response = next(request)
             response.headers.push(http.Header { name: "X-Marked", value: "{response.body.len}" })
             if request.query == "copy" { response = http.Response { ...response, status: 203 } }
             if request.query == "other" { response = http.Response { ...response, body: "other" } }
@@ -31,7 +31,7 @@ $source = <<<'PEP'
         if path == "tagged" { return open("large", ["ETag": request.query]) }
         if path == "whole" { return open("large", ["Accept-Ranges": "none"]) }
         if path == "many" {
-            var all: list<http.Response> = []
+            let mut all: list<http.Response> = []
             for i in 0..20 { all.push(open(if i % 2 == 0 { "large" } else { "small.html" })) }
             return all[request.query.toInt() ?? 0]
         }

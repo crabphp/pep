@@ -56,7 +56,7 @@ print(2 > 1)         // -> true
 
 ```pep
 let width = 4
-var count: int = 1
+let mut count: int = 1
 count += width
 count = count * 2
 print(count)         // -> 10
@@ -129,7 +129,7 @@ print(price * count)                 // -> 59.97
 print(7 / 2.0)                       // -> 3.5
 print(0.1 + 0.2)                     // -> 0.30000000000000004
 print(1e25)                          // -> 1.0e+25
-var total: float = 0
+let mut total: float = 0
 total += count
 print(total)                         // -> 3.0
 print(count.toFloat() / 2)           // -> 1.5
@@ -174,7 +174,7 @@ In `"`, after a `\` comes `n` (new line), `r`, `t`, `"`, `\`, `{` or `}`, and no
 
 ```pep
 let name = "Dau"
-var line = "Hello {name}"
+let mut line = "Hello {name}"
 line += ", {1 + 1} new"
 print(line)                          // -> Hello Dau, 2 new
 print(line.len)                      // -> 16
@@ -295,7 +295,7 @@ What reads can find something wrong, and is `none` then. `escapeHtml` makes any 
 ## Lists
 
 ```pep
-var names = ["Dau", "Bang"]
+let mut names = ["Dau", "Bang"]
 names.push("Crab")
 names[0] = "Pep"
 print(names[0])                      // -> Pep
@@ -310,7 +310,7 @@ print(empty.len)                     // -> 0
 The first item is `[0]`. A place that is not there stops the program. An empty list needs its type written, but where the other side of an `if` or another arm of a `match` says it: `if isNew { [] } else { names }`.
 
 ```pep
-var prices = [5, 3, 9, 3]
+let mut prices = [5, 3, 9, 3]
 prices += [7]
 prices.insert(0, 1)
 print(prices.remove(1) ?? 0)         // -> 5
@@ -330,7 +330,7 @@ print(prices.indexOf(3) ?? -1)       // -> 1
 When it is not sure that there is one, `get`, `first`, `last`, `min` and `max` give an item, and `pop` and `remove` take one out. All may give nothing, so they give a `string?` here:
 
 ```pep
-var names = ["Dau", "Bang"]
+let mut names = ["Dau", "Bang"]
 print(names.get(5) ?? "nobody")      // -> nobody
 print(names.first() ?? "nobody")     // -> Dau
 print(names.pop() ?? "nobody")       // -> Bang
@@ -342,7 +342,7 @@ print(names.len)                     // -> 1
 A map has a value for each key, in the order in which they were added. A key is a `string` or an `int`.
 
 ```pep
-var stock = ["crab": 3, "squid": 5]
+let mut stock = ["crab": 3, "squid": 5]
 stock["crab"] = 4
 stock["shrimp"] = 1
 print(stock["crab"] ?? 0)            // -> 4
@@ -362,8 +362,8 @@ Any key may not be there, so `stock["crab"]` is an `int?`: see [missing values](
 To change something in a map, say with `??` what it starts from. That is also how to count and to group:
 
 ```pep
-var counts: map<string, int> = []
-var byLength: map<int, list<string>> = []
+let mut counts: map<string, int> = []
+let mut byLength: map<int, list<string>> = []
 for word in "the quick brown fox jumps over the lazy dog".split(" ") {
     (counts[word] ?? 0) += 1
     (byLength[word.len] ?? []).push(word)
@@ -389,7 +389,7 @@ struct User {
     tags: list<string> = []
 }
 
-var user = User { name: "Dau" }
+let mut user = User { name: "Dau" }
 user.age += 1
 user.tags.push("admin")
 let before = user
@@ -587,7 +587,7 @@ print(price)         // -> 10
 for i in 0..3 {
     print(i)         // -> 0 1 2
 }
-var n = 100
+let mut n = 100
 while true {
     n /= 3
     if n < 5 { break }
@@ -747,7 +747,7 @@ fn home(request: Request): Response { Response { body: "Welcome" } }
 fn closed(next: Handler): Handler { fn(request) { Response { status: 503, body: "Come back later" } } }
 
 fn wrapped(handle: Handler, around: list<Middleware>): Handler {
-    var all = handle
+    let mut all = handle
     for one in around { all = one(all) }
     all
 }
@@ -806,7 +806,7 @@ print(empty == Loaded.Found { value: 1 })                       // -> false
 A function without a name can use the variables around it. It gets a copy of each when it is made, as with `use ($x)` in PHP, and keeps that as long as it exists itself:
 
 ```pep
-var limit = 18
+let mut limit = 18
 let isAdult = fn(age: int): bool { age >= limit }
 limit = 21
 print(isAdult(20))                   // -> true
@@ -817,7 +817,7 @@ fn adder(by: int): fn(int): int { fn(x) { x + by } }
 let addFive = adder(5)
 print(addFive(1))                    // -> 6
 
-var all: list<fn(): string> = []
+let mut all: list<fn(): string> = []
 for name in ["a", "b"] { all.push(fn() { "I am {name}" }) }
 print(all[0]())                      // -> I am a
 ```
@@ -1401,7 +1401,7 @@ file.delete(path)?
 let path = "/tmp/pep-guide-log.txt"
 file.write(path, "GET /\nPOST /todos\r\nGET /todos")?
 let log = file.open(path)?
-var count = 0
+let mut count = 0
 while true {
     let line = file.line(log) ?? break
     if line.startsWith("GET ") { count += 1 }
@@ -1469,7 +1469,7 @@ file.write(path, '''
     ''')?
 let orders = file.open(path)?
 let header = csv.fields(file.line(orders) ?? "")?
-var record = 0
+let mut record = 0
 while true {
     let line = file.line(orders) ?? break
     record += 1
@@ -1757,7 +1757,7 @@ struct Entry { title: string, url: string, tags: list<string> = ["new"] }
 
 let read: json.Read<Entry> = json.readAll('{"title":5,"url":"nowhere","tags":["a",1]}')?
 print(json.write(read.value))    // -> {"title":"","url":"nowhere","tags":["a",""]}
-var problems = read.problems
+let mut problems = read.problems
 if !read.value.url.startsWith("https://") { problems.push(json.Problem { field: "url", problem: "needs https://" }) }
 for wrong in problems { print("{wrong.field} {wrong.problem}") }
 // -> title needs a text
@@ -1829,7 +1829,7 @@ struct Item { id: int, title: string }
 struct Feed { items: list<json.Raw> }
 
 let feed: Feed = json.read('{"items":[{"id":1,"title":"Crab"},{"id":"two"},{"id":3,"title":"Shrimp"}]}')?
-var items: list<Item> = []
+let mut items: list<Item> = []
 for i, raw in feed.items {
     let item: Item = json.read(raw.text) catch {
         json.Invalid { field, problem } -> {
@@ -1995,7 +1995,7 @@ test "it knows who has logged in" {
 ```pep
 // In KB, for all workers together.
 fn memoryOf(server: http.Server, field: string): int {
-    var all = 0
+    let mut all = 0
     for id in server.processes {
         let status = file.read("/proc/{id}/status") catch { _ -> "" }
         let line = status.lines().find(fn(line) { line.startsWith(field + ":") }) ?? ""
@@ -2032,7 +2032,7 @@ http.serve("127.0.0.1:8080", handle, http.Settings { bodyLimit: 20 * 1048576, lo
 struct Wrong { status: int, message: string }
 
 fn wrong(status: int, reason: string): http.Response {
-    var response = http.json(json.write(Wrong { status, message: reason }))
+    let mut response = http.json(json.write(Wrong { status, message: reason }))
     response.headers.push(http.Header { name: "Access-Control-Allow-Origin", value: "https://shop.example" })
     response
 }
@@ -2218,7 +2218,7 @@ fn history(): http.Response {
     let headers = ["Content-Type": "text/csv", "Content-Disposition": "attachment; filename=history.csv"]
     http.stream(headers, fn(send) {
         send("time,status\n")
-        var after = 0
+        let mut after = 0
         while true {
             let rows: list<Row> = mysql.query("select id, time, status from samples where id > ? order by id limit 500", after)
             if rows.len == 0 { break }
@@ -2316,7 +2316,7 @@ fn events(request: http.Request): http.Response {
     http.stream(["Content-Type": "text/event-stream", "Cache-Control": "no-store"], fn(send) {
         send(http.eventRetry(2000))
         // What the page had last, when it asks again.
-        var last = (http.header(request, "Last-Event-ID") ?? "").toInt() ?? 0
+        let mut last = (http.header(request, "Last-Event-ID") ?? "").toInt() ?? 0
         while !program.stopping() {
             // Before the query, so nothing that comes after that is missed.
             let seen = shared.count("messages")
@@ -2368,7 +2368,7 @@ A test asks a server, and reads what comes with [`http.open`](#large-answers-and
 ```pep
 fn events(): http.Response {
     http.stream(["Content-Type": "text/event-stream"], fn(send) {
-        var seen = shared.count("visits")
+        let mut seen = shared.count("visits")
         send(http.event("{seen}"))
         while !program.stopping() {
             seen = shared.wait("visits", seen, 20)
@@ -3226,8 +3226,8 @@ A statement has the type `mysql.Sql`, and only what the source says can be one: 
 
 ```pep server
 fn find(sort: string, most: int?): list<string> {
-    var where: mysql.Sql = "id > 0"
-    var values: list<mysql.Value> = []
+    let mut where: mysql.Sql = "id > 0"
+    let mut values: list<mysql.Value> = []
     if let price = most {
         where += " and price <= ?"
         values.push(price)
@@ -3259,8 +3259,8 @@ fn paged<T>(sql: mysql.Sql, values: list<mysql.Value>, size: int, offset: int): 
 }
 
 fn search(most: int?, names: list<string>): Paged<string> fails mysql.NoRow {
-    var where: mysql.Sql = "id > ?"
-    var values: list<mysql.Value> = [0]
+    let mut where: mysql.Sql = "id > ?"
+    let mut values: list<mysql.Value> = [0]
     if let price = most {
         where += " and price <= ?"
         values.push(price)

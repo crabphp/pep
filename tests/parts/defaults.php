@@ -42,19 +42,19 @@ modes('defaults of parameters', <<<'PEP'
 modes('a fresh value for each call', <<<'PEP'
     error Full { l: list<string> }
     fn grow(l: list<string> = ["a" + "{(1)}"], t: string = "x" + "{(2)}"): list<string> fails Full {
-        var m = l
+        let mut m = l
         m.push(t)
         if m.len > 3 { fail Full { l: m } }
         m
     }
     fn same(l: list<string> = ["a"]): list<string> { l }
-    var l = grow()?
+    let mut l = grow()?
     l.push("y")
-    var other = grow()?
+    let mut other = grow()?
     other.push("z")
     print(l.join(",") + " " + other.join(","))
     print((grow(l) catch { Full { l: all } -> all }).join(","))
-    var out = same()
+    let mut out = same()
     for i in 0..3 {
         out = same(out + same())
         out.push("{i}")

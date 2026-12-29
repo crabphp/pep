@@ -25,14 +25,14 @@ fn shared.join(name: string) { // ASYNC: @async_finish()
     if @load(page + 136) != 0 { @stop(@place(@word("")), @word("shared.join comes before anything else of `shared`, as what is in there would be gone. Only `shared.reserve` can stand before it.")) }
     // geteuid
     let user = @call(107, 0, 0, 0)
-    var path = "/dev/shm/pep-shared-{user}-{name}"
-    var isTest = false
+    let mut path = "/dev/shm/pep-shared-{user}-{name}"
+    let mut isTest = false
     // TEST: path = @test_shared()
     // TEST: isTest = true
     @copy(page + 1024, @word(path) + 16, path.len)
     @store_byte(page + 1024 + path.len, 0)
     let about = @scratch(144)
-    var opened = 0
+    let mut opened = 0
     while true {
         // open: read and write, made when it is not there, no link, closed in programs that this one starts, and only for this user.
         opened = @call(2, page + 1024, if isTest { 524290 } else { 655426 }, 384)

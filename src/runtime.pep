@@ -189,7 +189,7 @@ fn @keep_text(text: int): int {
     if CHECKING == 0 && length <= 16 {
         let heap = @get(1)
         let free = @load(heap + 64)
-        var new = free
+        let mut new = free
         if free != 0 {
             @store(heap + 64, @load(free))
         } else {
@@ -312,7 +312,7 @@ fn @text_order(a: int, b: int): int {
     let first = @load(a + 8)
     let second = @load(b + 8)
     let both = if first < second { first } else { second }
-    var at = 0
+    let mut at = 0
     while at + 8 <= both && @load(a + 16 + at) == @load(b + 16 + at) { at += 8 }
     while at < both {
         let difference = @load_byte(a + 16 + at) - @load_byte(b + 16 + at)
@@ -338,7 +338,7 @@ fn @find(text: int, wanted: int, from: int): int {
     if size == 0 || from >= length { return length }
     let first = @load_byte(wanted + 16)
     if size == 1 { return from + @find_byte(text + 16 + from, first, length - from) }
-    var at = from
+    let mut at = from
     while at + size <= length {
         at += @find_byte(text + 16 + at, first, length - at)
         if at + size > length { break }
@@ -354,8 +354,8 @@ fn @split(text: int, separator: int): int {
     if size == 1 {
         let byte = @load_byte(separator + 16)
         let data = text + 16
-        var count = 1
-        var at = @find_byte(data, byte, length)
+        let mut count = 1
+        let mut at = @find_byte(data, byte, length)
         while at < length {
             count += 1
             at += 1 + @find_byte(data + at + 1, byte, length - at - 1)
@@ -363,7 +363,7 @@ fn @split(text: int, separator: int): int {
         let list = @scratch(16 + count * 8)
         @store(list, 0)
         @store(list + 8, count)
-        var from = 0
+        let mut from = 0
         for i in 0..count - 1 {
             let len = @find_byte(data + from, byte, length - from)
             let piece = @scratch(16 + len)
@@ -381,8 +381,8 @@ fn @split(text: int, separator: int): int {
         @set_item(list, count - 1, last)
         return list
     }
-    var count = 1
-    var at = @find(text, separator, 0)
+    let mut count = 1
+    let mut at = @find(text, separator, 0)
     while at < length {
         count += 1
         at = @find(text, separator, at + size)
@@ -390,7 +390,7 @@ fn @split(text: int, separator: int): int {
     let list = @scratch(16 + count * 8)
     @store(list, 0)
     @store(list + 8, count)
-    var from = 0
+    let mut from = 0
     for i in 0..count {
         let to = @find(text, separator, from)
         @set_item(list, i, @part(text, from, to))
@@ -417,8 +417,8 @@ fn @ends_with(text: int, end: int): int {
 fn @is_blank(byte: int): bool { byte == 32 || (byte >= 9 && byte <= 13) }
 
 fn @trim(text: int): int {
-    var from = 0
-    var to = @load(text + 8)
+    let mut from = 0
+    let mut to = @load(text + 8)
     while from < to && @is_blank(@load_byte(text + 16 + from)) { from += 1 }
     while to > from && @is_blank(@load_byte(text + 15 + to)) { to -= 1 }
     @part(text, from, to)
@@ -444,12 +444,12 @@ fn @replace(text: int, old: int, by: int): int { if @load(old + 8) == 0 { @part(
 fn @join_list(list: int, between: int): int {
     let count = @load(list + 8)
     let gap = @load(between + 8)
-    var length = 0
+    let mut length = 0
     for i in 0..count { length += @load(@item(list, i) + 8) + if i == 0 { 0 } else { gap } }
     let new = @scratch(16 + length)
     @store(new, 0)
     @store(new + 8, length)
-    var to = new + 16
+    let mut to = new + 16
     for i in 0..count {
         if i != 0 {
             @copy(to, between + 16, gap)
@@ -468,7 +468,7 @@ fn @to_int(text: int): int {
     let isNegative = length > 0 && @load_byte(text + 16) == 45
     let start = if isNegative { 1 } else { 0 }
     if length == start { return 0 }
-    var value = 0
+    let mut value = 0
     for i in start..length {
         let digit = @load_byte(text + 16 + i) - 48
         if digit < 0 || digit > 9 { return 0 }
@@ -511,7 +511,7 @@ fn @index_of(text: int, wanted: int): int {
 
 fn @last_index_of(text: int, wanted: int): int {
     let size = @load(wanted + 8)
-    var at = @load(text + 8) - size
+    let mut at = @load(text + 8) - size
     if size == 0 { return @maybe_place(at) }
     let first = @load_byte(wanted + 16)
     while at >= 0 && (@load_byte(text + 16 + at) != first || @equal(text + 16 + at, wanted + 16, size) == 0) { at -= 1 }
@@ -527,8 +527,8 @@ fn @char_size(at: int, end: int): int {
 
 fn @char_count(text: int): int {
     let end = text + 16 + @load(text + 8)
-    var at = text + 16
-    var count = 0
+    let mut at = text + 16
+    let mut count = 0
     while at < end {
         if at + 8 <= end && @and(@load(at), -9187201950435737472) == 0 {
             at += 8
@@ -547,7 +547,7 @@ fn @chars(text: int): int {
     let list = @scratch(16 + count * 8)
     @store(list, 0)
     @store(list + 8, count)
-    var at = text + 16
+    let mut at = text + 16
     for i in 0..count {
         let size = @char_size(at, end)
         @set_item(list, i, @copied_text(at, size))
@@ -560,8 +560,8 @@ fn @reversed_text(text: int): int {
     let length = @load(text + 8)
     let end = text + 16 + length
     let new = @new_text(length)
-    var at = text + 16
-    var to = new + 16 + length
+    let mut at = text + 16
+    let mut to = new + 16 + length
     while at < end {
         let size = @char_size(at, end)
         to -= size
@@ -617,7 +617,7 @@ fn @repeat(text: int, count: int, where: int): int {
     let size = length * count
     let new = @new_text(size)
     // The first one, and then all there is so far, again and again.
-    var done = if size == 0 { 0 } else { length }
+    let mut done = if size == 0 { 0 } else { length }
     @copy(new + 16, text + 16, done)
     while done < size {
         let more = if done < size - done { done } else { size - done }
@@ -634,7 +634,7 @@ fn @padded(text: int, width: int, with: int, isLeft: int, where: int): int {
     let count = @char_count(text)
     if width <= count { return @part(text, 0, @load(text + 8)) }
     let whole = @repeat(with, (width - count) / size, where)
-    var end = with + 16
+    let mut end = with + 16
     for i in 0..(width - count) % size { end += @char_size(end, with + 16 + @load(with + 8)) }
     let fill = @join(whole, @part(with, 0, end - with - 16))
     if isLeft == 1 { @join(fill, text) } else { @join(text, fill) }
@@ -642,13 +642,13 @@ fn @padded(text: int, width: int, with: int, isLeft: int, where: int): int {
 
 fn @trim_left(text: int): int {
     let length = @load(text + 8)
-    var from = 0
+    let mut from = 0
     while from < length && @is_blank(@load_byte(text + 16 + from)) { from += 1 }
     @part(text, from, length)
 }
 
 fn @trim_right(text: int): int {
-    var to = @load(text + 8)
+    let mut to = @load(text + 8)
     while to > 0 && @is_blank(@load_byte(text + 15 + to)) { to -= 1 }
     @part(text, 0, to)
 }
@@ -657,8 +657,8 @@ fn @trim_right(text: int): int {
 fn @lines(text: int): int {
     let from = text + 16
     let length = @load(text + 8)
-    var count = 0
-    var at = 0
+    let mut count = 0
+    let mut at = 0
     while at < length {
         at += @find_byte(from + at, 10, length - at) + 1
         count += 1
@@ -725,8 +725,8 @@ fn @base64_letters(from: int, count: int, letters: int, isFilled: int): int {
     let whole = count / 3
     let left = count % 3
     let text = @new_text(if isFilled == 1 { (count + 2) / 3 * 4 } else { (count * 8 + 5) / 6 })
-    var to = text + 16
-    var at = from
+    let mut to = text + 16
+    let mut at = from
     for i in 0..whole {
         let bits = @load_byte(at) * 65536 + @load_byte(at + 1) * 256 + @load_byte(at + 2)
         @store_byte(to, @load_byte(letters + 16 + bits / 262144))
@@ -759,10 +759,10 @@ fn @base64_value(byte: int): int {
 fn @from_base64(text: int): int {
     let length = @load(text + 8)
     let new = @scratch(16 + length)
-    var to = new + 16
-    var bits = 0
-    var count = 0
-    var filled = 0
+    let mut to = new + 16
+    let mut bits = 0
+    let mut count = 0
+    let mut filled = 0
     for i in 0..length {
         let byte = @load_byte(text + 16 + i)
         if byte == 61 {
@@ -801,11 +801,11 @@ fn @is_url_safe(byte: int): bool {
 
 fn @url_encode(text: int): int {
     let length = @load(text + 8)
-    var size = length
+    let mut size = length
     for i in 0..length { if !@is_url_safe(@load_byte(text + 16 + i)) { size += 2 } }
     let new = @new_text(size)
     let digits = @word("0123456789ABCDEF") + 16
-    var to = new + 16
+    let mut to = new + 16
     for i in 0..length {
         let byte = @load_byte(text + 16 + i)
         if @is_url_safe(byte) {
@@ -827,8 +827,8 @@ fn @url_decode(text: int): int { @url_decoded(text + 16, @load(text + 8), 0) }
 fn @url_decoded(from: int, length: int, isForm: int): int {
     let text = @scratch(16 + length)
     let end = from + length
-    var to = text + 16
-    var at = from
+    let mut to = text + 16
+    let mut at = from
     while at < end {
         let byte = @load_byte(at)
         let code = if byte == 37 && at + 2 < end { @hex_byte(at + 1) } else { -1 }
@@ -848,7 +848,7 @@ fn @html_name(byte: int): int {
 
 fn @escape_html(text: int): int {
     let length = @load(text + 8)
-    var size = length
+    let mut size = length
     for i in 0..length {
         let byte = @load_byte(text + 16 + i)
         if byte <= 62 {
@@ -857,7 +857,7 @@ fn @escape_html(text: int): int {
         }
     }
     let new = @new_text(size)
-    var to = new + 16
+    let mut to = new + 16
     for i in 0..length {
         let byte = @load_byte(text + 16 + i)
         let name = if byte <= 62 { @html_name(byte) } else { 0 }
@@ -882,17 +882,17 @@ fn @get_place(list: int, index: int): int { if index < 0 || index >= @load(list 
 fn @sorted(list: int, kind: int): int {
     let length = @load(list + 8)
     let size = 16 + length * 8
-    var from = @scratch(size)
-    var to = @scratch(size)
+    let mut from = @scratch(size)
+    let mut to = @scratch(size)
     @copy_bytes(from + 16, list + 16, length * 8)
-    var run = 1
+    let mut run = 1
     while run < length {
-        var start = 0
+        let mut start = 0
         while start < length {
             let middle = if start + run < length { start + run } else { length }
             let end = if middle + run < length { middle + run } else { length }
-            var left = start
-            var right = middle
+            let mut left = start
+            let mut right = middle
             for i in start..end {
                 // From the left when they are the same, so that those keep their order.
                 let isLeft = left < middle && (right == end || !@comes_first(@item(from, right), @item(from, left), kind))
@@ -927,7 +927,7 @@ fn @mapped(list: int, function: int): int {
 fn @filtered(list: int, function: int): int {
     let length = @load(list + 8)
     let new = @scratch(16 + length * 8)
-    var count = 0
+    let mut count = 0
     for i in 0..length {
         let item = @item(list, i)
         if @invoke(function, item) != 0 {
@@ -951,14 +951,14 @@ fn @first_that(list: int, function: int, wanted: int): int {
 fn @sorted_by(list: int, less: int): int {
     let length = @load(list + 8)
     let size = 16 + length * 8
-    var from = @scratch(size)
-    var to = @scratch(size)
+    let mut from = @scratch(size)
+    let mut to = @scratch(size)
     @copy_bytes(from + 16, list + 16, length * 8)
     for i in 1..length {
         if i % 8 != 0 {
             let item = @item(from, i)
             let first = i - i % 8
-            var at = i
+            let mut at = i
             while at > first && @invoke_both(less, item, @item(from, at - 1)) != 0 {
                 @set_item(from, at, @item(from, at - 1))
                 at -= 1
@@ -966,14 +966,14 @@ fn @sorted_by(list: int, less: int): int {
             @set_item(from, at, item)
         }
     }
-    var run = 8
+    let mut run = 8
     while run < length {
-        var start = 0
+        let mut start = 0
         while start < length {
             let middle = if start + run < length { start + run } else { length }
             let end = if middle + run < length { middle + run } else { length }
-            var left = start
-            var right = middle
+            let mut left = start
+            let mut right = middle
             for i in start..end {
                 let isLeft = left < middle && (right == end || @invoke_both(less, @item(from, right), @item(from, left)) == 0)
                 @set_item(to, i, @item(from, if isLeft { left } else { right }))
@@ -1037,7 +1037,7 @@ fn @join_lists(a: int, b: int): int {
 
 // Which item comes first or last, as `sorted` has it, or -1 without any. The first of those that are the same.
 fn @first_in_order(list: int, kind: int, isLast: int): int {
-    var best = if @load(list + 8) == 0 { -1 } else { 0 }
+    let mut best = if @load(list + 8) == 0 { -1 } else { 0 }
     for i in 1..@load(list + 8) {
         let isBetter = if isLast == 1 { @comes_first(@item(list, best), @item(list, i), kind) } else { @comes_first(@item(list, i), @item(list, best), kind) }
         if isBetter { best = i }
@@ -1051,7 +1051,7 @@ fn @unique(list: int, kind: int): int {
     let new = @scratch(16 + length * 8)
     let seen = @map_new(@map_room(length))
     let isText = if kind == 1 { 1 } else { 0 }
-    var count = 0
+    let mut count = 0
     for i in 0..length {
         let item = @item(list, i)
         // As with `==`, both zeros are the same float, and nan is not even the same as itself.
@@ -1077,7 +1077,7 @@ fn @add_items(place: int, more: int) {
     let length = @load(list + 8)
     let added = @load(more + 8)
     let size = 16 + (length + added) * 8
-    var target = list
+    let mut target = list
     if size > @load(list) {
         target = @own_growing(size)
         @copy_bytes(target + 16, list + 16, length * 8)
@@ -1099,7 +1099,7 @@ fn @insert(place: int, at: int, value: int, where: int) {
     if at < 0 || at > length { @stop(where, @no_place(at, length, "list")) }
     @push(place, value)
     let list = @load(place)
-    var i = length
+    let mut i = length
     while i > at {
         @set_item(list, i, @item(list, i - 1))
         i -= 1
@@ -1118,7 +1118,7 @@ fn @push(place: int, value: int) {
     let list = @load(place)
     let length = @load(list + 8)
     let size = 16 + length * 8
-    var target = list
+    let mut target = list
     if size + 8 > @load(list) {
         target = @own_growing(size + 8)
         @copy_bytes(target + 8, list + 8, size - 8)
@@ -1167,9 +1167,9 @@ fn @map_hash_text(key: int): int {
     let second = @get(8)
     let length = @load(key + 8)
     let end = key + 16 + length
-    var hash = @xor(second, length)
+    let mut hash = @xor(second, length)
     if length >= 8 {
-        var at = key + 16
+        let mut at = key + 16
         while at + 8 < end {
             hash = @fold(@xor(@load(at), first), @xor(hash, second))
             at += 8
@@ -1202,7 +1202,7 @@ fn @map_chain(map: int, room: int, hash: int): int { map + 32 + room * 32 + @and
 fn @map_entry(map: int, hash: int, key: int, kind: int): int {
     let room = @load(map + 24)
     if room == 0 { return 0 }
-    var at = @load(@map_chain(map, room, hash))
+    let mut at = @load(@map_chain(map, room, hash))
     while at != 0 {
         let entry = map + at * 32
         if @load(entry) == hash {
@@ -1233,7 +1233,7 @@ fn @map_move(from: int, to: int) {
     let room = @load(to + 24)
     let mask = room * 2 - 1
     let chains = to + 32 + room * 32
-    var at = 0
+    let mut at = 0
     for i in 0..@load(from + 16) {
         let entry = from + 32 + i * 32
         let hash = @load(entry)
@@ -1263,7 +1263,7 @@ fn @map_find_int(map: int, key: int): int {
     let room = @load(map + 24)
     if room == 0 { return 0 }
     let hash = @shift_right(@fold(@xor(key, @get(7)), @get(8)), 2)
-    var at = @load(map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8)
+    let mut at = @load(map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8)
     while at != 0 {
         let entry = map + at * 32
         if @load(entry + 8) == key { return entry + 16 }
@@ -1276,7 +1276,7 @@ fn @map_get_int(map: int, key: int): int {
     let room = @load(map + 24)
     if room == 0 { return 0 }
     let hash = @shift_right(@fold(@xor(key, @get(7)), @get(8)), 2)
-    var at = @load(map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8)
+    let mut at = @load(map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8)
     while at != 0 {
         let entry = map + at * 32
         if @load(entry + 8) == key { return @load(entry + 16) }
@@ -1286,7 +1286,7 @@ fn @map_get_int(map: int, key: int): int {
 }
 
 fn @map_set_int(place: int, key: int, value: int): int {
-    var map = @load(place)
+    let mut map = @load(place)
     let room = @load(map + 24)
     if room == 0 {
         let larger = @own_growing(@map_size(4))
@@ -1300,7 +1300,7 @@ fn @map_set_int(place: int, key: int, value: int): int {
     let hash = @shift_right(@fold(@xor(key, @get(7)), @get(8)), 2)
     let chain = map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8
     let head = @load(chain)
-    var at = head
+    let mut at = head
     while at != 0 {
         let entry = map + at * 32
         if @load(entry + 8) == key {
@@ -1337,7 +1337,7 @@ fn @map_find_text(map: int, key: int): int {
     let room = @load(map + 24)
     if room == 0 { return 0 }
     let hash = @map_hash_text(key)
-    var at = @load(map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8)
+    let mut at = @load(map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8)
     while at != 0 {
         let entry = map + at * 32
         if @load(entry) == hash {
@@ -1353,7 +1353,7 @@ fn @map_get_text(map: int, key: int): int {
     let room = @load(map + 24)
     if room == 0 { return 0 }
     let hash = @map_hash_text(key)
-    var at = @load(map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8)
+    let mut at = @load(map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8)
     while at != 0 {
         let entry = map + at * 32
         if @load(entry) == hash {
@@ -1366,7 +1366,7 @@ fn @map_get_text(map: int, key: int): int {
 }
 
 fn @map_set_text(place: int, key: int, value: int): int {
-    var map = @load(place)
+    let mut map = @load(place)
     let room = @load(map + 24)
     if room == 0 {
         let larger = @own_growing(@map_size(4))
@@ -1379,7 +1379,7 @@ fn @map_set_text(place: int, key: int, value: int): int {
     let hash = @map_hash_text(key)
     let chain = map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8
     let head = @load(chain)
-    var at = head
+    let mut at = head
     while at != 0 {
         let entry = map + at * 32
         if @load(entry) == hash {
@@ -1421,8 +1421,8 @@ fn @map_take_int(map: int, key: int): int {
     let room = @load(map + 24)
     if room == 0 { return 0 }
     let hash = @shift_right(@fold(@xor(key, @get(7)), @get(8)), 2)
-    var link = map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8
-    var at = @load(link)
+    let mut link = map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8
+    let mut at = @load(link)
     while at != 0 {
         let entry = map + at * 32
         if @load(entry + 8) == key {
@@ -1443,8 +1443,8 @@ fn @map_take_text(map: int, key: int): int {
     let room = @load(map + 24)
     if room == 0 { return 0 }
     let hash = @map_hash_text(key)
-    var link = map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8
-    var at = @load(link)
+    let mut link = map + 32 + room * 32 + @and(hash, room * 2 - 1) * 8
+    let mut at = @load(link)
     while at != 0 {
         let entry = map + at * 32
         if @load(entry) == hash {
@@ -1477,7 +1477,7 @@ fn @map_with(map: int, key: int, kind: int, value: int): int {
         @store(entry + 16, value)
         return map
     }
-    var target = map
+    let mut target = map
     if @load(map + 16) == @load(map + 24) {
         target = @map_new(@map_next_room(map))
         @map_move(map, target)
@@ -1488,7 +1488,7 @@ fn @map_with(map: int, key: int, kind: int, value: int): int {
 
 // `["a": 1, "b": 2]`, from its keys and values one after the other.
 fn @map_of(entries: int, count: int, kind: int): int {
-    var map = @map_new(@map_room(count))
+    let mut map = @map_new(@map_room(count))
     for i in 0..count { map = @map_with(map, @load(entries + i * 16), kind, @load(entries + i * 16 + 8)) }
     map
 }
@@ -1506,7 +1506,7 @@ fn @map_has(map: int, key: int, kind: int): int { if @map_find(map, key, kind) =
 
 fn @map_drop(map: int, entry: int) {
     let number = (entry - map) / 32
-    var link = @map_chain(map, @load(map + 24), @load(entry))
+    let mut link = @map_chain(map, @load(map + 24), @load(entry))
     while @load(link) != number { link = map + @load(link) * 32 + 24 }
     @store(link, @load(entry + 24))
     @store(entry, -1)
@@ -1520,7 +1520,7 @@ fn @map_list(map: int, word: int): int {
     let list = @scratch(16 + @load(map + 8) * 8)
     @store(list, 0)
     @store(list + 8, @load(map + 8))
-    var count = 0
+    let mut count = 0
     for i in 0..@load(map + 16) {
         let entry = map + 32 + i * 32
         if @load(entry) >= 0 {
@@ -1615,8 +1615,8 @@ fn @write_json_int(at: int, number: int): int {
     }
     // Counts the digits by comparing, below 0 as the smallest int has no positive counterpart.
     let below = if number < 0 { number } else { -number }
-    var digits = 1
-    var limit = -10
+    let mut digits = 1
+    let mut limit = -10
     if below <= -100000000 {
         digits = 9
         limit = -1000000000
@@ -1631,8 +1631,8 @@ fn @write_json_int(at: int, number: int): int {
     }
     if number < 0 { @store_byte(at, 45) }
     let end = at + digits + if number < 0 { 1 } else { 0 }
-    var place = end
-    var rest = below
+    let mut place = end
+    let mut rest = below
     while rest <= -100 {
         let next = rest / 100
         let pair = (next * 100 - rest) * 2
@@ -1666,16 +1666,16 @@ fn @write_json_text(at: int, text: int): int {
     if text >= 17592186044416 {
         // JSON is text, and only what is written in the program always is. Most have no byte above 127, which is
         // quick to see: the last 8 bytes, without those before a short text, and then all others.
-        var bytes = if length >= 8 { @load(text + 8 + length) } else if length == 0 { 0 } else { @shift_right(@load(text + 8 + length), 64 - length * 8) }
+        let mut bytes = if length >= 8 { @load(text + 8 + length) } else if length == 0 { 0 } else { @shift_right(@load(text + 8 + length), 64 - length * 8) }
         for i in 0..length / 8 { bytes = @or(bytes, @load(text + 16 + i * 8)) }
         if @and(bytes, -9187201950435737472) != 0 && !@is_text(text) { @stop(@get(60), @word("JSON is UTF-8 text, and this string has other bytes in it. Write it as `.base64()`.")) }
     }
     // At worst every byte becomes six.
     if at + length * 6 > @get(48) { @no_memory() }
     @store_byte(at, 34)
-    var to = at + 1
-    var from = text + 16
-    var left = length
+    let mut to = at + 1
+    let mut from = text + 16
+    let mut left = length
     while true {
         let clean = @find_escape(from, left)
         @copy(to, from, clean)
@@ -1715,7 +1715,7 @@ fn @write_escape(at: int, byte: int): int {
 // is no JSON nobody knows how it goes on: then the end is 0, and everything else stops too.
 
 fn @json_note(field: int, problem: int) {
-    var all = @get(52)
+    let mut all = @get(52)
     if all == 0 {
         all = @scratch(2408)
         @store(all, 0)
@@ -1756,7 +1756,7 @@ fn @json_wrong(problem: int): int {
 // The next character that is not a space, or -1.
 fn @json_next(): int {
     let end = @get(51)
-    var at = @get(50)
+    let mut at = @get(50)
     while at < end {
         let byte = @load_byte(at)
         if byte > 32 || (byte != 32 && byte != 10 && byte != 13 && byte != 9) {
@@ -1808,7 +1808,7 @@ fn @json_key(): int {
     let start = @get(50) + 1
     let left = @get(51) - start
     let length = @find_escape(start, left)
-    var found = length
+    let mut found = length
     if length < left && @load_byte(start + length) == 34 {
         // Also the name of a field that nobody asked for: json.valid and the strict mode say no to it, so this does too.
         if !@is_utf8(start, length) { return @json_fail(@word("is not valid UTF-8")) }
@@ -1846,7 +1846,7 @@ fn @json_inside(name: int) {
     let all = @get(52)
     if all == 0 { return }
     let depth = @get(54)
-    var i = @load(all) - 1
+    let mut i = @load(all) - 1
     while i >= 0 {
         let note = all + 8 + i * 24
         if @load(note + 16) < depth { return }
@@ -1859,7 +1859,7 @@ fn @json_inside(name: int) {
             continue
         }
         let inner = @load(note)
-        var field = name
+        let mut field = name
         if inner != 0 {
             field = @join(name, @word(if @load_byte(inner + 16) == 91 { "" } else { "." }))
             @extend(field, inner)
@@ -1875,7 +1875,7 @@ fn @json_inside(name: int) {
 fn @json_inside_key(key: int) {
     if !@json_is_wrong() { return }
     let length = @load(key + 8)
-    var isPlain = length > 0
+    let mut isPlain = length > 0
     for i in 0..length {
         let byte = @load_byte(key + 16 + i)
         // A space and what is before it, a `"`, a `.`, a `[` and a `]`.
@@ -1949,7 +1949,7 @@ fn @form_value(mark: int, from: int, part: int, size: int): int {
 // Puts a text into a list, which doubles when it is full, at 8, 16 and so on. 0 is one without any.
 fn @form_add(list: int, text: int): int {
     let count = if list == 0 { 0 } else { @load(list + 8) }
-    var target = list
+    let mut target = list
     if count == 0 || (count >= 8 && @and(count, count - 1) == 0) {
         target = @scratch(16 + (if count == 0 { 8 } else { count * 2 }) * 8)
         @store(target, 0)
@@ -1979,7 +1979,7 @@ fn @form_int(text: int, field: int, index: int): int {
     let place = @to_int(text)
     if place != 0 { return place }
     let length = @load(text + 8)
-    var from = if @load_byte(text + 16) == 45 { 1 } else { 0 }
+    let mut from = if @load_byte(text + 16) == 45 { 1 } else { 0 }
     let first = from
     while from < length && @load_byte(text + 16 + from) >= 48 && @load_byte(text + 16 + from) <= 57 { from += 1 }
     @form_wrong(text, field, index, @word(if from == length && from > first { "is too large a number" } else { "needs a whole number" }))
@@ -2023,11 +2023,11 @@ fn @json_start(text: int) {
 fn @read_json_int(): int {
     let first = @json_next()
     let end = @get(51)
-    var at = @get(50)
+    let mut at = @get(50)
     if first == 45 { at += 1 }
     let start = at
     // Below 0, as there is one more number there.
-    var value = 0
+    let mut value = 0
     while at < end {
         let digit = @load_byte(at) - 48
         if digit < 0 || digit > 9 { break }
@@ -2078,8 +2078,8 @@ fn @read_json_text(): int {
 fn @read_json_escaped(start: int, left: int): int {
     // It only gets shorter, and what is too much goes back at the end.
     let text = @scratch(16 + left)
-    var to = text + 16
-    var at = start
+    let mut to = text + 16
+    let mut at = start
     let end = start + left
     while true {
         let clean = @find_escape(at, end - at)
@@ -2094,7 +2094,7 @@ fn @read_json_escaped(start: int, left: int): int {
         let what = @load_byte(at + 1)
         at += 2
         if what == 117 {
-            var code = @json_hex(at, end)
+            let mut code = @json_hex(at, end)
             at += 4
             if code >= 55296 && code < 56320 && at + 6 <= end && @load_byte(at) == 92 && @load_byte(at + 1) == 117 {
                 let second = @json_hex(at + 2, end)
@@ -2125,7 +2125,7 @@ fn @read_json_escaped(start: int, left: int): int {
 // Four digits, or -1.
 fn @json_hex(at: int, end: int): int {
     if at + 4 > end { return -1 }
-    var value = 0
+    let mut value = 0
     for i in 0..4 {
         let byte = @load_byte(at + i)
         let digit = @hex_digit(byte)
@@ -2162,7 +2162,7 @@ fn @is_text(text: int): bool { @is_utf8(text + 16, @load(text + 8)) }
 
 fn @is_utf8(from: int, length: int): bool {
     let end = from + length
-    var at = from
+    let mut at = from
     while at < end {
         // Eight bytes at once, as nearly all text has none above 127.
         if at + 8 <= end && @and(@load(at), -9187201950435737472) == 0 {
@@ -2211,7 +2211,7 @@ fn @json_skip(): int {
     }
     if first == 123 || first == 91 {
         if @json_open(first, 0) == 0 { return 0 }
-        var more = @json_first(first + 2)
+        let mut more = @json_first(first + 2)
         while more == 1 {
             if first == 123 { @json_key() }
             @json_skip()
@@ -2229,7 +2229,7 @@ fn @json_skip(): int {
 fn @json_digits(): int {
     let end = @get(51)
     let start = @get(50)
-    var at = start
+    let mut at = start
     while at < end {
         let byte = @load_byte(at)
         if byte < 48 || byte > 57 { break }
@@ -2245,7 +2245,7 @@ fn @json_skip_number(): int {
     if @json_here() == 45 { @set(50, @get(50) + 1) }
     let zero = @json_here() == 48
     let digits = @json_digits()
-    var right = digits > 0 && !(zero && digits > 1)
+    let mut right = digits > 0 && !(zero && digits > 1)
     if right && @json_here() == 46 {
         @set(50, @get(50) + 1)
         right = @json_digits() > 0
@@ -2315,11 +2315,11 @@ fn @powers(): int {
     // One large number after them, in pieces of 32 bits with the lowest first: 5^n, and then 1 / 5^n.
     let number = powers + 10680
     @store(number + 40, 1)
-    var top = 5
+    let mut top = 5
     for power in 0..325 {
         // Up to 5^55 it fits, and nothing is rounded.
         @powers_keep(powers + (342 + power) * 16, number + top * 8, if power > 55 { 1 } else { 0 })
-        var over = 0
+        let mut over = 0
         for i in 5..top + 1 {
             let product = @load(number + i * 8) * 5 + over
             @store(number + i * 8, @and(product, 4294967295))
@@ -2334,7 +2334,7 @@ fn @powers(): int {
     @store(number + 272, 1)
     top = 34
     for power in 1..343 {
-        var rest = 0
+        let mut rest = 0
         for i in 0..top + 1 {
             let place = number + (top - i) * 8
             let whole = @or(@double(rest, 32), @load(place))
@@ -2403,8 +2403,8 @@ fn @times_power(row: int, value: int): int {
 }
 
 fn @without_zeros(number: int, ten: int): int {
-    var digits = number
-    var power = ten
+    let mut digits = number
+    let mut power = ten
     if digits % 100000000 == 0 {
         digits /= 100000000
         power += 8
@@ -2434,8 +2434,8 @@ fn @write_float(at: int, bits: int): int {
     if size == 9218868437227405312 { return @write_bytes(to, @word("inf")) }
     if size == 0 { return @write_bytes(to, @word("0.0")) }
     let digits = @float_digits(size)
-    var count = 1
-    var limit = 10
+    let mut count = 1
+    let mut limit = 10
     while digits >= limit {
         count += 1
         limit *= 10
@@ -2461,8 +2461,8 @@ fn @write_bytes(at: int, text: int): int {
 // With a point after so many of them, and zeros up to it and after it where there are too few digits. 0 is for no point.
 fn @write_digits(at: int, digits: int, count: int, point: int): int {
     let more = if point > 0 && point < count { 1 } else { 0 }
-    var rest = digits
-    var place = count
+    let mut rest = digits
+    let mut place = count
     while place > 0 {
         if place == point && more == 1 { @store_byte(at + point, 46) }
         place -= 1
@@ -2477,8 +2477,8 @@ fn @write_digits(at: int, digits: int, count: int, point: int): int {
 
 // Digits, with a `-` before them or not, and then a point with more digits and an exponent, or not.
 fn @is_float(from: int, end: int): bool {
-    var start = if from < end && @load_byte(from) == 45 { from + 1 } else { from }
-    var at = @after_digits(start, end)
+    let mut start = if from < end && @load_byte(from) == 45 { from + 1 } else { from }
+    let mut at = @after_digits(start, end)
     if at == start { return false }
     if at < end && @load_byte(at) == 46 {
         start = at + 1
@@ -2495,7 +2495,7 @@ fn @is_float(from: int, end: int): bool {
 }
 
 fn @after_digits(from: int, end: int): int {
-    var at = from
+    let mut at = from
     while at < end && @load_byte(at) >= 48 && @load_byte(at) <= 57 { at += 1 }
     at
 }
@@ -2516,13 +2516,13 @@ fn @to_float(text: int): int {
 fn @read_float(from: int, end: int): int {
     let sign = if @load_byte(from) == 45 { -9223372036854775808 } else { 0 }
     // As many digits as always fit, without a sign. What comes after them counts only when it is close.
-    var digits = 0
-    var count = 0
-    var power = 0
-    var first = 0
-    var isCut = false
-    var isAfterPoint = false
-    var at = if sign == 0 { from } else { from + 1 }
+    let mut digits = 0
+    let mut count = 0
+    let mut power = 0
+    let mut first = 0
+    let mut isCut = false
+    let mut isAfterPoint = false
+    let mut at = if sign == 0 { from } else { from + 1 }
     while at < end {
         let byte = @load_byte(at)
         if byte > 57 { break }
@@ -2546,7 +2546,7 @@ fn @read_float(from: int, end: int): int {
     if power > 308 { return @or(sign, 9218868437227405312) }
     if power < -342 { return sign }
     let below = @float_near(digits, power)
-    var up = @get(31)
+    let mut up = @get(31)
     if isCut {
         let other = @float_near(digits + 1, power)
         if @get(31) == 2 || other + @get(31) != below + up { up = 2 }
@@ -2557,8 +2557,8 @@ fn @read_float(from: int, end: int): int {
 
 fn @read_exponent(from: int, end: int): int {
     let sign = @load_byte(from)
-    var at = if sign == 43 || sign == 45 { from + 1 } else { from }
-    var value = 0
+    let mut at = if sign == 43 || sign == 45 { from + 1 } else { from }
+    let mut value = 0
     while at < end {
         // More than any number of digits before it could make good.
         if value < 1000000000000 { value = value * 10 + @load_byte(at) - 48 }
@@ -2593,7 +2593,7 @@ fn @float_near(digits: int, power: int): int {
     let number = @shift_right(high, dropped)
     let rest = high - @double(number, dropped)
     let half = @double(1, dropped - 1)
-    var up = if rest >= half { 1 } else { 0 }
+    let mut up = if rest >= half { 1 } else { 0 }
     if rest == half && middle == 0 {
         // In the middle, and then the even one counts.
         if power < 0 || power > 55 { up = 2 } else if low == 0 { up = number % 2 }
@@ -2610,11 +2610,11 @@ fn @float_decide(bits: int, first: int, end: int, power: int): int {
     let mark = @get(0)
     let middle = if field == 0 { @exact_digits(fraction * 2 + 1, -1075) } else { @exact_digits((fraction + 4503599627370496) * 2 + 1, field - 1076) }
     let count = @load(middle + 8)
-    var order = power - @get(31)
-    var at = first
-    var i = 0
+    let mut order = power - @get(31)
+    let mut at = first
+    let mut i = 0
     while order == 0 && (at < end || i < count) {
-        var byte = if at < end { @load_byte(at) } else { 48 }
+        let mut byte = if at < end { @load_byte(at) } else { 48 }
         if byte > 57 {
             at = end
             byte = 48
@@ -2635,17 +2635,17 @@ fn @exact_digits(number: int, two: int): int {
     let pieces = @scratch(800)
     @store(pieces, number % 1000000000)
     @store(pieces + 8, number / 1000000000)
-    var count = 2
-    var left = if two < 0 { -two } else { two }
+    let mut count = 2
+    let mut left = if two < 0 { -two } else { two }
     while left > 0 {
-        var by = 1
-        var times = 0
+        let mut by = 1
+        let mut times = 0
         while times < left && times < 12 {
             by *= if two < 0 { 5 } else { 2 }
             times += 1
         }
         left -= times
-        var over = 0
+        let mut over = 0
         for i in 0..count {
             let product = @load(pieces + i * 8) * by + over
             over = product / 1000000000
@@ -2658,13 +2658,13 @@ fn @exact_digits(number: int, two: int): int {
     }
     let digits = @scratch(count * 9)
     for i in 0..count {
-        var rest = @load(pieces + (count - 1 - i) * 8)
+        let mut rest = @load(pieces + (count - 1 - i) * 8)
         for j in 0..9 {
             @store_byte(digits + i * 9 + 8 - j, 48 + rest % 10)
             rest /= 10
         }
     }
-    var from = 0
+    let mut from = 0
     while @load_byte(digits + from) == 48 { from += 1 }
     let length = count * 9 - from
     @set(31, length - 1 + if two < 0 { two } else { 0 })
@@ -2866,7 +2866,7 @@ fn @wait_for(socket: int, writing: int, seconds: int): int {
         let mark = @get(0)
         let asked = @scratch(8)
         @store(asked, socket + if writing == 1 { 17179869184 } else { 4294967296 })
-        var count = -4
+        let mut count = -4
         while count == -4 { count = @call(7, asked, 1, seconds * 1000) }
         @set(0, mark)
         return if count > 0 { 1 } else { 0 }
@@ -2904,9 +2904,9 @@ fn @end_process(id: int) {
     @store(memory, 0)
     @store(memory + 8, 1000000)
     // wait4, without waiting. When it is over already, its number may be that of a stranger by now.
-    var ended = @syscall(61, id, 0, 1, 0, 0, 0)
+    let mut ended = @syscall(61, id, 0, 1, 0, 0, 0)
     if ended == 0 { @call(62, id, 15, 0) }
-    var waited = 0
+    let mut waited = 0
     while ended == 0 || ended == -4 {
         if waited == 2000 { @call(62, id, 9, 0) }
         @call(35, memory, 0, 0)

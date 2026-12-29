@@ -88,12 +88,12 @@ fn next(lane: int): string? fails Unwanted, file.Problem {
     "{isDone} " + job.note
 }
 
-// Nearly all of the 256 MB that a piece can have for its `var`s, of which this uses only half, as each text has a block of 64 KB. So
+// Nearly all of the 256 MB that a piece can have for its `let mut` variables, of which this uses only half, as each text has a block of 64 KB. So
 // it is a mistake when an earlier piece at this place has left some MB behind.
 fn full(): string {
     let outcome = async.attempt(fn() {
         let some = "x".repeat(32768)
-        var all: list<string> = []
+        let mut all: list<string> = []
         for i in 0..3950 { all.push(some + "{i}") }
         all.len
     })
@@ -109,7 +109,7 @@ fn probe() fails file.Problem {
     if !file.exists(asked) { return }
     let isFull = file.read(asked)? == "full"
     let ids = async.map(0..10, fn(_): int { mysql.one("select connection_id() + sleep(0.3)") catch { mysql.NoRow -> 0 } })
-    var different: map<string, bool> = []
+    let mut different: map<string, bool> = []
     for id in ids { different["{id}"] = true }
     file.replace(asked + ".answer", "{different.len} {if isFull { full() } else { "full" }}")?
     file.delete(asked)?

@@ -148,7 +148,7 @@ modes('a form and memory', <<<'PEP'
     enum State { New, Done = "done" }
     struct F { t: string, l: list<string> = ["d"], n: list<int>?, s: State?, m: int? }
     fn all<T>(text: string): json.Read<T> { http.readValues(text) }
-    var kept: list<json.Read<F>> = []
+    let mut kept: list<json.Read<F>> = []
     for i in 0..60 {
         kept.push(all("t=a{i}&m={i}&s=done" + "&n={i}&n=x&l[]=b+{i}".repeat(i)))
     }

@@ -125,7 +125,7 @@ foreach ([
 }
 
 modes('addresses and memory', <<<'PEP'
-    var kept: list<url.Parts> = []
+    let mut kept: list<url.Parts> = []
     for i in 0..60 {
         let text = "https://u{i}:p@h{i}.example:{i + 1}/" + "é".repeat(i % 5) + "?a={i}#f{i}"
         kept.push(url.parse(text) catch { _ -> continue })

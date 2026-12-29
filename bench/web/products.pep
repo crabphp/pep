@@ -3,7 +3,7 @@ struct Product { id: int, name: string, price: int, tags: list<string> }
 struct NewProduct { name: string, price: int, tags: list<string> = [] }
 
 fn products(): list<Product> {
-    var all: list<Product> = []
+    let mut all: list<Product> = []
     for i in 1..21 {
         all.push(Product { id: i, name: "Product number {i}", price: i * 199, tags: ["new", "category {i % 5}"] })
     }

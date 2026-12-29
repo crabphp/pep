@@ -50,7 +50,7 @@ foreach ([
         }
         fn inside<T, E>(name: string, work: fn(): T fails E): T fails E | Late {
             print("begin " + name)
-            var state = "rollback " + name
+            let mut state = "rollback " + name
             defer { print(state) }
             let value = work()?
             if name == "late" { fail Late { days: 1 } }
@@ -111,7 +111,7 @@ foreach ([
         print(run(some, 1) catch { Bad { why } -> why, Gone -> "gone" })
         print(finish(Step.Done { value: [1, 2] }).len)
         print(finish(Step.Later { work: fn() { bad(1)? } }) catch { Bad { why } -> why })
-        var step: Step<string, Bad> = Step.Done { value: "a" + "b" }
+        let mut step: Step<string, Bad> = Step.Done { value: "a" + "b" }
         print(finish(step) catch { Bad -> "bad" })
         step = Step.Later { work: fn() { bad(2)? } }
         print(finish(step)?)
@@ -129,7 +129,7 @@ foreach ([
             name + text }
         }
         fn each<T, E>(items: list<T>, all: list<fn(T): string fails E>): string fails E {
-            var out = ""
+            let mut out = ""
             for item in items { for one in all { out += one(item)? + ";" } }
             out
         }
@@ -180,9 +180,9 @@ foreach ([
         PEP, "givenxy\nalone\nonly 1\nonly 1\nx\ndone\ndone\n"],
     'what may be missing, numbers and what a variable gets' => [<<<'PEP'
         fn keep<T, E>(all: list<T>, work: fn(): T fails E): list<T> fails E {
-            var mine = all
+            let mut mine = all
             mine.push(work()?)
-            var one = work()?
+            let mut one = work()?
             one = work()?
             mine[0] = one
             mine
@@ -194,7 +194,7 @@ foreach ([
         print(keep(["z" + "z"], fn() { bad(2)? })?)
         print(keep(["z" + "z"], fn() { bad(1)? }) catch { Bad { why } -> [why] })
         print(keep([[1, 2]], fn() { [3] })[1].len)
-        var text = twice(fn() { bad(2)? })?
+        let mut text = twice(fn() { bad(2)? })?
         text += "!"
         text = twice(fn() { text + "?" })
         print(text)

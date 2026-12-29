@@ -20,7 +20,7 @@ $compiler = new Compiler(str_replace('ADDRESS', (string) stream_socket_get_name(
         "each" -> print(mysql.each("select 1", fn(row: Row) { print("{row.id} {row.at} {row.name ?? "none"}") }))
         "long" -> {
             let rows: list<Row> = mysql.query("select 1")
-            var length = 0
+            let mut length = 0
             for row in rows { length += (row.name ?? "").len }
             print("{rows.len} {length}")
         }

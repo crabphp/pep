@@ -203,7 +203,7 @@ $program = build(str_replace('http.send(call) catch', $isOpen ? 'opened(call) ca
         let start = time.milliseconds()
         let answer = http.open(call)?
         defer { http.close(answer) }
-        var body = ""
+        let mut body = ""
         while true {
             let piece = http.read(answer) catch {
                 http.Failed { reason, problem, tries } -> {

@@ -32,19 +32,19 @@ $source = <<<'PEP'
         http.Response { status: 404, body: "no {request.path} of {routes.len}" }
     }
 
-    var routes: list<Route> = []
+    let mut routes: list<Route> = []
     for i in 0..50 {
         let name = "route {i}"
         routes.push(Route { path: "/{i}", handle: fn(request) { http.text("{name} {request.query}") } })
     }
-    var count = 7
-    var names = ["a" + "b", "c"]
-    var words = ["k" + "ey": "va" + "lue"]
+    let mut count = 7
+    let mut names = ["a" + "b", "c"]
+    let mut words = ["k" + "ey": "va" + "lue"]
     let seen = fn(request: http.Request): http.Response {
         // Its own copies, which it can change.
-        var all = names
-        var mine = words
-        var n = count
+        let mut all = names
+        let mut mine = words
+        let mut n = count
         for i in 0..5 {
             all.push(request.query)
             mine[request.query] = turned()

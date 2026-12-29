@@ -55,13 +55,13 @@ final class RandomMemory
         fn boxed<T>(x: T, y: T): Box<T> { Box { one: x, all: [y, x], more: ["a": y], o: y } }
         fn unboxed<T>(b: Box<T>, n: int): T { if n % 4 == 0 { b.one } else if n % 4 == 1 { b.all.get(0) ?? b.one } else if n % 4 == 2 { b.more["a"] ?? b.one } else { b.o ?? b.one } }
         fn through<T>(x: T): T {
-        var b = boxed(x, x)
+        let mut b = boxed(x, x)
         let old = b
         b.all.push(b.one)
         b.all[0] = old.all[1]
         b.one = b.how(old.one)
         let f = fn(): T { b.one }
-        var g = f
+        let mut g = f
         b = Box { one: g() }
         let picked = if g() == x && b.all.len > 5 { [] } else { old.all }
         for y in picked { b.one = y }
@@ -73,7 +73,7 @@ final class RandomMemory
         fn isSame<T>(x: T, y: T): bool { [x, y].indexOf(y) == 0 && Way.Straight { x } == Way.Straight { x: y } }
         fn wayOf<T>(x: T, t: string): Way<T> { match t.len % 3 { 0 -> Way.Straight { x }, 1 -> Way.Round { b: boxed(x, x), t }, _ -> Way.Many { of: [Way.Gone, Way.Straight { x }] } } }
         fn wayOut<T>(w: Way<T>, other: T): T { match w { Gone -> other, Straight { x } -> x, Round { b } -> unboxed(b, 5), Many { of } -> {
-        var last = other
+        let mut last = other
         for w2 in of { last = wayOut(w2, last) }
         last
         } } }
@@ -87,11 +87,11 @@ final class RandomMemory
         }
         struct Gaps<T> { a: json.Field<T>, b: json.Field<T>, c: json.Field<list<T>>, o: string? }
         fn gapped<T>(x: T, y: T, o: string?): T {
-        var g = Gaps { a: json.Field.Value { value: x }, b: json.Field.Missing, c: json.Field.Value { value: [y, x] }, o }
+        let mut g = Gaps { a: json.Field.Value { value: x }, b: json.Field.Missing, c: json.Field.Value { value: [y, x] }, o }
         let old = g
         g.b = old.a
         g.a = json.Field.Null
-        var back: Gaps<T> = json.read(json.write(g)) catch { _ -> program.exit(8) }
+        let mut back: Gaps<T> = json.read(json.write(g)) catch { _ -> program.exit(8) }
         let gone: Gaps<T> = json.read(json.write(Gaps { ...g, b: json.Field.Missing, c: json.Field.Null })) catch { _ -> program.exit(8) }
         g = old
         if json.isThere(gone.b) || !json.isThere(back.a) || back.o != o || json.isThere(g.b) { program.exit(9) }
@@ -102,9 +102,9 @@ final class RandomMemory
         }
         struct Partly<T> { x: T, more: list<T>, t: string, n: int = 7, l: list<string> = ["d", "e"] }
         fn partly<T>(x: T, t: string): T {
-        var text = json.write(x)
+        let mut text = json.write(x)
         text = '{"x":' + text + ',"n":"a","more":[' + text + ',' + text + '],"l":[' + json.write(t) + ',5]}'
-        var read: json.Read<Partly<T>> = json.readAll(text) catch { _ -> program.exit(8) }
+        let mut read: json.Read<Partly<T>> = json.readAll(text) catch { _ -> program.exit(8) }
         text = "gone"
         let old = read
         read.value.l.push(t)
@@ -114,7 +114,7 @@ final class RandomMemory
         }
         struct Sealed { x: json.Raw, more: list<json.Raw>, by: map<string, json.Raw> = [], o: json.Raw? = none, v: list<mysql.Value> }
         fn sealed<T>(x: T, t: string): T {
-        var s = Sealed { x: json.rawOf(x), more: [json.rawOf(t)], by: ["k": json.rawOf([x, x])], v: [t, 5] }
+        let mut s = Sealed { x: json.rawOf(x), more: [json.rawOf(t)], by: ["k": json.rawOf([x, x])], v: [t, 5] }
         let old = s
         s.more.push(s.x)
         s.o = s.more[1]
@@ -131,7 +131,7 @@ final class RandomMemory
         let path = "FILED"
         let out = file.create(path) catch { _ -> program.exit(8) }
         defer { file.delete(path) catch { _ -> {} } }
-        var piece = t
+        let mut piece = t
         for x in l {
         file.put(out, piece) catch { _ -> program.exit(8) }
         piece = x + piece.slice(0, 0)
@@ -143,23 +143,23 @@ final class RandomMemory
         }
         struct Held<T, Z> { work: fn(): T fails Z, seen: list<T> = [], t: string = "held" }
         fn passed<T, Z>(x: T, work: fn(T): T fails Z): T fails Z {
-        var all = [x]
+        let mut all = [x]
         all.push(work(all[0])?)
         all[1]
         }
         fn handed<A, B, C, D, T, Z>(a: A, b: B, c: C, d: D, work: fn(A, B, C, D): T fails Z): T fails Z {
-        var mine = [a]
+        let mut mine = [a]
         let held = Held { work: fn() { work(mine[0], b, c, d)? } }
         mine = [a, a]
         defer { mine.push(a) }
-        var kept = held
+        let mut kept = held
         let one = kept.work()?
         kept = Held { ...held, seen: [one], t: held.t + "!" }
         kept.seen[0]
         }
         fn handedOn<A, B, C, D, T, Z>(a: A, b: B, c: C, d: D, work: fn(A, B, C, D): T fails Z | Bad): T fails Z | Bad {
-        var one = handed(a, b, c, d, work) catch { Bad { t, l, s } -> {
-        var kept = l
+        let mut one = handed(a, b, c, d, work) catch { Bad { t, l, s } -> {
+        let mut kept = l
         kept.push("on")
         fail Bad { t, l: kept.slice(0, l.len), s }
         } }?
@@ -168,12 +168,12 @@ final class RandomMemory
         one
         }
         fn changed<A, B>(l: list<A>, f: fn(A): B): list<B> {
-        var all: list<B> = []
+        let mut all: list<B> = []
         for x in l { all.push(f(x)) }
         all
         }
         fn tellBox<T>(b: Box<T>, show: Told<T>): string {
-        var out = show(b.one) + "/" + changed(b.all, show).join(",") + "/" + show(b.how(b.one))
+        let mut out = show(b.one) + "/" + changed(b.all, show).join(",") + "/" + show(b.how(b.one))
         for k, x in b.more { out += k + show(x) }
         out + if let x = b.o { show(x) } else { "-" }
         }
@@ -201,13 +201,13 @@ final class RandomMemory
     private const string VALUES = <<<'PEP'
         fn valueText(v: mysql.Value): string { match v { Null -> "null", Text { value } -> value, Int { value } -> "{value}", Ints { values } -> json.write(values), Texts { values } -> values.join("+"), _ -> "other" } }
         fn valuesOf(t: string, l: list<string>, o: string?): list<mysql.Value> {
-        var m = l
-        var u = t + "!"
-        var all: list<mysql.Value> = [t, m, o, t.len, l.map(fn(x) { x.len }), none, P.P1, [P.P0, P.P1]]
+        let mut m = l
+        let mut u = t + "!"
+        let mut all: list<mysql.Value> = [t, m, o, t.len, l.map(fn(x) { x.len }), none, P.P1, [P.P0, P.P1]]
         m.push("later")
         all.push(u)
         u = "gone"
-        var v: mysql.Value = if t.len % 2 == 0 { m } else { o }
+        let mut v: mysql.Value = if t.len % 2 == 0 { m } else { o }
         all[0] = v
         all += [u, m]
         v = u
@@ -217,19 +217,19 @@ final class RandomMemory
         all
         }
         fn valued(t: string, l: list<string>, o: string?): string {
-        var all = valuesOf(t, l, o)
+        let mut all = valuesOf(t, l, o)
         let old = all
         all = [old[1]] + all.slice(-3)
         old.map(valueText).join(",") + "{all.len}" + all.map(valueText).join(";")
         }
         struct Part { where: mysql.Sql, all: list<mysql.Sql> = ["x = ?"], o: mysql.Sql? = none, by: map<string, mysql.Sql> = [] }
         fn partOf(t: string, l: list<string>, o: string?): Part {
-        var where = mysql.raw(t)
+        let mut where = mysql.raw(t)
         let old = where
         where += " and {old}" + old
-        var all: list<mysql.Sql> = l.map(fn(x) { mysql.raw(x) })
+        let mut all: list<mysql.Sql> = l.map(fn(x) { mysql.raw(x) })
         all.push(where)
-        var p = Part { where: old, all, o: if let x = o { mysql.raw(x) } else { none } }
+        let mut p = Part { where: old, all, o: if let x = o { mysql.raw(x) } else { none } }
         where = "gone"
         all[0] = where + all.join("|")
         p.by["k"] = all[0]
@@ -267,10 +267,10 @@ final class RandomMemory
     /** A struct as the text of a form and back, which changes nothing. Only some have it, as it needs the part of the library for servers. */
     private const string FORMS = <<<'PEP'
         fn sent(s: S): S {
-        var text = "t=" + s.t.urlEncode() + "&n=x&n={s.n}&n[]=x&f=" + "{s.f}".urlEncode()
+        let mut text = "t=" + s.t.urlEncode() + "&n=x&n={s.n}&n[]=x&f=" + "{s.f}".urlEncode()
         for x in s.l { text += "&l[]=" + x.urlEncode() }
         if let o = s.o { text += "&o=" + o.urlEncode() }
-        var read: json.Read<S> = http.readValues(text + "&x=%zz")
+        let mut read: json.Read<S> = http.readValues(text + "&x=%zz")
         let old = read
         text = "n=x&l=" + s.t.urlEncode() + "&l=%ff&t=%ff"
         read = http.readValues(text)
@@ -288,8 +288,8 @@ final class RandomMemory
     /** The same by way of the options of a command, of a line of CSV and of an address. */
     private const string TEXTS = <<<'PEP'
         fn placed(s: S): S {
-        var text = "http://" + s.t.urlEncode() + "@h{s.l.len}.x:{s.t.len + 1}/" + s.t.urlEncode() + "?" + url.query([s.t: s.l.join("&")])
-        var parts = url.parse(text) catch { _ -> program.exit(9) }
+        let mut text = "http://" + s.t.urlEncode() + "@h{s.l.len}.x:{s.t.len + 1}/" + s.t.urlEncode() + "?" + url.query([s.t: s.l.join("&")])
+        let mut parts = url.parse(text) catch { _ -> program.exit(9) }
         let old = parts
         parts.path += s.t + "é"
         parts.host = "[::{s.t.len}]"
@@ -301,10 +301,10 @@ final class RandomMemory
         }
         struct Flat { t: string, o: string?, n: int, f: float }
         fn lined(s: S): S {
-        var line = csv.line([s.t, "{s.n}", s.o ?? "", "x", "{s.f}"] + s.l)
-        var header = ["t", "n", "o", "", "f"]
+        let mut line = csv.line([s.t, "{s.n}", s.o ?? "", "x", "{s.f}"] + s.l)
+        let mut header = ["t", "n", "o", "", "f"]
         for x in s.l { header.push(x + "?") }
-        var cells: Flat = csv.read(line, header, s.n) catch { _ -> program.exit(9) }
+        let mut cells: Flat = csv.read(line, header, s.n) catch { _ -> program.exit(9) }
         let old = cells
         header.push(s.t + "?")
         let wrong: Flat = csv.read(line, header, s.n) catch { csv.Invalid { problem, record } -> Flat { t: problem, n: record, f: 1, o: s.o } }
@@ -317,10 +317,10 @@ final class RandomMemory
         placed(S { t: old.t, n: old.n, f: old.f, l: s.l, o: s.o })
         }
         fn opted(s: S): S {
-        var args = ["one", "-t=" + s.t + "!", "--n", "5", "-n={s.n}", "-f", "{s.f}"]
+        let mut args = ["one", "-t=" + s.t + "!", "--n", "5", "-n={s.n}", "-f", "{s.f}"]
         for x in s.l { args += ["-l=" + x, "w" + s.t] }
         if let o = s.o { args.push("-o=" + o) }
-        var read: program.Options<S> = program.readOptions(args + ["--", "-t"], "any")
+        let mut read: program.Options<S> = program.readOptions(args + ["--", "-t"], "any")
         let old = read
         args = ["--tt", "w" + s.t, "-n", "x", "-t"]
         read = program.readOptions(args, s.t.upper())
@@ -346,14 +346,14 @@ final class RandomMemory
         x
         }
         fn aside<T>(x: T, y: T, t: string): T {
-        var mine = x
-        var all = [y, x]
+        let mut mine = x
+        let mut all = [y, x]
         let first = async.start(fn() { turn(mine) })
-        var later = Later { one: first, more: [first], by: ["a": x] }
+        let mut later = Later { one: first, more: [first], by: ["a": x] }
         mine = all[0]
         let second = async.start(fn() { async.wait(first) })
         later.more.push(async.start(fn() {
-        var inner = async.start(fn() { turn(all) })
+        let mut inner = async.start(fn() { turn(all) })
         let old = inner
         inner = async.start(fn() { [mine] })
         async.wait(old)[1]
@@ -369,7 +369,7 @@ final class RandomMemory
         if t.len % 3 == 0 { old.by["b"] ?? x } else if t.len % 3 == 1 { mine } else { async.wait(later.one) }
         }
         fn sentOut<A, B, C, D, T, Z>(a: A, b: B, c: C, d: D, work: fn(A, B, C, D): T fails Z): T fails Z {
-        var mine = [a, a]
+        let mut mine = [a, a]
         let task = async.start(fn() {
         turn(mine)
         work(mine[1], b, c, d)?
@@ -381,7 +381,7 @@ final class RandomMemory
         if async.wait(after).len > 1 { async.wait(task)? } else { one }
         }
         fn sentAll<A, B, C, D, T, Z>(a: A, b: B, c: C, d: D, work: fn(A, B, C, D): T fails Z): T fails Z {
-        var mine = [1, 2]
+        let mut mine = [1, 2]
         let all = async.map(mine, fn(n): list<T> {
         if n == 1 { return [turn(work(a, b, c, d)?)] }
         turn([])
@@ -390,9 +390,9 @@ final class RandomMemory
         all[0][0]
         }
         fn tried<A, B, C, D, T, Z>(a: A, b: B, c: C, d: D, work: fn(A, B, C, D): T fails Z): T fails Z {
-        var mine = [a, a]
+        let mut mine = [a, a]
         let broken = async.attempt(fn() {
-        var own = mine
+        let mut own = mine
         own.push(mine[1])
         let one = async.start(fn() { turn(own) })
         own = []
@@ -410,11 +410,11 @@ final class RandomMemory
         match done { Done { value } -> value, Mistake -> program.exit(9) }
         }
         fn attempted<T>(x: T, y: T, t: string): T {
-        var mine = [x, y]
+        let mut mine = [x, y]
         let all = async.attempt(fn() {
         let inner = async.attempt(fn() { turn(mine) })
         let bad = async.attempt(fn() {
-        var own = mine
+        let mut own = mine
         own.push(x)
         own = own + own
         own[t.len + 6]
@@ -426,14 +426,14 @@ final class RandomMemory
         match all { Done { value } -> if t.len % 2 == 0 { value[0] } else { value[2] }, Mistake -> program.exit(9) }
         }
         fn asideAll<T>(l: list<T>, n: int): list<T> {
-        var kept = l
+        let mut kept = l
         let both = async.map(l, fn(x) {
-        var own = [turn(x)]
+        let mut own = [turn(x)]
         own.push(turn(own[0]))
         own
         }, n)
         kept = []
-        var out: list<T> = []
+        let mut out: list<T> = []
         for pair in both { out.push(pair[1]) }
         out + kept
         }
@@ -459,11 +459,11 @@ final class RandomMemory
         $constants = $this->constants();
         $pep = "enum P { P0, P1 = \"one\", P2 }\nfn readP(n: int): P { json.read([\"\\\"P0\\\"\", \"\\\"one\\\"\", \"\\\"P2\\\"\"][n % 3]) catch { _ -> P.P0 } }\nstruct S { t: string, l: list<string> = [], n: int = 7, o: string? = none, f: float = 1 }\nenum E { Empty, Two { t: string, l: list<string> }, One { s: S }, More { of: list<E>, o: string? } }\nerror Plain\nerror Bad { t: string, l: list<string>, s: S }\n"
             // Errors as values, made elsewhere than where something fails with them.
-            . "fn plain(): Plain { let all = [Plain, Plain { }]\nall[1] }\nfn badOf(t: string, l: list<string>, s: S): Bad {\nvar b = Bad { t, l, s }\nb.l.push(\"of\")\nb }\nfn failedWith(b: Bad, t: string): Bad fails Bad { if t.len % 2 == 0 { fail b }\nb }\n"
+            . "fn plain(): Plain { let all = [Plain, Plain { }]\nall[1] }\nfn badOf(t: string, l: list<string>, s: S): Bad {\nlet mut b = Bad { t, l, s }\nb.l.push(\"of\")\nb }\nfn failedWith(b: Bad, t: string): Bad fails Bad { if t.len % 2 == 0 { fail b }\nb }\n"
             // Through JSON and back, which changes nothing.
             . "fn again(s: S): S { json.read(json.write(s)) catch { _ -> S { t: \"wrong\" } } }\nfn againF(l: list<float>): list<float> { json.read(json.write(l)) catch { _ -> [] } }\nfn againH(m: map<string, float>): map<string, float> { json.read(json.write(m)) catch { _ -> [] } }\n";
         $pep .= "fn flat(e: E): list<E> { match e { More { of } -> of, _ -> [e, E.Empty] } }\n"
-            . "fn showE(e: E): string { match e { Empty -> \"empty\", Two { t, l } -> t + \"|\" + l.join(\",\"), One { s } -> \"one {s.t}{s.l.len}{s.o ?? \"-\"}\", More { of, o } -> { var out = \"(\"\nfor x in of { out += showE(x) }\nout + (o ?? \"none\") + \")\" } } }\n";
+            . "fn showE(e: E): string { match e { Empty -> \"empty\", Two { t, l } -> t + \"|\" + l.join(\",\"), One { s } -> \"one {s.t}{s.l.len}{s.o ?? \"-\"}\", More { of, o } -> { let mut out = \"(\"\nfor x in of { out += showE(x) }\nout + (o ?? \"none\") + \")\" } } }\n";
         $pep .= "struct F { f: fn(string): string, t: string, g: (fn(S): S fails Plain, Bad)? = none }\nfn keepS(c: S): S { c }\nfn tail(t: string, l: list<string>): fn(string): string { fn(x) { x + t + \"{l.len}\" } }\nfn pick(f: fn(string): string, g: fn(string): string, t: string): fn(string): string { if t.len % 2 == 0 { f } else { g } }\n";
         $php = "function badOf(\$t, \$l, \$s) { \$l[] = 'of'; return ['t' => \$t, 'l' => \$l, 's' => \$s]; }\nfunction bad(\$b) { return new Bad(\$b['t'], \$b['s'], \$b['l']); }\nfunction keepS(\$c) { return \$c; }\nfunction tail(\$t, \$l) { return new Remembering('tailed', [\$t, \$l]); }\nfunction tailed(\$t, \$l, \$x) { return \$x . \$t . count(\$l); }\nfunction pick(\$f, \$g, \$t) { return strlen(\$t) % 2 === 0 ? \$f : \$g; }\n";
         $pep .= str_replace('FILED', "{$GLOBALS['directory']}/filed", self::GENERIC);
@@ -480,8 +480,8 @@ final class RandomMemory
         // Names for types, fields that are only named, and ways that end the program, which nothing takes.
         $pep .= "type TT = string\ntype TL = list<TT>\ntype TS = S\ntype TM = list<TS>\ntype TO = TT?\ntype TE = E\ntype TD = map<string, TT>\ntype TU = fn(TT): string\ntype TY = TU?\ntype TV = list<TU>\ntype TB = fn(TS): S fails XQ\ntype XP = Plain | Bad\ntype XQ = XP\n"
             . "fn makeS(t: TT, l: TL, n: int): S { TS { t, n, l } }\nfn makeE(t: string, l: list<string>): TE { if t.len % 2 == 0 { E.Two { t, l } } else { TE.Two { l\n t } } }\n"
-            . "fn over(n: int): never {\nlet text = \"over {n}\"\nif text.len > 99 { program.exit(n) }\nwhile true { if text.len > 0 { program.exit(n) } }\n}\nfn sure(o: TO, t: string): string { o ?? if t.len < 0 { over(9) } else { t } }\nfn longer(l: TL): TL {\nvar m = l\nm.push(\"z\")\nif m.len > 0 { return m }\nprogram.exit(9)\n}\n"
-            . "fn always(t: string, l: list<string>, s: S): S fails Plain, Bad {\nvar kept = l\nkept.push(t)\nif t.len % 2 == 0 { fail Plain }\nfail Bad { t, l: kept, s }\n}\ntype XB = Bad\nfn onlyBad(t: TT, l: TL, s: TS): string fails XB { fail Bad { t, s, l } }\n";
+            . "fn over(n: int): never {\nlet text = \"over {n}\"\nif text.len > 99 { program.exit(n) }\nwhile true { if text.len > 0 { program.exit(n) } }\n}\nfn sure(o: TO, t: string): string { o ?? if t.len < 0 { over(9) } else { t } }\nfn longer(l: TL): TL {\nlet mut m = l\nm.push(\"z\")\nif m.len > 0 { return m }\nprogram.exit(9)\n}\n"
+            . "fn always(t: string, l: list<string>, s: S): S fails Plain, Bad {\nlet mut kept = l\nkept.push(t)\nif t.len % 2 == 0 { fail Plain }\nfail Bad { t, l: kept, s }\n}\ntype XB = Bad\nfn onlyBad(t: TT, l: TL, s: TS): string fails XB { fail Bad { t, s, l } }\n";
         $php .= "function makeS(\$t, \$l, \$n) { return ['t' => \$t, 'l' => \$l, 'n' => \$n, 'o' => null, 'f' => 1.0]; }\nfunction makeE(\$t, \$l) { return [1, \$t, \$l]; }\nfunction sure(\$o, \$t) { return \$o ?? \$t; }\nfunction longer(\$l) { \$l[] = 'z'; return \$l; }\nfunction nothing(...\$given) {}\n";
         $this->result = 'T';
         for ($i = 0; $i < 3; $i++) {
@@ -500,7 +500,7 @@ final class RandomMemory
             $given .= ", p{$index}: {$this->type($type)} = {$p}";
         }
         $this->defaults = $defaults;
-        $pep .= "fn laid(t: string{$given}): S {\nif isLong(p1) || t.len > 60 { return S { t: \"long\" } }\nvar kept = p0\nkept.push(p2(t))\nS { ...p1, t: t + (p3 ?? p1.t), l: kept }\n}\n";
+        $pep .= "fn laid(t: string{$given}): S {\nif isLong(p1) || t.len > 60 { return S { t: \"long\" } }\nlet mut kept = p0\nkept.push(p2(t))\nS { ...p1, t: t + (p3 ?? p1.t), l: kept }\n}\n";
         $php .= "function laid(\$t, \$l, \$s, \$u, \$o) {\nif (isLong(\$s) || strlen(\$t) > 60) return ['t' => 'long', 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0];\n\$l[] = \$u(\$t);\nreturn array_replace(\$s, ['t' => \$t . (\$o ?? \$s['t']), 'l' => \$l]);\n}\n";
         $this->mayFail = true;
         $this->result = 'S';
@@ -533,7 +533,7 @@ final class RandomMemory
             [$name, $around, $aroundPhp] = $this->around("f{$type}", $written);
             $pep .= $around;
             $php .= $aroundPhp;
-            $pep .= "fn {$name}(a: string, b: list<string>, c: S, d: list<S>): {$written} fails {$this->fails()} {\n{$x}for z in b { var w = z + \"w\"\nif w.len > 9 { {$out} } }\n{$end}\n}\n";
+            $pep .= "fn {$name}(a: string, b: list<string>, c: S, d: list<S>): {$written} fails {$this->fails()} {\n{$x}for z in b { let mut w = z + \"w\"\nif w.len > 9 { {$out} } }\n{$end}\n}\n";
             $php .= "function {$name}(\$a, \$b, \$c, \$d) {\n{$y}foreach (\$b as \$z) { \$w = \$z . 'w'; if (strlen(\$w) > 9) {$gone}; }\n{$last};\n{$close}}\n";
         }
         $this->mayFail = false;
@@ -569,7 +569,7 @@ final class RandomMemory
                 ["{$inner}(a, b, c, d)?", "return {$inner}(\$a, \$b, \$c, \$d);"],
                 ["{$inner}(a, b, c, d) catch {\nPlain -> fail Plain\nBad { t, l, s } -> fail Bad { t, l, s }\n}", "return {$inner}(\$a, \$b, \$c, \$d);"],
                 // What comes back may be a part of what was given, which changes.
-                ["var e = S { ...c, t: a }\nvar more = b\nlet made = {$inner}(a, more, e, [c, e])?\ne = S { t: a + \"gone\" }\nmore.push(e.t)\nif more.len > 99 { fail Plain }\nmade", "\$e = \$c;\n\$e['t'] = \$a;\nreturn {$inner}(\$a, \$b, \$e, [\$c, \$e]);"],
+                ["let mut e = S { ...c, t: a }\nlet mut more = b\nlet made = {$inner}(a, more, e, [c, e])?\ne = S { t: a + \"gone\" }\nmore.push(e.t)\nif more.len > 99 { fail Plain }\nmade", "\$e = \$c;\n\$e['t'] = \$a;\nreturn {$inner}(\$a, \$b, \$e, [\$c, \$e]);"],
                 ["if a.len % 2 == 0 { return {$inner}(a, b, c, d)? }\n{$inner}(a, [a], S { ...c, l: b }, d)?", "if (strlen(\$a) % 2 === 0) return {$inner}(\$a, \$b, \$c, \$d);\n\$c['l'] = \$b;\nreturn {$inner}(\$a, [\$a], \$c, \$d);"],
             ][mt_rand(0, 3)];
             $pep .= "fn {$name}(a: string, b: list<string>, c: S, d: list<S>): {$written} fails {$this->fails()} {\n{$body}\n}\n";
@@ -649,7 +649,7 @@ final class RandomMemory
             $fields = implode(', ', array_map(static fn(int $i): string => "f{$i}: string", range(0, $file)));
             $values = implode(', ', array_map(static fn(int $i): string => "f{$i}: t + \"{$i}\"", range(0, $file)));
             $bodies[$file] = ($bodies[$file] ?? '') . "struct Own { {$fields}, l: list<string> = [] }\npub struct Seen{$file} { t: string }\n"
-                . "pub fn own{$file}(t: string): string {\nvar o = Own { {$values} }\nlet old = o\no.f{$file} += \"+\"\no.l.push(old.f0)\nold.f{$file} + o.f{$file} + o.l.join(\"\")\n}\n";
+                . "pub fn own{$file}(t: string): string {\nlet mut o = Own { {$values} }\nlet old = o\no.f{$file} += \"+\"\no.l.push(old.f0)\nold.f{$file} + o.f{$file} + o.l.join(\"\")\n}\n";
             $places["own{$file}"] = $places["Seen{$file}"] = $file;
             $script .= "print(own{$file}(\"x\" + \"y\"))\n";
             $output .= "xy{$file}xy{$file}+xy0\n";
@@ -663,7 +663,7 @@ final class RandomMemory
             }
             $of = $hidden[$file] = $others[array_rand($others)];
             $bodies[$file] = ($bodies[$file] ?? '') . "struct Hiding { FIELD: fn(string): string, t: string }\npub fn hiding{$file}(t: string): string {\n"
-                . "var out = own{$of}(t)\nif t.len > 0 {\nlet FILE = Hiding { FIELD: fn(x) { x + \"h\" }, t: t + \"v\" }\nout += FILE.FIELD(t) + FILE.t + FILE.t.upper()\n"
+                . "let mut out = own{$of}(t)\nif t.len > 0 {\nlet FILE = Hiding { FIELD: fn(x) { x + \"h\" }, t: t + \"v\" }\nout += FILE.FIELD(t) + FILE.t + FILE.t.upper()\n"
                 // Types are still those of the file.
                 . "let seen = Seen{$of} { t: FILE.t }\nout += seen.t\n}\nfor FILE in [t, \"z\"] { out += FILE + \"{FILE.len}\" }\nout + own{$of}(t)\n}\n";
             $places["hiding{$file}"] = $file;
@@ -710,7 +710,7 @@ final class RandomMemory
             $id = 'v' . $this->names++;
             [$x, $y] = $this->value($type, $scope, 1, $functions);
             [$a, $b, $close] = $this->block([...$scope, [$id, $type, true]], 1, $functions, true);
-            $pep[] = "var {$id}: {$this->type($type)} = {$x}\n{$a}{$id}";
+            $pep[] = "let mut {$id}: {$this->type($type)} = {$x}\n{$a}{$id}";
             $php[] = "\${$id} = {$y};\n{$b}return \${$id};\n{$close}";
         }
 
@@ -837,7 +837,7 @@ final class RandomMemory
                 [$more, $same] = mt_rand(0, 2) === 0 ? $this->constant('N') : [$number = mt_rand(1, 9), $number];
                 if ($numbers === [] || mt_rand(0, 2) === 0) {
                     $id = 'n' . $this->names++;
-                    $pep .= "var {$id} = {$more}\n";
+                    $pep .= "let mut {$id} = {$more}\n";
                     $php .= "\${$id} = {$same};\n";
                     $scope[] = [$id, 'N', false];
                 } else {
@@ -853,7 +853,7 @@ final class RandomMemory
                     $php .= "\${$id} += {$same};\n";
                     if ($made !== null) {
                         $stored = 'v' . $this->names++;
-                        $pep .= "var {$stored} = {$made}\n";
+                        $pep .= "let mut {$stored} = {$made}\n";
                         $php .= "\${$stored} = \${$made};\n";
                         $scope[] = [$stored, 'S', true];
                     }
@@ -865,7 +865,7 @@ final class RandomMemory
                 [$s, $o] = $this->value('S', $scope, 1, $functions);
                 // One in a function in this one would see the other.
                 $unused = $this->names++;
-                $pep .= ["assert always({$t}, {$l}, {$s}) fails\n", "assert onlyBad({$t}, {$l}, {$s}) fails Bad\n", "if ({$t}).len < 0 {\nvar gone{$unused} = {$l}\ngone{$unused}.push(({$s}).t)\nprogram.exit(9)\n}\n"][$which = mt_rand(0, 2)];
+                $pep .= ["assert always({$t}, {$l}, {$s}) fails\n", "assert onlyBad({$t}, {$l}, {$s}) fails Bad\n", "if ({$t}).len < 0 {\nlet mut gone{$unused} = {$l}\ngone{$unused}.push(({$s}).t)\nprogram.exit(9)\n}\n"][$which = mt_rand(0, 2)];
                 $php .= $which === 2 ? "nothing({$u});\n" : "nothing({$u}, {$m}, {$o});\n";
             }
             $type = 'TLSMOXIETLSMDGDGPQRRFFHJUUUVVWWYZBAAksuolwyzCCc'[mt_rand(0, 46)];
@@ -875,7 +875,7 @@ final class RandomMemory
             $kind = mt_rand(0, $depth > 0 ? 15 : 8);
             if ($kind <= 2 || $variables === []) {
                 $changes = mt_rand(0, 2) > 0;
-                $pep .= ($changes ? 'var' : 'let') . " {$id}: {$this->type($type)} = {$x}\n";
+                $pep .= ($changes ? 'let mut' : 'let') . " {$id}: {$this->type($type)} = {$x}\n";
                 $php .= "\${$id} = {$y};\n";
                 $scope[] = [$id, $type, $changes];
             } elseif ($kind <= 6) {
@@ -910,7 +910,7 @@ final class RandomMemory
                     [$t, $u] = $this->value('T', $scope, 0, $functions);
                     [$leave, $same] = $this->mayFail ? ["if ({$t}).len > 2 { fail Plain }\n", "if (strlen({$u}) > 2) throw new Plain();\n"] : ['', ''];
                     $made = 'v' . $this->names++;
-                    $pep .= "let m{$id}: {$this->type($of)} = {$o}\nvar {$id} = m{$id} ?? {\n{$c}var {$made} = {$e}\n{$leave}{$made}\n}\n";
+                    $pep .= "let m{$id}: {$this->type($of)} = {$o}\nlet mut {$id} = m{$id} ?? {\n{$c}let mut {$made} = {$e}\n{$leave}{$made}\n}\n";
                     $php .= "if ((\${$id} = {$m}) === null) {\n{$d}\${$made} = {$f};\n{$same}\${$id} = \${$made};\n{$closeOther}}\n";
                     $scope[] = [$id, $is, true];
                     continue;
@@ -954,7 +954,7 @@ final class RandomMemory
                 $this->inLoop = $inLoop;
                 $leave = mt_rand(0, 1) ? 'break' : 'continue';
                 $count = 'k' . $this->names++;
-                $pep .= "var {$count} = 0\nfor {$id} in {$l} {\n{$count} += 1\nif {$count} > 3 { {$leave} }\n{$a}}\n";
+                $pep .= "let mut {$count} = 0\nfor {$id} in {$l} {\n{$count} += 1\nif {$count} > 3 { {$leave} }\n{$a}}\n";
                 $php .= "\${$count} = 0;\nforeach ({$m} as \${$id}) {\n\${$count}++;\nif (\${$count} > 3) {$leave};\n{$b}}\n";
             }
         }
@@ -1220,8 +1220,8 @@ final class RandomMemory
                 // Made from itself, and from one that gets another value then, or is not used again.
                 ["{$v} = S { ...{$v}, t: {$t}, l: {$l} }\n", "\${$v} = array_replace(\${$v}, ['t' => {$u}, 'l' => {$m}]);\n"],
                 ["{$v} = S { ...{$v}, t: {$v}.t + {$v}.l.join(\"\").slice(0, 9), o: {$x2} }\nif {$v}.t.len > 200 { {$v}.t = \"cut\" }\n", "\${$v} = array_replace(\${$v}, ['t' => \${$v}['t'] . substr(implode('', \${$v}['l']), 0, 9), 'o' => {$y2}]);\nif (strlen(\${$v}['t']) > 200) \${$v}['t'] = 'cut';\n"],
-                ["var {$popped} = [S { ...{$v}, n: 3 }, S { ...{$v}, o: {$x2} }]\n{$v} = {$x}\n{$popped}[1].l.push({$t3})\n{$popped}[0].t += \"+\"\nprint({$popped}[0].t + {$popped}[1].t + {$popped}[1].l.join(\"\"))\n", "\${$popped} = [array_replace(\${$v}, ['n' => 3]), array_replace(\${$v}, ['o' => {$y2}])];\n\${$v} = {$y};\n\$u = {$u3}; \${$popped}[1]['l'][] = \$u;\n\${$popped}[0]['t'] .= '+';\np(\${$popped}[0]['t'] . \${$popped}[1]['t'] . implode('', \${$popped}[1]['l']));\n"],
-                ["var {$popped} = S { ...{$v}, l: {$l} }\n{$v} = {$x}\n{$popped}.t += {$popped}.o ?? \"+\"\nprint({$popped}.t)\n", "\${$popped} = array_replace(\${$v}, ['l' => {$m}]);\n\${$v} = {$y};\n\${$popped}['t'] .= \${$popped}['o'] ?? '+';\np(\${$popped}['t']);\n"],
+                ["let mut {$popped} = [S { ...{$v}, n: 3 }, S { ...{$v}, o: {$x2} }]\n{$v} = {$x}\n{$popped}[1].l.push({$t3})\n{$popped}[0].t += \"+\"\nprint({$popped}[0].t + {$popped}[1].t + {$popped}[1].l.join(\"\"))\n", "\${$popped} = [array_replace(\${$v}, ['n' => 3]), array_replace(\${$v}, ['o' => {$y2}])];\n\${$v} = {$y};\n\$u = {$u3}; \${$popped}[1]['l'][] = \$u;\n\${$popped}[0]['t'] .= '+';\np(\${$popped}[0]['t'] . \${$popped}[1]['t'] . implode('', \${$popped}[1]['l']));\n"],
+                ["let mut {$popped} = S { ...{$v}, l: {$l} }\n{$v} = {$x}\n{$popped}.t += {$popped}.o ?? \"+\"\nprint({$popped}.t)\n", "\${$popped} = array_replace(\${$v}, ['l' => {$m}]);\n\${$v} = {$y};\n\${$popped}['t'] .= \${$popped}['o'] ?? '+';\np(\${$popped}['t']);\n"],
                 ["{$v}.l.push({$t})\n{$v}.n += 1\n", "\$u = {$u}; \${$v}['l'][] = \$u; \${$v}['n']++;\n"],
             ],
             'M' => [
@@ -1291,7 +1291,7 @@ final class RandomMemory
             $same = "numbers({$from}, strlen({$b}) % 5)";
             return mt_rand(0, 1)
                 ? ["({$range}).map(fn(n{$id}) { \"n{n{$id}}\" })", "mapped({$same}, fn(\$n) => \"n{\$n}\")"]
-                : ["if 1 == 1 {\nvar {$id} = {$range}\nlet o{$id} = {$id}\n{$id}.push(7)\n{$id} += 0..2\n({$id} + o{$id}).map(fn(n{$id}) { \"n{n{$id}}\" })\n} else { [] }", "mapped((fn(\$n) => [...\$n, 7, 0, 1, ...\$n])({$same}), fn(\$n) => \"n{\$n}\")"];
+                : ["if 1 == 1 {\nlet mut {$id} = {$range}\nlet o{$id} = {$id}\n{$id}.push(7)\n{$id} += 0..2\n({$id} + o{$id}).map(fn(n{$id}) { \"n{n{$id}}\" })\n} else { [] }", "mapped((fn(\$n) => [...\$n, 7, 0, 1, ...\$n])({$same}), fn(\$n) => \"n{\$n}\")"];
         }
         if (isset($this->constants[$type]) && $type !== 'B' && mt_rand(0, 6) === 0) {
             return $this->constant($type);
@@ -1328,7 +1328,7 @@ final class RandomMemory
                 $use = implode(', &$', [...array_unique(array_column($scope, 0)), 'none']);
 
                 return [
-                    "if ({$t}).len > 3 { {$e} } else {\nvar {$id}: {$this->type($type)} = {$a}\n{$id} = {$c}\n{$id} }",
+                    "if ({$t}).len > 3 { {$e} } else {\nlet mut {$id}: {$this->type($type)} = {$a}\n{$id} = {$c}\n{$id} }",
                     "(strlen({$u}) > 3 ? {$f} : (function () use (&\${$use}) { \${$id} = {$b}; \${$id} = {$d}; return \${$id}; })())",
                 ];
             }
@@ -1988,7 +1988,7 @@ final class RandomMemory
             [$a, $b] = $this->value('T', [...$scope, [$id, 'T', false]], $depth - 1, $functions);
             if (mt_rand(0, 2) === 0) {
                 // The value is made in a block, and moved out of it.
-                return ["({$v} ?? {\nvar {$id} = {$c}\n{$id} += \"+\"\n{$id}\n})", "(\${$v} ?? ({$d}) . '+')"];
+                return ["({$v} ?? {\nlet mut {$id} = {$c}\n{$id} += \"+\"\n{$id}\n})", "(\${$v} ?? ({$d}) . '+')"];
             }
 
             return mt_rand(0, 1)

@@ -6,7 +6,7 @@ fn spend(depth: int): int { if depth == 0 { 0 } else { spend(depth - 1) + spend(
 fn number(text: string): int { json.read(text) catch { _ -> 0 } }
 
 fn mistake(n: int): string {
-    var kept: list<string> = []
+    let mut kept: list<string> = []
     for i in 0..1000 { kept.push("kept {i}") }
     kept[n]
 }
@@ -20,12 +20,12 @@ fn shown(text: string): string { if text.isUtf8() { text } else { "hex:" + text.
 
 // Keeps the files that came, for the test to compare.
 fn form(request: http.Request): http.Response {
-    var files: list<Sent> = []
+    let mut files: list<Sent> = []
     for i, upload in http.uploads(request) {
         file.write("DIRECTORY/kept-{request.query}-{i}", upload.body) catch { file.Problem { problem } -> return http.Response { status: 500, body: problem } }
         files.push(Sent { name: shown(upload.name), file: shown(upload.file), type: upload.type, length: upload.body.len })
     }
-    var fields: map<string, string> = []
+    let mut fields: map<string, string> = []
     for name, value in http.fields(request) { fields[shown(name)] = shown(value) }
     http.json(json.write(Form { fields: fields, files: files }))
 }
@@ -39,7 +39,7 @@ fn handle(request: http.Request): http.Response {
     if request.path == "/print" { print("printed {request.query}") }
     if request.path == "/nowhere" { return http.static(request, "DIRECTORY/nothing") ?? http.text("") }
     if request.path == "/big" {
-        var body = ""
+        let mut body = ""
         let line = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-\n"
         for i in 0..number(request.query) { body += line }
         return http.text(body)
@@ -54,7 +54,7 @@ fn handle(request: http.Request): http.Response {
     }
     if request.path == "/hash" { return http.text(crypto.hashPassword(request.query)) }
     if request.path == "/peak" {
-        var body = ""
+        let mut body = ""
         for i in 0..number(request.query) { body += "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-\n" }
         return http.text("{turned()} {body.len}")
     }

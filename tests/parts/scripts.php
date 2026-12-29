@@ -16,7 +16,7 @@ $source = <<<'PEP'
     fn check(name: string) fails Bad { if name == "bad" { fail Bad { what: name } } }
 
     let args = program.args()
-    var greeting = program.env("GREETING") ?? "Hello"
+    let mut greeting = program.env("GREETING") ?? "Hello"
     let name = args.first() ?? {
         program.warn(usage)
         program.exit(2)
@@ -56,7 +56,7 @@ $source = <<<'PEP'
     }
     fn greet(name: string): string { test.run([name]).output }
     test "in a function, and after a mistake of its own" {
-        var all: list<string> = []
+        let mut all: list<string> = []
         for i in 0..20 { all.push(greet("{i}").trim()) }
         assert all[19] == "Hello, 19"
         assert test.run(["a" + [0].fromBytes()]).status == 0

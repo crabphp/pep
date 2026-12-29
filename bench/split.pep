@@ -1,7 +1,7 @@
 // Long texts: splits 100,000 lines of a table, 5 times.
-var text = ""
+let mut text = ""
 for i in 0..100000 { text += "{i},name {i},{i * 7},some more text\n" }
-var found = 0
+let mut found = 0
 for round in 0..5 {
     for line in text.split("\n") {
         let cells = line.split(",")

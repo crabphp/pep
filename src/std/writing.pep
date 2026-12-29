@@ -15,7 +15,7 @@ fn file.create(path: string, mode: string = ""): file.Writer fails file.Problem 
     let rights = if mode == "" { -1 } else { @file_mode(mode) }
     @room(16384)
     // open: to write, made when it is not there, emptied but with a mode, and closed when another program starts.
-    var opened = if mode == "" { @file_call(2, path, 524865, 438) } else { @file_call(2, path, 524353, 384) }
+    let mut opened = if mode == "" { @file_call(2, path, 524865, 438) } else { @file_call(2, path, 524353, 384) }
     if opened == 0 {
         // This program was started without standard input. fcntl: the next number from 3 on.
         opened = @syscall(72, 0, 1030, 3, 0, 0, 0)
@@ -25,7 +25,7 @@ fn file.create(path: string, mode: string = ""): file.Writer fails file.Problem 
     if opened < 0 { fail file.Problem { path: path, problem: @file_problem(opened) } }
     if mode != "" {
         // fchmod and ftruncate
-        var problem = @syscall(91, opened, rights, 0, 0, 0, 0)
+        let mut problem = @syscall(91, opened, rights, 0, 0, 0, 0)
         if problem == 0 { problem = @syscall(77, opened, 0, 0, 0, 0, 0) }
         if problem < 0 {
             @syscall(3, opened, 0, 0, 0, 0, 0)
@@ -59,7 +59,7 @@ fn file.create(path: string, mode: string = ""): file.Writer fails file.Problem 
 fn file.put(writer: file.Writer, text: string) fails file.Problem {
     let place = @writes_place(writer.id)
     if place == 0 { @stop(@place(@word("")), @word("This file is closed, after `file.finish`, after a `file.put` that failed, or as the request that made it is over.")) }
-    var problem = 0
+    let mut problem = 0
     if text.len > 65536 - @load(place + 16) { problem = @writes_flush(place) }
     if problem == 0 && text.len > 65536 { problem = @writes_out(place, @word(text) + 16, text.len) } else if problem == 0 {
         @copy(@load(place + 8) + @load(place + 16), @word(text) + 16, text.len)
@@ -77,7 +77,7 @@ fn file.finish(writer: file.Writer) fails file.Problem {
     let place = @writes_place(writer.id)
     if place == 0 { return }
     let path: string = @value(@writes_path(place))
-    var problem = @writes_flush(place)
+    let mut problem = @writes_flush(place)
     let closed = @writes_close(place)
     if problem == 0 { problem = closed }
     if problem < 0 { fail file.Problem { path, problem: @file_problem(problem) } }
@@ -99,7 +99,7 @@ fn @writes_flush(place: int): int {
 
 // 0, or less for a problem.
 fn @writes_out(place: int, from: int, size: int): int {
-    var at = 0
+    let mut at = 0
     while at < size {
         let count = @syscall(1, (place - @get(39)) / 64, from + at, size - at, 0, 0, 0)
         if count == -4 { continue }
@@ -110,7 +110,7 @@ fn @writes_out(place: int, from: int, size: int): int {
 }
 
 fn @writes_close(place: int): int {
-    var before = @get(39)
+    let mut before = @get(39)
     while @load(before + 40) != 0 && @load(before + 40) != place { before = @load(before + 40) }
     if @load(before + 40) == place { @store(before + 40, @load(place + 40)) }
     // munmap
@@ -122,12 +122,12 @@ fn @writes_close(place: int): int {
 // The end of a request, or with the number of its task that of the script: what nobody has finished is written and closed.
 fn @writes_over(task: int) {
     // STREAM WRITING: if @load(task + 504) == 1 { return }
-    var place = @load(@get(39) + 40)
+    let mut place = @load(@get(39) + 40)
     while place != 0 {
         let next = @load(place + 40)
         if @load(place + 32) == task {
             let path = @writes_path(place)
-            var problem = @writes_flush(place)
+            let mut problem = @writes_flush(place)
             let closed = @writes_close(place)
             if problem == 0 { problem = closed }
             if problem < 0 { @stop(@word(""), @join(@join(@join(@word("`"), path), @word("` could not be written: ")), @word(@file_problem(problem)))) }
@@ -142,7 +142,7 @@ fn @writes_end() { if @get(39) != 0 { @writes_over(@get(46)) } }
 // Those of an async.attempt that is over: written and closed after a mistake. Else they belong to the one around it.
 fn @writes_give_back(task: int, attempt: int, isRight: bool) {
     if attempt == 0 || attempt != @load(task + 336) || @get(39) == 0 { return }
-    var place = @load(@get(39) + 40)
+    let mut place = @load(@get(39) + 40)
     while place != 0 {
         let next = @load(place + 40)
         if @load(place + 24) == attempt {

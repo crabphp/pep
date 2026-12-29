@@ -65,7 +65,7 @@ $source = <<<'PEP'
 
     fn said(status: int, reason: string): http.Response {
         let mistake = http.mistake()
-        var response = http.text("{status} {reason}: {if let one = mistake { one.message } else { "nothing" }}")
+        let mut response = http.text("{status} {reason}: {if let one = mistake { one.message } else { "nothing" }}")
         if http.asked().path == "/pieces" { response.headers.push(http.Header { name: "retry-after", value: "60" }) }
         response
     }

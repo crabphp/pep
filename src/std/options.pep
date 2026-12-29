@@ -32,15 +32,15 @@ fn @options_read<T>(args: list<string>, use: string, about: string): program.Opt
     let fields = @option_fields(about)
     let names = fields.map(fn(field) { @option_name(field[0]) })
     // What was given for each field, and for which something was wrong already.
-    var texts: list<list<string>> = []
+    let mut texts: list<list<string>> = []
     for name in names { texts.push([]) }
-    var known: list<int> = []
-    var words: list<string> = []
-    var problems: list<string> = []
-    var help = false
+    let mut known: list<int> = []
+    let mut words: list<string> = []
+    let mut problems: list<string> = []
+    let mut help = false
     // What stands after an option that nobody knows may be its value, and no word.
-    var isSure = true
-    var at = 0
+    let mut isSure = true
+    let mut at = 0
     while at < args.len {
         let word = args[at]
         at += 1
@@ -73,7 +73,7 @@ fn @options_read<T>(args: list<string>, use: string, about: string): program.Opt
             texts[i].push(if isNot { "false" } else { "true" })
             continue
         }
-        var text = ""
+        let mut text = ""
         if let end = equals {
             text = word.slice(end + 1)
         } else if at == args.len || args[at].startsWith("--") {
@@ -107,7 +107,7 @@ fn @options_read<T>(args: list<string>, use: string, about: string): program.Opt
         problems.push("{names[i]} " + @text_problem(wrong.problem, texts[i][place]) + ".")
     }
     if isSure { if let problem = @words_problem(use, words) { problems.push(problem) } }
-    var usage = [use].filter(fn(one) { one != "" })
+    let mut usage = [use].filter(fn(one) { one != "" })
     for i, field in fields { usage.push(@option_usage(names[i], field)) }
     program.Options { value: read.value, words, problems, usage: usage.join(" "), help }
 }
@@ -132,7 +132,7 @@ fn @option_fields(about: string): list<list<string>> { about.lines().map(fn(line
 
 fn @option_name(field: string): string {
     if field.len == 1 { return "-" + field }
-    var name = "--"
+    let mut name = "--"
     for letter in field.chars() {
         name += if letter == "_" { "-" } else if letter >= "A" && letter <= "Z" { "-" + letter.lower() } else { letter }
     }
@@ -159,7 +159,7 @@ fn @option_texts(fields: int, texts: int): int {
         let given = @item(texts, i)
         let length = @load(given + 8)
         let kind = @item(@item(fields, i), 1)
-        var value = 0
+        let mut value = 0
         if length > 0 && @find_byte(kind + 16, 108, @load(kind + 8)) < @load(kind + 8) {
             // Its items become the values, in their place.
             value = @scratch(16 + length * 8)
@@ -176,8 +176,8 @@ fn @option_texts(fields: int, texts: int): int {
 fn @option_near(name: string, names: list<string>): string {
     let isShort = name.len == 2
     let wanted = if isShort { "-" + name } else { name.lower() }
-    var least = 1.max((wanted.len - 2) / 3) + 1
-    var near = ""
+    let mut least = 1.max((wanted.len - 2) / 3) + 1
+    let mut near = ""
     for one in names {
         let steps = if one.startsWith(wanted) { 0 } else if isShort { 9 } else if one.chars().sorted() == wanted.chars().sorted() { 1 } else { @text_distance(wanted, one) }
         if steps < least {
@@ -191,10 +191,10 @@ fn @option_near(name: string, names: list<string>): string {
 // How many letters have to be put in, taken out or changed.
 fn @text_distance(a: string, b: string): int {
     if (a.len - b.len).abs() > 8 { return 9 }
-    var row: list<int> = []
+    let mut row: list<int> = []
     for i in 0..b.len + 1 { row.push(i) }
     for i in 0..a.len {
-        var before = row[0]
+        let mut before = row[0]
         row[0] = i + 1
         for j in 0..b.len {
             let above = row[j + 1]

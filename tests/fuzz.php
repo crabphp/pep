@@ -210,7 +210,7 @@ $source = <<<'PEP'
         }
         // As the body went into a file, for the server with a folder.
         let body = BODY
-        var all = "method {request.method.hex()}\n" + told("path", request.path) + told("query", request.query) + told("head", request.head)
+        let mut all = "method {request.method.hex()}\n" + told("path", request.path) + told("query", request.query) + told("head", request.head)
         let isForm = (http.header(request, "Content-Type") ?? "").lower().startsWith("multipart/form-data")
         all += told("type", http.header(request, "Content-Type") ?? "")
         for one in http.headers(request) { all += told("header", one.name + "=" + one.value) }

@@ -14,7 +14,7 @@ struct Result {
 for line in program.input().lines() {
     let call: http.Call = json.read(line)?
     let start = time.milliseconds()
-    var result = Result {}
+    let mut result = Result {}
     let answer = http.send(call) catch {
         http.Failed { reason, problem, tries } -> {
             result.reason = "{reason}"

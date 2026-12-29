@@ -2,14 +2,14 @@
 struct Body { x: float, y: float, z: float, vx: float, vy: float, vz: float, mass: float }
 
 fn mandelbrot(size: int): int {
-    var inside = 0
+    let mut inside = 0
     for row in 0..size {
         let ci = 2.0 * row / size - 1
         for column in 0..size {
             let cr = 2.0 * column / size - 1.5
-            var zr = 0.0
-            var zi = 0.0
-            var left = 50
+            let mut zr = 0.0
+            let mut zi = 0.0
+            let mut left = 50
             while left > 0 && zr * zr + zi * zi <= 4 {
                 let next = zr * zr - zi * zi + cr
                 zi = 2 * zr * zi + ci
@@ -23,7 +23,7 @@ fn mandelbrot(size: int): int {
 }
 
 fn energy(bodies: list<Body>): float {
-    var sum = 0.0
+    let mut sum = 0.0
     for i, a in bodies {
         sum += 0.5 * a.mass * (a.vx * a.vx + a.vy * a.vy + a.vz * a.vz)
         for j in i + 1..bodies.len {
@@ -38,7 +38,7 @@ fn energy(bodies: list<Body>): float {
 }
 
 fn planets(steps: int): float {
-    var bodies = [
+    let mut bodies = [
         Body { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, mass: 39.47841760435743 },
         Body { x: 4.841431442464721, y: -1.1603200440274284, z: -0.10362204447112311, vx: 0.606326392995832, vy: 2.81198684491626, vz: -0.02521836165988763, mass: 0.03769367487038949 },
         Body { x: 8.34336671824458, y: 4.124798564124305, z: -0.4035234171143214, vx: -1.0107743461787924, vy: 1.8256623712304119, vz: 0.008415761376584154, mass: 0.011286326131968767 },

@@ -34,7 +34,7 @@ fn shared.wait(key: string, seen: int, seconds: int): int {
         // STOPPING: @store(@get(46) + 368, 2)
         // STOPPING: return number
         // STOPPING: }
-        var left = end - @shared_clock(page)
+        let mut left = end - @shared_clock(page)
         if left <= 0 { return number }
         // It is another one as well when it is forgotten.
         if @load(page + 264) > 0 { left = left.min(@load(page + 264)) }
@@ -76,7 +76,7 @@ fn @shared_bell(page: int): int {
     @store(page + 216, 0)
     let socket = @call(41, 1, 526338, 0)
     if socket < 0 { return -1 }
-    var number = 0
+    let mut number = 0
     // bind
     while number < 126 && socket < 65536 && @call(49, socket, @shared_name(page, number), 24) != 0 { number += 1 }
     if number == 126 || socket > 65535 {
@@ -100,10 +100,10 @@ fn @shared_watch() {
 // As @shared_count. When it is still what was seen, whoever changes it from here on rings at this process.
 fn @shared_look(page: int, set: int, first: int, second: int, seen: int, bell: int): int {
     let now = @shared_now(page)
-    var number = 0
-    var left = 0
+    let mut number = 0
+    let mut left = 0
     @shared_lock(set)
-    var row = set + 32
+    let mut row = set + 32
     while row < set + 512 {
         if @load(row) == first && @load(row + 8) == second && @load(row + 16) > now {
             number = @load(row + 24)
@@ -136,8 +136,8 @@ fn @shared_take(set: int) {
 fn @shared_tell() {
     let page = @get(13)
     for i in 0..2 {
-        var bits = @load(page + 224 + i * 8)
-        var number = i * 63
+        let mut bits = @load(page + 224 + i * 8)
+        let mut number = i * 63
         while bits != 0 {
             // sendto, without waiting and without a signal. One that has more of these than it has read finds out anyway, and one that is gone needs none.
             if @and(bits, 1) == 1 { @syscall(44, @load(page + 176), page, 1, 16448, @shared_name(page, number), 24) }
@@ -152,7 +152,7 @@ fn @shared_ring() {
     let page = @get(13)
     // recvfrom, until there is no more.
     while @syscall(45, @load(page + 184) - 1, page + 392, 8, 64, 0, 0) >= 0 { }
-    var i = @load(page + 216) - 1
+    let mut i = @load(page + 216) - 1
     while i >= 0 {
         let place = @load(page + 208) + i * 32
         let task = @load(place)
@@ -199,7 +199,7 @@ fn @shared_leave(page: int, task: int) {
 fn @shared_poll(page: int, time: int) {
     // What was printed is there meanwhile.
     @flush()
-    var count = 1
+    let mut count = 1
     @store(page + 400, @load(page + 184) - 1 + 4294967296)
     // STOPPING: @store(page + 408, @get(24) + 4294967296)
     // STOPPING: if @load(@get(46) + 368) != 2 { count = 2 }

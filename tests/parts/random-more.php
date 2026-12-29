@@ -234,7 +234,7 @@ final class RandomMore
             $php = "if (\$deep <= 0) return {$b};\n{$php}";
             $scope[] = [$again = 'v' . $this->names++, $this->result, true];
             [$a, $b] = $this->call($self, $scope, 1, '(deep - 1)', '($deep - 1)', array_slice($scope, 0, -1));
-            $pep .= "var {$again}: {$this->result} = {$a}\n";
+            $pep .= "let mut {$again}: {$this->result} = {$a}\n";
             $php .= "\${$again} = {$b};\n";
             [$a, $b] = $this->change($scope[array_key_last($scope)], $scope);
             $pep .= $a;
@@ -381,7 +381,7 @@ final class RandomMore
             [$a, $b] = $this->value($type, $scope, 3);
             $changes = mt_rand(0, 2) > 0;
             $scope[] = [$id, $type, $changes];
-            return [($changes ? 'var' : 'let') . " {$id}: {$type} = {$a}\n", "\${$id} = {$b};\n"];
+            return [($changes ? 'let mut' : 'let') . " {$id}: {$type} = {$a}\n", "\${$id} = {$b};\n"];
         }
         if ($kind < 8) {
             return $this->change($changing[array_rand($changing)], $scope);
@@ -446,7 +446,7 @@ final class RandomMore
             }
             $cur = 'c' . $this->names++;
             return [
-                "var {$idx} = 0\nlet {$count} = {$name}.len\nwhile {$idx} < {$count} {\nlet {$cur} = {$idx}\n{$idx} += 1\nif {$cur} >= {$name}.len { break }\nlet {$id} = {$name}[{$cur}]\n{$name}[{$cur}] = {$nv}\n{$a}}\n",
+                "let mut {$idx} = 0\nlet {$count} = {$name}.len\nwhile {$idx} < {$count} {\nlet {$cur} = {$idx}\n{$idx} += 1\nif {$cur} >= {$name}.len { break }\nlet {$id} = {$name}[{$cur}]\n{$name}[{$cur}] = {$nv}\n{$a}}\n",
                 "\${$idx} = 0;\n\${$count} = count(\${$name});\nwhile (\${$idx} < \${$count}) {\n\${$cur} = \${$idx};\n\${$idx}++;\nif (\${$cur} >= count(\${$name})) break;\n\${$id} = \${$name}[\${$cur}];\n\${$name}[\${$cur}] = {$nvPhp};\n{$b}}\n",
             ];
         }
@@ -460,7 +460,7 @@ final class RandomMore
             if (mt_rand(0, 1)) {
                 return ["for {$id} in 0..{$most} {\n{$a}}\n", "for (\$i{$id} = 0; \$i{$id} < {$most}; \$i{$id}++) { \${$id} = \$i{$id};\n{$b}}\n"];
             }
-            return ["var {$count} = 0\nwhile {$count} < {$most} {\n{$count} += 1\nlet {$id} = {$count} * 2\n{$a}}\n", "\${$count} = 0;\nwhile (\${$count} < {$most}) {\n\${$count}++;\n\${$id} = \${$count} * 2;\n{$b}}\n"];
+            return ["let mut {$count} = 0\nwhile {$count} < {$most} {\n{$count} += 1\nlet {$id} = {$count} * 2\n{$a}}\n", "\${$count} = 0;\nwhile (\${$count} < {$most}) {\n\${$count}++;\n\${$id} = \${$count} * 2;\n{$b}}\n"];
         }
         [$name, $type] = $from[array_rand($from)];
         $item = self::inner($type);
@@ -471,7 +471,7 @@ final class RandomMore
         $unmark = self::isMap($type) && $first === 'string' ? "\$q{$id} = substr(\$q{$id}, 1);\n" : '';
 
         return [
-            "var {$count} = 0\nfor " . ($hasPlace ? "q{$id}, " : '') . "{$id} in {$name} {\n{$count} += 1\nif {$count} > {$most} { {$leave} }\n{$a}}\n",
+            "let mut {$count} = 0\nfor " . ($hasPlace ? "q{$id}, " : '') . "{$id} in {$name} {\n{$count} += 1\nif {$count} > {$most} { {$leave} }\n{$a}}\n",
             "\${$count} = 0;\nforeach (\${$name} as \$q{$id} => \${$id}) {\n{$unmark}\${$count}++;\nif (\${$count} > {$most}) {$leave};\n{$b}}\n",
         ];
     }
@@ -563,19 +563,19 @@ final class RandomMore
                     $same[] = "'{$field}' => {$d}";
                 }
                 $scope[] = [$id, $struct, true];
-                return ["var {$id} = {$struct} { " . implode(', ', $pep) . " }\n", "{$php}\${$id} = [" . implode(', ', $same) . "];\n"];
+                return ["let mut {$id} = {$struct} { " . implode(', ', $pep) . " }\n", "{$php}\${$id} = [" . implode(', ', $same) . "];\n"];
             }
             if ($kind === 1) {
                 [$c, $d] = $this->value($type, $scope, 0);
                 $scope[] = [$id, "list<{$type}>", true];
-                return ["var {$id}: list<{$type}> = [{$c}, {$a} ?? {$way[0]}, {$c}]\n", "{$php}\${$id} = [{$d}, \$u{$id}, {$d}];\n"];
+                return ["let mut {$id}: list<{$type}> = [{$c}, {$a} ?? {$way[0]}, {$c}]\n", "{$php}\${$id} = [{$d}, \$u{$id}, {$d}];\n"];
             }
             if ($kind === 2 && $changing !== []) {
                 [$to, $is] = $changing[array_rand($changing)];
                 return $is === $type ? ["{$to} = {$a} ?? {$way[0]}\n", "{$php}\${$to} = \$u{$id};\n"] : ["{$to}.push({$a} ?? {$way[0]})\n", "{$php}\${$to}[] = \$u{$id};\n"];
             }
             $scope[] = [$id, $type, true];
-            return ["var {$id} = {$a} ?? {$way[0]}\n", "{$php}\${$id} = \$u{$id};\n"];
+            return ["let mut {$id} = {$a} ?? {$way[0]}\n", "{$php}\${$id} = \$u{$id};\n"];
         }
         $type = rtrim($this->type(1), '?');
         [$a, $b] = $this->maybe($type, $scope, 2);
@@ -631,7 +631,7 @@ final class RandomMore
         $type = ['string', 'list<string>', array_rand($this->structs)][mt_rand(0, 2)];
         $key = ['string', 'int'][mt_rand(0, 1)];
         $rounds = mt_rand(20, 150);
-        $pep = "var {$map}: map<{$key}, {$type}> = []\nvar {$list}: list<{$type}> = []\nfor {$i} in 0..{$rounds} {\n";
+        $pep = "let mut {$map}: map<{$key}, {$type}> = []\nlet mut {$list}: list<{$type}> = []\nfor {$i} in 0..{$rounds} {\n";
         $php = "\${$map} = [];\n\${$list} = [];\nfor (\${$i} = 0; \${$i} < {$rounds}; \${$i}++) {\n";
         $known = [...array_slice($scope, -3), [$i, 'int', false]];
         for ($n = mt_rand(3, 6); $n > 0; $n--) {
@@ -685,7 +685,7 @@ final class RandomMore
         if (mt_rand(0, 14) === 0) {
             // Shrinking a list inside an index loop must still trap on out-of-bounds access.
             $u = 'u' . $this->names++;
-            $pep = "var {$u} = [1, 2, 3]\nfor i{$mark} in 0..{$u}.len {\nif i{$mark} == 0 { let _ = {$u}.pop() }\nlet _ = {$u}[i{$mark}] // !{$mark}\n}";
+            $pep = "let mut {$u} = [1, 2, 3]\nfor i{$mark} in 0..{$u}.len {\nif i{$mark} == 0 { let _ = {$u}.pop() }\nlet _ = {$u}[i{$mark}] // !{$mark}\n}";
             $said = "'There is no place 2 in this list, whose `len` is 2.'";
             return ["if ({$c}) {\n{$pep}\n}\n", "if ({$d}) { throw new Mistake({$mark}, {$said}); }\n"];
         }
@@ -1288,10 +1288,10 @@ final class RandomMore
         }
         if (self::isMap($type)) {
             $key = self::key($type) === 'int' ? '$k' : 'substr($k, 1)';
-            return ["var out = \"\{\"\nfor k, y in x { out += \"{k}:\" + {$a} + \",\" }\nout + \"}\"", "\$out = '{'; foreach (\$x as \$k => \$y) \$out .= {$key} . ':' . {$b} . ','; return ended(\$out . '}');"];
+            return ["let mut out = \"\{\"\nfor k, y in x { out += \"{k}:\" + {$a} + \",\" }\nout + \"}\"", "\$out = '{'; foreach (\$x as \$k => \$y) \$out .= {$key} . ':' . {$b} . ','; return ended(\$out . '}');"];
         }
 
-        return ["var out = \"[\"\nfor y in x { out += {$a} + \",\" }\nout + \"]\"", "\$out = '['; foreach (\$x as \$y) \$out .= {$b} . ','; return ended(\$out . ']');"];
+        return ["let mut out = \"[\"\nfor y in x { out += {$a} + \",\" }\nout + \"]\"", "\$out = '['; foreach (\$x as \$y) \$out .= {$b} . ','; return ended(\$out . ']');"];
     }
 
     /** The names of functions for a list of this type, as a list that is only written has no type of its own: `rest` and `at`. */

@@ -155,7 +155,7 @@ foreach ([0, 2] as $checking) {
     same("any JSON (checking {$checking})", [count($texts), []], [count($output), array_map(static fn(int $i): array => [substr($texts[$i], 0, 200), $expected[$i]], array_slice($wrong, 0, 1))]);
 }
 same('some of it is right and some is not', true, count(array_keys($expected, 'true')) > 500 && count(array_keys($expected, 'false')) > 500);
-modes('any JSON and memory', "var right = 0\nfor i in 0..2000 { if json.valid('[\"' + \"\\\\n\".repeat(i) + '\",{\"a\\n\":[') { right += 1 }\nif json.valid('{\"a\\n\":' + \"{i}\" + '}') { right += 1 } }\nprint(right)", "2000\n");
+modes('any JSON and memory', "let mut right = 0\nfor i in 0..2000 { if json.valid('[\"' + \"\\\\n\".repeat(i) + '\",{\"a\\n\":[') { right += 1 }\nif json.valid('{\"a\\n\":' + \"{i}\" + '}') { right += 1 } }\nprint(right)", "2000\n");
 
 // All problems of a text, each with its field.
 $start = "enum State { New, Done }\nstruct Line { quantity: int, name: string, tags: list<string> = [] }\nstruct Order { id: int, state: State, lines: list<Line>, prices: map<int, float> = [], notes: map<string, Line>, on: bool?, parent: Order? }\n"
@@ -307,9 +307,9 @@ $source = "let name = \"n\".repeat(1000000)\nlet lines = \"\\{\\\"tags\\\":[\" +
     . "all(\"\\{\\\"notes\\\":\\{\\\"{name}\\\":{lines}\\}\\}\")\n";
 [$output, $errors, $status] = program($start . $source);
 same('problems below a long name', ['notes.' . str_repeat('n', 1000000) . '.tags[0]|needs a text', '', 0], [rtrim($output), $errors, $status]);
-modes('all problems and memory', "struct P { t: string, l: list<int> = [] }\nvar kept: list<json.Problem> = []\nfor i in 0..60 { let p: P = json.read(\"\\{\\\"l\\\":[{i},\\\"a\\\",\\\"b\\\"]\\}\") catch { json.Invalid { problems } -> {\nkept += problems\nP { t: \"\" }\n} } }\n"
+modes('all problems and memory', "struct P { t: string, l: list<int> = [] }\nlet mut kept: list<json.Problem> = []\nfor i in 0..60 { let p: P = json.read(\"\\{\\\"l\\\":[{i},\\\"a\\\",\\\"b\\\"]\\}\") catch { json.Invalid { problems } -> {\nkept += problems\nP { t: \"\" }\n} } }\n"
     . "print(kept.len)\nprint(kept[178].field + kept[179].field + kept[179].problem)", "180\nl[2]tis missing\n");
-modes('JSON and memory', "struct P { t: string, l: list<string> = [\"d\"] }\nvar all: list<P> = []\nfor i in 0..50 { let p: P = json.read(\"\\{\\\"t\\\":\\\"a{i}\\\\n\\\"\\}\") catch { _ -> P { t: \"\" } }\n all.push(p) }\nvar text = json.write(all)\nall = []\nlet again: list<P> = json.read(text)?\ntext = \"\"\nprint(json.write(again[49]) + again[7].t)", "{\"t\":\"a49\\n\",\"l\":[\"d\"]}a7\n\n");
+modes('JSON and memory', "struct P { t: string, l: list<string> = [\"d\"] }\nlet mut all: list<P> = []\nfor i in 0..50 { let p: P = json.read(\"\\{\\\"t\\\":\\\"a{i}\\\\n\\\"\\}\") catch { _ -> P { t: \"\" } }\n all.push(p) }\nlet mut text = json.write(all)\nall = []\nlet again: list<P> = json.read(text)?\ntext = \"\"\nprint(json.write(again[49]) + again[7].t)", "{\"t\":\"a49\\n\",\"l\":[\"d\"]}a7\n\n");
 same('names', ["1 ab\n", '', 0], program("let error = 1\nlet ok = error == 2\n    || error == 1\n    && true\nprint(\"{error} \" + if ok { \"ab\" } else { \"\" })"));
 foreach ([
     'let x = json.read("1")?' => [[1, 9, '`json.read` has to know what to give. Write the type.', 'let x: ... = json.read("1")?']],
@@ -379,7 +379,7 @@ $names = array_merge(...array_map(static fn(string $module): array => array_map(
 same('names that the index of the guide does not have', [], array_values(array_filter($names, static fn(string $name): bool => !str_contains($index, "`{$name}`"))));
 
 // Values in a query, against PHP. They can be any bytes, so they are shown in hexadecimal.
-$source = "fn show(values: map<string, string>) {\nvar all = \"\"\nfor name, value in values { all += \"{name.hex()}={value.hex()} \" }\nprint(all) }\n";
+$source = "fn show(values: map<string, string>) {\nlet mut all = \"\"\nfor name, value in values { all += \"{name.hex()}={value.hex()} \" }\nprint(all) }\n";
 $expected = '';
 for ($i = 0; $i < 300; $i++) {
     $text = '';
@@ -429,12 +429,12 @@ modes('forms and files', str_replace('DIR', $directory, <<<'PEP'
         let answer = http.static(http.Request { path: path, head: more }, "DIR/public") ?? return "none"
         "{answer.status} {answer.type} {answer.body} {answer.headers[0].name} {answer.headers.len}"
     }
-    var body = ""
+    let mut body = ""
     for i in 0..30 { body += part("name=\"n{i % 7}\"", "value {i}") + part("name=\"f{i}\"; filename=\"C:\\x\\{i}.txt\"\r\nContent-Type: text/plain; charset=x", "file {i}") }
-    var request = http.Request { method: "POST", head: "Content-Type: multipart/form-data; boundary=\"B\"\r\n", body: body + "--B--" }
+    let mut request = http.Request { method: "POST", head: "Content-Type: multipart/form-data; boundary=\"B\"\r\n", body: body + "--B--" }
     body = ""
     print(json.write(http.fields(request)))
-    var all: list<http.Upload> = []
+    let mut all: list<http.Upload> = []
     for upload in http.uploads(request) { all.push(upload) }
     request = http.Request { body: "a=1&b=c+d" }
     print("{all.len} {json.write(all[29])} {all[0].body}")
@@ -443,7 +443,7 @@ modes('forms and files', str_replace('DIR', $directory, <<<'PEP'
     print(ask("/a.css", "If-Modified-Since: Sun, 06 Nov 1994 08:49:37 GMT\r\n"))
     print(ask("/a.css", "If-Modified-Since: Sun, 06 Nov 1994 08:49:36 GMT\r\n"))
     fn send(path: string, headers: map<string, string>): string {
-        var answer = http.file(path, headers) catch { file.Problem { problem } -> return problem }
+        let mut answer = http.file(path, headers) catch { file.Problem { problem } -> return problem }
         answer.headers.push(http.Header { name: "X-Last", value: "1" })
         "{answer.status} {answer.type} {answer.body} {answer.headers.map(fn(header) { header.name + "=" + header.value }).join(" ")}"
     }
@@ -485,7 +485,7 @@ $source = <<<'PEP'
     let form = http.Request { method: "POST", head: http.makeHead(["Content-Type": "application/x-www-form-urlencoded"]), body: "a=1&b=c+d" }
     print(json.write(http.fields(form)))
     print(json.write(http.Request { }))
-    var response = http.redirect("/login")
+    let mut response = http.redirect("/login")
     response.headers.push(http.setCookie("a", "b", 5))
     print(json.write(response))
     for status in [301, 302, 303, 307, 308] { print(http.redirect("https://a.b/", status).status) }
@@ -536,9 +536,9 @@ same('requests of calls', [<<<'TEXT'
 
     TEXT, '', 0], program($source));
 modes('requests of calls and memory', <<<'PEP'
-    var kept: list<http.Request> = []
+    let mut kept: list<http.Request> = []
     for i in 0..40 {
-        var form = ["n": "{i}"]
+        let mut form = ["n": "{i}"]
         form["x{i}"] = "y".repeat(i)
         kept.push(http.makeRequest(http.Call { url: "/{i}", method: "POST", form, uploads: [http.Upload { name: "f", file: "{i}.txt", body: "body {i}" }] }))
     }
@@ -564,7 +564,7 @@ foreach ([
     'print(crypto.code(0))' => 'test.pep:1:7  The length of `crypto.code` can be 1 to 1000. This one is 0.',
     'print(crypto.code(8, "a"))' => 'test.pep:1:7  `crypto.code` chooses from the letters that it gets, and needs at least two.',
     'print(crypto.random(6, 1))' => 'test.pep:1:7  crypto.random needs the smaller number first.',
-    "var a = [1]\nlet n = time.now()\na.insert(5, n)" => 'test.pep:3:3  There is no place 5 in this list, whose `len` is 1.',
+    "let mut a = [1]\nlet n = time.now()\na.insert(5, n)" => 'test.pep:3:3  There is no place 5 in this list, whose `len` is 1.',
     "fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serve(\"127.0.0.1:1\", h, http.Settings { bodyLimit: -1 })?" => 'test.pep:2:1  The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is -1.',
     "fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serve(\"127.0.0.1:1\", h, http.Settings { stopLimit: 0 })?" => 'test.pep:2:1  The stopLimit of a server can be 1 to 3600 seconds. This one is 0.',
 ] as $source => $expected) {
@@ -584,7 +584,7 @@ modes('edges of json.read, crypto.random, time.date and a range', <<<'PEP'
     let refused = User { name: "refused" }
     let u: User = json.read(bad) catch { _ -> refused }
     print("{json.valid(bad)} {u.name}")
-    var seen = 0
+    let mut seen = 0
     for _ in 0..200 {
         let a = crypto.random(0, int.max)
         let b = crypto.random(int.min, int.max)

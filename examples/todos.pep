@@ -44,7 +44,7 @@ fn create(new: NewTodo): Todo fails Refused, NotFound {
 }
 
 fn change(id: int, changes: Changes): Todo fails Refused, NotFound {
-    var todo = find(id)?
+    let mut todo = find(id)?
     if let title = changes.title { todo.title = checkTitle(title)? }
     if changes.note != none { todo.note = changes.note }
     todo.status = changes.status ?? todo.status
@@ -59,7 +59,7 @@ fn page(values: map<string, string>): Page fails Refused {
     if number < 1 { fail Refused { field: "page", problem: "is no number from 1 on" } }
     let status = values["status"]
     let search = values["search"] ?? ""
-    var todos: list<Todo> = mysql.query(
+    let mut todos: list<Todo> = mysql.query(
         "select * from todos where (? is null or status = ?) and instr(title, ?) order by id limit ? offset ?",
         status, status, search, size + 1, (number - 1) * size,
     )
@@ -71,7 +71,7 @@ fn page(values: map<string, string>): Page fails Refused {
 
 fn countTags(): map<string, int> {
     let todos: list<Todo> = mysql.query("select * from todos where status = 'open'")
-    var counts: map<string, int> = []
+    let mut counts: map<string, int> = []
     for todo in todos { for tag in todo.tags { (counts[tag] ?? 0) += 1 } }
     counts
 }
@@ -174,7 +174,7 @@ test "what is wrong is said" {
 test "pages, search and tags" {
     connect()?
     let word = "word{program.args().len}zq"
-    var ids: list<int> = []
+    let mut ids: list<int> = []
     for i in 0..45 { ids.push(create(NewTodo { title: "{word} {i}", tags: [word, "{word}{i % 2}"] })?.id) }
     let first: Page = json.read(ask("GET", "/todos?search={word}+", "").body)?
     let last: Page = json.read(ask("GET", "/todos?search={word}+&page=3&status=open", "").body)?

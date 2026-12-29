@@ -206,7 +206,7 @@ $pdo->exec('drop table if exists pep_types');
 $pdo->exec('create table pep_types (id int primary key, a blob, b varbinary(300), c longblob, d binary(4), e text)');
 $source = <<<'PEP'
     struct Row { id: int, a: string, b: string?, c: string, d: string }
-    var every: list<int> = []
+    let mut every: list<int> = []
     for i in 0..256 { every.push(i) }
     let bytes = every.fromBytes()
     let long = bytes.reversed().repeat(4000)
@@ -287,7 +287,7 @@ same('60 random rows', ['', '', 0], program($source));
 $rows = array_map(static fn(array $row): array => ['id' => $row['id'], 'a' => $row['a'], 'b' => $row['b'], 'c' => $row['c'], 'd' => $row['d'] === 1], $pdo->query('select * from pep_random order by id')->fetchAll(PDO::FETCH_ASSOC));
 same('as PDO reads them', md5(serialize($expected)), md5(serialize($rows)));
 foreach ([0, 1, 2] as $checking) {
-    [$output, $errors] = program("struct R { id: int, a: int, b: string, c: string, d: bool }\nlet all: list<R> = mysql.query(\"select * from pep_random order by id\")\nprint(json.write(all))\nvar kept: list<R> = []\nfor r in all { kept.push(r) }\nlet again: list<R> = mysql.query(\"select * from pep_random where id = ? or id = ?\", 5, 6)\nprint(json.write(kept[59]) + json.write(again[1]))", $checking);
+    [$output, $errors] = program("struct R { id: int, a: int, b: string, c: string, d: bool }\nlet all: list<R> = mysql.query(\"select * from pep_random order by id\")\nprint(json.write(all))\nlet mut kept: list<R> = []\nfor r in all { kept.push(r) }\nlet again: list<R> = mysql.query(\"select * from pep_random where id = ? or id = ?\", 5, 6)\nprint(json.write(kept[59]) + json.write(again[1]))", $checking);
     $lines = explode("\n", $output);
     same("as Pep reads them (checking {$checking})", [md5(serialize($expected)), true, true], [md5(serialize(json_decode($lines[0], true))), json_decode('[' . str_replace('}{', '},{', $lines[1]) . ']', true) == [$expected[59], $expected[5]] || str_contains($lines[1], '}{'), $checking === 0 ? $errors === '' : str_starts_with($errors, '0 ')]);
 }
@@ -404,9 +404,9 @@ same('one value that may be null', ["none\n0\nnone\nnull\n[null,1]\nno row\n", '
     PEP));
 $pdo->exec('truncate pep_random');
 $pdo->exec('insert into pep_random with recursive n as (select 1 i union all select i + 1 from n where i < 1000) select a.i + b.i * 1000, a.i, repeat(\'r\', a.i % 50), a.i, a.i % 2 from n a join (select i from n where i < 30) b');
-same('30,000 rows', ["29000\n" . $pdo->query('select sum(a + length(b) + d) from pep_random')->fetchColumn() . "\n", '', 0], program("struct R { a: int, b: string, d: bool }\nlet all: list<R> = mysql.query(\"select a, b, d from pep_random\")\nprint(all.len)\nvar sum = 0\nfor r in all { sum += r.a + r.b.len + if r.d { 1 } else { 0 } }\nprint(sum)"));
-same('300 different statements, twice', ["90300\n", '', 0], program("var sum = 0\nfor round in 0..2 { for i in 1..301 {\nlet sql = mysql.raw(\"select {i} + ?\")\nlet x: int = mysql.one(sql, 0)?\nsum += x } }\nprint(sum)"));
-same('a text of 5 MB', ["5000000\n5000000\n", '', 0], program("var t = \"\"\nfor i in 0..500000 { t += \"0123456789\" }\nlet n: int = mysql.one(\"select length(?)\", t)?\nprint(n)\nlet back: string = mysql.one(\"select ?\", t)?\nprint(back.len)"));
+same('30,000 rows', ["29000\n" . $pdo->query('select sum(a + length(b) + d) from pep_random')->fetchColumn() . "\n", '', 0], program("struct R { a: int, b: string, d: bool }\nlet all: list<R> = mysql.query(\"select a, b, d from pep_random\")\nprint(all.len)\nlet mut sum = 0\nfor r in all { sum += r.a + r.b.len + if r.d { 1 } else { 0 } }\nprint(sum)"));
+same('300 different statements, twice', ["90300\n", '', 0], program("let mut sum = 0\nfor round in 0..2 { for i in 1..301 {\nlet sql = mysql.raw(\"select {i} + ?\")\nlet x: int = mysql.one(sql, 0)?\nsum += x } }\nprint(sum)"));
+same('a text of 5 MB', ["5000000\n5000000\n", '', 0], program("let mut t = \"\"\nfor i in 0..500000 { t += \"0123456789\" }\nlet n: int = mysql.one(\"select length(?)\", t)?\nprint(n)\nlet back: string = mysql.one(\"select ?\", t)?\nprint(back.len)"));
 same('what run did', ["1 7\n2 0\nDuplicate entry '7' for key 'pep_types.PRIMARY'\n", '', 0], (static function () use ($pdo): array {
     $pdo->exec('drop table pep_types');
     $pdo->exec('create table pep_types (id int primary key auto_increment, n int) auto_increment = 7');
@@ -458,9 +458,9 @@ $source = <<<'PEP'
     struct Row { id: int, status: Status, was: Status?, tags: list<string>, items: list<Item>?, counts: map<string, int>, item: Item? }
     fn put(row: Row) { mysql.run("insert into pep_kinds values (?, ?, ?, ?, ?, ?, ?)", row.id, row.status, row.was, row.tags, row.items, row.counts, row.item) catch { _ -> {} } }
     fn get(id: int): Row { mysql.one("select * from pep_kinds where id = ?", id) catch { _ -> Row { id: 0, status: Status.Open, was: none, tags: [], items: none, counts: [], item: none } } }
-    var kept: list<Row> = []
+    let mut kept: list<Row> = []
     for i in 0..40 {
-        var tags: list<string> = []
+        let mut tags: list<string> = []
         for j in 0..i % 5 { tags.push("tag \"{j}\" é") }
         put(Row { id: i, status: if i % 2 == 0 { Status.Open } else { Status.Done }, was: if i % 3 == 0 { none } else { Status.Done },
             tags: tags, items: if i % 4 == 0 { none } else { [Item { name: "n{i}" }] }, counts: ["a": i], item: if i % 5 == 0 { Item { name: "x", status: Status.Done } } else { none } })
@@ -740,7 +740,7 @@ foreach ([0, 2] as $checking) {
         fn sleep(seconds: float): int { mysql.one("select sleep(?)", seconds) catch { mysql.NoRow -> 0 } }
         // The script has a connection before it has pieces, and goes on with it.
         print((row(1) ?? Row { id: 0, text: "none" }).text)
-        var ids: list<int> = []
+        let mut ids: list<int> = []
         for i in 1..61 { ids.push(i) }
         print(async.map(ids, fn(id) { (row(id) ?? Row { id: 0, text: "none" }).text }, 60).join(" ").len)
         mysql.run("start transaction")
@@ -771,7 +771,7 @@ foreach ([0, 2] as $checking) {
             let zero = [0][0]
             match request.path {
                 "/many" -> {
-                    var ids: list<int> = []
+                    let mut ids: list<int> = []
                     for i in 0..n { ids.push(i + 1) }
                     async.map(ids, text, 40).join(",")
                 }
@@ -986,7 +986,7 @@ foreach ([0, 2] as $checking) {
             shared.add("held", 1, 60)
             // Until the other one has begun again. MySQL looks for those that wait too long about once a second, and on a busy
             // machine later than that, so no fixed time is long enough.
-            var waited = 0
+            let mut waited = 0
             while shared.count("began") < 2 && waited < 10000 {
                 time.sleep(0.002)
                 waited += 1
@@ -996,7 +996,7 @@ foreach ([0, 2] as $checking) {
         })
         held()
         mysql.run("set session innodb_lock_wait_timeout = 1")
-        var began = shared.add("began", 0, 60)
+        let mut began = shared.add("began", 0, 60)
         mysql.transaction(fn() {
             shared.add("began", 1, 60)
             add(1, 1)
@@ -1183,7 +1183,7 @@ $program = build(strtr(<<<'PEP'
                 send("{one}")
                 send("{shared.wait("changes", 0, 60)}")
             } else if request.path == "/lines" {
-                var after = 0
+                let mut after = 0
                 while true {
                     let rows: list<Row> = mysql.query("select id, amount from pep_stock where id > ? order by id limit 500", after)
                     if rows.len == 0 { break }
@@ -1421,7 +1421,7 @@ same('no memory while a connection is opened', ["true\n1 true\n", '', 0], progra
     }
     let all = async.start(fn() {
         let base = "a".repeat(268369920 - 300000)
-        var mistakes = 0
+        let mut mistakes = 0
         for step in 0..200 {
             let attempt = async.attempt(fn() {
                 let pad = "b".repeat(300000 - step * 4)

@@ -42,7 +42,7 @@ final class RandomLists
         $id = 'l' . $this->names++;
         $list = $this->some($type);
         $isInOrder = in_array($type, ['int', 'float', 'string'], true);
-        $this->source .= "var {$id}: list<{$type}> = {$this->written($list, "list<{$type}>")}\nvar {$id}kept: list<list<{$type}>> = []\n";
+        $this->source .= "let mut {$id}: list<{$type}> = {$this->written($list, "list<{$type}>")}\nlet mut {$id}kept: list<list<{$type}>> = []\n";
         $kept = [];
         for ($i = 0; $i < 25; $i++) {
             [$from, $to, $value, $more] = [mt_rand(-6, 6), mt_rand(-6, 6), $this->value($type), $this->some($type)];
@@ -107,7 +107,7 @@ final class RandomLists
                     $list = [...$more, ...$list, ...array_slice($list, -1)];
                     break;
                 case 10:
-                    $this->source .= random(["{$id} += {$m}\n", "{$id} = {$id} + {$m}\n", "let m{$id}{$i}: list<{$type}> = {$m}\n{$id} += m{$id}{$i}\n", "var m{$id}{$i}: list<{$type}> = {$m}\n{$id} += m{$id}{$i}\n"]);
+                    $this->source .= random(["{$id} += {$m}\n", "{$id} = {$id} + {$m}\n", "let m{$id}{$i}: list<{$type}> = {$m}\n{$id} += m{$id}{$i}\n", "let mut m{$id}{$i}: list<{$type}> = {$m}\n{$id} += m{$id}{$i}\n"]);
                     array_push($list, ...$more);
                     break;
                 case 11:
@@ -166,7 +166,7 @@ final class RandomLists
         $key = $isText ? 'string' : 'int';
         $of = "map<{$key}, {$type}>";
         $map = $this->entries($type, $isText);
-        $this->source .= "var {$id}: {$of} = {$this->written($map, $of)}\nlet {$id}old = {$id}\n";
+        $this->source .= "let mut {$id}: {$of} = {$this->written($map, $of)}\nlet {$id}old = {$id}\n";
         $old = $map;
         for ($i = 0; $i < 12; $i++) {
             $more = $this->entries($type, $isText);
@@ -325,15 +325,15 @@ foreach ([
     'nan' => ["let nan = 1e308 * 10 - 1e308 * 10\nlet l = [nan, 1.0, nan, -0.0, 0.0]\nprint(\"{l.contains(nan)} {l.contains(0)} {l.indexOf(0.0) ?? -1} {l.unique().len} {l.min() ?? 9} {l.max() ?? 9} {[nan] == [nan]} {l == l} {[0.0] == [-0.0]}\")", "false true 3 4 -0.0 nan false false true\n"],
     'nothing in it' => ["let l: list<string> = []\nlet n: list<int> = []\nprint(\"{l.first() ?? \"-\"} {l.last() ?? \"-\"} {l.min() ?? \"-\"} {n.max() ?? -1} {n.sum()} {l.unique().len} {l.reversed().len} {(l + l).len} {l.slice(-3, 5).len} {l.contains(\"\")} {l == []} {[] != l} {n.fromBytes().len}\")", "- - - -1 0 0 0 0 0 false true false 0\n"],
     'sums' => ["print([9223372036854775807, -1, 1].sum())\nprint([0.1, 0.2, 0.3].sum())\nprint([1, 2.5].sum() * 2)", "9223372036854775807\n0.6000000000000001\n7.0\n"],
-    'what may be missing' => ["let a: string? = \"x\" + \"y\"\nlet b: string? = none\nlet n: int? = 5\nlet f: float? = 5\nprint(\"{a == \"xy\"} {(\"xy\" == a)} {a == b} {b == b} {b != \"\"} {n == 5} {5 == n} {f == 5} {5 == f} {n != 6}\")\nif a == \"xy\" && b != a { print(\"yes\") }\nvar l: list<int?> = [1, none]\nl.push(none)\nprint(\"{l.contains(none)} {l.indexOf(1) ?? -1} {l == [1, none, none]} {l.first() == 1} {l.last() == none}\")", "true true false true true true true true true true\nyes\ntrue 0 true true true\n"],
-    'whole values' => [$types . "let u = U { name: \"a\" }\nvar v = u\nprint(\"{u == v} {[u, v].unique2()}\")", null],
+    'what may be missing' => ["let a: string? = \"x\" + \"y\"\nlet b: string? = none\nlet n: int? = 5\nlet f: float? = 5\nprint(\"{a == \"xy\"} {(\"xy\" == a)} {a == b} {b == b} {b != \"\"} {n == 5} {5 == n} {f == 5} {5 == f} {n != 6}\")\nif a == \"xy\" && b != a { print(\"yes\") }\nlet mut l: list<int?> = [1, none]\nl.push(none)\nprint(\"{l.contains(none)} {l.indexOf(1) ?? -1} {l == [1, none, none]} {l.first() == 1} {l.last() == none}\")", "true true false true true true true true true true\nyes\ntrue 0 true true true\n"],
+    'whole values' => [$types . "let u = U { name: \"a\" }\nlet mut v = u\nprint(\"{u == v} {[u, v].unique2()}\")", null],
     'enums' => [$types . "let a = Shape.Box { w: 1, of: U { name: \"a\", tags: [\"t{(1)}\"] } }\nprint(\"{a == Shape.Box { w: 1, of: U { name: \"a\", tags: [\"t1\"] } }} {a == Shape.Empty} {Shape.Empty == Shape.Empty} {[Level.Low, Level.High].indexOf(Level.High) ?? -1} {[Level.Low] == [Level.High]}\")", "true false true 1 false\n"],
     'an enum that may be missing' => [$types . "struct T { level: Level? = none }\nlet a = T { level: Level.High }\nprint(\"{a.level == Level.High} {Level.Low == a.level} {T { }.level == Level.Low} {a == T { }} {[a.level, none].indexOf(none) ?? -1} {[Level.Low: 1].len}\")", null],
-    'after a removal' => ["var a = [\"x\": [1], \"y\": [2], \"z\": [3]]\nlet b = [\"z\": [3], \"x\": [1]]\nprint(a == b)\na.remove(\"y\")\nprint(\"{a == b} {b == a} {a.merged(b) == a} {a.merged([\"y\": []]).keys().join(\"\")}\")\na.remove(\"x\")\na.remove(\"z\")\nprint(\"{a == []} {a.merged(b) == b} {b.merged(a) == b}\")", "false\ntrue true true xzy\ntrue true true\n"],
-    'in places' => ["struct Box { all: list<list<string>> = [], by: map<string, list<int>> = [] }\nvar b = Box { }\nb.all += [[\"a{(1)}\"], []]\nb.all[1] += b.all[0]\nb.all[1].insert(0, b.all[0][0] + \"!\")\nb.all += b.all\n(b.by[\"k\"] ?? []) += [1, 2]\n(b.by[\"k\"] ?? []) += b.by[\"k\"] ?? []\n(b.by[\"k\"] ?? []).insert(1, 9)\nlet r = (b.by[\"k\"] ?? []).remove(0)\nprint(json.write(b))\nb.all[0].clear()\n(b.by[\"k\"] ?? []).clear()\n(b.by[\"n\"] ?? [5]).clear()\nprint(json.write(b) + \"{r ?? 0}\")\nb.all.clear()\nb.by.clear()\nprint(json.write(b))", "{\"all\":[[\"a1\"],[\"a1!\",\"a1\"],[\"a1\"],[\"a1!\",\"a1\"]],\"by\":{\"k\":[9,2,1,2]}}\n{\"all\":[[],[\"a1!\",\"a1\"],[\"a1\"],[\"a1!\",\"a1\"]],\"by\":{\"k\":[],\"n\":[]}}1\n{\"all\":[],\"by\":{}}\n"],
-    'a list of its own kind' => ["struct Node { name: string, inside: list<Node> = [] }\nvar n = Node { name: \"r{(0)}\" }\nfor i in 0..3 { n.inside += [n, Node { name: \"c{i}\" }]\n n.inside += n.inside[0].inside }\nfn count(n: Node): int { var sum = 1\n for i in n.inside { sum += count(i) }\n sum }\nprint(\"{count(n)} {n.inside.len} {n == n} {n.inside.contains(Node { name: \"c2\" })} {n.inside[0] == n}\")", null],
-    'while it is used' => ["var l = [\"a{(1)}\", \"b{(1)}\", \"c{(1)}\"]\nfor x in l { l.clear()\n l += [x, x + \"!\"]\n l.insert(1, l[0]) }\nprint(l.join(\",\"))\nlet part = l.slice(0, 2)\nlet low = l.min() ?? \"\"\nl.clear()\nl += [\"zzz{(1)}\", \"yyy{(2)}\"]\nprint(part.join(\",\") + low + l.join(\",\"))\nl.insert(l.len - 1, l.remove(0) ?? \"\")\nprint(l.join(\",\"))", "c1,c1,c1!\nc1,c1c1zzz1,yyy2\nyyy2,zzz1\n"],
-    'out of functions' => ["fn most(l: list<string>): string? { l.max() }\nfn rest(l: list<string>): list<string> { l.slice(1) }\nfn both(a: list<string>, b: list<string>): list<string> { a + b }\nvar l = [\"b{(1)}\", \"a{(1)}\"]\nlet m = most(l)\nlet r = rest(l)\nlet two = both(l, r)\nl = [\"x\"]\nprint((m ?? \"-\") + r.join(\",\") + two.join(\",\"))\nvar g = [\"k\": \"v{(1)}\"]\nfn with(m: map<string, string>): map<string, string> { m.merged([\"n{(1)}\": \"w{(1)}\"]) }\nlet h = with(g)\ng.clear()\nprint(json.write(h))", "b1a1b1,a1,a1\n{\"k\":\"v1\",\"n1\":\"w1\"}\n"],
+    'after a removal' => ["let mut a = [\"x\": [1], \"y\": [2], \"z\": [3]]\nlet b = [\"z\": [3], \"x\": [1]]\nprint(a == b)\na.remove(\"y\")\nprint(\"{a == b} {b == a} {a.merged(b) == a} {a.merged([\"y\": []]).keys().join(\"\")}\")\na.remove(\"x\")\na.remove(\"z\")\nprint(\"{a == []} {a.merged(b) == b} {b.merged(a) == b}\")", "false\ntrue true true xzy\ntrue true true\n"],
+    'in places' => ["struct Box { all: list<list<string>> = [], by: map<string, list<int>> = [] }\nlet mut b = Box { }\nb.all += [[\"a{(1)}\"], []]\nb.all[1] += b.all[0]\nb.all[1].insert(0, b.all[0][0] + \"!\")\nb.all += b.all\n(b.by[\"k\"] ?? []) += [1, 2]\n(b.by[\"k\"] ?? []) += b.by[\"k\"] ?? []\n(b.by[\"k\"] ?? []).insert(1, 9)\nlet r = (b.by[\"k\"] ?? []).remove(0)\nprint(json.write(b))\nb.all[0].clear()\n(b.by[\"k\"] ?? []).clear()\n(b.by[\"n\"] ?? [5]).clear()\nprint(json.write(b) + \"{r ?? 0}\")\nb.all.clear()\nb.by.clear()\nprint(json.write(b))", "{\"all\":[[\"a1\"],[\"a1!\",\"a1\"],[\"a1\"],[\"a1!\",\"a1\"]],\"by\":{\"k\":[9,2,1,2]}}\n{\"all\":[[],[\"a1!\",\"a1\"],[\"a1\"],[\"a1!\",\"a1\"]],\"by\":{\"k\":[],\"n\":[]}}1\n{\"all\":[],\"by\":{}}\n"],
+    'a list of its own kind' => ["struct Node { name: string, inside: list<Node> = [] }\nlet mut n = Node { name: \"r{(0)}\" }\nfor i in 0..3 { n.inside += [n, Node { name: \"c{i}\" }]\n n.inside += n.inside[0].inside }\nfn count(n: Node): int { let mut sum = 1\n for i in n.inside { sum += count(i) }\n sum }\nprint(\"{count(n)} {n.inside.len} {n == n} {n.inside.contains(Node { name: \"c2\" })} {n.inside[0] == n}\")", null],
+    'while it is used' => ["let mut l = [\"a{(1)}\", \"b{(1)}\", \"c{(1)}\"]\nfor x in l { l.clear()\n l += [x, x + \"!\"]\n l.insert(1, l[0]) }\nprint(l.join(\",\"))\nlet part = l.slice(0, 2)\nlet low = l.min() ?? \"\"\nl.clear()\nl += [\"zzz{(1)}\", \"yyy{(2)}\"]\nprint(part.join(\",\") + low + l.join(\",\"))\nl.insert(l.len - 1, l.remove(0) ?? \"\")\nprint(l.join(\",\"))", "c1,c1,c1!\nc1,c1c1zzz1,yyy2\nyyy2,zzz1\n"],
+    'out of functions' => ["fn most(l: list<string>): string? { l.max() }\nfn rest(l: list<string>): list<string> { l.slice(1) }\nfn both(a: list<string>, b: list<string>): list<string> { a + b }\nlet mut l = [\"b{(1)}\", \"a{(1)}\"]\nlet m = most(l)\nlet r = rest(l)\nlet two = both(l, r)\nl = [\"x\"]\nprint((m ?? \"-\") + r.join(\",\") + two.join(\",\"))\nlet mut g = [\"k\": \"v{(1)}\"]\nfn with(m: map<string, string>): map<string, string> { m.merged([\"n{(1)}\": \"w{(1)}\"]) }\nlet h = with(g)\ng.clear()\nprint(json.write(h))", "b1a1b1,a1,a1\n{\"k\":\"v1\",\"n1\":\"w1\"}\n"],
 ] as $name => [$source, $expected]) {
     if ($name === 'whole values') {
         $source = str_replace('{[u, v].unique2()}', '{[u, v].contains(U { name: "a", tags: [] })} {u != U { name: "a", tags: ["b"] }}', $source);
@@ -357,10 +357,10 @@ foreach ([
     modes($name, $source, $expected);
 }
 modes('large lists', <<<'PEP'
-    var l: list<int> = []
+    let mut l: list<int> = []
     for i in 0..300000 { l += [i % 1000] }
     print("{l.len} {l.sum()} {l.unique().len} {l.contains(1000)} {l.indexOf(999) ?? -1} {l.max() ?? 0} {(l + l).len} {l.reversed().reversed() == l}")
-    var words: list<string> = []
+    let mut words: list<string> = []
     for i in 0..60000 { words = words + ["w{i % 300}"] }
     print("{words.len} {words.unique().len} {words == words.slice(0)}")
     while l.len > 299000 { l.remove(0) }
@@ -369,8 +369,8 @@ modes('large lists', <<<'PEP'
 
 // Mistakes while running, and both sides of an `assert`.
 foreach ([
-    "var l = [1]\nl.insert(2, 1)" => '2:3  There is no place 2 in this list, whose `len` is 1.',
-    "var l = [1]\nl.insert(-1, 1)" => '2:3  There is no place -1 in this list, whose `len` is 1.',
+    "let mut l = [1]\nl.insert(2, 1)" => '2:3  There is no place 2 in this list, whose `len` is 1.',
+    "let mut l = [1]\nl.insert(-1, 1)" => '2:3  There is no place -1 in this list, whose `len` is 1.',
     'print([9223372036854775807, 1].sum())' => '1:32  This result does not fit in an int.',
     "assert [1, 2] == [1]" => '1:1  This is not so: [1, 2] == [1]',
     "let a: string? = none\nassert a == \"x\\n\"" => '2:1  This is not so: none == "x\n"',
@@ -385,7 +385,7 @@ foreach ([
     [$output, $errors, $status] = program($source);
     same($source, ["test.pep:{$expected}\n", 1], [$errors, $status]);
 }
-[, $errors, $code] = program("struct Node { next: Node? = none }\nvar a = Node { }\nfor i in 0..3000000 { a = Node { next: a } }\nprint(a == a)");
+[, $errors, $code] = program("struct Node { next: Node? = none }\nlet mut a = Node { }\nfor i in 0..3000000 { a = Node { next: a } }\nprint(a == a)");
 same('too deep to compare', ["test.pep  A value is nested too deeply.\n", 1], [$errors, $code]);
 
 // What is refused, also what other languages call these.
@@ -411,8 +411,8 @@ foreach ([
     'let b = l.length' => 'A `list<int>` has no `length`. Write: len',
     'let b = m.keys' => '`keys` is called with `( )`. As a value, write a function that calls it: `fn(x) { x.keys() }`. Write: keys()',
     'l.len = 1' => '`len` cannot change by itself. It says what is there.',
-    'f.insert(0, 1)' => '`f` cannot change. Only a `var` can. Write: var f = ...',
-    'f.clear()' => '`f` cannot change. Only a `var` can. Write: var f = ...',
+    'f.insert(0, 1)' => '`f` cannot change. Only a `let mut` can. Write: let mut f = ...',
+    'f.clear()' => '`f` cannot change. Only a `let mut` can. Write: let mut f = ...',
     'g.clear()' => 'This may be missing: it is a `list<int>?`. Say what comes there then. Write: (g ?? []).clear(...)',
     'let b = l.insert(0, 1)' => '`insert` gives no value back.',
     'l.append(1)' => 'A `list<int>` has no `append(...)`. Write: l.push(1)',
@@ -438,7 +438,7 @@ foreach ([
     'm.update(m)' => 'A `map<string, int>` has no `update(...)`. Write: m = m.merged(m)',
     'match 1 { 1 => print(1), _ => print(2) }' => 'Pep writes `->`. Write: ->',
 ] as $source => $expected) {
-    $problems = (new Compiler("var l = [1]\nlet f = [1]\nlet s = [\"a\"]\nvar m = [\"a\": 1]\nvar g: list<int>? = none\n{$source}", 'test.pep'))->check();
+    $problems = (new Compiler("let mut l = [1]\nlet f = [1]\nlet s = [\"a\"]\nlet mut m = [\"a\": 1]\nlet mut g: list<int>? = none\n{$source}", 'test.pep'))->check();
     same("refuse {$source}", $expected, implode(' + ', array_map(static fn(Pep\Problem $p): string => $p->getMessage() . ($p->write === null ? '' : " Write: {$p->write}"), $problems)));
 }
 
@@ -449,12 +449,12 @@ modes('an empty list or map on one side', <<<'PEP'
     let missing: string? = none
     for kind in [Kind.Few { all: ["x"] }, Kind.None, Kind.Other] {
         for isNew in [true, false] {
-            var names = if isNew { [] } else { known }
+            let mut names = if isNew { [] } else { known }
             names.push("c{names.len}")
-            var more = match kind { None -> [], Few { all } -> all, Other -> { let n = names.len
+            let mut more = match kind { None -> [], Few { all } -> all, Other -> { let n = names.len
                 if n == 1 { [] } else { [] } } }
             more += names
-            var by = if isNew { ["k": more] } else { [] }
+            let mut by = if isNew { ["k": more] } else { [] }
             by["n"] = more
             let maybe = if isNew { [] } else { [known].get(0) }
             let there = if let m = missing { [] } else { [m2(names)] }

@@ -104,7 +104,7 @@ $source = <<<'PEP'
     fn turned(): string { if crypto.checkPassword("", "$2y$06$abcdefghijklmnopqrstuu5s2v8.iXieOjg/.AySBTTZIIVFJeBui") { "" } else { "turned" } }
 
     fn wrong(status: int, reason: string): http.Response {
-        var response = http.json(json.write(Wrong { status, reason, client: http.client().address }))
+        let mut response = http.json(json.write(Wrong { status, reason, client: http.client().address }))
         response.headers.push(http.Header { name: "Access-Control-Allow-Origin", value: "https://shop.example" })
         if status == 413 || status == 500 { response.body += turned() }
         if status == 414 { response.headers = [response.headers[status]] }

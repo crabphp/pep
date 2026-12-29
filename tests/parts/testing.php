@@ -94,7 +94,7 @@ $folder = files(['a.pep' => $handle . <<<'PEP'
     test "many workers" {
         let server = http.start(handle, http.Settings {}, 3)
         assert server.processes.len == 3
-        var seen: map<string, bool> = []
+        let mut seen: map<string, bool> = []
         for i in 0..60 { seen[http.headerOf(http.get(server.address)?, "X-Process") ?? ""] = true }
         assert seen.len > 1
     }

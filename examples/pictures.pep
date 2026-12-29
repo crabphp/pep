@@ -40,7 +40,7 @@ fn keep(request: http.Request): http.Response fails Refused, file.Problem {
 }
 
 fn page(): http.Response fails file.Problem {
-    var pictures = ""
+    let mut pictures = ""
     for name in file.list(folder())? {
         if name.endsWith(".txt") { continue }
         let title = file.read(folder() + "/" + name.split(".")[0] + ".txt") catch { file.Problem { problem } -> name }

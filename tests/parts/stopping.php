@@ -50,7 +50,7 @@ function told(string $source, array $signals, array $before = [], int $checking 
 }
 
 $loop = <<<'PEP'
-    var done = 0
+    let mut done = 0
     print("on")
     while !program.stopping() {
         done += 1
@@ -68,7 +68,7 @@ foreach ([0, 2] as $checking) {
     same("the job is finished first ({$checking})", ["on\nsum true\nslept true\nprogram done\nstopping true\n", 0, false], told(<<<'PEP'
         fn work(): int {
             let from = time.milliseconds()
-            var sum = 0
+            let mut sum = 0
             while time.milliseconds() - from < 300 { for i in 0..1000 { sum += "text {i}".len } }
             sum
         }
@@ -87,7 +87,7 @@ foreach ([0, 2] as $checking) {
     // The pause of a job is whole, and so is one of a piece that never asked. The lanes have asked.
     same("pieces hear it too, and their work does not ({$checking})", ["on\n5 lanes, 5 jobs, whole true, beside true, asked true, later true\n", 0, true], told(<<<'PEP'
         fn lane(i: int): int {
-            var jobs = 0
+            let mut jobs = 0
             while !program.stopping() {
                 let outcome = async.attempt(fn() {
                     let from = time.milliseconds()
@@ -151,8 +151,8 @@ same('in the middle of deep calls', ["on\n1500000 true\n", 0, true], told(<<<'PE
         deep(n - 1, b, c, d, e, f, g, h, i, j, k, l, m, o, p, q, r, s, t, u, v, a)
     }
     print("on")
-    var sum = 0
-    var isRight = true
+    let mut sum = 0
+    let mut isRight = true
     while !program.stopping() || sum < 1500000 {
         let one = deep(1000, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21)
         isRight = isRight && one == 231

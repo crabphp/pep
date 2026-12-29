@@ -139,7 +139,7 @@ fn @async_stop(problem: int) { @stop(@place(@word("")), problem) }
 fn @async_start(work: int): int {
     let task = @get(46)
     if @get(17) == 0 { @set(17, @map_memory(67108864)) }
-    var place = @get(18)
+    let mut place = @get(18)
     if place != 0 { @set(18, @load(place + 32)) } else {
         if @get(19) == 1048575 { @async_stop(@word("There are a million results of `async.start`, which stay until what started them is over. `async.map` keeps none.")) }
         @set(19, @get(19) + 1)
@@ -255,7 +255,7 @@ fn @async_piece(place: int) {
     }
     // Those of async.map have nobody else who waits for them.
     if group == 0 { @store(place + 56, @or(@load(place + 56), 2)) }
-    var next = if group == 0 { @load(place + 16) } else { 0 }
+    let mut next = if group == 0 { @load(place + 16) } else { 0 }
     while next != 0 {
         let waiting = next
         next = @load(waiting + 312)
@@ -497,8 +497,8 @@ fn @async_together(places: int, count: int): int {
 // The first piece of a task that has failed while nobody waited for it, or 0. Those that ran already when the task heard of another
 // failure do not count: it has mostly left then, before it came to the line that waits for them.
 fn @async_lost(task: int): int {
-    var place = @load(task + 256)
-    var lost = 0
+    let mut place = @load(task + 256)
+    let mut lost = 0
     while place != 0 {
         if @load(place + 8) > 3 && @and(@load(place + 56), 1) == 0 && @load(place + 24) / 1048576 > @load(task + 392) { lost = place }
         place = @load(place + 32)
@@ -529,7 +529,7 @@ fn @async_settle(isRight: bool): bool {
             @store(task + 280, 1)
         }
     }
-    var place = @load(task + 256)
+    let mut place = @load(task + 256)
     while place != 0 {
         let next = @load(place + 32)
         @store(place + 24, 0)
@@ -621,7 +621,7 @@ fn @mysql_watch() {
     if own != 0 { @watch(@load(own)) } // EACH: @mysql_watch_busy()
     let d = @get(58)
     if d == 0 || @load(d + 56) != @get(59) { return }
-    var c = @load(d + 40)
+    let mut c = @load(d + 40)
     while c != 0 {
         @watch(@load(c))
         c = @load(c + 56)
@@ -670,7 +670,7 @@ fn @async_loop(loop: int) {
             if @load(file) != 2 { continue }
             if @load(file + 8) == 0 { @store(file + 16, 1) } else { @async_resume(@load(file + 8), 1) }
         }
-        var next = @get(57)
+        let mut next = @get(57)
         @set(57, 0)
         while next != 0 {
             let task = next

@@ -62,7 +62,7 @@ fn http.headerOf(answer: http.Response, name: string): string? {
 // What a client has to send back as the header `Cookie` after this answer, with `before` as what it has sent so far. A cookie that was taken away, as
 // http.setCookie does with 0 seconds, is not in it any more. Paths, hosts and dates are not looked at.
 fn http.cookiesOf(answer: http.Response, before: string = ""): string {
-    var cookies: map<string, string> = []
+    let mut cookies: map<string, string> = []
     for cookie in before.split(";") { if let at = cookie.indexOf("=") { cookies[cookie.slice(0, at).trim()] = cookie.slice(at + 1).trim() } }
     for header in answer.headers {
         if header.name.lower() != "set-cookie" { continue }
@@ -72,7 +72,7 @@ fn http.cookiesOf(answer: http.Response, before: string = ""): string {
         let isGone = parts.any(fn(part) { part.lower().startsWith("max-age=") && (part.slice(8).toInt() ?? 1) <= 0 })
         if isGone { cookies.remove(name) } else { cookies[name] = parts[0].slice(at + 1).trim() }
     }
-    var all: list<string> = []
+    let mut all: list<string> = []
     for name, value in cookies { all.push(name + "=" + value) }
     all.join("; ")
 }
@@ -81,7 +81,7 @@ fn http.send(call: http.Call): http.Response fails http.Failed {
     @client_settings(call)
     let problem: string = @value(@client_problem(call))
     if problem != "" { fail http.Failed { reason: http.Reason.Call, problem: problem } }
-    var tries = 0
+    let mut tries = 0
     while true {
         tries += 1
         let isLast = tries > call.retries
@@ -107,12 +107,12 @@ fn @client_after(answer: http.Response): int? {
     if answer.status != 429 && answer.status != 503 { return none }
     let text = http.headerOf(answer, "Retry-After") ?? return none
     let from = @word(text) + 16
-    var digits = 0
+    let mut digits = 0
     while digits < text.len && @load_byte(from + digits) >= 48 && @load_byte(from + digits) <= 57 { digits += 1 }
     if digits > 0 && digits == text.len { return text.toInt() ?? int.max }
     // `Fri, 25 Dec 2026 05:06:07 GMT`
     if text.len != 29 || !text.endsWith(" GMT") { return none }
-    var month = 1
+    let mut month = 1
     while month < 13 && @equal(from + 8, @word("JanFebMarAprMayJunJulAugSepOctNovDec") + 13 + month * 3, 3) == 0 { month += 1 }
     let date = time.Date { year: @http_number(from + 12, 4), month, day: @http_number(from + 5, 2), hour: @http_number(from + 17, 2), minute: @http_number(from + 20, 2), second: @http_number(from + 23, 2) }
     if month == 13 || date.year < 1970 || date.day < 1 || date.hour < 0 || date.minute < 0 || date.second < 0 { return none }
@@ -147,11 +147,11 @@ fn http.makeRequest(call: http.Call): http.Request { // OPEN: if call.file != ""
 
 // One try, and where the answer says that something is elsewhere, up to five more if that is wanted.
 fn @client_follow(call: http.Call, tries: int): http.Response fails http.Failed { // OPEN: if @load(@get(46) + 472) == 1 { return @open_follow(call, tries)? }
-    var address = call.url
-    var method = call.method.upper()
-    var hasBody = true
-    var isSame = true
-    var count = 0
+    let mut address = call.url
+    let mut method = call.method.upper()
+    let mut hasBody = true
+    let mut isSame = true
+    let mut count = 0
     let start = @client_clock()
     while true {
         // All that is raw here is gone at the end of the round. Only the address goes on to the next.
@@ -284,7 +284,7 @@ fn @client_place(url: int): int {
     @store(place + 8, @word("An address starts with https:// or http://, and this one is `{given}`."))
     if !isSecure && !start.startsWith("http://") { return place }
     let rest = text.slice(if isSecure { 8 } else { 7 })
-    var end = 0
+    let mut end = 0
     while end < rest.len {
         let byte = @load_byte(@word(rest) + 16 + end)
         if byte == 47 || byte == 63 || byte == 35 { break }
@@ -299,7 +299,7 @@ fn @client_place(url: int): int {
     let colon = host.lastIndexOf(":") ?? -1
     let bracket = host.lastIndexOf("]") ?? -1
     let hasPort = colon > bracket
-    var name = (if hasPort { host.slice(0, colon) } else { host }).lower()
+    let mut name = (if hasPort { host.slice(0, colon) } else { host }).lower()
     let shown = name
     if name.startsWith("[") && name.endsWith("]") {
         name = name.slice(1, -1)
@@ -334,7 +334,7 @@ fn @copy_plain(text: int): int { @copied_text(text + 16, @load(text + 8)) }
 fn @client_is_host(name: string): bool {
     if name == "" || name.len > 253 { return false }
     if name.contains(":") { return @client_ip(@word(name)) != 0 }
-    var before = 46
+    let mut before = 46
     for i in 0..name.len {
         let byte = @load_byte(@word(name) + 16 + i)
         let isLetter = (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 45 || byte == 95
@@ -349,7 +349,7 @@ fn @client_is_host(name: string): bool {
 fn @client_target(text: int): int {
     let length = @load(text + 8)
     let new = @scratch(16 + length * 3)
-    var to = new + 16
+    let mut to = new + 16
     for i in 0..length {
         let byte = @load_byte(text + 16 + i)
         if byte > 32 && byte < 127 {
@@ -371,7 +371,7 @@ fn @client_target(text: int): int {
 fn @client_shown(url: int): int { @client_target(@slice(url, 0, 200)) }
 
 fn @client_values(values: map<string, string>): string {
-    var parts: list<string> = []
+    let mut parts: list<string> = []
     for name, value in values { parts.push(name.urlEncode() + "=" + value.urlEncode()) }
     parts.join("&")
 }
@@ -390,7 +390,7 @@ fn @client_boundary(call: http.Call): string {
 
 // Writes a form with files, and gives how long it is. To the place 0 it writes nothing.
 fn @client_parts(to: int, call: http.Call, boundary: string): int {
-    var at = 0
+    let mut at = 0
     for name, value in call.form { at = @client_part(to, at, "--{boundary}\r\nContent-Disposition: form-data; name={@client_quoted(name)}\r\n\r\n", value) }
     for upload in call.uploads {
         at = @client_part(to, at, "--{boundary}\r\n{@client_file_head(upload)}\r\n\r\n", upload.body)
@@ -432,7 +432,7 @@ fn @client_joined(place: int, location: int): int {
     let path = target.slice(0, target.indexOf("?") ?? target.len)
     let next = if to.startsWith("/") { to } else if to.startsWith("?") { path + to } else { path.slice(0, (path.lastIndexOf("/") ?? 0) + 1) + to }
     let end = next.indexOf("?") ?? next.len
-    var parts: list<string> = []
+    let mut parts: list<string> = []
     let all = next.slice(1, end).split("/")
     for i, part in all {
         let isLast = i == all.len - 1
@@ -447,9 +447,9 @@ fn @client_joined(place: int, location: int): int {
 fn @client_request(call: http.Call, place: int, method: string, hasBody: bool, isSame: bool): int { // OPEN: @store(@get(46) + 480, 0) // UPLOADS: @store(@get(46) + 1048, 0)
     let target: string = @value(@load(place + 24))
     let host: string = @value(@load(place + 32))
-    var text = "{method} {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n"
-    var hasAgent = false
-    var hasType = false
+    let mut text = "{method} {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n"
+    let mut hasAgent = false
+    let mut hasType = false
     // Those are for the host that was asked for, and for no other that it leads to.
     if isSame {
         for header in call.headers {
@@ -520,7 +520,7 @@ fn @link_wait(c: int, writing: int): bool {
 
 // Sends all of it, as it is.
 fn @link_write(c: int, from: int, length: int): bool {
-    var at = 0
+    let mut at = 0
     while at < length {
         // Without a signal when the other side is gone.
         let count = @syscall(44, @load(c) - 1, from + at, length - at, 16384, 0, 0)
@@ -614,7 +614,7 @@ fn @client_connect(c: int, host: int, port: int): bool {
     let until = @load(c + 8)
     let ips = @scratch(8 * 24)
     // What was wrong with the first one is what is told.
-    var first = 0
+    let mut first = 0
     // Addresses with four numbers first, and only without those, or when none works, the long ones.
     for family in [2, 10] {
         let count = @client_find(c, host, family, ips)
@@ -628,7 +628,7 @@ fn @client_connect(c: int, host: int, port: int): bool {
             let isLast = i == count - 1
             if !isLast { @store(c + 8, now + (until - now) / 2) }
             let started = @link_open(c, 1, ips + i * 24, port)
-            var problem = started
+            let mut problem = started
             if started == -115 {
                 problem = -110
                 if @link_wait(c, 1) {
@@ -693,7 +693,7 @@ fn @client_ip(text: int): int {
 
 // 127.0.0.1, with all four numbers and no zeros before them: some programs read those as octal.
 fn @ip_four(to: int, from: int, end: int): bool {
-    var at = from
+    let mut at = from
     for i in 0..4 {
         if at > end { return false }
         let size = if i == 3 { end - at } else { @find_byte(at, 46, end - at) }
@@ -707,9 +707,9 @@ fn @ip_four(to: int, from: int, end: int): bool {
 
 // 2001:db8::1, also with the last part like 127.0.0.1.
 fn @ip_eight(to: int, from: int, end: int): bool {
-    var at = from
-    var count = 0
-    var gap = -1
+    let mut at = from
+    let mut count = 0
+    let mut gap = -1
     if at < end && @load_byte(at) == 58 {
         if at + 1 == end || @load_byte(at + 1) != 58 { return false }
         at += 1
@@ -731,7 +731,7 @@ fn @ip_eight(to: int, from: int, end: int): bool {
             continue
         }
         if size < 1 || size > 4 { return false }
-        var number = 0
+        let mut number = 0
         for i in 0..size {
             let digit = @hex_digit(@load_byte(at + i))
             if digit < 0 { return false }
@@ -774,7 +774,7 @@ fn @client_find(c: int, host: int, family: int, to: int): int {
     }
     let servers = @scratch(72)
     let size = @read_into(@word("/etc/resolv.conf"), files, 65536)
-    var count = @dns_servers(files, if size < 0 { 0 } else { size }, servers)
+    let mut count = @dns_servers(files, if size < 0 { 0 } else { size }, servers)
     if count == 0 {
         @copy(servers, @client_ip(@word("127.0.0.1")), 24)
         count = 1
@@ -785,14 +785,14 @@ fn @client_find(c: int, host: int, family: int, to: int): int {
 // Lines such as `127.0.0.1 localhost other # comment`.
 fn @hosts_find(from: int, length: int, host: int, family: int, to: int): int {
     let end = from + length
-    var at = from
-    var count = 0
+    let mut at = from
+    let mut count = 0
     while at < end {
         let line = @find_byte(at, 10, end - at)
         let last = at + @find_byte(at, 35, line)
-        var place = at
-        var ip = 0
-        var word = 0
+        let mut place = at
+        let mut ip = 0
+        let mut word = 0
         while place < last && count < 8 {
             while place < last && @is_blank(@load_byte(place)) { place += 1 }
             let start = place
@@ -816,7 +816,7 @@ fn @hosts_find(from: int, length: int, host: int, family: int, to: int): int {
 // The first three `nameserver` of resolv.conf.
 fn @dns_servers(from: int, length: int, to: int): int {
     let text: string = @value(@copied_text(from, length))
-    var count = 0
+    let mut count = 0
     for line in text.lines() {
         let words = line.replace("\t", " ").trim().split(" ")
         if words[0] != "nameserver" || count == 3 { continue }
@@ -851,7 +851,7 @@ fn @dns_find(c: int, servers: int, count: int, port: int, host: int, family: int
             let now = @client_clock()
             let own = now + 2000 + round * 2000
             @store(c + 8, if own < until { own } else { until })
-            var found = -1
+            let mut found = -1
             if started == 0 && @call(1, @load(c) - 1, question, end - question) == end - question {
                 while found == -1 {
                     // Not through @link_read: a server that is not there is no reason to give up.
@@ -884,8 +884,8 @@ fn @dns_question(to: int, host: int, kind: int): int {
     @store_byte(to + 2, 1)
     @store_byte(to + 5, 1)
     @store_byte(to + 11, 1)
-    var at = to + 12
-    var from = host + 16
+    let mut at = to + 12
+    let mut from = host + 16
     let end = from + @load(host + 8)
     while from < end {
         let size = @find_byte(from, 46, end - from)
@@ -916,11 +916,11 @@ fn @dns_answers(packet: int, length: int, question: int, questionEnd: int, famil
     let name = @scratch(256)
     let wanted = @scratch(256)
     @dns_name(packet, length, 12, wanted)
-    var count = 0
+    let mut count = 0
     // A name can stand for another one, and that for a third.
     for i in 0..9 {
-        var at = 12 + size
-        var isMoved = false
+        let mut at = 12 + size
+        let mut isMoved = false
         for j in 0..@load_two(packet + 6) {
             at = @dns_name(packet, length, at, name)
             if at < 0 || at + 10 > length { break }
@@ -956,11 +956,11 @@ fn @dns_same(a: int, b: int, length: int): bool { @http_same_name(a, b, length) 
 // Copies the name at this place, with what it points to, into 256 bytes that are zero after it. Gives where it ends, or -1.
 fn @dns_name(packet: int, length: int, from: int, to: int): int {
     @fill(to, 0, 256)
-    var at = from
-    var size = 0
-    var end = -1
+    let mut at = from
+    let mut size = 0
+    let mut end = -1
     // Each step only goes back, so it never turns in a circle.
-    var limit = from
+    let mut limit = from
     while at < length {
         let count = @load_byte(packet + at)
         if count == 0 { return if end < 0 { at + 1 } else { end } }
@@ -989,12 +989,12 @@ fn @client_read(c: int, isSecure: bool, data: int, room: int, limit: int, isHead
     @fill(s, 0, 2304)
     @http_name_bytes(s + 2048)
     @store(s + 112, limit)
-    var start = 0
-    var total = 0
+    let mut start = 0
+    let mut total = 0
     // 0 the head, 1 a length, 2 chunks, 3 until the end.
-    var kind = 0
-    var body = 0
-    var length = 0
+    let mut kind = 0
+    let mut body = 0
+    let mut length = 0
     let chunks = @scratch(56)
     while true {
         if kind == 0 && total > start {
@@ -1097,11 +1097,11 @@ fn @client_head(c: int, s: int, data: int, total: int): int {
     @store(s + 232, 0)
     @store(s + 272, 0)
     @store(s + 360, 0)
-    var at = 0
-    var count = 0
+    let mut at = 0
+    let mut count = 0
     while true {
         if at > 65536 { return @link_wrong(c, 7, @word("The headers of the answer have more than 64 KB.")) }
-        var length = @find_control(data + at, total - at)
+        let mut length = @find_control(data + at, total - at)
         while at + length < total && @load_byte(data + at + length) == 9 {
             length += 1
             length += @find_control(data + at + length, total - at - length)
@@ -1139,8 +1139,8 @@ fn @client_no_http(c: int): int { @link_wrong(c, 6, @word("The answer of the ser
 // The two headers that say where the body ends.
 fn @client_field(s: int, line: int, name: int, length: int): bool {
     if name != 14 && name != 17 { return true }
-    var value = line + name + 1
-    var end = line + length
+    let mut value = line + name + 1
+    let mut end = line + length
     while value < end && @http_is_space(@load_byte(value)) { value += 1 }
     while end > value && @http_is_space(@load_byte(end - 1)) { end -= 1 }
     if name == 14 && @http_same(line, @word("content-length"), 14) {
@@ -1183,9 +1183,9 @@ fn @client_clean(text: int): int {
 
 // All but those about this one connection and those that a server writes itself, so that an answer can be passed on.
 fn @client_headers(c: int): list<http.Header> {
-    var headers: list<http.Header> = []
+    let mut headers: list<http.Header> = []
     let end = @load(c + 56) - 2
-    var at = @load(c + 48)
+    let mut at = @load(c + 48)
     while at < end {
         let length = @find_byte(at, 13, end - at)
         let name = @find_byte(at, 58, length)

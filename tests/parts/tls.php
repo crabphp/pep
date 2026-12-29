@@ -119,8 +119,8 @@ $guard = <<<'PEP'
     PEP;
 [$output, $errors, $status] = raw(<<<'PEP'
     @edge()
-    var broken = 0
-    var read = 0
+    let mut broken = 0
+    let mut read = 0
     let v = @scratch(88)
     let host = @word("a.example")
     for i, line in program.input().trim().split("\n") {
@@ -268,8 +268,8 @@ for ($i = 0; $i < 8000; $i++) {
     @edge()
     let question = @word("QUESTION".fromHex() ?? "")
     let to = @scratch(300)
-    var found = 0
-    var fit = 0
+    let mut found = 0
+    let mut fit = 0
     for i, line in program.input().trim().split("\n") {
         let text = @word(line.fromHex() ?? "")
         let from = @at_the_edge(text)

@@ -16,17 +16,17 @@ final class RandomProgram
     {
         $functions = ['', ''];
         foreach ([0, 1, 2] as $f) {
-            $scope = ['int' => ['a', 'b'], 'bool' => ['c'], 'var' => []];
+            $scope = ['int' => ['a', 'b'], 'bool' => ['c'], 'mut' => []];
             [$first, $same] = $this->number($scope, 1, $f);
-            $scope['int'][] = $scope['var'][] = 'r';
+            $scope['int'][] = $scope['mut'][] = 'r';
             // It changes what may be on its way out.
             [$last, $after] = $this->block($scope, 1, $f);
             [$pep, $php] = $this->block($scope, 2, $f);
             [$x, $y] = $this->number($scope, 2, $f);
-            $functions[0] .= "fn f{$f}(a: int, b: int, c: bool): int {\nvar r = {$first}\ndefer {\n{$last}r += 1\n}\n{$pep}if a > b { return b }\nif c { return r }\n{$x}\n}\n";
+            $functions[0] .= "fn f{$f}(a: int, b: int, c: bool): int {\nlet mut r = {$first}\ndefer {\n{$last}r += 1\n}\n{$pep}if a > b { return b }\nif c { return r }\n{$x}\n}\n";
             $functions[1] .= "function f{$f}(\$a, \$b, \$c) {\n\$r = {$same};\ntry {\n{$php}if (\$a > \$b) return \$b;\nif (\$c) return \$r;\nreturn {$y};\n} finally {\n{$after}\$r += 1;\n}\n}\n";
         }
-        [$pep, $php] = $this->block(['int' => [], 'bool' => [], 'var' => []], 4, 3);
+        [$pep, $php] = $this->block(['int' => [], 'bool' => [], 'mut' => []], 4, 3);
 
         return [$pep . $functions[0], $functions[1] . $php];
     }
@@ -40,18 +40,18 @@ final class RandomProgram
             [$t, $u] = $this->truth($scope, 2, $functions);
             $id = 'v' . $this->names++;
             if ($kind <= 1) {
-                $pep .= "var {$id} = {$n}\n";
+                $pep .= "let mut {$id} = {$n}\n";
                 $php .= "\${$id} = {$m};\n";
-                $scope['int'][] = $scope['var'][] = $id;
+                $scope['int'][] = $scope['mut'][] = $id;
             } elseif ($kind === 2) {
                 $pep .= "let {$id} = {$t}\n";
                 $php .= "\${$id} = {$u};\n";
                 $scope['bool'][] = $id;
-            } elseif ($kind === 3 || ($kind <= 5 && $scope['var'] === [])) {
+            } elseif ($kind === 3 || ($kind <= 5 && $scope['mut'] === [])) {
                 $pep .= "print({$n})\nprint({$t})\n";
                 $php .= "p({$m});\np({$u});\n";
             } elseif ($kind <= 5) {
-                $v = $scope['var'][array_rand($scope['var'])];
+                $v = $scope['mut'][array_rand($scope['mut'])];
                 $pep .= $kind === 4 ? "{$v} = {$n}\n" : "{$v} += {$n}\n{$v} %= 1009\n";
                 $php .= $kind === 4 ? "\${$v} = {$m};\n" : "\${$v} = (\${$v} + {$m}) % 1009;\n";
             } elseif ($kind <= 7) {
@@ -70,7 +70,7 @@ final class RandomProgram
                     $pep .= "for {$id} in 0..{$to} {\nif {$c} { {$leave} }\n{$a}}\n";
                     $php .= "for (\${$id} = 0; \${$id} < {$to}; \${$id}++) {\nif ({$d}) {$leave};\n{$b}}\n";
                 } else {
-                    $pep .= "var {$id} = {$to}\nwhile {$id} > 0 {\n{$id} -= 1\nif {$c} { {$leave} }\n{$a}}\n";
+                    $pep .= "let mut {$id} = {$to}\nwhile {$id} > 0 {\n{$id} -= 1\nif {$c} { {$leave} }\n{$a}}\n";
                     $php .= "\${$id} = {$to};\nwhile (\${$id} > 0) {\n\${$id}--;\nif ({$d}) {$leave};\n{$b}}\n";
                     $scope['int'][] = $id;
                 }

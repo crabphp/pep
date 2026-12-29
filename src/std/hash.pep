@@ -24,19 +24,19 @@ fn @sha1(from: int, length: int): int {
     let blocks = @sha_blocks(from, length)
     let size = @get(61)
     let w = @scratch(640)
-    var h0 = 1732584193
-    var h1 = 4023233417
-    var h2 = 2562383102
-    var h3 = 271733878
-    var h4 = 3285377520
+    let mut h0 = 1732584193
+    let mut h1 = 4023233417
+    let mut h2 = 2562383102
+    let mut h3 = 271733878
+    let mut h4 = 3285377520
     for block in 0..size / 64 {
         for i in 0..16 { @store(w + i * 8, @load_four(blocks + block * 64 + i * 4)) }
         for i in 16..80 { @store(w + i * 8, @rotate(@xor(@xor(@load(w + i * 8 - 24), @load(w + i * 8 - 64)), @xor(@load(w + i * 8 - 112), @load(w + i * 8 - 128))), 31)) }
-        var a = h0
-        var b = h1
-        var c = h2
-        var d = h3
-        var e = h4
+        let mut a = h0
+        let mut b = h1
+        let mut c = h2
+        let mut d = h3
+        let mut e = h4
         for i in 0..80 {
             let f = if i < 20 { @or(@and(b, c), @and(4294967295 - b, d)) } else if i < 40 { @xor(@xor(b, c), d) } else if i < 60 { @or(@or(@and(b, c), @and(b, d)), @and(c, d)) } else { @xor(@xor(b, c), d) }
             let k = if i < 20 { 1518500249 } else if i < 40 { 1859775393 } else if i < 60 { 2400959708 } else { 3395469782 }
@@ -102,13 +102,13 @@ fn @sha256(from: int, length: int): int {
 }
 
 fn @hex_four(at: int): int {
-    var value = 0
+    let mut value = 0
     for i in 0..4 { value = value * 256 + @hex_two(at + i * 2) }
     value
 }
 
 fn @hex_two(at: int): int {
-    var value = 0
+    let mut value = 0
     for i in 0..2 {
         let byte = @load_byte(at + i)
         value = value * 16 + if byte >= 97 { byte - 87 } else if byte >= 65 { byte - 55 } else { byte - 48 }

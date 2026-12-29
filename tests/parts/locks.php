@@ -12,7 +12,7 @@ $folder = files(['count.pep' => <<<'PEP'
     let args = program.args()
     for i in 0..args[1].toInt() ?? 0 {
         file.lock(args[0])?
-        var count = 0
+        let mut count = 0
         if file.exists(args[0]) { count = file.read(args[0])?.toInt() ?? -1000000 }
         if i % 2 == 0 {
             file.write(args[0], "{count + 1}")?

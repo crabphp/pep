@@ -10,13 +10,13 @@ fn best(users: list<User>): list<string> {
         .map(fn(user) { user.name + "!" })
 }
 
-var users: list<User> = []
-var seed = 42
+let mut users: list<User> = []
+let mut seed = 42
 for i in 0..20000 {
     seed = (seed * 1103515245 + 12345) % 2147483648
     users.push(User { name: "user {i}", age: seed / 65536 % 60, score: seed / 256 % 100000 })
 }
-var total = 0
+let mut total = 0
 for i in 0..20 {
     let names = best(users)
     total += names.len + names[i].len

@@ -12,7 +12,7 @@ $start = "enum State { Open, Done, NotYet = \"Not yet\" }\nstruct Row { id: int 
 $pieces = ["'", '"', '\\', '?', "\n", 'é', "\u{1F980}", '-- ', '),(', 'a', "\0"];
 foreach ([1, 2, 16, 17, 999, 1000, 1001, 2500, mt_rand(3, 4000)] as $count) {
     $make();
-    $source = 'var rows: list<Row> = []' . "\n";
+    $source = 'let mut rows: list<Row> = []' . "\n";
     $values = [];
     for ($i = 0; $i < min($count, 40); $i++) {
         $values[] = $value = [implode('', array_map(static fn(): string => $pieces[array_rand($pieces)], range(1, mt_rand(1, 5)))), mt_rand(0, 3) === 0 ? null : mt_rand(-9_000_000_000, 9_000_000_000), mt_rand(0, 3) === 0 ? null : mt_rand(-50, 50) / 8, [null, true, false][mt_rand(0, 2)], [null, 'Open', 'Done', 'Not yet'][mt_rand(0, 3)], mt_rand(0, 1) ? [] : ['x', 'é"']];
@@ -53,7 +53,7 @@ $make();
         let done = mysql.run("insert into pep_many (name, t, j) values ?", rows) catch { mysql.Duplicate { problem } -> return problem }
         "{done.changed}"
     }
-    var rows: list<Row> = []
+    let mut rows: list<Row> = []
     for i in 0..3500 { rows.push(Row { name: "n{i}", n: none, f: none, b: none, e: none, j: [], t: if i % 700 == 0 { "é".repeat(400000) } else { "" } }) }
     rows[3400].name = "n5"
     print(store(rows))

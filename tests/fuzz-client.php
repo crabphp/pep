@@ -75,7 +75,7 @@ $source = <<<'PEP'
 
     fn opened(url: string): string {
         let answer = http.open(http.Call { url, seconds: 2 }) catch { http.Failed { reason, problem } -> return "{reason} {problem}" }
-        var body = ""
+        let mut body = ""
         while true {
             let piece = http.read(answer) catch { http.Failed { reason, problem } -> return "{reason} {problem}" }
             body += piece ?? break
@@ -83,7 +83,7 @@ $source = <<<'PEP'
         "{answer.status} {answer.type.hex()} {headers(answer)} {body.hex()}"
     }
 
-    var number = 0
+    let mut number = 0
     while true {
         print(sent("http://ADDRESS/{number}"))
         // What was printed goes out when the program waits.

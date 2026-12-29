@@ -54,9 +54,9 @@ foreach ([
         let users = async.start(fn() { turn()
         [User { name: "one" }, User { name: mark, tags: [mark, mark] }] })
         turn()
-        var kept = async.wait(l)
+        let mut kept = async.wait(l)
         kept.push("mine")
-        var user = async.wait(u)
+        let mut user = async.wait(u)
         user.name += "changed"
         user.tags.push("more")
         print("{async.wait(i)} {async.wait(x)} {async.wait(b)} {async.wait(t)} {async.wait(fixed)} {kept.join("+")} {async.wait(l).join("+")} {async.wait(ll)[1][0]} {async.wait(ll)[0].len}")
@@ -66,8 +66,8 @@ foreach ([
         print("{shape} {empty} {async.wait(s)} {(async.wait(m)[mark] ?? [])[0]} {async.wait(m).len} {async.wait(f)("y")} {async.wait(g)("z")} {async.wait(users)[1].tags.len}")
         PEP, "7 2.5 true m!t fixed m!+x+mine m!+x 3 2\nnone m! 4 m!changed2 m!am!1.5\nm!9 empty Large vm! 2 ym! z! 2\n"],
     'a piece has copies of what it uses' => [<<<'PEP'
-        var text = "a" + "b"
-        var list = [text]
+        let mut text = "a" + "b"
+        let mut list = [text]
         let one = async.start(fn() { turn()
         turn()
         text + list.join("-") })
@@ -101,7 +101,7 @@ foreach ([
         print(async.wait(third))
         PEP, "32\nfirst!secondfirst!\n"],
     'a piece in a struct, a list and a result' => [<<<'PEP'
-        var all: list<Later<list<string>>> = []
+        let mut all: list<Later<list<string>>> = []
         for i in 0..5 { all.push(Later { task: async.start(fn() { turn()
         ["r{i}"] }), name: "n{i}" }) }
         all.push(all[0])
@@ -119,7 +119,7 @@ foreach ([
         print(async.map([3, 1, 2], fn(n) { turn()
         n * 2 }, 1).sum())
         print(async.map(words, slow, 2).join(""))
-        var mine = async.map(words, fn(word) { [word, word + by] }, 3)
+        let mut mine = async.map(words, fn(word) { [word, word + by] }, 3)
         mine[0].push("more")
         mine.push([])
         print("{mine.len} {mine[0].len} {mine[2][1]}")
@@ -132,7 +132,7 @@ foreach ([
         PEP, "dd-> a-> ccc-> -> bb->\n12\ndd!a!ccc!!bb!\n6 3 ccc->\n0\ndd,a,ccc,-,bb\nn22\n40\n"],
     'a map in a map' => ["let rows = async.map([1, 2, 3], fn(row) { async.map([1, 2, 3, 4], fn(column) { turn()\n row * column }, 2) }, 2)\nprint(rows.map(fn(row) { row.sum() }).sum())", "60\n"],
     'nobody waits for it' => ["let mark = \"x\" + \"y\"\nasync.start(fn() { time.sleep(0.05)\n print(\"late \" + mark)\n true })\nprint(\"end of the script\")", "end of the script\nlate xy\n"],
-    'a defer in a piece' => ["let done = async.start(fn() { defer { print(\"closed\") }\n var text = \"a\"\n defer { text += \"b\"\n print(text) }\n turn()\n text + \"!\" })\nprint(async.wait(done))", "ab\nclosed\na!\n"],
+    'a defer in a piece' => ["let done = async.start(fn() { defer { print(\"closed\") }\n let mut text = \"a\"\n defer { text += \"b\"\n print(text) }\n turn()\n text + \"!\" })\nprint(async.wait(done))", "ab\nclosed\na!\n"],
     'a piece that handles what can fail' => [<<<'PEP'
         error Gone { name: string }
         fn find(name: string): User fails Gone { if name.len == 1 { fail Gone { name } }
@@ -175,7 +175,7 @@ foreach ([
         fn started(name: string): async.Task<User, Gone | Closed> { async.start(fn() { find(name)? }) }
         fn first(names: list<string>): string fails Gone, Closed {
             let tasks = names.map(started)
-            var out = ""
+            let mut out = ""
             for task in tasks { out += async.wait(task)?.name }
             out
         }
@@ -225,7 +225,7 @@ same('three that sleep end together', ["true\n", '', 0], program(<<<'PEP'
     print(sum == 3 && took >= 200 && took < 390)
     PEP));
 same('never more than the limit', ["10 100\n", '', 0], program(<<<'PEP'
-    var numbers: list<int> = []
+    let mut numbers: list<int> = []
     for i in 0..100 { numbers.push(i) }
     let most = async.map(numbers, fn(i) {
         let now = shared.add("running", 1, 60)
@@ -254,7 +254,7 @@ same('what a script does goes on while pieces wait, and the other way round', ["
         0
     }
     fn round(n: int): int {
-        var numbers: list<int> = []
+        let mut numbers: list<int> = []
         for i in 0..200 { numbers.push(i + n) }
         async.map(numbers, fn(i) { if i % 3 == 0 { time.sleep(0) }
         "text {i}".repeat(50).len }, 50).sum()
@@ -264,16 +264,16 @@ same('what a script does goes on while pieces wait, and the other way round', ["
     async.wait(async.start(fn() { round(0) }))
     let open = files()
     let before = status("VmRSS:")
-    var sum = 0
+    let mut sum = 0
     for n in 0..100 { sum += round(n) }
     let more = status("VmRSS:") - before
     print("{sum > 0} {more < 1000} {files() - open}")
-    var last = 0
+    let mut last = 0
     for n in 0..5000 { last = async.wait(async.start(fn() { n })) }
     print(last)
     error Gone { text: string }
     let bytes = status("VmRSS:")
-    var failed = 0
+    let mut failed = 0
     for n in 0..2000 {
         let all = async.map([1, 2, 3, 4], fn(i) { if i == 3 { fail Gone { text: "gone {n}".repeat(100) } }
         "text {n}".repeat(100) }, 2) catch { Gone { text } -> [text.slice(0, 1)] }
@@ -331,7 +331,7 @@ modes('failures and who hears of them', <<<'PEP'
         let b = async.start(fn() { async.wait(a)? })
         "never"
     })))
-    var all: list<string> = []
+    let mut all: list<string> = []
     for i in 0..50 {
         all.push(both(i % 5, i % 3))
     }

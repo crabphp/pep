@@ -187,10 +187,10 @@ foreach ([2048, 2049, 2055, 3072, 4096, 8192] as $bits) {
         if what == "x25519" {
             show(@x25519(@given(words[1]) + 16, @given(words[2]) + 16), 32)
         } else if what == "again" {
-            var secret = @scratch(32)
+            let mut secret = @scratch(32)
             @fill(secret, 0, 32)
             @store_byte(secret, 9)
-            var point = secret
+            let mut point = secret
             for i in 0..size {
                 let next = @x25519(secret, point)
                 point = secret

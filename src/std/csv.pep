@@ -28,8 +28,8 @@ fn csv.fields(line: string, record: int = 0): list<string> fails csv.Invalid {
 
 // A list of texts, or 0, and then the number of the field times 4 and what is wrong are at `place`.
 fn @csv_fields(from: int, end: int, place: int): int {
-    var count = 1
-    var at = from
+    let mut count = 1
+    let mut at = from
     while at < end {
         at += @find_byte(at, 44, end - at) + 1
         if at <= end { count += 1 }
@@ -40,13 +40,13 @@ fn @csv_fields(from: int, end: int, place: int): int {
     count = 0
     at = from
     while true {
-        var field = 0
+        let mut field = 0
         if at < end && @load_byte(at) == 34 {
             field = @scratch(16)
             let to = field + 16
             // It gets no longer, and nothing else takes scratch memory meanwhile.
             @scratch(end - at)
-            var length = 0
+            let mut length = 0
             at += 1
             while true {
                 let size = @find_byte(at, 34, end - at)
@@ -108,12 +108,12 @@ fn @csv_texts(row: int, header: int, about: int): int {
     let count = @load(header + 8)
     // No field has a line of less than four bytes.
     let texts = @scratch(@load(about + 8) * 2 + 8)
-    var to = texts
-    var at = about + 16
+    let mut to = texts
+    let mut at = about + 16
     let end = at + @load(about + 8)
     while at < end {
         let length = @find_byte(at, 9, end - at)
-        var text = 0
+        let mut text = 0
         for i in 0..count {
             let name = @item(header, i)
             if @load(name + 8) == length && @equal(name + 16, at, length) == 1 {

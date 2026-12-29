@@ -34,7 +34,7 @@ modes('answers piece by piece', strtr(<<<'PEP'
     }
 
     fn all(answer: http.Response): string fails http.Failed {
-        var text = ""
+        let mut text = ""
         while true { text += http.read(answer)? ?? break }
         text
     }

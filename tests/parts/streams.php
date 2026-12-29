@@ -15,7 +15,7 @@ modes('a stream without a server', <<<'PEP'
     fn export(): http.Response {
         http.stream(["content-type": "text/csv", "X-Kind": "rows"], fn(send) {
             send("id,name\n")
-            var after = 0
+            let mut after = 0
             while true {
                 let page = rows(after)
                 if page.len == 0 { break }
@@ -64,7 +64,7 @@ modes('a stream without a server', <<<'PEP'
     })
     let times = http.pieces(slow)
     print("{slow.body} {times[0].after < 25} {times[1].after >= 30} {times[4].after >= 85}")
-    var text = "{answer.body.len}"
+    let mut text = "{answer.body.len}"
     for i in 0..300 { text = http.stream([], fn(send) { for j in 0..20 { send("{i} {j} ") } }).body }
     print(text.len)
     // A mistake in there can be handled as any other.

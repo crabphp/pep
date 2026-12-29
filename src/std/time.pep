@@ -141,8 +141,8 @@ fn time.read(text: string): int? {
     let hour = @time_number(from + 11, 2)
     let minute = @time_number(from + 14, 2)
     if hour < 0 || hour > 23 || minute < 0 || minute > 59 { return none }
-    var second = 0
-    var at = 16
+    let mut second = 0
+    let mut at = 16
     if at < size && @load_byte(from + at) == 58 {
         if size < 19 { return none }
         second = @time_number(from + 17, 2)
@@ -168,7 +168,7 @@ fn time.read(text: string): int? {
 
 // -1 when one of them is no digit.
 fn @time_number(from: int, count: int): int {
-    var number = 0
+    let mut number = 0
     for i in 0..count {
         let digit = @load_byte(from + i) - 48
         if digit < 0 || digit > 9 { return -1 }

@@ -23,7 +23,7 @@ $source = <<<PEP
     error Empty { rows: list<Row> }
     fn some(from: int, to: int): list<Row> { mysql.query("select * from pep_back where id between ? and ? order by id", from, to) }
     fn again(from: int, to: int): list<Row> { some(from, to) }
-    fn like(start: string): list<Row> { var text = start
+    fn like(start: string): list<Row> { let mut text = start
         text += "%"
         mysql.query("select id, t, m, n from pep_back where t like ? order by id", text) }
     fn page(from: int): Page { Page { rows: again(from, from + 9), next: from + 10 } }
@@ -43,7 +43,7 @@ $source = <<<PEP
     fn show(rows: list<Row>): string { rows.map(fn(row) { "{row.id}{row.t}{row.m ?? "-"}{row.n ?? 0}" }).join(",") }
 
     let first = again(1, 100)
-    var kept = again(5, 9)
+    let mut kept = again(5, 9)
     let second = like("t2")
     kept[0].t += "!"
     kept.push(some(300, 300)[0])

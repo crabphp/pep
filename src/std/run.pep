@@ -16,7 +16,7 @@ fn program.run(command: string, arguments: list<string> = [], input: string = ""
     if limit < 0 || limit > 1073741824 {
         @stop(@place(@word("")), @word("The limit of `program.run` can be 0 to 1073741824 bytes, which is 1 GB. This one is {limit}."))
     }
-    var files = [command]
+    let mut files = [command]
     if command != "" && !command.contains("/") {
         // An empty folder in there would mean the one where the program runs, in which anybody may have put something.
         files = (program.env("PATH") ?? "/usr/local/bin:/usr/bin:/bin").split(":").filter(fn(folder) { folder != "" }).map(fn(folder) { folder + "/" + command })
@@ -70,7 +70,7 @@ fn test.start(script: string, arguments: list<string> = [], env: map<string, str
     @store(pipes, from)
     @store(pipes + 8, files[0] * 4294967296)
     @store(pipes + 16, files[1] * 4294967296)
-    var problem = @call(293, pipes + 24, 524288, 0)
+    let mut problem = @call(293, pipes + 24, 524288, 0)
     if problem < 0 { @stop(@place(@word("")), @word("The script did not run: {@run_problem(problem)}.")) }
     let parent = @call(39, 0, 0, 0)
     // Or it would print again what waits here.
@@ -121,7 +121,7 @@ fn test.kill(process: test.Process): program.Result {
 fn @test_status(process: test.Process): int {
     let about = @scratch(128)
     @fill(about, 0, 128)
-    var result = -4
+    let mut result = -4
     // waitid for this number: only when it has ended (4), without waiting (1), and leaving it there (16777216).
     while result == -4 { result = @syscall(247, 1, process.id, about, 16777221, 0, 0) }
     if result < 0 { @stop(@place(@word("")), @word("There is no such process. A `test.Process` comes from `test.start`, in the same test.")) }
@@ -161,7 +161,7 @@ fn @test_read(process: test.Process, index: int): string {
     let size = @load(about + 48)
     if size + 1048576 > @get(48) - @get(0) { @no_memory() }
     let text = @scratch(16 + size)
-    var length = 0
+    let mut length = 0
     while length < size {
         // pread64, as the place in the file is that of the script.
         let count = @syscall(17, process.files[index], text + 16 + length, size - length, length, 0, 0)
@@ -194,7 +194,7 @@ fn @memory_file(from: int, length: int): int {
     @store(name, 0)
     let opened = @call(319, name, 1, 0)
     if opened < 0 { @stop(@place(@word("")), @word("The script did not run: {@run_problem(opened)}.")) }
-    var at = 0
+    let mut at = 0
     while at < length {
         let count = @call(1, opened, from + at, length - at)
         if count <= 0 && count != -4 { @no_memory() }
@@ -230,7 +230,7 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
     let id = @call(57, 0, 0, 0)
     if id == 0 { @run_child(places, files.len, given, around, pipes, parent) }
     for i in [0, 3, 5, 7] { @call(3, @run_file(pipes, i), 0, 0) }
-    var problem = id
+    let mut problem = id
     if id > 0 { problem = @run_said(@run_file(pipes, 6)) }
     @call(3, @run_file(pipes, 6), 0, 0)
     if problem < 0 {
@@ -247,7 +247,7 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
     let isAll = @run_talk(@run_file(pipes, 1), @run_file(pipes, 2), @run_file(pipes, 4), input, output, errors, lengths, limit, end)
     // kill
     if !isAll { @call(62, id, 9, 0) }
-    var status = @run_status(id, if isAll { end } else { 0 })
+    let mut status = @run_status(id, if isAll { end } else { 0 })
     let isLate = status < 0
     if isLate {
         // With TERM it can finish, and has two seconds for that.
@@ -280,7 +280,7 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
 // Why the new process could not become the program, or 0.
 fn @run_said(from: int): int {
     let said = @scratch(8)
-    var count = -4
+    let mut count = -4
     while count == -4 { count = @call(0, from, said, 8) }
     if count == 8 { @load(said) } else { 0 }
 }
@@ -310,7 +310,7 @@ fn @run_child(places: int, count: int, given: int, around: int, pipes: int, pare
     let usual = @scratch(32)
     @fill(usual, 0, 32)
     @syscall(13, 13, usual, 0, 8, 0, 0)
-    var problem = -2
+    let mut problem = -2
     for i in 0..count {
         // execve, which comes back only when it did not work. In the next folder may be one that does.
         let one = @call(59, @load(places + i * 8), given, around)
@@ -349,8 +349,8 @@ fn @run_talk(to: int, from: int, other: int, input: string, output: int, errors:
         @store(asked + i * 8, @load(files + i * 8) + if i == 0 { 17179869184 } else { 4294967296 })
         @watch(@load(files + i * 8))
     }
-    var written = 0
-    var isAll = true
+    let mut written = 0
+    let mut isAll = true
     if input == "" { @run_close(files, asked, 0) }
     while isAll && @load(files) + @load(files + 8) + @load(files + 16) != -3 {
         let left = if end == 0 { 3600000 } else { end - @run_clock() }
@@ -451,19 +451,19 @@ fn @run_arguments(all: list<string>): int {
 
 // The same for the environment of this program, with these variables added or in the place of others.
 fn @run_environment(env: map<string, string>): int {
-    var all: list<string> = []
+    let mut all: list<string> = []
     for name, value in env {
         if name == "" || name.contains("=") { return 0 }
         all.push(name + "=" + value)
     }
     let first = @get(9) + 16 + @load(@get(9)) * 8
-    var count = 0
+    let mut count = 0
     while @load(first + count * 8) != 0 { count += 1 }
     let added = @run_arguments(all)
     if added == 0 { return 0 }
     let places = @scratch((count + all.len + 1) * 8)
     @copy(places, added, all.len * 8)
-    var to = places + all.len * 8
+    let mut to = places + all.len * 8
     for i in 0..count {
         let from = @load(first + i * 8)
         let name: string = @value(@copied_text(from, @find_byte(from, 61, @find_byte(from, 0, 1048576))))

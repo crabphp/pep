@@ -60,7 +60,7 @@ $source = <<<'PEP'
     PEP;
 $expected = '';
 foreach (range(1, 80) as $number) {
-    $source .= "fn case{$number}() {\nvar where: list<mysql.Sql> = [\"1 = 1\"]\nvar values: list<mysql.Value> = []\n";
+    $source .= "fn case{$number}() {\nlet mut where: list<mysql.Sql> = [\"1 = 1\"]\nlet mut values: list<mysql.Value> = []\n";
     $where = '1 = 1';
     $values = [$low = mt_rand(0, 50)];
     for ($i = mt_rand(0, 4); $i > 0; $i--) {
@@ -99,7 +99,7 @@ $source = <<<'PEP'
     let yes: State? = State.NotYet
     let one: mysql.Value = 7
     let all: list<mysql.Value> = [1, 2.5, true, "it's ?", State.Open, none, n, no, yes, [1, 2], [0.5], [true, false], ["a\"", "é"], [State.NotYet]]
-    var empty: list<mysql.Value> = []
+    let mut empty: list<mysql.Value> = []
     let marks: mysql.Sql = all.map(fn(value) { "coalesce(?, 'null')" }).join(", '|', ")
     let told: string = mysql.one("select concat('', " + marks + ")", all)?
     print(told)
@@ -136,8 +136,8 @@ $source = <<<'PEP'
         mysql.query("select {columns} from {mysql.raw(["pep", "chosen"].join("_"))} where {search.where} order by {by} limit ?", search.values, most)
     }
     fn search(sort: string, least: int?, states: list<State>, text: string?): Search {
-        var all: list<mysql.Sql> = ["f < 100"]
-        var values: list<mysql.Value> = []
+        let mut all: list<mysql.Sql> = ["f < 100"]
+        let mut values: list<mysql.Value> = []
         if let n = least {
             all.push("n > ?")
             values.push(n)
@@ -146,7 +146,7 @@ $source = <<<'PEP'
             all += ["e in (?)"]
             values.push(states)
         }
-        var where = all.join(" and ")
+        let mut where = all.join(" and ")
         if let part = text {
             where += " and instr(t, ?)"
             values.push(part)

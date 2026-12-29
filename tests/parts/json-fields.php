@@ -312,7 +312,7 @@ same('other types than a struct', ["5 0\n[1,0] 1\n{\"a\":\"\"} 1\nno\n", '', 0],
     PEP));
 modes('as much as fits and memory', <<<'PEP'
     struct P { t: string, l: list<string> = ["d"], p: P? }
-    var kept: list<json.Read<P>> = []
+    let mut kept: list<json.Read<P>> = []
     for i in 0..60 {
         let read: json.Read<P> = json.readAll("\{\"t\":{i},\"l\":[\"a{i}\",5],\"p\":\{\"l\":{i},\"t\":\"t{i}\"\}\}") catch { _ -> json.Read { value: P { t: "", p: none } } }
         kept.push(read)
@@ -326,17 +326,17 @@ modes('as much as fits and memory', <<<'PEP'
 $source = <<<'PEP'
     struct Note { title: string, note: string?, tags: list<string>? = none }
     struct Changes { title: string?, note: json.Field<string>, tags: json.Field<list<string>> }
-    var kept: list<Changes> = []
+    let mut kept: list<Changes> = []
     for i in 0..30 { for text in ['{}', '{"note":null}', '{"note":"new","tags":null}', '{"tags":["a","b"],"title":"T"}'] {
         let changes: Changes = json.read(text)?
         kept.push(changes)
     } }
-    var note = Note { title: "t", note: "old", tags: ["x"] }
+    let mut note = Note { title: "t", note: "old", tags: ["x"] }
     for changes in kept.slice(-4) {
         note = Note { title: changes.title ?? note.title, note: json.changed(changes.note, note.note), tags: json.changed(changes.tags, note.tags) }
         print("{json.write(changes)} {json.write(note)} {json.isThere(changes.note)} {json.valueOf(changes.note) ?? "-"}")
     }
-    var one: json.Field<list<string>> = kept[119].tags
+    let mut one: json.Field<list<string>> = kept[119].tags
     kept = []
     print(one == json.Field.Value { value: ["a", "b"] })
     one = json.Field.Null

@@ -50,7 +50,7 @@ fn url.parse(text: string): url.Parts fails url.Invalid {
     let split = if bracket < 0 { before } else { bracket + 1 }
     if bracket < 0 && target.slice(split + 1).contains(":") { fail url.Invalid { problem: "has more than one : in its host. An IPv6 address stands in [ ]" } }
     if bracket >= 0 && split < target.len && target.byteAt(split) != 58 { fail url.Invalid { problem: "has something between its host and its path" } }
-    var port = @url_port(scheme)
+    let mut port = @url_port(scheme)
     if split < target.len {
         let digits = target.slice(split + 1)
         port = if digits.startsWith("-") || digits.len > 5 { 0 } else { digits.toInt() ?? 0 }
@@ -80,7 +80,7 @@ fn url.text(parts: url.Parts): string {
 
 // Names and values as they stand behind the `?`. `http.values` reads them.
 fn url.query(values: map<string, string>): string {
-    var all: list<string> = []
+    let mut all: list<string> = []
     for name, value in values { all.push(name.urlEncode() + "=" + value.urlEncode()) }
     all.join("&")
 }
@@ -119,7 +119,7 @@ fn @url_is_scheme(scheme: string): bool {
 
 // Where the first of these stands, or the length.
 fn @url_first(text: string, signs: string): int {
-    var first = text.len
+    let mut first = text.len
     for sign in signs.chars() { first = first.min(text.indexOf(sign) ?? text.len) }
     first
 }
@@ -128,7 +128,7 @@ fn @url_first(text: string, signs: string): int {
 // brackets, and what would end this part.
 fn @url_safe(text: string, more: string): string {
     let allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;=:@/" + more
-    var safe = ""
+    let mut safe = ""
     for i, byte in text.bytes() {
         let one = [byte].fromBytes()
         safe += if (byte == 37 && text.slice(i, i + 3).len == 3 && text.slice(i, i + 3).urlDecode() != none) || (byte < 128 && allowed.contains(one)) { one } else { one.urlEncode() }
@@ -168,9 +168,9 @@ fn @url_byte(part: string): int {
 fn @url_ipv6(text: string): list<int>? {
     let halves = text.split("::")
     if halves.len > 2 { return none }
-    var sides: list<list<int>> = []
+    let mut sides: list<list<int>> = []
     for i, half in halves {
-        var groups: list<int> = []
+        let mut groups: list<int> = []
         let parts: list<string> = if half == "" { [] } else { half.split(":") }
         for j, part in parts {
             if part.contains(".") && i == halves.len - 1 && j == parts.len - 1 {
@@ -187,17 +187,17 @@ fn @url_ipv6(text: string): list<int>? {
     if sides.len == 1 { return if sides[0].len == 8 { sides[0] } else { none } }
     let missing = 8 - sides[0].len - sides[1].len
     if missing < 1 { return none }
-    var all = sides[0]
+    let mut all = sides[0]
     for _ in 0..missing { all.push(0) }
     all + sides[1]
 }
 
 // The one way to write it: the longest row of zeros, and of two the first, is `::`.
 fn @url_ipv6_text(groups: list<int>): string {
-    var start = 0
-    var most = 0
+    let mut start = 0
+    let mut most = 0
     for i in 0..8 {
-        var count = 0
+        let mut count = 0
         while i + count < 8 && groups[i + count] == 0 { count += 1 }
         if count > most {
             most = count

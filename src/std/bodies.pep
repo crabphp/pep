@@ -226,7 +226,7 @@ fn @bodies_read(s: int, c: int, socket: int, b: int) {
 // Bytes from the connection, right behind each other. What comes after the body is kept for the next request.
 fn @bodies_feed(s: int, b: int, from: int, size: int) {
     if @load(b + 144) != 0 { return }
-    var after = size
+    let mut after = size
     if @load(b) == 1 {
         let count = size.min(@load(b + 8))
         @bodies_take(s, b, from, count)
@@ -300,9 +300,9 @@ fn @bodies_parts(s: int, b: int, given: int, size: int) {
     let length = size + @load(b + 96)
     @store(text, 0)
     @store(text + 8, length)
-    var at = 0
+    let mut at = 0
     // Where to look for the next mark, which can be after one that was none.
-    var next = 0
+    let mut next = 0
     while @load(b + 144) == 0 {
         if @load(b + 88) == 2 {
             // Behind the last mark is nothing that counts.
@@ -372,7 +372,7 @@ fn @bodies_parts(s: int, b: int, given: int, size: int) {
 fn @bodies_mark(text: int, mark: int, from: int): int {
     let length = @load(text + 8)
     let size = @load(mark + 8)
-    var at = @find(text, mark, from)
+    let mut at = @find(text, mark, from)
     while at < length {
         let after = @http_after_spaces(text, at + size)
         if after - at < 1000 && (after + 2 > length || @http_mark_ends(text, at + size)) { return at }
@@ -495,7 +495,7 @@ fn @bodies_write(s: int, b: int, from: int, size: int) {
             return
         }
     }
-    var at = 0
+    let mut at = 0
     while at < size {
         let count = @call(1, @load(one), from + at, size - at)
         if count == -4 { continue }
@@ -607,7 +607,7 @@ fn @bodies_file(s: int): string {
 // Which of the files of the request this one of a form is, or 0: `number` counts those that have a name. The body is that of the request that the server is about to answer, or of a copy
 // of it, when it starts with the word that belongs to its files.
 fn @bodies_upload(body: int, number: int): int {
-    var task = @get(46) // BODIES ASYNC: if @load(task + 344) != 0 { task = @load(task + 344) }
+    let mut task = @get(46) // BODIES ASYNC: if @load(task + 344) != 0 { task = @load(task + 344) }
     if @get(27) == 0 { return 0 }
     let files = @load(task + 440)
     if files == 0 || number >= @load(files) || @load(body + 8) < 36 || @equal(body + 16, files + 24, 36) == 0 { return 0 }
@@ -616,6 +616,6 @@ fn @bodies_upload(body: int, number: int): int {
 
 fn @bodies_upload_path(one: int): string {
     if one == 0 { return "" }
-    var task = @get(46) // BODIES ASYNC: if @load(task + 344) != 0 { task = @load(task + 344) }
+    let mut task = @get(46) // BODIES ASYNC: if @load(task + 344) != 0 { task = @load(task + 344) }
     @value(@bodies_path(@load(task + 464), one))
 }

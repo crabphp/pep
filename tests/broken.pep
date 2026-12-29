@@ -9,12 +9,12 @@ error Wrong { bad: Bad }
 
 fn text(value: string?): string { if let there = value { "\"" + there.base64() + "\"" } else { "null" } }
 fn texts(values: list<string>): string {
-    var all: list<string> = []
+    let mut all: list<string> = []
     for value in values { all.push(text(value)) }
     "[" + all.join(",") + "]"
 }
 fn pairs(values: map<string, string>): string {
-    var all: list<string> = []
+    let mut all: list<string> = []
     for name, value in values { all.push(text(name) + ":" + text(value)) }
     "\{" + all.join(",") + "}"
 }

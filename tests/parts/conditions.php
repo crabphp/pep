@@ -26,7 +26,7 @@ modes('arms with conditions, in order', <<<'PEP'
         match discount {
             Fixed { amount, from } if sum >= from && amount < limit -> "{amount} off"
             Named { name, codes } if codes.contains(name) -> {
-                var all = codes
+                let mut all = codes
                 all.push(name + "!")
                 all.join("+")
             }
@@ -61,7 +61,7 @@ modes('arms with conditions, in order', <<<'PEP'
     // The condition is asked only where the pattern fits, once, and no further than the first that is so.
     match "ab" { "x" if checked("x") -> print("x"), "ab" if checked("ab") -> print("ab"), _ if checked("rest") -> print("rest"), _ if checked("more") -> print("more"), _ -> {} }
     print("{turn(true, 2)}{turn(true, 1)}{turn(false, 9)}")
-    var text = "a" + "b"
+    let mut text = "a" + "b"
     let kept = match text { "ab" if text.startsWith("a") -> { text += "c"
     text }, _ -> text }
     text = match kept { _ if kept == text -> [kept, text].join("="), _ -> "other" }

@@ -21,14 +21,14 @@ final class RandomChanges
         fn twice(x: int): int { x * 2 }
         fn next(x: int): int { x + 1 }
         fn moved(p: P, by: int): P {
-            var c = p
+            let mut c = p
             c.n += by
             c.q.w = c.n
             c.l[0] = by
             c
         }
         fn turned(l: list<int>, x: int): list<int> {
-            var c = l
+            let mut c = l
             c.push(x)
             c[0] = c.pop() ?? 0
             c
@@ -95,7 +95,7 @@ final class RandomChanges
         ];
         $types = ['o' => ': int?', 'm' => ': map<int, int>'];
         foreach ($values as $name => $value) {
-            $pep .= "var {$name}" . ($types[$name] ?? '') . " = {$value}\n";
+            $pep .= "let mut {$name}" . ($types[$name] ?? '') . " = {$value}\n";
             // `P { n: 1, q: Q { w: 1 } }` is `['n' => 1, 'q' => ['w' => 1]]`.
             $value = preg_replace(['/\b[PQH] \{ /', '/ \}/', '/\b([a-z]+): /', '/\b([0-9]+): /'], ['[', ']', "'\\1' => ", '\1 => '], $value);
             $same .= "\${$name} = " . strtr($value, ['none' => 'null', 'Way.Gone' => '[0]', 'twice' => 'twice(...)', '[3][0]' => '3']) . ";\n";
@@ -252,7 +252,7 @@ final class RandomChanges
             return ["for x{$id} in fs {\ng = x{$id} + h\n{$c}print(x{$id} + h)\n}\n", "foreach (\$fs as \$x{$id}) {\n\$g = \$x{$id} + \$h;\n{$d}p(\$x{$id} + \$h);\n}\n"];
         }
 
-        return ["var n{$id} = 0\nwhile n{$id} < 3 {\n{$c}n{$id} += 1\n}\n", "\$n{$id} = 0;\nwhile (\$n{$id} < 3) {\n{$d}\$n{$id} += 1;\n}\n"];
+        return ["let mut n{$id} = 0\nwhile n{$id} < 3 {\n{$c}n{$id} += 1\n}\n", "\$n{$id} = 0;\nwhile (\$n{$id} < 3) {\n{$d}\$n{$id} += 1;\n}\n"];
     }
 
     /** Puts what is asked for into something that it is worked out from, as `a += b` does for `a + b`, and asks for it before and after. */

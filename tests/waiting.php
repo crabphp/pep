@@ -9,7 +9,7 @@ $source = <<<'PEP'
         let key = request.query
         match request.path {
             "/listen" -> http.stream([], fn(send) {
-                var seen = 0
+                let mut seen = 0
                 send("0\n")
                 while !program.stopping() {
                     let now = shared.wait(key, seen, 600)

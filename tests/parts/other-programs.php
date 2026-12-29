@@ -98,7 +98,7 @@ same('no memory while something is open', ["file.open: files 0, maps 0, mistakes
     fn maps(): int { (file.read("/proc/self/maps") catch { _ -> "" }).lines().len }
     fn sweep(name: string, work: fn(): int, scale: int = 150, room: int = 300000) {
         let before = [open(), maps()]
-        var mistakes = 0
+        let mut mistakes = 0
         for step in 0..120 {
             let attempt = async.attempt(fn() {
                 let pad = "b".repeat(room - step * scale)
@@ -159,7 +159,7 @@ same('no memory while something is open', ["file.open: files 0, maps 0, mistakes
 same('no memory in the middle of it', ["0 0 true true\n", '', 0], program(<<<'PEP'
     fn large(): int {
         let text = file.read("/proc/self/maps") catch { _ -> "" }
-        var all = 0
+        let mut all = 0
         for line in text.lines() {
             let dash = line.indexOf("-") ?? -1
             let space = line.indexOf(" ") ?? -1
@@ -178,7 +178,7 @@ same('no memory in the middle of it', ["0 0 true true\n", '', 0], program(<<<'PE
         Done -> {}
     }
     let before = [large(), open()]
-    var mistakes = 0
+    let mut mistakes = 0
     for left in 0..12 {
         let attempt = async.attempt(fn() {
             let pad = "a".repeat(268369920 - 100 - left * 2000)
@@ -220,7 +220,7 @@ foreach ([
 same('without standard streams', 7, execute(['sh', '-c', 'exec "$@" <&- >&- 2>&-', 'sh', $build('program.exit(program.run("sh", ["-c", "read a; echo $a; echo e >&2; exit 7"], "in\n")?.status + (program.run("cat", [], "abc")?.output.len - 3))')])[2]);
 
 // Many times: nothing stays open and memory does not grow.
-modes('many', "let before = file.list(\"/proc/self/fd\")?.len\nvar kept = \"\"\nfor i in 0..200 { kept = program.run(\"echo\", [\"{i}\"])?.output }\nlet gone = program.run(\"nothing-of-this-name\") catch { _ -> program.Result { status: 0, output: \"\", errors: \"\" } }\nprint(\"{kept.trim()} {file.list(\"/proc/self/fd\")?.len == before}\")", "199 true\n");
+modes('many', "let before = file.list(\"/proc/self/fd\")?.len\nlet mut kept = \"\"\nfor i in 0..200 { kept = program.run(\"echo\", [\"{i}\"])?.output }\nlet gone = program.run(\"nothing-of-this-name\") catch { _ -> program.Result { status: 0, output: \"\", errors: \"\" } }\nprint(\"{kept.trim()} {file.list(\"/proc/self/fd\")?.len == before}\")", "199 true\n");
 
 // What was printed is there while the program waits, and not only at its end.
 foreach (['time.sleep(5.0)', 'program.run("sleep", ["5"])?'] as $wait) {

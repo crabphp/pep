@@ -29,11 +29,11 @@ fn total(item: Item): int fails Refused {
 }
 
 fn bill(order: Order): Bill fails Refused {
-    var sum = 0
-    var most: Line? = none
-    var lines: list<Line> = []
-    var byTag: map<string, int> = []
-    var bySize: map<string, list<string>> = []
+    let mut sum = 0
+    let mut most: Line? = none
+    let mut lines: list<Line> = []
+    let mut byTag: map<string, int> = []
+    let mut bySize: map<string, list<string>> = []
     for i, item in order.items {
         let all = total(item)?
         let line = Line { name: item.name.trim(), total: all, note: if item.count > 1 { "{item.count} of {item.price}" } else { none } }
@@ -105,8 +105,8 @@ fn inFile(name: string, text: string): string fails file.Problem {
 
 // A map that grows and shrinks, and lists in it that move.
 fn churn(rounds: int): string {
-    var kept: map<string, list<string>> = []
-    var sum = 0
+    let mut kept: map<string, list<string>> = []
+    let mut sum = 0
     for i in 0..rounds {
         (kept["k{i % 37}"] ?? []).push("value {i}")
         if i % 5 == 0 { if let gone = kept.remove("k{i % 23}") { sum += gone.len } }
@@ -118,7 +118,7 @@ fn churn(rounds: int): string {
 }
 
 fn work(numbers: Numbers): Worked {
-    var shares: list<string> = []
+    let mut shares: list<string> = []
     for value in numbers.values { shares.push((value / numbers.by).format(numbers.places)) }
     Worked {
         sum: numbers.values.sum(), least: numbers.values.min(), most: numbers.values.max(), sorted: numbers.values.sorted(),
@@ -131,10 +131,10 @@ fn whole(request: http.Request): string fails file.Problem { if request.file == 
 
 // A form with files. They go to the disk and back, whatever bytes they have.
 fn form(request: http.Request): Form fails file.Problem {
-    var files: list<Sent> = []
+    let mut files: list<Sent> = []
     let uploads = http.uploads(request)
-    var back: list<string> = []
-    var bodies: list<string> = []
+    let mut back: list<string> = []
+    let mut bodies: list<string> = []
     for upload in uploads {
         let path = "{program.args()[2]}/{crypto.token()}"
         let sent = if upload.path == "" { upload.body } else { file.read(upload.path)? }
@@ -288,7 +288,7 @@ fn count(name: string, isMistake: bool): string fails file.Problem {
 fn lines(count: int, how: string, name: string): http.Response {
     let path = "{program.args()[2]}/held-{name}"
     http.stream(["Content-Type": "text/csv"], fn(send) {
-        var reader: file.Reader? = none
+        let mut reader: file.Reader? = none
         if how == "mistake" {
             file.write(path, "first\nsecond\n")?
             file.lock(path)?
@@ -326,7 +326,7 @@ fn fetched(kind: string, how: string): string fails file.Problem {
         return "{answer.status} {size}"
     }
     let answer = http.open(call) catch { http.Failed { reason } -> return "{reason}" }
-    var size = 0
+    let mut size = 0
     while true {
         let piece = http.read(answer) catch { http.Failed { reason } -> return "{reason}" }
         size += (piece ?? break).len
@@ -366,12 +366,12 @@ fn addJob(request: http.Request): http.Response fails Refused, mysql.Duplicate {
     http.Response { status: 202, body: "{job.id}" }
 }
 
-// Nearly all of the 256 MB that a piece can have for its `var`s, of which this uses only half, as each text has a block of 64 KB. So
+// Nearly all of the 256 MB that a piece can have for its `let mut` variables, of which this uses only half, as each text has a block of 64 KB. So
 // it is a mistake when an earlier piece at this place has left some MB behind.
 fn full(): string {
     let outcome = async.attempt(fn() {
         let some = "x".repeat(32768)
-        var all: list<string> = []
+        let mut all: list<string> = []
         for i in 0..3950 { all.push(some + "{i}") }
         all.len
     })
@@ -384,7 +384,7 @@ fn full(): string {
 // The number of this process, whether a piece has all of its memory, and how many connections to the database it can still use at once, which are 10.
 fn probe(isFull: bool): string fails file.Problem {
     let ids = async.map(0..10, fn(_): int { mysql.one("select connection_id() + sleep(0.3)") catch { mysql.NoRow -> 0 } })
-    var different: map<string, bool> = []
+    let mut different: map<string, bool> = []
     for id in ids { different["{id}"] = true }
     "{file.read("/proc/self/stat")?.split(" ")[0]} {different.len} {if isFull { full() } else { "full" }}"
 }
@@ -420,7 +420,7 @@ fn answer(request: http.Request): http.Response fails Refused, mysql.Duplicate, 
         "GET /row" -> http.json(json.write(row((values["id"] ?? "").toInt() ?? 0)?))
         "PATCH /row" -> {
             let id = (values["id"] ?? "").toInt() ?? 0
-            var changed = row(id)?
+            let mut changed = row(id)?
             changed.note = values["note"]
             changed.tags.push(changed.title)
             changed.amount += 1
@@ -436,13 +436,13 @@ fn answer(request: http.Request): http.Response fails Refused, mysql.Duplicate, 
         }
         "GET /hold" -> {
             // Much memory, for as long as the database takes.
-            var body = ""
+            let mut body = ""
             for i in 0..request.query.toInt() ?? 0 { body += "line {i} of a text that nobody gets\n" }
             let slept: int = mysql.one("select 0 + sleep(0.2)") catch { mysql.NoRow -> 9 }
             http.text("{body.len + slept}")
         }
         "GET /big" -> {
-            var body = ""
+            let mut body = ""
             for i in 0..request.query.toInt() ?? 0 { body += "line {i} of a long answer\n" }
             http.text(body)
         }
@@ -468,7 +468,7 @@ fn answer(request: http.Request): http.Response fails Refused, mysql.Duplicate, 
         "POST /jobs" -> addJob(request)?
         "GET /patient" -> {
             // Until a new version comes, or for a moment.
-            var rounds = 0
+            let mut rounds = 0
             while !program.stopping() && rounds < 20 {
                 time.sleep(0.005)
                 rounds += 1

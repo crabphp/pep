@@ -91,7 +91,7 @@ same('shared.join: and it is gone', false, file_exists($path));
 $meets = build('meets', <<<PEP
     shared.join("{$name}")
     let round = program.args()[0]
-    var seen = shared.add(round, 1, 60)
+    let mut seen = shared.add(round, 1, 60)
     let start = time.milliseconds()
     while seen < 12 && time.milliseconds() - start < 10000 { seen = shared.wait(round, seen, 1) }
     print(seen)

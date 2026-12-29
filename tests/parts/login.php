@@ -108,12 +108,12 @@ same('a hash of another kind', ['', "test.pep:1:1  This hash was made with Argon
 
 // Chance.
 [$output] = program(<<<'PEP'
-    var seen: map<string, bool> = []
+    let mut seen: map<string, bool> = []
     for i in 0..2000 { seen[crypto.token()] = true }
     print("{seen.len} {crypto.token().len}")
-    var counts: map<int, int> = []
+    let mut counts: map<int, int> = []
     for i in 0..60000 { (counts[crypto.random(-2, 3)] ?? 0) += 1 }
-    var right = counts.len == 6
+    let mut right = counts.len == 6
     for number, count in counts { if number < -2 || number > 3 || count < 9500 || count > 10500 { right = false } }
     print(right)
     print(crypto.random(5, 5))
@@ -124,20 +124,20 @@ same('chance', "2000 43\ntrue\n5\ntrue false false true\n", $output);
 // A code: every letter comes as often as any other, also when there are 62 of them, and with letters of more than one byte.
 [$output, $errors, $status] = program(<<<'PEP'
     fn most(count: int, letters: int, code: string): string {
-        var counts: map<string, int> = []
+        let mut counts: map<string, int> = []
         for letter in code.chars() { (counts[letter] ?? 0) += 1 }
         let mean = count / letters
         "{counts.len} {counts.values().all(fn(n) { n > mean * 8 / 10 && n < mean * 12 / 10 })}"
     }
     print(most(124000, 62, (0..124).map(fn(_) { crypto.code(1000) }).join("")))
     print(most(20000, 4, (0..20).map(fn(_) { crypto.code(1000, "aé7-") }).join("")))
-    var seen: map<string, bool> = []
+    let mut seen: map<string, bool> = []
     for i in 0..2000 { seen[crypto.code(8)] = true }
     print("{seen.len} {crypto.code(8).len} {crypto.code(1).len} {crypto.code(6, "0123456789").toInt() != none}")
     PEP);
 same('codes', ["62 true\n4 true\n2000 8 1 true\n", '', 0], [$output, $errors, $status]);
 modes('memory of all this', str_replace('HASH', $hash, <<<'PEP'
-    var all: list<string> = []
+    let mut all: list<string> = []
     for i in 0..5 { all.push(crypto.sha256("a{i}") + crypto.sign("{i}", "k") + time.text(i * 86400)) }
     if crypto.checkPassword("a", "HASH") { all.push("right") }
     print(all.len)
@@ -171,7 +171,7 @@ same('names of modules', ["3 a 5 {\"file\":\"x\"}\n", '', 0], program(<<<'PEP'
     let time = 5
     let file = Upload { file: "x" }
     let json = json.write(file)
-    var crypto = ["a"]
+    let mut crypto = ["a"]
     crypto.push("b")
     print("{length(" a ", 2)} {crypto[0]} {time} {json}")
     PEP));

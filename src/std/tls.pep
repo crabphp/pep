@@ -82,7 +82,7 @@ fn @put_length(start: int, end: int) { @put_two(start, end - start - 2) }
 fn @tls_hello(c: int, to: int, host: int, chance: int, share: int, cookie: int, cookieLength: int): int {
     @store_byte(to, 1)
     @store_byte(to + 1, 0)
-    var at = @put_two(to + 4, 771)
+    let mut at = @put_two(to + 4, 771)
     @copy(at, chance, 32)
     // The number of a session means nothing in 1.3, but it makes old machines on the way think that this is 1.2.
     @store_byte(at + 32, 32)
@@ -146,10 +146,10 @@ fn @put_hex(at: int, text: string): int {
 
 // The answer to the hello: which cipher, and the key of the server. After it everything is locked.
 fn @tls_agree(c: int, host: int, chance: int): bool {
-    var isAgain = false
-    var suite = 0
-    var share = 0
-    var secret = chance + 64
+    let mut isAgain = false
+    let mut suite = 0
+    let mut share = 0
+    let mut secret = chance + 64
     while true {
         let from = @load(c + 152)
         let message = @tls_message(c)
@@ -199,7 +199,7 @@ fn @tls_agree(c: int, host: int, chance: int): bool {
             if share == 0 { return @tls_stops(c, 50, @tls_rules()) }
             @task_turn()
         }
-        var cookieLength = 0
+        let mut cookieLength = 0
         if cookie != 0 {
             cookieLength = @load_two(cookie - 2) - 2
             if cookieLength < 1 || cookieLength > 8192 || @load_two(cookie) != cookieLength { return @tls_stops(c, 50, @tls_rules()) }
@@ -234,7 +234,7 @@ fn @tls_shared(c: int, key: int, secret: int, isCurve: bool): int {
     }
     let shared = @x25519(secret, key + 4)
     // All zeros: the key of the server was one that gives this for every secret.
-    var all = 0
+    let mut all = 0
     for i in 0..32 { all |= @load_byte(shared + i) }
     if all == 0 { @tls_nothing(c, 50, @tls_rules()) } else { shared }
 }
@@ -243,12 +243,12 @@ fn @tls_shared(c: int, key: int, secret: int, isCurve: bool): int {
 
 fn @tls_extensions_fit(from: int, end: int): bool {
     if end - from < 2 || @load_two(from) != end - from - 2 { return false }
-    var at = from + 2
+    let mut at = from + 2
     while at < end {
         if end - at < 4 || end - at - 4 < @load_two(at + 2) { return false }
         let kind = @load_two(at)
         // No kind may be there twice.
-        var other = from + 2
+        let mut other = from + 2
         while other < at {
             if @load_two(other) == kind { return false }
             other += 4 + @load_two(other + 2)
@@ -261,7 +261,7 @@ fn @tls_extensions_fit(from: int, end: int): bool {
 // Where what this kind says starts, or 0. Its length is in the two bytes before that. One that is too short for two bytes
 // is as if it were not there: nothing here needs less.
 fn @tls_extension(from: int, end: int, kind: int): int {
-    var at = from + 2
+    let mut at = from + 2
     while at < end {
         if @load_two(at) == kind && @load_two(at + 2) >= 2 { return at + 4 }
         at += 4 + @load_two(at + 2)
@@ -271,7 +271,7 @@ fn @tls_extension(from: int, end: int, kind: int): int {
 
 // Whether there are only these kinds.
 fn @tls_only(from: int, end: int, a: int, b: int, d: int): bool {
-    var at = from + 2
+    let mut at = from + 2
     while at < end {
         let kind = @load_two(at)
         if kind != a && kind != b && kind != d { return false }
@@ -333,7 +333,7 @@ fn @tls_certificates(c: int): int {
     if @load_byte(message) != 8 || !@tls_extensions_fit(message + 4, end) || !@tls_only(message + 4, end, 0, 10, 16) { return @tls_nothing(c, 50, @tls_rules()) }
     let protocol = @tls_extension(message + 4, end, 16)
     if protocol != 0 && (@load_two(protocol - 2) != 11 || @equal(protocol, @from_hex(@word("000908687474702f312e31")) + 16, 11) == 0) { return @tls_nothing(c, 50, @tls_rules()) }
-    var next = @tls_message(c)
+    let mut next = @tls_message(c)
     if next == 0 { return 0 }
     @store(c + 240, 0)
     if @load_byte(next) == 13 {
@@ -394,7 +394,7 @@ fn @tls_finish(c: int): bool {
     if !@tls_record(c, 20, 771, mark, 1) { return false }
     @store(c + 88, cipher)
     let all = @load(c + 136)
-    var end = @load(c + 144)
+    let mut end = @load(c + 144)
     if @load(c + 240) == 1 {
         let empty = @from_hex(@word("0b00000400000000")) + 16
         @copy(all + end, empty, 8)
@@ -523,7 +523,7 @@ fn @tls_read(c: int, to: int): int {
         @set(0, mark)
         if !isRight { return @tls_wrong(c, 20, @word("The server sent something that was damaged on its way.")) }
         // After the last byte that is not zero there is nothing, and that one is the kind.
-        var end = length - 17
+        let mut end = length - 17
         while end >= 0 && @load_byte(to + end) == 0 { end -= 1 }
         if end > 16384 { return @tls_wrong(c, 22, @word("The server sent a record that is too long.")) }
         if end < 0 { return @tls_wrong(c, 10, @tls_rules()) }
@@ -586,7 +586,7 @@ fn @tls_meaning(what: int): string {
 // After the handshake
 
 fn @tls_send(c: int, from: int, length: int): bool {
-    var at = 0
+    let mut at = 0
     while at < length {
         let mark = @get(0)
         let count = if length - at < 16384 { length - at } else { 16384 }

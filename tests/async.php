@@ -134,7 +134,7 @@ $source = <<<'PEP'
             "/mistake" -> {
                 // Others wait, and others start more and go on, for longer than this one takes.
                 let others = [1, 2, 3].map(fn(i) { async.start(fn() {
-                    var all: list<string> = []
+                    let mut all: list<string> = []
                     for j in 0..20 {
                         time.sleep(0.002)
                         all.push(mark + "{i}{j}" + async.wait(async.start(fn() { "x".repeat(5000) })).slice(0, 2))
@@ -191,7 +191,7 @@ $source = <<<'PEP'
             }
             "/count" -> "{shared.count("finished")} {shared.count("forgotten")}"
             "/many" -> {
-                var numbers: list<int> = []
+                let mut numbers: list<int> = []
                 for i in 0..n { numbers.push(i) }
                 let lengths = async.map(numbers, fn(i) { if i % 2 == 0 { time.sleep(0) }
                 "{i}".len + mark.len }, 20)

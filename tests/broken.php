@@ -27,7 +27,7 @@ const MEGABYTES = 400;
 final class Damage
 {
     private const array WORDS = [
-        'let', 'var', 'fn', 'struct', 'enum', 'match', 'assert', 'none', 'fail', 'fails', 'catch', 'return', 'if', 'else', 'while', 'for', 'in', 'break',
+        'let', 'let mut', 'mut', 'var', 'fn', 'struct', 'enum', 'match', 'assert', 'none', 'fail', 'fails', 'catch', 'return', 'if', 'else', 'while', 'for', 'in', 'break',
         'continue', 'true', 'false', 'error', 'test', '_', 'int', 'bool', 'string', 'list', 'map', 'float', '{', '}', '(', ')', '[', ']', '<', '>', ',', ':',
         '.', '..', '->', '?', '??', '|', '||', '&&', '=', '==', '!=', '+=', '-=', '*=', '/=', '%=', '+', '-', '*', '/', '%', '!', "\n", '"', '"{', '}"',
         '0', '1', '-1', '9223372036854775807', '9223372036854775808', '99999999999999999999999999', '""', '[]', 'print', '.len', '.push', '.pop()', '.get(0)',
@@ -246,9 +246,9 @@ final class Damage
             'a long list' => 'let x = [' . implode(', ', range(1, $n)) . "]\nprint(x[" . ($n - 1) . '])',
             'a long list of texts' => 'let x = [' . implode(', ', array_map(static fn(int $i): string => "\"t{(\"{$i}\")}\"", range(1, $many))) . "]\nprint(x[" . ($many - 1) . '])',
             'a long map' => 'let x = [' . implode(', ', array_map(static fn(int $i): string => "\"k{$i}\": {$i}", range(1, $many))) . "]\nprint(x.len)",
-            'many variables' => implode("\n", array_map(static fn(int $i): string => "var v{$i} = {$i}", range(1, $many))) . "\nprint(v1" . implode('', array_map(static fn(int $i): string => " + v{$i}", range(2, min(150, $many)))) . ')',
+            'many variables' => implode("\n", array_map(static fn(int $i): string => "let mut v{$i} = {$i}", range(1, $many))) . "\nprint(v1" . implode('', array_map(static fn(int $i): string => " + v{$i}", range(2, min(150, $many)))) . ')',
             'many functions' => implode("\n", array_map(static fn(int $i): string => "fn f{$i}(n: int): int { if n == 0 { 0 } else { f" . ($i % $many + 1) . '(n - 1) + 1 } }', range(1, $many))) . "\nprint(f1(500))",
-            'many fields' => 'struct S { ' . implode(', ', array_map(static fn(int $i): string => "f{$i}: string = \"d{$i}\"", range(1, $many))) . " }\nvar s = S { }\ns.f{$many} = \"new\"\nlet t = s\nprint(t.f{$many} + json.write(t).len.text())",
+            'many fields' => 'struct S { ' . implode(', ', array_map(static fn(int $i): string => "f{$i}: string = \"d{$i}\"", range(1, $many))) . " }\nlet mut s = S { }\ns.f{$many} = \"new\"\nlet t = s\nprint(t.f{$many} + json.write(t).len.text())",
             'many fields in JSON' => 'struct S { ' . implode(', ', array_map(static fn(int $i): string => "f{$i}: string = \"d{$i}\"", range(1, min(500, $many)))) . " }\nlet s: S = json.read(\"\\{\\}\")?\nprint(json.write(s).len)",
             'many variants' => 'enum E { ' . implode(', ', array_map(static fn(int $i): string => "V{$i}", range(1, $many))) . " }\nlet e = E.V{$many}\nprint(e)\nprint(match e { V1 -> 1, _ -> 2 })",
             'many arms' => "fn f(n: int): string { match n { " . implode(', ', array_map(static fn(int $i): string => "{$i} -> \"a{$i}\"", range(1, $many))) . ", _ -> \"\" } }\nprint(f({$many}))",
@@ -256,7 +256,7 @@ final class Damage
             'many else' => 'let n = 7' . "\nif n == 0 { print(0) }" . implode('', array_map(static fn(int $i): string => " else if n == {$i} { print({$i}) }", range(1, $many))),
             'many ors' => 'print(false' . str_repeat(' || false', $n) . ')',
             'many missing' => "let a: int? = none\nprint(a" . str_repeat(' ?? a', $n) . ' ?? 5)',
-            'a struct in itself' => "struct A { b: B? = none }\nstruct B { a: A }\nvar x = A { }\nfor i in 0..{$many} { x = A { b: B { a: x } } }\nprint(json.write(A { }).len)",
+            'a struct in itself' => "struct A { b: B? = none }\nstruct B { a: A }\nlet mut x = A { }\nfor i in 0..{$many} { x = A { b: B { a: x } } }\nprint(json.write(A { }).len)",
             'calls in calls' => "fn f(n: int): int { n + 1 }\nprint(" . str_repeat('f(', $n) . '0' . str_repeat(')', $n) . ')',
             'fields of fields' => 'print(x' . str_repeat('.y', $n) . ')',
             'calls on calls' => 'print("a"' . str_repeat('.trim()', $n) . ')',

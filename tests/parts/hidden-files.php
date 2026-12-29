@@ -57,7 +57,7 @@ modes('variables called like a file', <<<'PEP'
         print("{one.clicks} {kind}")
     }
     print(links.twice(4))
-    var input = input.read("a b")
+    let mut input = input.read("a b")
     input.words.push("c")
     input.words += ["d"]
     input.size = -input.words.len

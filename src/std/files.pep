@@ -16,8 +16,8 @@
 // This file, with the type that its name says. `headers` can have another `Content-Type`.
 fn http.file(path: string, headers: map<string, string> = []): http.Response fails file.Problem {
     // All that takes memory of its own before the file is open: a mistake after that would leave it so.
-    var type = @http_type_of(@value(@http_ending(@file_path(path))))
-    var others: list<http.Header> = []
+    let mut type = @http_type_of(@value(@http_ending(@file_path(path))))
+    let mut others: list<http.Header> = []
     for name, value in headers { if name.lower() == "content-type" { type = value } else { others.push(http.Header { name, value }) } }
     @room(16384)
     // open: to read, not waiting for a pipe, and closed when another program starts.
@@ -50,7 +50,7 @@ fn http.static(request: http.Request, folder: string): http.Response? {
         @call(3, file, 0, 0)
         return none
     }
-    var headers: list<http.Header> = []
+    let mut headers: list<http.Header> = []
     let changed = @load(about + 88)
     // Years with four digits only.
     if changed >= 0 && changed < 253402300800 {
@@ -80,11 +80,11 @@ fn @http_file_path(text: int): int {
     let length = @load(text + 8)
     if length == 0 || @load_byte(from) != 47 { return 0 }
     let path = @scratch(length + 16)
-    var to = path
-    var at = 1
-    var isStart = true
+    let mut to = path
+    let mut at = 1
+    let mut isStart = true
     while at < length {
-        var byte = @load_byte(from + at)
+        let mut byte = @load_byte(from + at)
         at += 1
         if byte == 37 {
             let high = if at + 1 < length { @hex_digit(@load_byte(from + at)) } else { -1 }
@@ -124,7 +124,7 @@ fn @http_open(folder: string, path: int): int {
     @store(how, 526592)
     @store(how + 8, 0)
     @store(how + 16, 10)
-    var file = -11
+    let mut file = -11
     for i in 0..10 { if file == -11 { file = @syscall(437, start, path, how, 24, 0, 0) } }
     @call(3, start, 0, 0)
     if file == -38 { @stop(@place(@word("")), @word("http.static needs Linux 5.6 or later.")) }
@@ -136,7 +136,7 @@ fn @http_open(folder: string, path: int): int {
 // What comes after the last dot of a name.
 fn @http_ending(path: int): int {
     let length = @find_byte(path, 0, 65536)
-    var at = length
+    let mut at = length
     while at > 0 && @load_byte(path + at - 1) != 46 && @load_byte(path + at - 1) != 47 { at -= 1 }
     if at == 0 || @load_byte(path + at - 1) == 47 { @word("") } else { @lower(@copied_text(path + at, length - at)) }
 }
@@ -176,7 +176,7 @@ fn @http_moment(text: int): int {
     let from = text + 16
     if @load(text + 8) != 29 || @equal(from + 25, @word(" GMT") + 16, 4) == 0 { return -1 }
     if @load_byte(from + 3) != 44 || @load_byte(from + 4) != 32 || @load_byte(from + 7) != 32 || @load_byte(from + 11) != 32 || @load_byte(from + 16) != 32 || @load_byte(from + 19) != 58 || @load_byte(from + 22) != 58 { return -1 }
-    var month = 0
+    let mut month = 0
     while month < 12 && @equal(from + 8, @word("JanFebMarAprMayJunJulAugSepOctNovDec") + 16 + month * 3, 3) == 0 { month += 1 }
     let day = @http_number(from + 5, 2)
     let year = @http_number(from + 12, 4)
@@ -195,7 +195,7 @@ fn @files_answer(opened: int, about: int, type: string, headers: list<http.Heade
         // One copy with `return`.
         return http.Response { type, body: @value(text), headers }
     }
-    var task = @get(46)
+    let mut task = @get(46)
     // ASYNC: if @async_is_in_request() { task = @async_request() }
     let place = @get(41) + opened * 128
     @set(36, @get(36) + 1)
@@ -215,7 +215,7 @@ fn @files_text(opened: int, size: int): int {
     // MOMENT: @store(@get(46) + 360, opened)
     if size + 1048576 > @get(48) - @get(0) { @no_memory() }
     let text = @scratch(16 + size)
-    var length = 0
+    let mut length = 0
     while length < size {
         let count = @call(0, opened, text + 16 + length, size - length)
         if count == -4 { continue }
@@ -242,8 +242,8 @@ fn @files_range(place: int, response: http.Response, isHead: bool): int {
     let request: http.Request = @value(@load(@get(46) + 232))
     if request.method != "GET" && !isHead { return 200 }
     // By what the client can know the file again.
-    var tag = ""
-    var changed = ""
+    let mut tag = ""
+    let mut changed = ""
     for header in response.headers {
         match header.name.lower() {
             "accept-ranges" | "content-range" -> { return 200 }
@@ -258,7 +258,7 @@ fn @files_range(place: int, response: http.Response, isHead: bool): int {
         @store(place + 80, 1)
     }
     if isHead || http.header(request, "Range") == none { return 200 }
-    var asked: list<string> = []
+    let mut asked: list<string> = []
     for header in http.headers(request) { if header.name.lower() == "range" { asked.push(header.value) } }
     if asked.len != 1 || !asked[0].slice(0, 6).lower().startsWith("bytes=") { return 200 }
     // The part that is missing of a file that was another one then would be of no use.
@@ -267,8 +267,8 @@ fn @files_range(place: int, response: http.Response, isHead: bool): int {
     let range = asked[0].slice(6)
     let middle = range.indexOf("-") ?? return 200
     let size = @load(place + 16)
-    var from = @files_number(range.slice(0, middle))
-    var to = @files_number(range.slice(middle + 1))
+    let mut from = @files_number(range.slice(0, middle))
+    let mut to = @files_number(range.slice(middle + 1))
     if from == -1 || to == -1 || (from == -2 && to == -2) || (to >= 0 && to < from) { return 200 }
     if from == -2 {
         // The last bytes. Of nothing that is all of it, for which there is no part.
@@ -288,7 +288,7 @@ fn @files_range(place: int, response: http.Response, isHead: bool): int {
 // Digits as a number, which is at most 2^62, however many there are. -2 for nothing, and -1 for anything else.
 fn @files_number(text: string): int {
     if text == "" { return -2 }
-    var number = 0
+    let mut number = 0
     for i in 0..text.len {
         let digit = text.byteAt(i) - 48
         if digit < 0 || digit > 9 { return -1 }
@@ -303,7 +303,7 @@ fn @files_tag(place: int): string { "\"{@load(place + 48)}-{@load(place + 56)}-{
 // The headers about parts.
 fn @files_say(place: int, status: int, start: int): int {
     if @load(place + 72) == 0 { return start }
-    var to = @http_put(start, @word("\r\nAccept-Ranges: bytes"))
+    let mut to = @http_put(start, @word("\r\nAccept-Ranges: bytes"))
     if @load(place + 80) == 1 { to = @http_put(to, @word("\r\nETag: " + @files_tag(place))) }
     let from = @load(place + 32)
     let size = @load(place + 16)
@@ -319,7 +319,7 @@ fn @files_put(place: int, to: int, size: int): int {
         @store(@get(46) + 408, place)
         return to
     }
-    var at = 0
+    let mut at = 0
     while at < size {
         // pread64
         let count = @syscall(17, (place - @get(41)) / 128, to + at, size - at, @load(place + 32) + at, 0, 0)
@@ -336,7 +336,7 @@ fn @files_chosen(task: int): int { if @load(task + 408) == 0 { 0 } else { @load(
 // A request is over: the connection gets the file that is its answer, and all others that it opened are closed.
 fn @files_over(s: int, task: int) {
     let chosen = @load(task + 408)
-    var place = @load(task + 400)
+    let mut place = @load(task + 400)
     if place == 0 { return }
     @store(task + 400, 0)
     @store(task + 408, 0)
@@ -365,7 +365,7 @@ fn @files_over(s: int, task: int) {
 
 // The connection gets the file that is the answer of this request before that is over, for http.ended. What the request has open stays with it.
 fn @files_hand_over(task: int, file: int, c: int) {
-    var place = task + 400
+    let mut place = task + 400
     while @load(place) != file { place = @load(place) + 24 }
     @store(place, @load(file + 24))
     @store(task + 408, 0)

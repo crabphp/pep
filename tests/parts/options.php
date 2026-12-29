@@ -125,9 +125,9 @@ modes('options and memory', <<<'PEP'
     enum State { New, Done = "done" }
     struct F { tag: string, all: list<string> = ["d"], n: list<int>?, state: State?, most: int? }
     fn any<T>(args: list<string>): program.Options<T> { program.readOptions(args, "x") }
-    var kept: list<program.Options<F>> = []
+    let mut kept: list<program.Options<F>> = []
     for i in 0..40 {
-        var args = ["--tag", "a{i}", "--most={i}", "w{i}"]
+        let mut args = ["--tag", "a{i}", "--most={i}", "w{i}"]
         for j in 0..i { args += ["--all", "b{j}", "-n", if j % 2 == 0 { "x{j}" } else { "{j}" }] }
         kept.push(any(args))
     }

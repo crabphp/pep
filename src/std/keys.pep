@@ -15,8 +15,8 @@
 // multiplication without trial division", 1985. It has to be odd.
 
 fn @modulus(from: int, length: int): int {
-    var bits = length * 8
-    var skipped = 0
+    let mut bits = length * 8
+    let mut skipped = 0
     while @load_byte(from + skipped) == 0 { skipped += 1 }
     bits -= skipped * 8 + 7 - @log2(@load_byte(from + skipped))
     // With at least one bit more than it needs, for sums.
@@ -33,7 +33,7 @@ fn @modulus(from: int, length: int): int {
     @store(m + 56, length)
     // One divided by the lowest part, modulo 2^28: each round doubles how many bits are right.
     let low = @load(n)
-    var inverse = low
+    let mut inverse = low
     for i in 0..5 { inverse = inverse * (2 - low * inverse) }
     @store(m + 8, (-inverse) & 268435455)
     // R: from the largest power of two below the modulus, doubled.
@@ -54,10 +54,10 @@ fn @modulus(from: int, length: int): int {
 
 // Bytes, the highest first, as parts. False when it is too large for so many.
 fn @number(to: int, k: int, from: int, length: int): bool {
-    var part = 0
-    var bits = 0
-    var at = 0
-    var lost = 0
+    let mut part = 0
+    let mut bits = 0
+    let mut at = 0
+    let mut lost = 0
     for i in 0..length {
         part |= @load_byte(from + length - 1 - i) << bits
         bits += 8
@@ -77,9 +77,9 @@ fn @number(to: int, k: int, from: int, length: int): bool {
 }
 
 fn @number_bytes(to: int, length: int, from: int, k: int) {
-    var part = 0
-    var bits = 0
-    var at = 0
+    let mut part = 0
+    let mut bits = 0
+    let mut at = 0
     for i in 0..length {
         if bits < 8 && at < k {
             part |= @load(from + at * 8) << bits
@@ -118,7 +118,7 @@ fn @product(m: int, to: int, a: int, b: int) {
 
 // Leaves 28 bits in each part, and all the rest in the last.
 fn @carry(t: int, last: int) {
-    var over = 0
+    let mut over = 0
     for j in 0..last {
         let part = @item(t, j) + over
         @set_item(t, j, part & 268435455)
@@ -133,7 +133,7 @@ fn @reduce(m: int, to: int) {
     let n = @load(m + 16) - 16
     let t = @load(m + 40) - 16
     let less = @load(m + 48) - 16
-    var over = 0
+    let mut over = 0
     for i in 0..k {
         let part = @item(t, i) - @item(n, i) + over
         @set_item(less, i, part & 268435455)
@@ -150,7 +150,7 @@ fn @reduce(m: int, to: int) {
 fn @sum(m: int, to: int, a: int, b: int) {
     let k = @load(m)
     let t = @load(m + 40) - 16
-    var over = 0
+    let mut over = 0
     for i in 0..k {
         let part = @load(a + i * 8) + @load(b + i * 8) + over
         @set_item(t, i, part & 268435455)
@@ -163,7 +163,7 @@ fn @difference(m: int, to: int, a: int, b: int) {
     let k = @load(m)
     let n = @load(m + 16)
     let t = @load(m + 40) - 16
-    var over = 0
+    let mut over = 0
     for i in 0..k {
         let part = @load(a + i * 8) - @load(b + i * 8) + over
         @set_item(t, i, part & 268435455)
@@ -185,7 +185,7 @@ fn @power(m: int, to: int, a: int, power: int, length: int) {
     let base = @scratch(size)
     @copy(base, a, size)
     @copy(to, @load(m + 32), size)
-    var isFirst = true
+    let mut isFirst = true
     for i in 0..length * 8 {
         if !isFirst { @product(m, to, to, to) }
         if (@load_byte(power + i / 8) >> (7 - i % 8)) % 2 == 1 {
@@ -239,7 +239,7 @@ fn @is_less(a: int, b: int, k: int): bool {
 }
 
 fn @is_zero(a: int, k: int): bool {
-    var all = 0
+    let mut all = 0
     for i in 0..k { all |= @load(a + i * 8) }
     all == 0
 }
@@ -287,7 +287,7 @@ fn @x25519(secret: int, point: int): int {
     @fill(factor, 0, size)
     @store(factor, 121665)
     @product(m, factor, factor, @load(m + 24))
-    var before = 0
+    let mut before = 0
     for i in 0..255 {
         let place = 254 - i
         // The secret as the RFC wants it: bit 254 is there, and the lowest three and the highest are not.
@@ -580,7 +580,7 @@ fn @ecdsa(size: int, key: int, keyLength: int, hash: int, hashLength: int, r: in
 
 // r or s: not zero and less than the order, or 0.
 fn @signature_number(n: int, size: int, from: int, length: int): int {
-    var start = 0
+    let mut start = 0
     while start < length && @load_byte(from + start) == 0 { start += 1 }
     if start == length || length - start > size { return 0 }
     @residue(n, from + start, length - start)
@@ -636,7 +636,7 @@ fn @rsa_pss(key: int, keyLength: int, power: int, powerLength: int, hash: int, s
     let seed = data + dataLength
     let input = @scratch(size + 4)
     @copy(input, seed, size)
-    var at = 0
+    let mut at = 0
     while at < dataLength {
         @store_four(input + size, at / size)
         let mask = @digest(size, input, size + 4)
@@ -647,7 +647,7 @@ fn @rsa_pss(key: int, keyLength: int, power: int, powerLength: int, hash: int, s
     // Zeros, a 1 and the salt.
     let zeros = dataLength - size - 1
     if zeros < 0 { return false }
-    var isRight = @load_byte(data + zeros) == 1
+    let mut isRight = @load_byte(data + zeros) == 1
     for i in 0..zeros { if @load_byte(data + i) != 0 { isRight = false } }
     if !isRight { return false }
     let last = @scratch(8 + size * 2)

@@ -19,7 +19,7 @@ file_put_contents($path, 'what was there before');
 modes('all pieces, in their order', "let out = file.create(\"{$path}\")?\n{$pieces}file.finish(out)?\nfile.finish(out)?\nprint(crypto.sha256(file.read(\"{$path}\")?))", hash('sha256', $expected) . "\n");
 modes('writers in lists and structs', <<<PEP
     struct Part { name: string, out: file.Writer }
-    var parts: list<Part> = []
+    let mut parts: list<Part> = []
     for i in 0..5 { parts.push(Part { name: "{$directory}/part{i}", out: file.create("{$directory}/part{i}", "600")? }) }
     for i in 0..1000 { file.put(parts[i % 5].out, "{i}\\n")? }
     for part in parts { file.finish(part.out)? }

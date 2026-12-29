@@ -15,7 +15,7 @@ modes('each use has types of its own', <<<'PEP'
     enum Loaded<T> { Missing, Found { value: T } }
     fn first<T>(items: list<T>): T? { items.get(0) }
     fn body<T>(text: string): T fails json.Invalid { json.read(text)? }
-    fn change<T, U>(items: list<T>, how: fn(T): U): list<U> { var out: list<U> = []
+    fn change<T, U>(items: list<T>, how: fn(T): U): list<U> { let mut out: list<U> = []
     for item in items { out.push(how(item)) }
     out }
     fn pageOf<T>(items: list<T>, page: int): Page<T> { Page { items, total: items.len, page } }
@@ -87,19 +87,19 @@ modes('what the types are', <<<'PEP'
     struct Handler<T> { name: string = "x", check: fn(T): bool = always, both: map<string, list<T>> = [] }
     fn always<T>(x: T): bool { true }
     fn sum(t: Tree<int>): int { t.value + t.below.map(sum).sum() }
-    fn flat<T>(t: Tree<T>): list<T> { var all = [t.value]
+    fn flat<T>(t: Tree<T>): list<T> { let mut all = [t.value]
     for b in t.below { all += flat(b) }
     all }
     fn even<T>(xs: list<T>): bool { if xs.len == 0 { true } else { odd(xs.slice(1)) } }
     fn odd<T>(xs: list<T>): bool { if xs.len == 0 { false } else { even(xs.slice(1)) } }
     fn first<T>(items: list<T>): T? { items.get(0) }
-    fn fold<T, A>(items: list<T>, start: A, add: fn(A, T): A): A { var a = start
+    fn fold<T, A>(items: list<T>, start: A, add: fn(A, T): A): A { let mut a = start
     for x in items { a = add(a, x) }
     a }
     fn pair<T>(a: T, b: T): list<T> { [a, b] }
     fn unless<T>(x: T?, other: T): T { x ?? other }
     fn risky<T>(x: T, work: fn(T): T fails json.Invalid): T fails json.Invalid { work(x)? }
-    fn group<T, K>(items: list<T>, by: fn(T): K): map<K, list<T>> { var all: map<K, list<T>> = []
+    fn group<T, K>(items: list<T>, by: fn(T): K): map<K, list<T>> { let mut all: map<K, list<T>> = []
     for x in items { (all[by(x)] ?? []).push(x) }
     all }
     fn most<T>(items: list<T>, less: fn(T, T): bool): T? { items.sorted(less).last() }
@@ -127,10 +127,10 @@ modes('what the types are', <<<'PEP'
     print(most(["b", "z", "a"], fn(a, b) { a < b }) ?? "")
     print(["x"].map(first2).len)
     fn first2<T>(x: T): list<T> { [x] }
-    var v = first(["owned"]) ?? ""
+    let mut v = first(["owned"]) ?? ""
     v += "!"
     print(v)
-    var l = first2(5)
+    let mut l = first2(5)
     l.push(6)
     print(l.len)
     print(first([Tree { value: "s" }]) == Tree { value: "s" })
@@ -187,7 +187,7 @@ modes('next to the rest of the language', <<<'PEP'
     [] } }
     let none1: string? = read("null")?
     print(none1 ?? "none")
-    fn pairs<K, V>(m: map<K, V>): list<Pair<K, V>> { var all: list<Pair<K, V>> = []
+    fn pairs<K, V>(m: map<K, V>): list<Pair<K, V>> { let mut all: list<Pair<K, V>> = []
     for k, v in m { all.push(Pair { k, v }) }
     all }
     struct Pair<K, V> { k: K, v: V }
@@ -275,7 +275,7 @@ modes('with sets of errors and other fields', <<<'PEP'
     print(sure("x", 1) catch { A -> "a", B { n } -> "b{n}" })
     print(go(fn(x) { if x > 3 { fail A }
     x }, 5) catch { _ -> 0 })
-    var v = more(p, "c")
+    let mut v = more(p, "c")
     v = Page { ...v, total: 9 }
     print(json.write(v))
     PEP, <<<'TEXT'
@@ -369,7 +369,7 @@ $above = [
             print("{none1.items.len} {none1.total}")
         }
         let bad = "\{\"items\": [\{\"url\": 5, \"n\": \"x\"}, \{\"n\": 1}], \"total\": \"a\"}"
-        var said: list<string> = []
+        let mut said: list<string> = []
         let a: db.Page<Link> = read(bad) catch { json.Invalid { field, problem, problems } -> {
             said.push("{field} {problem} {json.write(problems)}")
             page

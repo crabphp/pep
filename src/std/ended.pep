@@ -113,8 +113,8 @@ fn @ended_answer(s: int, address: int, before: int) {
     let task = @get(46)
     let socket = @load(task + 136)
     let c = @http_connection(s, socket)
-    var end = 1
-    var taken = 0
+    let mut end = 1
+    let mut taken = 0
     if @load(task + 208) == 1 && @load(c + 64) != task {
         // The client left while the handler waited, and nobody else may get this.
         @http_emptied(s, @load(s + 48))
@@ -152,24 +152,24 @@ fn @ended_of(response: http.Response): int { response.ended }
 fn @ended_tell(s: int, id: int, end: int, taken: int) {
     let task = @get(46)
     let first = @load(task + 248)
-    var next = id
+    let mut next = id
     while next != 0 {
-        var one = first
+        let mut one = first
         while one != 0 && @load(one + 8) != next { one = @load(one) }
         // It was given to an answer of another request.
         if one == 0 { break }
         @store(one + 40, 1)
         next = @load(one + 32)
     }
-    var isRight = true
-    var one = first
+    let mut isRight = true
+    let mut one = first
     while one != 0 {
         let mark = @get(0)
         let told = @scratch(24)
         @store(told, if @load(one + 40) == 1 { end } else { 2 })
         @store(told + 8, if @load(one + 40) == 1 { taken } else { 0 })
         @store(told + 16, one)
-        var isDone = @guarded(@code(@ended_call), told) == 1
+        let mut isDone = @guarded(@code(@ended_call), told) == 1
         @set(60, 0)
         @task_settle() // ASYNC: if !@async_settle(isDone) { isDone = false }
         // HOLDS: if !isDone { @http_drop_moment(task) }
