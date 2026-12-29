@@ -1,5 +1,6 @@
 # Rules
 
+- Read `docs/plan.md`, section Direction, first: what Pep is for, what comes first and what is not planned.
 - Pep is a programming language, not a web framework. No routes, controllers or HTTP attributes in the language.
 - No GC, no C (compiler, assembler, linker or library), and no unsafe code outside the runtime.
 - Built-in types are lowercase: `int`, `float`, `bool`, `string`, `list`, `map`.

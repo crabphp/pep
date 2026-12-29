@@ -28,13 +28,24 @@ Simple code, written by a normal developer or an agent, answers requests faster 
 
 The language has caught up with its server. Two applications with their tests, [todos](../examples/todos.pep) and one with a [login](../examples/login.pep), showed what was missing. Enums and JSON in MySQL rows, time, password hashes, tokens and cookies are done, and so are [programs of more than one file](guide.md#more-than-one-file) with `use`, `pub` and `pep test` for a folder, [uploads and files](../examples/pictures.pep), a log of the requests, and `float`. All that [whole numbers](guide.md#whole-numbers) and [floats](guide.md#floats) need is there: bits, powers, angles, and texts with a fixed number of digits. So is all that strings, lists and maps need, for [any bytes](guide.md#bytes-and-the-web) too, and `==` for whole values. [Functions are values](guide.md#functions-as-values), which can be stored, and lists take them to filter, change and sort their items. Those without a name [remember the variables around them](guide.md#functions-that-remember), as copies, and a long type can have [a name](guide.md#names-for-types). Structs, enums and functions can [take types](guide.md#types-for-any-type), which the first web framework in Pep missed most. Text can be [raw and go over several lines](guide.md#text), and all functions see [constants](guide.md#constants). Programs can [call other services](guide.md#calling-other-services) over HTTPS, with TLS 1.3 written in Pep, and do [several things at once](guide.md#work-that-runs-at-once) in one request. What comes next is a web framework written in Pep, to see what the language still needs for one.
 
+## Direction
+
+Decided by the owner on 2026-12-29. Whoever works on Pep, a person or an AI, goes by this.
+
+- **Order:** first correctness and stability, then a real service in production as a trial, then v1.0.
+- **Platform:** Linux servers only, as web apps run there. macOS maybe, after Pep is stable. Windows: no.
+- **Databases:** MySQL now. SQLite or PostgreSQL maybe later.
+- **HTTPS in the server: not planned**, and neither are HTTP/2 and compression. A reverse proxy such as Caddy always stands in front. Calls to other services over HTTPS stay as they are.
+- **Tools for developers** (a formatter, an installer, editor support): not now, since AI writes the code. What helps an AI counts instead: clear messages with what to write, a complete guide and reference, `check --json`.
+- **The compiler rewritten in Pep:** wanted, but only once the language is stable.
+
 ## Later
 
-1. HTTPS for the server, so that it needs no proxy
-2. The compiler rewritten in Pep
+1. The compiler rewritten in Pep, once the language is stable
+2. macOS, SQLite or PostgreSQL, maybe
 
 The web framework is a separate project.
 
 ## Not planned
 
-Operating systems, embedded devices, games and heavy numeric work.
+HTTPS, HTTP/2 and compression in the server. Windows. Operating systems, embedded devices, games and heavy numeric work.
