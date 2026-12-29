@@ -82,7 +82,12 @@ final class Cli
     public static function filesBelow(string $folder): array
     {
         $files = [];
-        foreach (@scandir($folder === '' ? '.' : $folder) ?: [] as $name) {
+        // A folder that cannot be read may have tests that fail.
+        $names = @scandir($folder === '' ? '.' : $folder);
+        if ($names === false) {
+            throw new \RuntimeException('Cannot read ' . ($folder === '' ? '.' : rtrim($folder, '/')) . '.');
+        }
+        foreach ($names as $name) {
             $path = $folder . $name;
             if ($name[0] === '.' || ($name === Project::PACKAGES && is_file("{$folder}pep.json"))) {
                 continue;
@@ -105,7 +110,10 @@ final class Cli
         if ($file === null || (count($arguments) !== 1 && $given === null)) {
             return $this->usage(STDERR, 2);
         }
-        $output = $given ?? preg_replace('/\.pep$/', '', $file);
+        if (!is_file($file) || !is_readable($file)) {
+            throw new \RuntimeException("Cannot read {$file}.");
+        }
+        $output = $given ?? preg_replace('/\.pep$/D', '', $file);
         if ($output === $file || (file_exists($output) && realpath($output) === realpath($file))) {
             throw new \RuntimeException('The program would replace its own source. Name another file with -o.');
         }

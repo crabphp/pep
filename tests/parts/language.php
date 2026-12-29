@@ -156,6 +156,9 @@ foreach ([
     "fn run(work: fn(int)) { work(1) }\nrun(fn(x) { x + 1 })" => [[2, 15, 'This value is not used, and who calls this function wants nothing back from it. Put it in a variable, show it with `print`, or remove it.', null]],
     "fn f() { 5 }\nf()" => [[1, 10, 'This value is not used. To give it back, the function needs a result type.', '): int {']],
     "mysql.use(\"mysql://a:b@127.0.0.1/c\")\nlet m: map<string, int> = mysql.query(\"select 1\")?\nprint(m.len)" => [[2, 27, '`mysql.query` gives a list, and this is to be a `map<string, int>`.', null]],
+    // No list is proposed of what no row can become.
+    "enum E { A { x: int } }\nmysql.use(\"mysql://a:b@127.0.0.1/c\")\nlet e: E = mysql.query(\"select 1\")?" => [[3, 12, '`mysql.query` gives a list, and this is to be `E`.', null]],
+    "struct R { id: int }\nmysql.use(\"mysql://a:b@127.0.0.1/c\")\nlet r: R = mysql.query(\"select 1\")?" => [[3, 12, '`mysql.query` gives a list, and this is to be `R`.', 'list<R>']],
     // Only when that function takes this type.
     "let res = http.text(\"hi\")\nprint(res.header(\"Host\") ?? \"\")" => [[2, 11, '`http.Response` has no `header(...)`. What does something with it is a function that takes it, as in `header(res)`.', null]],
     // In a program without any `values ?`, which has nothing of the rows in it.

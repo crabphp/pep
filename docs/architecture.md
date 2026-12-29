@@ -173,7 +173,7 @@ A function as a value is its address, and calling it differs from any other call
 
 `Registers` decides which values live in a register, by linear scan: every value has one stretch of the code from its first use to its last, the ones used most in loops go first, and what does not fit lives on the stack. A fixed number has no place at all; it becomes a part of the instructions. Dividing by a power of two uses shifts, and dividing by any other fixed number becomes a multiplication.
 
-A float is still an ordinary 64-bit word in memory, lists and calls, so those know nothing about it. Inside a function, floats that do not cross a call live in dedicated SSE registers (`xmm2` to `xmm15`, with `xmm0` and `xmm1` as scratch), avoiding moves between general-purpose and SSE registers inside loops. `@find_byte`, `@equal` and `@copy` use SSE2 16-byte operations and overlapping word loads/stores for short lengths.
+A float is still an ordinary 64-bit word in memory, lists and calls, so those know nothing about it. Inside a function, floats that do not cross a call live in dedicated SSE registers (`xmm2` to `xmm15`, with `xmm0` and `xmm1` as scratch), avoiding moves between general-purpose and SSE registers inside loops. `@find_byte`, `@equal` and `@copy` use SSE2 16-byte operations and overlapping word loads/stores for short lengths. `round`, `floor` and `ceil` are one `roundsd`, which is SSE4.1: every x86-64 processor since 2008 has it, and an older one cannot run a program that rounds.
 
 Every user integer calculation still checks for overflow.
 

@@ -3541,11 +3541,23 @@ class Checker
     }
 
     /** What a row can be: a struct with a simple value for each column, or one such value. */
+    /** Whether a list of this type could take the rows, so that it can be proposed. */
+    private function canBeRow(Call $node, Type $type): bool
+    {
+        try {
+            $this->needRow($node, Type::list($type));
+        } catch (Problem) {
+            return false;
+        }
+
+        return !($type->inner ?? $type)->isParameter;
+    }
+
     private function needRow(Call $node, Type $result): void
     {
         $row = $node->function === 'mysql.query' ? $result->item : $result;
         if ($row === null) {
-            throw new Problem($node->position, "`mysql.query` gives a list, and this is to be {$result->described()}.", $result->key !== null || $result->function !== null ? null : "list<{$result->name}>");
+            throw new Problem($node->position, "`mysql.query` gives a list, and this is to be {$result->described()}.", $this->canBeRow($node, $result) ? "list<{$result->name}>" : null);
         }
         $simple = [Type::int(), Type::float(), Type::string(), Type::bool()];
         if (($row->inner ?? $row)->isParameter) {

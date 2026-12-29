@@ -34,6 +34,19 @@ same('build over the source', 1, execute([$pep, 'build', "{$directory}/a.pep", '
 same('source is intact', 'print(1 + 2 * 3)', file_get_contents("{$directory}/a.pep"));
 same('check --json', 'Pep has no `$` on variables.', json_decode(execute([$pep, 'check', '--json', "{$directory}/bad.pep"])[0], true)[0]['message'] ?? null);
 same('missing file', ['', "Cannot read nothing.pep.\n", 1], execute([$pep, 'run', 'nothing.pep']));
+// The same from `build`, which once looked at the name of the program first.
+same('build a missing file', ['', "Cannot read {$directory}/nothing.\n", 1], execute([$pep, 'build', "{$directory}/nothing"]));
+same('build a folder', ['', "Cannot read {$directory}.\n", 1], execute([$pep, 'build', $directory]));
+// A folder that cannot be read may have tests that fail, so the others do not pass without it.
+mkdir("{$directory}/unread/sub", 0o755, true);
+file_put_contents("{$directory}/unread/good.pep", 'test "ok" { assert true }');
+file_put_contents("{$directory}/unread/sub/fail.pep", 'test "fail" { assert false }');
+chmod("{$directory}/unread/sub", 0);
+same('tests in a folder that cannot be read', ['', "Cannot read {$directory}/unread/sub.\n", 1], execute([$pep, 'test', "{$directory}/unread"]));
+chmod("{$directory}/unread/sub", 0o755);
+// The mark that some editors put before the first byte is not seen, and no part of the program.
+file_put_contents("{$directory}/marked.pep", "\xEF\xBB\xBFprint(1)\nprint(x)");
+same('a file with a byte order mark', ['', "{$directory}/marked.pep:2:7  There is nothing called `x`.\n", 1], execute([$pep, 'run', "{$directory}/marked.pep"]));
 same('full disk', 1, execute("{$directory}/a > /dev/full")[2]);
 
 

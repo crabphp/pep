@@ -81,10 +81,15 @@ final class Lexer
      * @param ?string $file The file, when it is not the one that is started.
      */
     public function __construct(
-        private readonly string $source,
+        private string $source,
         private readonly bool $runtime = false,
         private readonly ?string $file = null,
-    ) {}
+    ) {
+        // The mark that some editors put before the first byte of a file is no part of the program, and nobody sees it.
+        if (str_starts_with($this->source, "\xEF\xBB\xBF")) {
+            $this->source = substr($this->source, 3);
+        }
+    }
 
     /** @return list<Token> */
     public function tokens(): array
