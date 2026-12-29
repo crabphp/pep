@@ -149,7 +149,7 @@ fn @mysql_number(from: int, length: int): int {
 // its state, 32 whether results end in an old way, 40 and 48 what of the input
 // is not used yet, 56 the next free one, 64 how many statements it has and 72
 // how much room they take, 80 the length of the last packet, 88 the database, 96
-// whether something was sent and nothing read since, 104 when a task gave it back, or
+// nothing any more, 104 when a task gave it back, or
 // 0 when it has no memory to give to Linux, 112 whether it is closed when its task is over: see async.pep, 120 what
 // transaction.pep has open, 128 where the last packet ends, 136 see each.pep, 144 until when the rest of what is read now has to come, or 0 when
 // nobody has waited for it yet, 152 the end of what came with which there is more time, 160 two words for the clock.
@@ -200,12 +200,8 @@ fn @mysql_connection(): int {
 
 // A server closes a connection that did nothing for long, or when it starts again.
 fn @mysql_is_there(c: int): bool {
-    let files = @get(41)
-    let socket = @load(c)
-    if files == 0 || @load(files + socket * 128 + 16) == 0 { return true }
-    @store(files + socket * 128 + 16, 0)
-    // recvfrom: looks without taking, and without waiting.
-    @syscall(45, socket, c + 25165824, 1, 66, 0, 0) == -11
+    // recvfrom: looks without taking, and without waiting. Always: Linux may have said the end together with the last answer, to a task that then read only the answer.
+    @syscall(45, @load(c), c + 25165824, 1, 66, 0, 0) == -11
 }
 
 fn @mysql_wait_for_one(d: int, task: int): int {
@@ -376,7 +372,6 @@ fn @mysql_send(c: int, end: int) {
     @store_byte(from + 2, length / 65536)
     @store_byte(from + 3, @load(c + 16) % 256)
     @store(c + 16, @load(c + 16) + 1)
-    @store(c + 96, 1)
     let mut at = 0
     while at < size {
         let count = @syscall(44, @load(c), from + at, size - at, 16384, 0, 0)
@@ -440,17 +435,10 @@ fn @mysql_need(c: int, size: int) {
         // Without the last bytes, so that what is read behind the end of a packet is still there.
         let room = 41938944 - end
         if room < 1 { @mysql_lost(c, @word("This result is too large: more than 40 MB. Ask for fewer rows with `limit`.")) }
-        // Just after a question there is nothing yet, so a task does not even look. In all other
-        // cases it has to: what came with something else is not said again.
-        // Nor when something came while nobody waited for it: the end of the connection is said once, and it may have come before the question.
-        let mut count = -11
-        let came = if @get(41) == 0 { 0 } else { @get(41) + @load(c) * 128 + 16 }
-        let isFresh = @load(c + 96) == 1 && @get(46) != @get(45) && came != 0 && @load(came) == 0
-        @store(c + 96, 0)
-        if !isFresh { count = @call(0, @load(c), c + 25165824 + end, room) }
+        // Always a look first, also just after a question: Linux says only once that something came, and that may have been
+        // before the question, or together with the end of the answer before. Who waits without having heard that nothing is there waits for nothing.
+        let mut count = @call(0, @load(c), c + 25165824 + end, room)
         if count == -11 {
-            // Now it is known that nothing is there. What comes from here on is said again.
-            if came != 0 { @store(came, 0) }
             @mysql_wait(c, end)
             count = @call(0, @load(c), c + 25165824 + end, room)
         }

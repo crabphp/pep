@@ -253,5 +253,17 @@ same('an answer with the fields of another', ["201 a\n", '', 0], program("let an
 
 // Nothing else of the client is named: the files that the client needs were not taken along, and the compiler ended with a trace.
 same('http.close alone', ["fine\n", '', 0], program("http.close(http.Response {})\nprint(\"fine\")"));
+// A struct that only the library makes, under another name.
+foreach ([
+    "type Mine = async.Task<string>\nlet a = async.start(fn(): int { 42 })\nlet b = Mine { id: a.id }" => ['Only `async.start` makes an `async.Task`.', 'async.start(fn() { ... })'],
+    "type Any<T> = async.Task<T>\nlet a = async.start(fn(): int { 42 })\nlet b: Any<string> = Any { id: a.id }" => ['Only `async.start` makes an `async.Task`.', 'async.start(fn() { ... })'],
+    "type R = json.Raw\nlet r = R { text: \"x\" }" => ['Only `json.read` and `json.rawOf` make a `json.Raw`, so what is in it is always JSON.', 'json.rawOf(...)'],
+    "type R = http.Response\nlet r = R { file: 3 }" => ['Only the library sets `file` of `http.Response`, and the running program trusts what is in it. Leave it out.', ''],
+    'let p = test.Process {}' => ['Only `test.start` makes a `test.Process`.', 'test.start("script.pep")'],
+] as $source => [$said, $proposal]) {
+    same("made under another name: {$said} " . strlen($source), ['', "refused: {$said}", -1], program($source));
+}
+same('another name for a struct of the library that can be made', ["201\n", '', 0], program("type R = http.Response\nlet r = R { status: 201 }\nprint(r.status)"));
+same('a task goes through a generic function', ["hi\nb\n7\n", '', 0], program("fn id<T>(x: T): T { x }\nfn both<T>(a: T, b: T): T { b }\nfn first<T>(xs: list<T>): T { xs[0] }\nprint(async.wait(id(async.start(fn(): string { \"hi\" }))))\nprint(async.wait(both(async.start(fn(): string { \"a\" }), async.start(fn(): string { \"b\" }))))\nprint(async.wait(first([async.start(fn(): int { 7 })])))"));
 // An `http.Server` can be made by hand, for a server that another program started: then it has no processes. Numbers that are none do nothing.
 same('http.stop with a number that is no process', ["before\nafter\n", '', 0], program("let server = http.start(fn(request) { http.text(\"\") })\nprint(\"before\")\nhttp.stop(http.Server { address: \"\", processes: [0, 1, -5, 4294967296, 4611686018427387904] })\nprint(\"after\")\nhttp.stop(server)"));

@@ -834,6 +834,9 @@ final class Generics
             self::match($type, $one, $types);
         }
 
+        // A `T` that would be a whole task with a failure nobody knows yet stays open: the value says itself what it fails with.
+        $types = array_filter($types, static fn(Type $one): bool => preg_match('/(?<![\\w>)\\]])\\?/', $one->name) !== 1);
+
         return array_diff_key($types, $this->anyFailures($name));
     }
 

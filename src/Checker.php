@@ -2825,9 +2825,7 @@ class Checker
                 throw new Problem($node->position, "`{$node->struct}` is {$type->described()}, and no struct.");
             }
         }
-        if ($type?->name === 'json.Raw' && !$node->position->isLibrary) {
-            throw new Problem($node->position, 'Only `json.read` and `json.rawOf` make a `json.Raw`, so what is in it is always JSON.', 'json.rawOf(...)');
-        }
+        $this->refuseMade($type, $node);
         $type ?? throw new Problem($node->position, "There is no struct `{$node->struct}`.", $this->program?->elsewhere($node->struct, $node->position));
         if ($node->from !== null) {
             $from = $this->value($node->from, $type);
@@ -2874,7 +2872,7 @@ class Checker
             }
             $given[$name] = true;
             $field = $fields[$name] ?? throw $this->noField($owner, $fields, $name, $position);
-            if (!$position->isLibrary && in_array($name, self::KEPT[$owner] ?? [], true)) {
+            if (!$position->isLibrary && in_array($name, self::KEPT[explode('<', $owner)[0]] ?? [], true)) {
                 throw new Problem($position, "Only the library sets `{$name}` of `{$owner}`, and the running program trusts what is in it." . ($hasOthers ? '' : ' Leave it out.'));
             }
             if ($value instanceof Name && $value->position === $position && $value->name === $name && $this->seen($name) === null && !$this->constants->isBroken($value) && !$this->isFunction($value->function ?? $name)) {
@@ -3643,12 +3641,35 @@ class Checker
      * that wrote one by hand, or changed one, could close what is not its own, read what another request has open, or end
      * a process that it never started.
      */
-    private const array KEPT = [
+    protected const array KEPT = [
         'http.Response' => ['file', 'stream', 'ended'],
         'async.Task' => ['id'],
         'json.Raw' => ['text'],
         'test.Process' => ['id', 'files'],
     ];
+
+    /** A struct of the library that only the library makes, also under another name: `type Mine = async.Task<int>`. */
+    protected function refuseMade(?Type $type, StructOf $node): void
+    {
+        if ($type === null || $node->position->isLibrary) {
+            return;
+        }
+        $kind = explode('<', $type->generic ?? $type->name)[0];
+        if ($kind === 'json.Raw') {
+            throw new Problem($node->position, 'Only `json.read` and `json.rawOf` make a `json.Raw`, so what is in it is always JSON.', 'json.rawOf(...)');
+        }
+        if ($kind === 'async.Task') {
+            throw new Problem($node->position, 'Only `async.start` makes an `async.Task`.', 'async.start(fn() { ... })');
+        }
+        if ($kind === 'test.Process' && $node->from === null) {
+            throw new Problem($node->position, 'Only `test.start` makes a `test.Process`.', 'test.start("script.pep")');
+        }
+        foreach ($node->fields as [$position, $name]) {
+            if (in_array($name, self::KEPT[$kind] ?? [], true)) {
+                throw new Problem($position, "Only the library sets `{$name}` of `{$kind}`, and the running program trusts what is in it." . ($node->from !== null ? '' : ' Leave it out.'));
+            }
+        }
+    }
 
     private static function isKept(?Type $type, string $field): bool
     {

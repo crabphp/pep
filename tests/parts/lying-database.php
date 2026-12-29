@@ -24,6 +24,13 @@ $compiler = new Compiler(str_replace('ADDRESS', (string) stream_socket_get_name(
             for row in rows { length += (row.name ?? "").len }
             print("{rows.len} {length}")
         }
+        "piece" -> print(async.wait(async.start(fn() {
+            let done1 = mysql.run("insert into a values (1)") catch { mysql.Duplicate -> mysql.Done { changed: -1, id: 0 } }
+            print("one {done1.changed}")
+            let done2 = mysql.run("insert into a values (2)") catch { mysql.Duplicate -> mysql.Done { changed: -1, id: 0 } }
+            print("two {done2.changed}")
+            true
+        })))
         "call" -> print((mysql.run("call other(1)") catch { mysql.Duplicate -> mysql.Done { changed: -1, id: 0 } }).changed)
         "floats" -> {
             let all: list<float> = mysql.query("select 1")
@@ -54,7 +61,7 @@ $id = pack('P', 5);
 $at = "\4" . pack('vCC', 2026, 12, 27);
 
 /** Says these one after another, each when the program has sent something, and gives what that says and how long it took. */
-$told = static function (array $answers, string $way = 'query') use ($listener, $directory, $frame): array {
+$told = static function (array $answers, string $way = 'query', bool $ends = false) use ($listener, $directory, $frame): array {
     $from = microtime(true);
     $process = proc_open(['timeout', '-s', 'KILL', '5', "{$directory}/liar", $way], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     $socket = stream_socket_accept($listener, 5);
@@ -64,6 +71,8 @@ $told = static function (array $answers, string $way = 'query') use ($listener, 
         }
         @fwrite($socket, $frame($packets));
     }
+    // The end of the connection comes together with the last answer.
+    $ends && stream_socket_shutdown($socket, STREAM_SHUT_WR);
     stream_set_blocking($pipes[1], false);
     // It goes on reading until the program closes the connection.
     stream_set_timeout($socket, 5);
@@ -81,6 +90,8 @@ $told = static function (array $answers, string $way = 'query') use ($listener, 
 $rows = static fn(string ...$rows): array => [[$hello], [$ok], [$prepared], [...$columns, ...$rows]];
 $wrong = "The database sent something that is not in the protocol of MySQL.\n";
 $right = "\0\0{$id}{$at}" . $text('crab');
+// Linux says once that something came. When that was the answer and the end together, the next question has to look before it waits, or it waits 30 seconds for nothing.
+same('the end comes with an answer, in a piece', ["one 1\n", "The database closed the connection.\n", 1, true], $told([[$hello], [$ok], [$prepared], [$ok]], 'piece', true));
 same('rows that are right', ["5 2026-12-27 00:00:00 crab\n5 2026-12-27 00:00:00 none\n", '', 0, true], $told($rows($right, "\0\x10{$id}{$at}", $end)));
 foreach ([
     'an error of two bytes' => [[[$hello], [$ok], ["\xFF\x28"]], $wrong],

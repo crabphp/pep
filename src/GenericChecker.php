@@ -305,6 +305,7 @@ final class GenericChecker extends Checker
         if (!$open->isStruct) {
             throw new Problem($node->position, "`{$node->struct}` is {$open->described()}, and no struct.");
         }
+        $this->refuseMade($open, $node);
 
         return $this->filled($node->struct, $open, $node->fields, $open->fields, $node->struct, $expected, $node->position, $node->from);
     }
