@@ -264,3 +264,8 @@ same('closing an answer that a piece reads', ["first\nAnother piece of work is r
     print(async.wait(reader))
     PEP);
 same('an attempt that ends while a piece reads what it opened', ["Division by zero.\nsecond\n", '', 0], [$output, $errors, $status]);
+
+// Nothing else of the client is named: the files that the client needs were not taken along, and the compiler ended with a trace.
+same('http.close alone', ["fine\n", '', 0], program("http.close(http.Response {})\nprint(\"fine\")"));
+// A server whose numbers somebody wrote by hand: 0 is the whole group of this program for Linux, and -1 every process of the user.
+same('http.stop with a number that is no process', ["before\nafter\n", '', 0], program("let server = http.start(fn(request) { http.text(\"\") })\nprint(\"before\")\nhttp.stop(http.Server { address: \"\", processes: [0, 1, -5] })\nprint(\"after\")\nhttp.stop(server)"));

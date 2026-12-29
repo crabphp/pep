@@ -93,6 +93,7 @@ fn test.output(process: test.Process): string { @test_read(process, 0) }
 
 // Waits until it ends by itself.
 fn test.wait(process: test.Process, seconds: int = 10): program.Result {
+    @test_patience(seconds)
     if !@test_ends(process, seconds) {
         @stop(@place(@word("")), @word("The script still runs after {seconds} seconds. To end it, call `test.stop` or `test.kill`. To wait longer, write how many seconds: `test.wait(process, 60)`."))
     }
@@ -101,6 +102,7 @@ fn test.wait(process: test.Process, seconds: int = 10): program.Result {
 
 // Asks it to end, with a TERM signal, and waits until it has.
 fn test.stop(process: test.Process, seconds: int = 10): program.Result {
+    @test_patience(seconds)
     if @test_status(process) < 0 { @call(62, process.id, 15, 0) }
     if !@test_ends(process, seconds) {
         @call(62, process.id, 9, 0)
@@ -118,7 +120,12 @@ fn test.kill(process: test.Process): program.Result {
 
 // Its status, or -1 while it runs. Nobody takes that away from Linux before the test is over, so until then no other process gets this
 // number, and a signal never meets a stranger.
+fn @test_patience(seconds: int) {
+    if seconds < 0 || seconds > 86400 { @stop(@place(@word("")), @word("A test waits 0 to 86400 seconds for a script, which is a day. This is {seconds}.")) }
+}
+
 fn @test_status(process: test.Process): int {
+    if process.id <= 1 { @stop(@place(@word("")), @word("There is no such process. A `test.Process` comes from `test.start`, in the same test.")) }
     let about = @scratch(128)
     @fill(about, 0, 128)
     let mut result = -4

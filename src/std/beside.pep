@@ -14,6 +14,8 @@ fn http.start(handle: fn(http.Request): http.Response, settings: http.Settings =
     if workers < 1 || workers > 64 { @stop(@place(@word("")), @word("A server beside a program can have 1 to 64 workers. This one has {workers}.")) }
     @http_check(settings)
     @room(65536)
+    // Its workers have the shared memory as it is now, so from here on it cannot become another one.
+    if @get(13) != 0 { @store(@get(13) + 136, 1) }
     // 127.0.0.1 and the port 0, for which Linux takes a free one.
     let listener = @http_listen(2130706433 * 65536)
     if listener < 0 { @stop(@place(@word("")), @word("Linux gives no port for a server, with error {-listener}.")) }

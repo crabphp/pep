@@ -82,6 +82,15 @@ $folder = files($project + ['tests/admin.pep' => $ready . <<<'PEP'
         assert test.wait(test.start("")).output == "the script of the test\n"
         for i in 0..50 { assert test.wait(test.start("worker.pep", ["--once"])).status == 7 }
     }
+    test "seconds that no clock has" {
+        // The moment to wait for once went around the largest number, and was over at once.
+        let wrong = async.attempt(fn() { test.wait(test.start("worker.pep", ["--once"]), 9223372036854775807).status })
+        match wrong {
+            Mistake { message } -> assert message == "A test waits 0 to 86400 seconds for a script, which is a day. This is 9223372036854775807."
+            Done -> assert false
+        }
+        assert test.wait(test.start("worker.pep", ["--once"]), 86400).status == 7
+    }
     test "a server" {
         let port = program.args()[0]
         let server = test.start("server.pep", [port])
@@ -93,7 +102,7 @@ $folder = files($project + ['tests/admin.pep' => $ready . <<<'PEP'
     }
     PEP]);
 require __DIR__ . '/../ports.php';
-$said = "ok      a command\nok      a worker\nok      one that is killed, and two others\nok      how they end\nok      a server\n5 of 5 tests passed\n";
+$said = "ok      a command\nok      a worker\nok      one that is killed, and two others\nok      how they end\nok      seconds that no clock has\nok      a server\n6 of 6 tests passed\n";
 same('tests of other scripts', [$said, '', 0], execute(['timeout', '60', $pep, 'test', "{$folder}/tests/admin.pep", (string) free_port()]));
 same('from another folder', [$said, '', 0], execute(['sh', '-c', 'cd "$0" && exec "$@"', "{$folder}/tests", $pep, 'test', 'admin.pep', (string) free_port()]));
 same('the script of the file itself', ["the script of the test\n", '', 0], execute([$pep, 'run', "{$folder}/tests/admin.pep"]));

@@ -93,6 +93,8 @@ foreach ([
     "shared.add(\"a\", int.min, 9)\nshared.add(\"a\", -1, 9)" => 'A shared number does not fit in an int any more.',
     'shared.reserve(1000)' => 'shared.reserve takes 1048576 bytes, which is 1 MB, to 68719476736, which is 64 GB. This is 1000.',
     "shared.add(\"a\", 1, 9)\nshared.reserve(1048576)" => 'shared.reserve comes before anything else of `shared`, as it starts with nothing in it.',
+    // After `http.start` its workers have the old one.
+    "let server = http.start(fn(request) { http.text(\"\") })\nshared.reserve(1048576)" => 'shared.reserve comes before anything else of `shared`, as it starts with nothing in it.',
 ] as $source => $message) {
     $line = substr_count($source, "\n") + 1;
     same("shared: {$source}", ['', "test.pep:{$line}:1  {$message}\n", 1], program($source));
