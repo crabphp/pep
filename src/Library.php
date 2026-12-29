@@ -164,12 +164,16 @@ final class Library
      * @param bool $tests Whether its tests are to run.
      * @param bool $isBeside Whether that ends with the process that starts it.
      * @param bool $isTested Whether the program is a script that a test runs, for which hashes are as cheap as in the test.
+     * @param bool $sqlite Whether the SQLite package requested the experimental adapter.
      * @return list<Node> The structs, errors and functions of the parts it uses.
      */
-    public static function load(array $tokens, bool $tests, bool $isBeside = false, bool $isTested = false): array
+    public static function load(array $tokens, bool $tests, bool $isBeside = false, bool $isTested = false, bool $sqlite = false): array
     {
         // Also for a script that a test runs, which may have to know what time that has.
         $modules = $tests || $isTested ? ['test' => true] : [];
+        if ($sqlite) {
+            $modules += ['sqliteBridge' => true, 'mysql' => true, 'values' => true, 'fields' => true];
+        }
         $names = [];
         foreach ($tokens as $token) {
             if ($token->kind === TokenKind::Name && str_contains($token->text, '.')) {

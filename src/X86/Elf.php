@@ -18,22 +18,39 @@ final class Elf
     private const int WRITE = 2;
     private const int READ = 4;
 
-    public static function build(Assembler $assembler): string
+    public static function build(Assembler $assembler, ?string $sqlite = null): string
     {
-        $codeEnd = self::HEADERS + $assembler->codeSize();
+        $extra = $sqlite === null ? 0 : 3;
+        $headers = self::HEADERS + 56 * $extra;
+        $codeEnd = $headers + $assembler->codeSize();
         // Linux loads whole pages, so the data is in the file right after the code but in the next page in memory.
         $dataAddress = self::BASE + $codeEnd + self::PAGE;
-        ['code' => $code, 'data' => $data] = $assembler->link(self::BASE + self::HEADERS, $dataAddress);
+        ['code' => $code, 'data' => $data] = $assembler->link(self::BASE + $headers, $dataAddress);
         if ($dataAddress + strlen($data) > Layout::MEMORY) {
             throw new \RuntimeException('This program is too large for this version of Pep.');
         }
 
         $header = "\x7FELF" . pack('C5x7', 2, 1, 1, 0, 0)
-            . pack('vvVPPPVvvvvvv', 2, 62, 1, self::BASE + self::HEADERS, 64, 0, 0, 64, 56, 4, 0, 0, 0);
+            . pack('vvVPPPVvvvvvv', 2, 62, 1, self::BASE + $headers, 64, 0, 0, 64, 56, 4 + $extra, 0, 0, 0);
         $segments = self::segment(1, self::READ | self::EXECUTE, 0, self::BASE, $codeEnd, $codeEnd)
             . self::segment($data === '' ? 0 : 1, self::READ, $codeEnd, $dataAddress, strlen($data), strlen($data))
             . self::segment(1, self::READ | self::WRITE, 0, Layout::MEMORY, 0, Layout::SIZE)
             . self::segment(0x6474E551, self::READ | self::WRITE, 0, 0, 0, 0); // the stack cannot be run either
+
+        if ($sqlite !== null) {
+            // Read once. The package can choose neither the digest nor the layout.
+            $image = @file_get_contents($sqlite, length: 1048576);
+            if ($image === false || hash('sha256', $image) !== 'ce88cb0012db26d3b75b2460906da6b2a2138b885eddc9bbbd1093610c0808c1') {
+                throw new \RuntimeException('Install the SQLite package matching this compiler. Its native image is missing or has a different SHA-256.');
+            }
+            $padding = (-$codeEnd - strlen($data)) & (self::PAGE - 1);
+            $offset = $codeEnd + strlen($data) + $padding;
+            $rw = 0x8c000;
+            $segments .= self::segment(1, self::READ | self::EXECUTE, $offset, 0x20000000, $rw, $rw)
+                . self::segment(1, self::READ | self::WRITE, $offset + $rw, 0x20000000 + $rw, strlen($image) - $rw, 0x4000000 - $rw)
+                . self::segment(1, self::READ | self::WRITE, 0, 0x28000000, 0, 0x800000);
+            $data .= str_repeat("\0", $padding) . $image;
+        }
 
         return $header . $segments . $code . $data;
     }
