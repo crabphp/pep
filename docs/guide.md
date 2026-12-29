@@ -3043,6 +3043,7 @@ print("{all.busy} of {all.open} are busy, and there can be {all.most}")
 - MySQL has to have room for as many as all workers together can open, 151 if you have not set its `max_connections`. When a [new version](#running-it-for-real) takes over, there are twice as many workers for a moment.
 - When all are busy, a request waits for the next one, up to 10 seconds. One that asks in the function of a [`mysql.each`](#large-results) needs two, so with 1 it would wait in vain.
 - `mysql.connections()` tells what this worker has now: `open`, `busy`, which are those that a request or a piece of work has, and `most`. Others have their own.
+- A connection goes from one request to the next, so what is set on it stays: a `set` of a variable, a temporary table, a `get_lock`. Do not leave such things behind. Only an open transaction is rolled back, and a connection whose `autocommit` was turned off is closed at the end of its request.
 - A connection has no TLS, so the network up to the database has to be trusted.
 
 ### Many rows

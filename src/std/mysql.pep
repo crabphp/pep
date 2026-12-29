@@ -246,6 +246,10 @@ fn @mysql_end(c: int) {
         @store(c + 24, 0)
         @store(c + 8, 0)
     }
+    if @load(c + 216) == 1 {
+        @mysql_close(c)
+        return
+    }
     // ATTEMPT: if @load(c + 112) == 1 {
     // ATTEMPT: @mysql_close(c)
     // ATTEMPT: return
@@ -559,7 +563,10 @@ fn @mysql_right(c: int, packet: int): int {
 
 fn @mysql_state(c: int, at: int) {
     @mysql_reaches(c, at + 2)
-    @store(c + 24, @load_byte(at) + @load_byte(at + 1) * 256)
+    let state = @load_byte(at) + @load_byte(at + 1) * 256
+    @store(c + 24, state)
+    // Without autocommit the next request would lose what it writes, so this connection is not kept at its end.
+    if @and(state, 2) == 0 { @store(c + 216, 1) }
 }
 
 // The packet after the last row. In the old way the state comes after the warnings, in the new one after two numbers.

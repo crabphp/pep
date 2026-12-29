@@ -470,6 +470,7 @@ fn @http_serve(address: string, handle: int, settings: http.Settings) fails http
 // The same for http.serve and http.start.
 fn @http_check(settings: http.Settings) { // BODIES: @bodies_check(settings)
     if settings.bodyLimit < 0 || settings.bodyLimit > 104857600 { // BODIES: if !@bodies_fit(settings) {
+        // BODIES: if settings.folder != none { @stop(@place(@word("")), @word("With a folder the bodyLimit of a server can be 1 to 1099511627776 bytes, which is 1 TB. This one is {settings.bodyLimit}.")) }
         @stop(@place(@word("")), @word("The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is {settings.bodyLimit}.")) // BODIES: }
     }
     if settings.stopLimit < 1 || settings.stopLimit > 3600 {

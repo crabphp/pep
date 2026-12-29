@@ -157,6 +157,7 @@ foreach ([
     'http.start(handle, http.Settings { bodyLimit: -1 })' => 'The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is -1.',
     // With a folder the limit is another one, as for http.serve.
     "http.stop(http.start(handle, http.Settings { bodyLimit: 1099511627776, folder: http.Folder { path: \"{$directory}\" } }))\nhttp.start(handle, http.Settings { bodyLimit: 104857601 })" => 'The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is 104857601.',
+    "http.start(handle, http.Settings { bodyLimit: 1099511627777, folder: http.Folder { path: \"{$directory}\" } })" => 'With a folder the bodyLimit of a server can be 1 to 1099511627776 bytes, which is 1 TB. This one is 1099511627777.',
     'http.setClient(http.Client { address: "203.0.113.9" })' => '`http.setClient` works only in a test. Elsewhere `http.client` says who really asks.',
     'crypto.hashPassword("a", 9)' => 'The cost of a password hash can be 10 to 20, and this one is 9. Less is too easy to guess, and `pep test` uses the lowest cost by itself.',
 ] as $source => $message) {

@@ -1214,6 +1214,13 @@ $program = build(strtr(<<<'PEP'
             } else if request.path == "/wrong-later" {
                 send("x")
                 let rows: list<Row> = mysql.query("nonsense")
+            } else if request.path == "/off" {
+                mysql.run("set autocommit = 0")
+                send("off")
+            } else if request.path == "/write" {
+                mysql.run("update pep_stock set amount = 777 where id = 5") catch { _ -> return }
+                let auto: int = mysql.one("select @@autocommit") catch { _ -> -1 }
+                send("{auto}")
             } else { send("{shared.count("nothing")}") }
         })
     }
@@ -1265,6 +1272,13 @@ $broken = $ask('/wrong-later');
 for ($text = ''; is_string($part = @fread($broken, 1000)) && $part !== ''; $text .= $part) {
 }
 same('and after it', [true, false], [str_ends_with($text, 'x'), $part]);
+// A request that turned autocommit off: the next one on its connection once lost what it wrote, without a word.
+usleep(300_000);
+$off = $body($ask('/off'));
+usleep(100_000);
+$auto = $body($ask('/write'));
+usleep(100_000);
+same('a connection without autocommit is not kept', ['off', '1', 777], [$off, $auto, (int) $pdo->query('select amount from pep_stock where id = 5')->fetchColumn()]);
 proc_terminate($server);
 for ($try = 0; $try < 1000 && proc_get_status($server)['running']; $try++) {
     usleep(10_000);

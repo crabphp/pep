@@ -222,6 +222,12 @@ struct B { a: A }' => [[1, 8, '`A` contains itself, without end. Put it in a lis
     "fn f(a: int) { }\nf(true)" => [[2, 3, '`f` needs an `int`, and this is a `bool`.', null]],
     "let x = 1\nfn f(): int { x }" => [[2, 15, 'A function does not see `x`, which is outside it. Pass it as a parameter, or make it a `const`, which every function sees.', 'const x = 1']],
     "if true { fn f() { } }" => [[1, 14, 'A function cannot be inside another block. Move it to the top level.', null]],
+    // In the body of a function these were taken without a word, and were not there.
+    "fn f(): int {\n    struct P { a: int }\n    1\n}\nprint(f())" => [[2, 12, 'A struct cannot be inside another block. Move it to the top level.', null]],
+    "fn f(): int {\n    enum E { A, B }\n    1\n}\nprint(f())" => [[2, 10, 'An enum cannot be inside another block. Move it to the top level.', null]],
+    "fn f(): int {\n    type N = int\n    1\n}\nprint(f())" => [[2, 10, 'A `type` cannot be inside another block. Move it to the top level.', null]],
+    "fn f(): int {\n    test \"x\" { assert true }\n    1\n}\nprint(f())" => [[2, 10, 'A test cannot be inside another block. Move it to the top level.', null]],
+    "let m = [\"a\": 1]\nmatch m {\n    _ -> print(\"x\")\n}" => [[2, 7, '`match` looks at a value of an enum, a list, an `int`, a `string` or a `bool`, and this is a `map<string, int>`.', null]],
     "fn f(a: int) -> int { a }" => [[1, 14, 'The result type of a function comes after `:`.', 'fn add(a: int, b: int): int {']],
     "function f() { }\nprint(1)" => [[1, 1, 'A function starts with `fn`.', 'fn add(a: int, b: int): int {']],
     "if null == 1 { }" => [[1, 4, 'Pep has no null. What may be missing has a type like `string?`, and is `none` then.', 'none']],

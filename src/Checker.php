@@ -1166,11 +1166,11 @@ class Checker
             $this->return($node);
             return Type::never();
         } elseif ($node instanceof StructDeclaration) {
-            if (($this->structs[$node->name] ?? null) === null || $this->depth > 1) {
+            if (($this->structs[$node->name] ?? null) === null || $this->depth > 1 || $this->function !== null) {
                 throw new Problem($node->position, ($node->isError ? 'An error' : 'A struct') . ' cannot be inside another block. Move it to the top level.');
             }
         } elseif ($node instanceof EnumDeclaration) {
-            if ($this->depth > 1) {
+            if ($this->depth > 1 || $this->function !== null) {
                 throw new Problem($node->position, 'An enum cannot be inside another block. Move it to the top level.');
             }
         } elseif ($node instanceof Assert) {
@@ -1178,11 +1178,11 @@ class Checker
         } elseif ($node instanceof AssertFails) {
             $this->assertFails($node);
         } elseif ($node instanceof TypeDeclaration) {
-            if ($this->depth > 1) {
+            if ($this->depth > 1 || $this->function !== null) {
                 throw new Problem($node->position, 'A `type` cannot be inside another block. Move it to the top level.');
             }
         } elseif ($node instanceof Test) {
-            if ($this->depth > 1 || $this->isTest) {
+            if ($this->depth > 1 || $this->isTest || $this->function !== null) {
                 throw new Problem($node->position, 'A test cannot be inside another block. Move it to the top level.');
             }
         } elseif ($node instanceof FunctionDeclaration) {
@@ -2244,7 +2244,7 @@ class Checker
         if ($subject === Type::float()) {
             throw new Problem($node->subject->position, '`match` does not look at a `float`, as two that look the same can differ a little. Compare it with an `if`.', 'if ' . Habits::text($node->subject) . ' < 1.5 {');
         }
-        if ($subject->isStruct || $subject->function !== null) {
+        if ($subject->isStruct || $subject->function !== null || $subject->key !== null) {
             throw new Problem($node->subject->position, "`match` looks at a value of an enum, a list, an `int`, a `string` or a `bool`, and this is {$subject->described()}.");
         }
         $before = count($this->problems);
