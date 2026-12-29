@@ -2557,7 +2557,7 @@ WantedBy=multi-user.target
 
 `systemctl enable --now shop` starts it, `systemctl reload shop` puts a new version in its place, and `systemctl restart shop` waits until the old one has stopped. `KillMode=mixed` sends the signal only to the server, and not also to programs that a request has started. `TimeoutStopSec` has to be longer than the `stopLimit`.
 
-**The log.** `print`, and the line for each answer with `log: true`, go to standard output, and mistakes and `program.warn` to standard error. The server writes no files. With systemd both are in `journalctl -u shop`.
+**The log.** `print`, and the line for each answer with `log: true`, go to standard output, and mistakes and `program.warn` to standard error. The server writes no files. With systemd both are in `journalctl -u shop`. No line is dropped: when whoever reads the log stops reading, as a full pipe or a collector that hangs, the server waits for it and answers nothing meanwhile.
 
 **Workers.** There is one for each processor that the program may use, and no setting: `taskset -c 0,1 ./shop`, or `CPUAffinity=0 1` in the unit, gives two. One that dies is replaced.
 
@@ -3043,7 +3043,7 @@ print("{all.busy} of {all.open} are busy, and there can be {all.most}")
 - MySQL has to have room for as many as all workers together can open, 151 if you have not set its `max_connections`. When a [new version](#running-it-for-real) takes over, there are twice as many workers for a moment.
 - When all are busy, a request waits for the next one, up to 10 seconds. One that asks in the function of a [`mysql.each`](#large-results) needs two, so with 1 it would wait in vain.
 - `mysql.connections()` tells what this worker has now: `open`, `busy`, which are those that a request or a piece of work has, and `most`. Others have their own.
-- A connection goes from one request to the next, so what is set on it stays: a `set` of a variable, a temporary table, a `get_lock`. Do not leave such things behind. Only an open transaction is rolled back, and a connection whose `autocommit` was turned off is closed at the end of its request.
+- A connection goes from one request to the next, and nothing that a request set on it goes along: after a `set`, a temporary table, a `get_lock`, a `use`, a `call` or anything else that can leave something there, MySQL makes the connection new at the end of the request, and an open transaction is rolled back. That costs one question more, and the statements are prepared again, so keep such things out of requests that have to be fast.
 - A connection has no TLS, so the network up to the database has to be trusted.
 
 ### Many rows

@@ -1217,6 +1217,22 @@ $program = build(strtr(<<<'PEP'
             } else if request.path == "/off" {
                 mysql.run("set autocommit = 0")
                 send("off")
+            } else if request.path == "/leave" {
+                mysql.run("set @pep_left = 5")
+                mysql.run("create temporary table pep_left (id int)")
+                let got: int = mysql.one("select get_lock('pep_left', 0)") catch { _ -> -1 }
+                let more: int = mysql.one("select @pep_more := 7") catch { _ -> -1 }
+                mysql.run("select 9 into @pep_into")
+                send("{got}{more}")
+            } else if request.path == "/find" {
+                let left: int? = mysql.one("select @pep_left") catch { _ -> -1 }
+                let more: int? = mysql.one("select @pep_more") catch { _ -> -1 }
+                let into: int? = mysql.one("select @pep_into") catch { _ -> -1 }
+                let one: int = mysql.one("select /* into @x */ 1") catch { _ -> -1 }
+                send("{left ?? 0} {more ?? 0} {into ?? 0} {one} {mysql.connections().open}")
+            } else if request.path == "/table" {
+                let tables: int = mysql.one("select count(*) from pep_left") catch { _ -> -2 }
+                send("{tables}")
             } else if request.path == "/write" {
                 mysql.run("update pep_stock set amount = 777 where id = 5") catch { _ -> return }
                 let auto: int = mysql.one("select @@autocommit") catch { _ -> -1 }
@@ -1278,6 +1294,12 @@ $off = $body($ask('/off'));
 usleep(100_000);
 $auto = $body($ask('/write'));
 usleep(100_000);
+$left = $body($ask('/leave'));
+usleep(100_000);
+$table = $body($ask('/table'));
+usleep(100_000);
+$found = $body($ask('/find'));
+same('what a request set on its connection does not reach the next', ['17', "Something went wrong here.\n", true, 1], [$left, $table, (bool) preg_match('~^0 0 0 1 \\d+$~', $found) ?: $found, (int) $pdo->query("select is_free_lock('pep_left')")->fetchColumn()]);
 same('a connection without autocommit is not kept', ['off', '1', 777], [$off, $auto, (int) $pdo->query('select amount from pep_stock where id = 5')->fetchColumn()]);
 proc_terminate($server);
 for ($try = 0; $try < 1000 && proc_get_status($server)['running']; $try++) {
