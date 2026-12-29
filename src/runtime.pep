@@ -1800,6 +1800,8 @@ fn @json_key(): int {
     let length = @find_escape(start, left)
     var found = length
     if length < left && @load_byte(start + length) == 34 {
+        // Also the name of a field that nobody asked for: json.valid and the strict mode say no to it, so this does too.
+        if !@is_utf8(start, length) { return @json_fail(@word("is not valid UTF-8")) }
         @set(55, start)
         @set(50, start + length + 1)
     } else {

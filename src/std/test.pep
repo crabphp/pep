@@ -41,6 +41,8 @@ fn @test_run(code: int, name: string) {
         // Linux kills the test with this process, however that ends, and its servers with the test.
         @syscall(157, 1, 9, 0, 0, 0, 0)
         if @syscall(110, 0, 0, 0, 0, 0, 0) != runner { @syscall(231, 1, 0, 0, 0, 0, 0) }
+        // alarm: a test that never ends is ended by Linux, and the line below says which it was.
+        @syscall(37, @test_seconds(), 0, 0, 0, 0, 0)
         @guarded(code, 0)
         // Only a mistake comes back here, and has said what it was.
         @test_failed()
@@ -69,7 +71,7 @@ fn @test_run(code: int, name: string) {
         @set(11, @get(11) + 1)
         print("ok      {name}")
     } else {
-        print("FAILED  {name}" + if status % 128 != 0 { ": ended by signal {status % 128}" } else { "" })
+        print("FAILED  {name}" + if status % 128 == 14 { ": it did not end within {@test_seconds()} seconds. PEP_TEST_SECONDS=600 gives it more" } else if status % 128 != 0 { ": ended by signal {status % 128}" } else { "" })
     }
 }
 
@@ -81,6 +83,12 @@ fn @test_moved(): int {
     let moved = if number != 0 { @load(number) } else { 0 }
     @set(0, mark)
     moved
+}
+
+// How long one test may take: two minutes, or what PEP_TEST_SECONDS says.
+fn @test_seconds(): int {
+    let given = @test_given("PEP_TEST_SECONDS=").toInt() ?? 0
+    if given > 0 { given } else { 120 }
 }
 
 // What a script has from the test that started it, in its environment, or "".

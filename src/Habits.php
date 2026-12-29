@@ -181,6 +181,12 @@ final class Habits
         if ($type->item !== null && $name === 'count' && $arguments !== []) {
             return self::filled('$0.filter($1).len', $self, $given);
         }
+        // Not what this list or map cannot do either: only texts are joined, and only numbers and texts have an order or a sum.
+        $isPlain = $type->item !== null && ($type->item->isNumber() || $type->item === Type::string());
+        if (($type->item !== null && $type->key === null && ((in_array($name, ['implode', 'toString', 'toText'], true) && $type->item !== Type::string()) || (in_array($name, ['distinct', 'uniq', 'dedup'], true) && !$isPlain)))
+            || ($type->key !== null && $name === 'sum' && $type->value?->isNumber() !== true)) {
+            return null;
+        }
         $write = (match (true) {
             $type === Type::string() => self::OF_STRING,
             $type->item !== null => self::OF_LIST,

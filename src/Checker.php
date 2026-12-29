@@ -507,7 +507,7 @@ class Checker
         };
         foreach ([$type, ...$inside($type)] as $one) {
             // Another struct as it is written says so at its own place.
-            if (($one === $type || ($one->arguments !== [] && !$one->isOpen())) && in_array($one, $inside($one), true)) {
+            if (($one === $type || $one->arguments !== []) && in_array($one, $inside($one), true)) {
                 throw new Problem($struct->position, "`{$struct->name}` contains itself, without end. Put it in a list, or let it be missing with `?`.", "list<{$type->name}>");
             }
         }
@@ -1324,7 +1324,9 @@ class Checker
             // A new key is as good as one that is there.
             $wanted = $node->target instanceof Item ? $this->types[$node->target->list]->value ?? $wanted : $wanted;
         }
-        if ($wanted->inner !== null && $node->operator !== null) {
+        // Only where the proposal can stand: `(b ?? "") += ...` is nothing for a bool.
+        $inner = $wanted->inner;
+        if ($inner !== null && $node->operator !== null && ($inner === Type::int() || ($inner === Type::float() && !$node->operator->isOfBits()) || (($inner === Type::string() || $inner->item !== null) && $node->operator === Operator::Add))) {
             throw new Problem($node->position, "`{$name}` may be missing. Say what it starts from.", "({$name} ?? " . match ($wanted->inner) { Type::int() => '0', Type::float() => '0.0', default => $wanted->inner->item !== null ? '[]' : '""' } . ") {$node->operator->value}= ...");
         }
         if ($node->operator !== null && !($wanted === Type::int() || ($wanted === Type::float() && !$node->operator->isOfBits())) && !(($wanted === Type::string() || $wanted === Type::sql() || $wanted->item !== null) && $node->operator === Operator::Add)) {

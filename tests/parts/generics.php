@@ -466,3 +466,24 @@ modes('constants beside what has a `T`, and a `T?` from a value that may be miss
     print("{pick([A { x: B { y: [], z: none }, v: name }]).v} {async.wait(piece)}")
     print("{maybeGet(5, true) ?? -1} {maybeGet(none, true) ?? -1} {plain(1, true) ?? 0} {plain(1, false) ?? 0} {wide(2, true) ?? 0.0} {s.name ?? "-"} {t ?? "-"} {(l ?? [1]).len}")
     PEP, "n 3\n5 -1 1 0 2.0 a - 0\n");
+
+// A `T?` inside of what comes back, and a function whose failures the expected type says; names of types in each other for a constant.
+modes('a value that may be missing for the `T` of a `list<T?>`, and other names of types in a constant', <<<'PEP'
+    error E
+    struct Box<T> { v: T }
+    fn keepIf<T>(v: T, ok: bool): T? { if ok { v } else { none } }
+    fn wrap<T>(v: T): list<T?> { [v, none] }
+    fn boxed<T>(v: T): Box<T?> { Box { v: v } }
+    fn f(x: int?): list<int?> { wrap(x) }
+    fn g(x: int?): Box<int?> { boxed(x) }
+    fn maybeGet(x: int?, ok: bool): int? { keepIf(x, ok) }
+    fn ok(): int { 1 }
+    let h: fn(): int = ok
+    let r: (fn(): int fails E)? = keepIf(h, true)
+    let s: string? = keepIf("a", true)
+    type MyInt = int
+    type Id<T> = T
+    const five: Id<MyInt> = 5
+    const six: MyInt = 6
+    print("{f(5).len} {g(none).v ?? 7} {maybeGet(5, true) ?? -1} {r != none} {s ?? "-"} {five + six}")
+    PEP, "2 7 5 true a 11\n");

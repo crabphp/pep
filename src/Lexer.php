@@ -860,7 +860,8 @@ final class Lexer
             return false;
         }
 
-        return $this->offset < 3 || $this->source[$this->offset - 2] !== '.' || $this->source[$this->offset - 3] !== '.';
+        // After two dots, of a range `0..int.max`, or three, a new name starts.
+        return $this->offset < 2 || $this->source[$this->offset - 2] !== '.';
     }
 
     private function token(TokenKind $kind, string $text, Position $position): Token

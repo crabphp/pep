@@ -28,8 +28,16 @@ same('run leaves nothing behind', [], array_values(array_intersect($left, glob('
 same('run a mistake', ['', "{$directory}/bad.pep:1:7  Pep has no `$` on variables.\nWrite: x\n", 1], execute([$pep, 'run', "{$directory}/bad.pep"]));
 same('build', ['', '', 0], execute([$pep, 'build', "{$directory}/a.pep"]));
 same('built program', ["7\n", '', 0], execute(["{$directory}/a"]));
+same('build to a file without a name', ['', 2], [execute([$pep, 'build', "{$directory}/a.pep", '-o', ''])[0], execute([$pep, 'build', "{$directory}/a.pep", '-o', ''])[2]]);
 same('build over the source', 1, execute([$pep, 'build', "{$directory}/a.pep", '-o', "{$directory}/a.pep"])[2]);
 same('source is intact', 'print(1 + 2 * 3)', file_get_contents("{$directory}/a.pep"));
 same('check --json', 'Pep has no `$` on variables.', json_decode(execute([$pep, 'check', '--json', "{$directory}/bad.pep"])[0], true)[0]['message'] ?? null);
 same('missing file', ['', "Cannot read nothing.pep.\n", 1], execute([$pep, 'run', 'nothing.pep']));
 same('full disk', 1, execute("{$directory}/a > /dev/full")[2]);
+
+
+// A test that never ends is ended, and the others go on.
+file_put_contents("{$directory}/never.pep", "test \"fine\" {\n    assert 1 == 1\n}\ntest \"never\" {\n    while true {}\n}\ntest \"after\" {\n    assert 2 == 2\n}\n");
+putenv('PEP_TEST_SECONDS=1');
+same('a test that never ends', ["ok      fine\nFAILED  never: it did not end within 1 seconds. PEP_TEST_SECONDS=600 gives it more\nok      after\n2 of 3 tests passed\n", 1], [execute([$pep, 'test', "{$directory}/never.pep"])[0], execute([$pep, 'test', "{$directory}/never.pep"])[2]]);
+putenv('PEP_TEST_SECONDS');

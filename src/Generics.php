@@ -692,7 +692,7 @@ final class Generics
      */
     public function solve(string $name, array $given, Type $result, ?Type $expected, Position $position): array
     {
-        $types = $actual = [];
+        $types = $actual = $guessed = [];
         $rounds = [[], [], [], [], []];
         foreach ($given as $index => [$node, $type]) {
             $isBare = $type->isParameter || $type->inner?->isParameter;
@@ -705,9 +705,8 @@ final class Generics
             }][] = $index;
         }
         foreach ($rounds as $round => $indexes) {
-            // Not for a `T?` when a value with a type of its own is the `T`: that says it, and can be a `string?` itself.
-            $isSaid = $result->inner?->isParameter === true && array_any($indexes, static fn(int $index): bool => $given[$index][1] === $result->inner);
-            if ($round === 1 && !$isSaid && $expected !== null && $expected->hasValue() && $expected !== Type::anything()) {
+            if ($round === 1 && $expected !== null && $expected->hasValue() && $expected !== Type::anything()) {
+                $before = $types;
                 $more = $types;
                 $wanted = $result->isParameter || $result->inner !== null ? $expected : $expected->inner ?? $expected;
                 if (self::match($result, $wanted, $more)) {
@@ -721,6 +720,7 @@ final class Generics
                         $types = $more;
                     }
                 }
+                $guessed = array_diff_key($types, $before);
             }
             if ($round === 2 && array_diff_key(array_flip(array_map(spl_object_id(...), $this->parameters[$name])), $types) !== []) {
                 // `each([up(fn(link) { link.id })], fn(link: Link) { ... })`: the last one says it for the first.
@@ -733,7 +733,13 @@ final class Generics
                     $round === 3 => $this->functionFor($node, $type, $types, $position, isset($this->types()[$name])),
                     default => $this->withAnyFailure($name, $type, $types, $position),
                 };
-                $actual[$index] = ($this->value)($node, $wanted);
+                $own = $round === 1 && $type->isParameter && isset($guessed[spl_object_id($type)]) ? ($this->value)($node, null) : null;
+                if ($own !== null && $own->inner === $types[spl_object_id($type)]) {
+                    // What is expected said `int` for the `T` of a `T?`, and the value is an `int?`: then that is the `T`, as
+                    // nothing can be missing twice.
+                    $types[spl_object_id($type)] = $wanted = $own;
+                }
+                $actual[$index] = $own !== null && $own === $wanted ? $own : ($this->value)($node, $wanted);
                 if (!self::match($type, $actual[$index], $types)) {
                     ($this->need)($node, $actual[$index], $this->with($type, $types, $position), $who);
                 }

@@ -101,7 +101,7 @@ final class Cli
     private function build(array $arguments): int
     {
         $file = $arguments[0] ?? null;
-        $given = count($arguments) === 3 && $arguments[1] === '-o' ? $arguments[2] : null;
+        $given = count($arguments) === 3 && $arguments[1] === '-o' && $arguments[2] !== '' ? $arguments[2] : null;
         if ($file === null || (count($arguments) !== 1 && $given === null)) {
             return $this->usage(STDERR, 2);
         }
@@ -125,8 +125,8 @@ final class Cli
         $temporary = $output . '.' . bin2hex(random_bytes(4));
         if (
             @file_put_contents($temporary, $program) !== strlen($program)
-            || !chmod($temporary, 0o777 & ~umask())
-            || !rename($temporary, $output)
+            || !@chmod($temporary, 0o777 & ~umask())
+            || !@rename($temporary, $output)
         ) {
             @unlink($temporary);
             throw new \RuntimeException("Cannot write {$output}.");

@@ -27,6 +27,13 @@ fn crypto.token(): string { @crypto_letters(@crypto_bytes(32), 32, @word("ABCDEF
 // Any number from the first to the last, both included.
 fn crypto.random(first: int, last: int): int {
     if last < first { @stop(@place(@word("")), @word("crypto.random needs the smaller number first.")) }
+    if first <= 0 && last >= first + 9223372036854775807 {
+        // More than half of all numbers, which `count` below cannot hold: any 64 bits, until they are one of them.
+        while true {
+            let number = @load(@crypto_bytes(8))
+            if number >= first && number <= last { return number }
+        }
+    }
     let count = last - first + 1
     // Those at the end that do not fill a whole round would make some numbers come more often.
     let limit = 9223372036854775807 / count * count

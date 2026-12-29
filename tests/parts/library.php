@@ -552,7 +552,7 @@ same('README', ["Hello Dau\nHello Bang\n", '', 0], program($example[1]));
 // A mistake inside the library is about what it was given, so it names the line that called it.
 foreach ([
     "\n\nprint(time.from(time.Date { year: 9223372036854775807 }))" => 'test.pep:3:7  This result does not fit in an int.',
-    "fn show(at: int): string {\n  time.iso(at) }\nprint(time.iso(0))\nprint(show(-9223372036854775807))" => 'test.pep:2:3  This result does not fit in an int.',
+    "fn show(year: int): string {\n  time.iso(time.from(time.Date { year: year })) }\nprint(time.iso(0))\nprint(show(9223372036854775807))" => 'test.pep:2:12  This result does not fit in an int.',
     // The inner call is done by then, and what is worked out for the outer one comes before it.
     "print(time.text(\n    time.from(time.Date { year: 9223372036854775807 })))" => 'test.pep:2:5  This result does not fit in an int.',
     "print(time.from(\n    time.Date { year: time.from(time.Date { year: 0 }) * 0 + 9223372036854775807 }))" => 'test.pep:1:7  This result does not fit in an int.',
@@ -564,7 +564,6 @@ foreach ([
     'print(crypto.code(0))' => 'test.pep:1:7  The length of `crypto.code` can be 1 to 1000. This one is 0.',
     'print(crypto.code(8, "a"))' => 'test.pep:1:7  `crypto.code` chooses from the letters that it gets, and needs at least two.',
     'print(crypto.random(6, 1))' => 'test.pep:1:7  crypto.random needs the smaller number first.',
-    "let n = 1\nprint(crypto.random(-9223372036854775807, 9223372036854775807))" => 'test.pep:2:7  This result does not fit in an int.',
     "var a = [1]\nlet n = time.now()\na.insert(5, n)" => 'test.pep:3:3  There is no place 5 in this list, whose `len` is 1.',
     "fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serve(\"127.0.0.1:1\", h, http.Settings { bodyLimit: -1 })?" => 'test.pep:2:1  The bodyLimit of a server can be 0 to 104857600 bytes, which is 100 MB. This one is -1.',
     "fn h(r: http.Request): http.Response { http.text(\"\") }\nhttp.serve(\"127.0.0.1:1\", h, http.Settings { stopLimit: 0 })?" => 'test.pep:2:1  The stopLimit of a server can be 1 to 3600 seconds. This one is 0.',
@@ -576,3 +575,26 @@ same('a mistake with the library in another file', ['', "times.pep:2:31  This re
     'main.pep' => "use \"times\"\nprint(times.show(9223372036854775807))",
     'times.pep' => "\npub fn show(year: int): int { time.from(time.Date { year: year }) }",
 ]) . ' && ' . realpath(__DIR__ . '/../../bin/pep') . ' run main.pep'));
+
+// What a round of review found at the edges: a name in JSON that is no UTF-8 and that nobody asked for, numbers by chance over more
+// than half of all there are, the earliest second, and a name of the library right after the dots of a range.
+modes('edges of json.read, crypto.random, time.date and a range', <<<'PEP'
+    struct User { name: string }
+    let bad = '{"name":"ok","' + ("ff".fromHex() ?? "") + '":1}'
+    let refused = User { name: "refused" }
+    let u: User = json.read(bad) catch { _ -> refused }
+    print("{json.valid(bad)} {u.name}")
+    var seen = 0
+    for _ in 0..200 {
+        let a = crypto.random(0, int.max)
+        let b = crypto.random(int.min, int.max)
+        let c = crypto.random(int.min, 0)
+        let d = crypto.random(-5, int.max - 6)
+        if a >= 0 && c <= 0 && d >= -5 && d <= int.max - 6 { seen += 1 }
+        if b < 0 { seen += 1000 }
+    }
+    print("{seen % 1000} {seen / 1000 > 50 && seen / 1000 < 150}")
+    print("{time.date(int.min).year} {time.date(-1).year} {time.date(-86400).day} {time.date(-86401).day} {time.date(0).day} {time.date(86399).day} {time.date(int.max).year}")
+    for i in 0..crypto.random(1, 1) { print(i) }
+    print((0..int.min + 3 - int.min).len)
+    PEP, "false refused\n200 true\n-292277022657 1969 31 30 1 1 292277026596\n0\n3\n");

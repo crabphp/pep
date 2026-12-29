@@ -298,12 +298,22 @@ final class Constants
 
         if (!isset($this->larger[$name->name])) {
             // It says what is wrong with this one, or knows a name with a `T` in it for one of the four.
-            $type = ($this->type)($name);
+            $type = ($this->type)($this->withoutNames($name));
             if (in_array($type, [Type::int(), Type::float(), Type::bool(), Type::string()], true)) {
                 return $type;
             }
         }
         throw new Problem($written->position, self::WHAT . ' Let a function give any other value.');
+    }
+
+    /** The same with what each other name of a type stands for, also in its `< >`: the checker does not know these names yet. */
+    private function withoutNames(TypeName $name): TypeName
+    {
+        for ($i = 0; isset($this->types[$name->name]) && !$name->isMaybe && $name->of === [] && $i < 100; $i++) {
+            $name = $this->types[$name->name];
+        }
+
+        return $name->of === [] ? $name : new TypeName($name->position, $name->name, array_map($this->withoutNames(...), $name->of), $name->isMaybe, $name->result, $name->fails);
     }
 
     /** What cannot be worked out before the program runs, or would not be free where it is used. */

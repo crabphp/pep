@@ -76,7 +76,8 @@ fn @time_nanoseconds(clock: int): int {
 fn time.date(seconds: int): time.Date {
     // Rounded down, also before 1970.
     let second = (seconds % 86400 + 86400) % 86400
-    let days = (seconds - second) / 86400
+    // Not `(seconds - second) / 86400`, which the earliest second of all does not fit in.
+    let days = seconds / 86400 - if seconds % 86400 < 0 { 1 } else { 0 }
     // In years that start in March, so that the day that comes and goes is the last one. 400 of them have 146097 days.
     let all = days + 719468
     let inEra = (all % 146097 + 146097) % 146097

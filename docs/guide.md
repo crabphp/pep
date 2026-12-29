@@ -1073,7 +1073,7 @@ fn move(from: int, to: int, amount: int) fails Short, mysql.Duplicate {
 
 ## Tests
 
-`pep test <file>` runs the tests in a file and not the script, and `pep run` leaves them out.
+`pep test <file>` runs the tests in a file and not the script, and `pep run` leaves them out. A test that does not end within two minutes is ended and has failed; `PEP_TEST_SECONDS=600 pep test` gives each one more.
 
 ```pep
 fn add(a: int, b: int): int { a + b }
