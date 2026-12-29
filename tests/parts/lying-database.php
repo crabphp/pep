@@ -83,9 +83,11 @@ $wrong = "The database sent something that is not in the protocol of MySQL.\n";
 $right = "\0\0{$id}{$at}" . $text('crab');
 same('rows that are right', ["5 2026-12-27 00:00:00 crab\n5 2026-12-27 00:00:00 none\n", '', 0, true], $told($rows($right, "\0\x10{$id}{$at}", $end)));
 foreach ([
-    'an error of two bytes' => [[[$hello], [$ok], ["\xFF\x28"]], "MySQL: an error without a word\n"],
+    'an error of two bytes' => [[[$hello], [$ok], ["\xFF\x28"]], $wrong],
+    'an error of three bytes' => [[[$hello], [$ok], ["\xFF\x28\4"]], "MySQL: an error without a word\n"],
     'an error without a state' => [[[$hello], [$ok], ["\xFF\x28\4No"]], "MySQL: No\n"],
-    'an error in place of a row' => [$rows($right, "\xFF"), "MySQL: an error without a word\n"],
+    'an error in place of a row' => [$rows($right, "\xFF\x28\4"), "MySQL: an error without a word\n"],
+    'an error of one byte in place of a row' => [$rows($right, "\xFF"), $wrong],
     'an error first of all' => [[["\xFF\x10\4Too many connections"]], "MySQL: Too many connections\n"],
     'a text that is longer than its row' => [$rows("\0\0{$id}{$at}\x20crab", $end), $wrong],
     'a text of less than nothing' => [$rows("\0\0{$id}{$at}\xFE" . str_repeat("\xFF", 8), $end), $wrong],
@@ -116,6 +118,8 @@ foreach ([
 }
 foreach ([
     'what a statement changed is cut off' => [[[$hello], [$ok], [$prepared], ["\0\1"]], ['', $wrong, 1, true]],
+    // Its number is not read out of the length of what comes after it, which is 1062 here.
+    'an error without a number before more' => [[[$hello], [$ok], [$prepared], ["\xFF", str_repeat('a', 1062)]], ['', $wrong, 1, true]],
     'a duplicate without a word' => [[[$hello], [$ok], [$prepared], ["\xFF" . pack('v', 1062)]], ["-1 23\n", '', 0, true]],
 ] as $name => [$answers, $expected]) {
     same($name, $expected, $told($answers, 'run'));

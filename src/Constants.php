@@ -298,7 +298,16 @@ final class Constants
 
         if (!isset($this->larger[$name->name])) {
             // It says what is wrong with this one, or knows a name with a `T` in it for one of the four.
-            $type = ($this->type)($this->withoutNames($name));
+            $asked = $this->withoutNames($name);
+            try {
+                $type = ($this->type)($asked);
+            } catch (Problem $problem) {
+                // What is wrong in another declaration, which a name with a `T` leads to, is said there, and may only be that the checker does not know its names yet.
+                if (self::isIn($problem->position, $asked)) {
+                    throw $problem;
+                }
+                $type = null;
+            }
             if (in_array($type, [Type::int(), Type::float(), Type::bool(), Type::string()], true)) {
                 return $type;
             }
@@ -316,6 +325,16 @@ final class Constants
         }
 
         return new TypeName($name->position, $name->name, array_map($this->withoutNames(...), $name->of), $isMaybe, $name->result === null ? null : $this->withoutNames($name->result), []);
+    }
+
+    /** Whether a place is that of a part of this type as it is written. */
+    private static function isIn(Position $position, TypeName $name): bool
+    {
+        if ($position == $name->position) {
+            return true;
+        }
+
+        return array_any([...$name->of, ...($name->result === null ? [] : [$name->result])], static fn(TypeName $part): bool => self::isIn($position, $part));
     }
 
     /** What cannot be worked out before the program runs, or would not be free where it is used. */

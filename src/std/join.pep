@@ -41,7 +41,7 @@ fn shared.join(name: string) { // ASYNC: @async_finish()
         }
         // fstat: how many names it has is at 16, whose it is at 28, its size at 48.
         @call(5, opened, about, 0)
-        if @load(about + 24) / 4294967296 != user { @stop(@place(@word("")), @word("`{path}` belongs to another user of this machine, so shared.join does not use it. Give another name.")) }
+        if @and(@load(about + 28), 4294967295) != user { @stop(@place(@word("")), @word("`{path}` belongs to another user of this machine, so shared.join does not use it. Give another name.")) }
         // flock: alone, without waiting. Then nobody else is there.
         if @call(73, opened, 6, 0) == 0 { @shared_make(page, opened) }
         while @call(73, opened, 1, 0) == -4 { }
@@ -90,8 +90,9 @@ fn @shared_make(page: int, opened: int) {
     @copy(head + 48, page + 248, 16)
     // ftruncate and pwrite64
     @call(77, opened, 0, 0)
-    @call(77, opened, 4096 + @load(page + 48), 0)
-    @syscall(18, opened, head, 64, 0, 0, 0)
+    // Without its size or its first words the file would stay empty, and everybody would wait for the one who fills it.
+    let made = @call(77, opened, 4096 + @load(page + 48), 0)
+    if made < 0 || @syscall(18, opened, head, 64, 0, 0, 0) != 64 { @stop(@place(@word("")), @word("shared.join cannot make its file of {4096 + @load(page + 48)} bytes" + (if made < 0 { ": Linux error {-made}." } else { "." }))) }
 }
 
 // The end of the program. One of its workers is not the one that has joined.

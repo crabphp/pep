@@ -709,7 +709,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
             @http_resume(s, task, 1)
         }
         if @load(s + 184) != 0 { @http_rest_task(s) }
-        if @load(s + 96) == 1 && @http_is_over(s) {
+        if @load(s + 96) == 1 && @http_is_over(s) { // BODIES: @bodies_stop(s)
             if @load(s + 128) != 0 { @http_write_log(s) }
             return
         }
@@ -1997,7 +1997,10 @@ fn @http_respond(s: int, response: http.Response, isHead: bool): bool {
     var status = response.status
     let body = @word(response.body)
     var size = @load(body + 8)
-    if @load(s + 48) + size > 4000000000 { return @http_wrong("This response is too large.") }
+    // The head counts too: one text can be the value of many headers.
+    var head = response.type.len + 1024
+    for header in response.headers { head += header.name.len + header.value.len + 4 }
+    if @load(s + 48) + size + head > 4000000000 { return @http_wrong("This response is too large.") }
     // FILES: let file = if size == 0 { @files_place(response.file) } else { 0 }
     // FILES: if file > 0 && status == 200 { status = @files_range(file, response, isHead) }
     // FILES: if file > 0 { size = @load(file + 40) }

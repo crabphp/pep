@@ -1289,7 +1289,7 @@ same('comments with a `?` in them, and large whole decimals', ["3 12000000000000
     PEP));
 // Parts of a second and a time of many hours are four bytes, and what stands after them in the row is not theirs: a negative number there
 // once made them wrong. And comments of each kind between the names and `values`.
-same('times before a negative number, and comments before `values`', ["dt=2026-01-02 03:04:05.123456 n=-1 t=25:04:05 -838:59:59\n40\n", '', 0], program(<<<'PEP'
+same('times before a negative number, and comments before `values`', ["dt=2026-01-02 03:04:05.123456 n=-1 t=25:04:05 -838:59:59\n40\n280241\n", '', 0], program(<<<'PEP'
     struct Row { dt: string, n: int }
     struct RowT { t: string, n: int }
     struct Vc { id: int, v: int }
@@ -1297,7 +1297,7 @@ same('times before a negative number, and comments before `values`', ["dt=2026-0
     let r2: RowT = mysql.one("select cast('25:04:05' as time) as t, -1 as n")?
     let r3: RowT = mysql.one("select cast('-838:59:59' as time) as t, -1 as n")?
     print("dt={r.dt} n={r.n} t={r2.t} {r3.t}")
-    mysql.run("drop table if exists pep_review")
+    mysql.run("drop table if exists pep_review, pep_parts")
     mysql.run("create table pep_review (id int, v int)")
     mysql.run("insert into pep_review (id, v) /* a /* b */ values ?", [Vc { id: 1, v: 2 }])?
     mysql.run("insert into pep_review (id, v)\n-- line ) comment\nvalues ?", [Vc { id: 2, v: 3 }])?
@@ -1305,7 +1305,23 @@ same('times before a negative number, and comments before `values`', ["dt=2026-0
     mysql.run("insert into pep_review (`id`, `v`) values ?", [Vc { id: 4, v: 5 }])?
     let n: int = mysql.one("select sum(id * v) from pep_review")?
     print(n)
-    mysql.run("drop table if exists pep_review")
+    // Comments in the list of the columns and after the word, and a partition, which names no columns. Also where only the program that runs sees the statement.
+    mysql.run("create table pep_parts (id int primary key, v int) partition by range (id) (partition p0 values less than (100), partition p1 values less than maxvalue)")
+    mysql.run("insert into pep_review (id /* note */, v) values ?", [Vc { id: 10, v: 1 }])?
+    mysql.run("insert into pep_review (id, /* a, b */ v) values ?", [Vc { id: 20, v: 1 }])?
+    mysql.run("insert into pep_review (id /* ( */, v) values ?", [Vc { id: 30, v: 1 }])?
+    mysql.run("insert into pep_review (id -- a, b\n, v) values ?", [Vc { id: 40, v: 1 }])?
+    mysql.run("insert into pep_review (id /* , */, v) values ?", [[50, 1]])?
+    mysql.run("insert into pep_review (v, id) values /* c */ ?", [Vc { id: 60, v: 1 }])?
+    mysql.run("insert into pep_parts partition (p0) values ?", [[2, 20]])?
+    mysql.run("insert into pep_parts partition (p0) (v, id) values ?", [Vc { id: 7, v: 3 }])?
+    let later: mysql.Sql = "insert into pep_review (`v`, pep_review.id /* x, ( */ ) values # c\n ?"
+    mysql.run(later, [Vc { id: 70, v: 1 }])?
+    let part: mysql.Sql = "insert into pep_parts partition (p0) values ?"
+    mysql.run(part, [[9, 20]])?
+    let more: int = mysql.one("select (select sum(id * v) from pep_review where id >= 10) * 1000 + (select sum(id * v) from pep_parts)")?
+    print(more)
+    mysql.run("drop table if exists pep_review, pep_parts")
     PEP));
 foreach (['cast(9223372036854775808 as decimal(20, 0))', 'cast(1.5 as decimal(5, 1))'] as $value) {
     same("a decimal that no int holds: {$value}", ['', "test.pep:2:14  The column `{$value}` is a decimal that is no whole number, or too large.\n", 1], program("let n: int = mysql.one(\"select {$value}\")?"));

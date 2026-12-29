@@ -1879,6 +1879,12 @@ final class Parser
             if ($this->at(TokenKind::Colon) && $value instanceof Name) {
                 throw new Problem($value->position, 'A call has only values, in the order of the parameters. Remove the names.');
             }
+            // `u->name`, as PHP has it: a name on both sides and no space between.
+            $field = $this->tokens[$this->index + 1] ?? null;
+            if ($this->at(TokenKind::Arrow) && $value instanceof Name && $field?->kind === TokenKind::Name && $this->current()->position->line === $value->position->line
+                && $this->current()->position->column === $value->position->column + strlen($value->name) && $field->position->column === $this->current()->position->column + 2) {
+                throw new Problem($this->current()->position, 'A field or a method comes after a `.`.', "{$value->name}.{$field->text}");
+            }
             if ($this->at(TokenKind::Arrow) && $this->current()->position->line === $open->position->line) {
                 throw new Problem($this->current()->position, ...Habits::FUNCTION);
             }

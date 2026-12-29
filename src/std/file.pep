@@ -88,7 +88,7 @@ fn file.replace(path: string, text: string, mode: string = "") fails file.Proble
     let about = @scratch(144)
     let isThere = @file_call(4, target, about, 0) == 0
     if isThere && @load_byte(about + 25) / 16 == 4 { fail file.Problem { path: path, problem: @file_problem(-21) } }
-    let rights = if mode != "" { @file_mode(mode) } else if isThere { @load(about + 24) % 512 } else { -1 }
+    let rights = if mode != "" { @file_mode(mode) } else if isThere { @and(@load(about + 24), 511) } else { -1 }
     let random = @scratch(8)
     // getrandom
     @syscall(318, random, 8, 0, 0, 0, 0)
@@ -189,7 +189,7 @@ fn file.mode(path: string): string fails file.Problem {
     let about = @scratch(144)
     let problem = @file_call(4, path, about, 0)
     if problem < 0 { fail file.Problem { path: path, problem: @file_problem(problem) } }
-    (@load(about + 24) % 4096).toString(8).padLeft(3, "0")
+    @and(@load(about + 24), 4095).toString(8).padLeft(3, "0")
 }
 
 fn file.setMode(path: string, mode: string) fails file.Problem {

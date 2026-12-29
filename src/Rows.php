@@ -15,7 +15,8 @@ final class Rows
     /** Whether a text of a program has something of this in it, for Library. */
     public static function isIn(string $text): bool
     {
-        return preg_match('/\bvalues?\s*\?/i', $text) === 1;
+        // With the comments that may stand between the two: the text is looked at as it is written.
+        return preg_match('/\bvalues?(?:\s|\/\*.*?\*\/|--\s[^\n]*|#[^\n]*)*\?/is', $text) === 1;
     }
 
     /** All of a statement without its comments and what is in quotes, or null when a part of it is only known while running. */
@@ -40,11 +41,12 @@ final class Rows
     /** @return ?list<string> The columns that the rows go into, or null when the statement does not name them. */
     public static function columns(string $sql): ?array
     {
-        if (preg_match('/\(([^()]*)\)\s*values?\s*\?/i', $sql, $found) !== 1) {
+        // `partition (p0)` names no columns.
+        if (preg_match('/(\bpartition\s*)?\(([^()]*)\)\s*values?\s*\?/i', $sql, $found) !== 1 || $found[1] !== '') {
             return null;
         }
 
-        return array_map(static fn(string $name): string => trim((string) preg_replace('/^.*\./s', '', trim($name)), " \n\r\t`"), explode(',', $found[1]));
+        return array_map(static fn(string $name): string => trim((string) preg_replace('/^.*\./s', '', trim($name)), " \n\r\t`"), explode(',', $found[2]));
     }
 
     /** Whether the values of a statement that is only known while running can have rows at this place. */

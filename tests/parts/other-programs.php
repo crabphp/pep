@@ -89,6 +89,12 @@ same('environment', ["outside other -\ninside other new=1\n", '', 0], program(<<
     print(program.run("sh", show)?.output.trim())
     print(program.run("sh", show, "", ["PEP_RUN": "inside", "PEP_NEW": "new=1"])?.output.trim())
     PEP));
+// What is thrown away is not copied first, into memory that may not have the room.
+same('too much, with little memory left', ["it printed more than 10000000 bytes, and was stopped 260000000\n", '', 0], program(<<<'PEP'
+    let pad = "a".repeat(260000000)
+    let said = (program.run("head", ["-c", "20000000", "/dev/zero"], "", [], 10000000) catch { program.Problem { problem } -> program.Result { status: -1, output: problem, errors: "" } }).output
+    print("{said} {pad.len}")
+    PEP));
 same('limit', ["1000\nit printed more than 999 bytes, and was stopped\nit printed more than 5 bytes, and was stopped\n0\n", '', 0], program(<<<'PEP'
     fn run(limit: int, command: string): string {
         "{(program.run("sh", ["-c", command], "", [], limit) catch { program.Problem { problem } -> return problem }).output.len}"

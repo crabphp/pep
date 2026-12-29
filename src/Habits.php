@@ -136,8 +136,16 @@ final class Habits
      *
      * @param list<Expression> $arguments
      */
-    public static function call(string $name, array $arguments, Position $position): ?Problem
+    public static function call(string $name, array $arguments, Position $position, ?Type $first = null): ?Problem
     {
+        // A text may be no number, and then there is nothing: other languages give 0.
+        $method = self::CALLS_OF_NUMBERS[strtolower($name)] ?? null;
+        if ($first === Type::string() && ($method === 'toInt' || $method === 'toFloat') && strtolower($name) !== 'trunc') {
+            return new Problem($position, "Pep has no function `{$name}`. It is a method of the value, and gives nothing for a text that is no number.", self::calculated($arguments[0]) . ".{$method}() ?? " . ($method === 'toInt' ? '0' : '0.0'));
+        }
+        if ($first !== null && in_array($name, ['var_dump', 'print_r'], true) && !$first->isNumber() && $first !== Type::string() && $first !== Type::bool()) {
+            return new Problem($position, "There is no function `{$name}`. `print` takes a text, a number or a bool, and `json.write` makes a text of all else.", 'print(json.write(' . self::text($arguments[0]) . '))');
+        }
         // Of one value they are about a list: `max(l)`. With more, and for all else that calculates, about numbers.
         $ofList = count($arguments) === 1 && preg_match('/^(?:math\.)?(min|max)$/i', $name, $found) === 1 ? strtolower($found[1]) : null;
         $habit = $ofList === null ? self::ofNumbers($name, array_map(self::calculated(...), $arguments)) : null;

@@ -397,6 +397,8 @@ fn @mysql_packet(c: int): int {
     @store(c + 40, @load(c + 40) + 4 + length)
     @store(c + 80, length)
     @store(c + 128, head + 4 + length)
+    // An error has a number of two bytes: who asks for it reads them.
+    if length < 3 && @load_byte(head + 4) == 255 { @mysql_wrong(c) }
     head + 4
 }
 

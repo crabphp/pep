@@ -493,6 +493,23 @@ foreach (['1.1', '1.0'] as $version) {
 }
 same('it says so', 3, $lines($log, 'The time to stop is over, and not all requests were finished.'));
 
+// Bodies that went into files: one that was still on its way, and one of a request that was not finished. Nobody else would delete them.
+mkdir("{$directory}/left");
+put(strtr(<<<'PEP'
+    http.serve("127.0.0.1:PORT", fn(request) {
+        time.sleep(5)
+        http.text("ok")
+    }, http.Settings { bodyLimit: 10000000, stopLimit: 1, folder: http.Folder { path: "FOLDER", fileLimit: 10000000, from: 1000 } })?
+    PEP, ['PORT' => (string) $port, 'FOLDER' => "{$directory}/left"]), $file);
+$server = $start($file, $log);
+fwrite($coming = stream_socket_client("tcp://127.0.0.1:{$port}"), "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 2000000\r\n\r\n" . str_repeat('x', 100_000));
+fwrite($waiting = stream_socket_client("tcp://127.0.0.1:{$port}"), "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 50000\r\n\r\n" . str_repeat('y', 50_000));
+usleep(200_000);
+$there = count(glob("{$directory}/left/.pep-*") ?: []);
+proc_terminate($server);
+$ends($server);
+same('the limit leaves no file of a body behind', [2, []], [$there, array_values(array_diff(scandir("{$directory}/left") ?: [], ['.', '..']))]);
+
 // The second signal, on its own workers and on those of a new version.
 put($of('one'), $file);
 foreach (['itself' => false, 'a new version' => true] as $name => $isNew) {

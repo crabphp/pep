@@ -569,6 +569,18 @@ fn @bodies_left(s: int, socket: int) {
     @bodies_unmap(s, b)
 }
 
+// The worker ends. When the time to stop ran out, bodies are still on their way and requests still at work, and nobody else would delete their files.
+fn @bodies_stop(s: int) {
+    if @get(27) == 0 { return }
+    for socket in 0..@load(s + 80) + 1 { @bodies_left(s, socket) }
+    for i in 0..@get(43) {
+        let task = @load(@get(42) + i * 8)
+        if @load(task + 88) == 0 || @load(task + 440) == 0 || @load(task + 464) != s { continue }
+        @bodies_drop(s, @load(task + 440))
+        @store(task + 440, 0)
+    }
+}
+
 // Deletes the files that are still there under their names, and closes all.
 fn @bodies_drop(s: int, files: int) {
     if files == 0 { return }

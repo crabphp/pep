@@ -56,7 +56,8 @@ fn @options_read<T>(args: list<string>, use: string, about: string): program.Opt
         let equals = word.indexOf("=")
         let name = word.slice(0, equals ?? word.len)
         let isNot = name.startsWith("--no-") && !names.contains(name)
-        let i = names.indexOf(if isNot { "--" + name.slice(5) } else { name }) ?? -1
+        // An option of one letter has one `-`, and `--no-v` belongs to `-v`.
+        let i = names.indexOf(if isNot { (if name.len == 6 { "-" } else { "--" }) + name.slice(5) } else { name }) ?? -1
         if i < 0 || (isNot && !fields[i][1].startsWith("b")) {
             if name == "--help" || name == "-h" {
                 help = true

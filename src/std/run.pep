@@ -252,6 +252,13 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
             status = @run_status(id, 0)
         }
     }
+    // What is thrown away is not copied first: there may be no room for it, and that would be said in place of this.
+    if !isAll || isLate {
+        @call(11, output, room, 0)
+        @call(11, errors, room, 0)
+        if !isAll { fail program.Problem { command: name, problem: "it printed more than {limit} bytes, and was stopped" } }
+        fail program.Problem { command: name, problem: "it still ran after {seconds} " + (if seconds == 1 { "second" } else { "seconds" }) + ", and was stopped" }
+    }
     // A mistake ends this here, and in a server only this request: then these two would stay for ever.
     if @load(lengths) + @load(lengths + 8) + 1024 > @get(48) - @get(0) {
         @call(11, output, room, 0)
@@ -261,8 +268,6 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
     let result = program.Result { status, output: @value(@copied_text(output, @load(lengths))), errors: @value(@copied_text(errors, @load(lengths + 8))) }
     @call(11, output, room, 0)
     @call(11, errors, room, 0)
-    if !isAll { fail program.Problem { command: name, problem: "it printed more than {limit} bytes, and was stopped" } }
-    if isLate { fail program.Problem { command: name, problem: "it still ran after {seconds} " + (if seconds == 1 { "second" } else { "seconds" }) + ", and was stopped" } }
     result
 }
 

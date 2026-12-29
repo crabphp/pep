@@ -132,6 +132,21 @@ foreach ([
     "struct A<T> { x: A<int>, v: T }\nprint(1)" => [[1, 8, '`A` contains itself, without end. Put it in a list, or let it be missing with `?`.', 'list<A<T>>']],
     "struct A { x: B }\nstruct B { y: C }\nstruct C { y: B }" => [[2, 8, '`B` contains itself, without end. Put it in a list, or let it be missing with `?`.', 'list<B>'], [3, 8, '`C` contains itself, without end. Put it in a list, or let it be missing with `?`.', 'list<C>']],
     "const x = nope\nlet t = async.start(fn() { 1 })\nprint(async.wait(t))" => [[1, 11, 'There is nothing called `nope`.', null]],
+    // A name with a `T` that leads to other names: what the checker does not know of those yet is not a mistake in them.
+    "error E1\ntype Errs = E1\ntype Pair<T> = fn(T): int fails Errs\nconst x: Pair<string> = 5" => [[4, 10, 'A constant is an `int`, a `float`, a `bool` or a `string`. Let a function give any other value.', null]],
+    "type MyInt = int\ntype Pair<T> = fn(T): MyInt\nconst x: Pair<string> = 5" => [[3, 10, 'A constant is an `int`, a `float`, a `bool` or a `string`. Let a function give any other value.', null]],
+    "const x: Array<int> = 5" => [[1, 10, 'There is no type `Array`.', 'list<int>']],
+    // What somebody writes who comes from PHP, JavaScript or Python: what is proposed can be written as it is.
+    "struct U { name: string }\nlet u = U { name: \"a\" }\nprint(u->name)" => [[3, 8, 'A field or a method comes after a `.`.', 'u.name']],
+    "let m = [\"a\" => 1, \"b\" => 2]\nprint(m.len)" => [[1, 14, 'A map has a `:` between a key and its value.', '["a": 1]']],
+    "let m = [\"a\": 1]\nforeach (m as k => v) {\n    print(k)\n}" => [[2, 17, 'Pep has no `foreach`.', 'for key, value in items {']],
+    "fn f(m: dict<string, int>): int { m.len }\nprint(f([\"a\": 1]))" => [[1, 9, 'There is no type `dict`.', 'map<string, int>']],
+    "struct B<T> { v: T }\nfn f(b: B<int, int>): int { 1 }\nprint(f(B { v: 1 }))" => [[2, 9, '`B` takes 1 type in `< >`, and got 2.', 'B<int>']],
+    "let x = [1, 2]\nvar_dump(x)" => [[2, 1, 'There is no function `var_dump`. `print` takes a text, a number or a bool, and `json.write` makes a text of all else.', 'print(json.write(x))']],
+    "print_r(\"a\")" => [[1, 1, 'There is no function `print_r`.', 'print("a")']],
+    "let s = \"42\"\nprint(intval(s))" => [[2, 7, 'Pep has no function `intval`. It is a method of the value, and gives nothing for a text that is no number.', 's.toInt() ?? 0']],
+    "let f = parseFloat(\"3.14\")\nprint(f)" => [[1, 9, 'Pep has no function `parseFloat`. It is a method of the value, and gives nothing for a text that is no number.', '"3.14".toFloat() ?? 0.0']],
+    "print(intval(3.7))" => [[1, 7, 'Pep has no function `intval`. It is a method of the value.', '3.7.toInt()']],
     "struct B<T> { v: T }\nconst x: B<int> = 5" => [[2, 10, 'A constant is an `int`, a `float`, a `bool` or a `string`. Let a function give any other value.', null]],
     'struct A { b: B }
 struct B { a: A }' => [[1, 8, '`A` contains itself, without end. Put it in a list, or let it be missing with `?`.', 'list<A>'], [2, 8, '`B` contains itself, without end. Put it in a list, or let it be missing with `?`.', 'list<B>']],

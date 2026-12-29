@@ -724,7 +724,15 @@ class Checker
         }
         if ($name->of !== []) {
             if ($name->name !== 'list' || count($name->of) !== 1) {
-                throw new Problem($name->position, $name->name === 'list' ? 'A list has one type in `< >`.' : "`{$name->name}` takes no type in `< >`.");
+                // What other languages call a list or a map.
+                $inside = implode(', ', array_map(static fn(TypeName $one): string => $one->written(), $name->of));
+                $write = match (true) {
+                    isset($this->structs[$name->name]) || isset($this->given[$name->name]) => null,
+                    count($name->of) === 1 && in_array(strtolower($name->name), ['array', 'vec', 'vector', 'arraylist', 'set'], true) => "list<{$inside}>",
+                    count($name->of) === 2 && in_array(strtolower($name->name), ['dict', 'hash', 'hashmap', 'record', 'array', 'dictionary'], true) => "map<{$inside}>",
+                    default => null,
+                };
+                throw new Problem($name->position, $name->name === 'list' ? 'A list has one type in `< >`.' : ($write === null ? "`{$name->name}` takes no type in `< >`." : "There is no type `{$name->name}`."), $write);
             }
             return Type::list($this->type($name->of[0]));
         }
@@ -3685,7 +3693,17 @@ class Checker
         }
         if ($signature === null) {
             $elsewhere = $this->elsewhere($node->function, $node->position);
-            throw ($elsewhere === null ? Habits::call($node->function, $node->arguments, $node->position) : null) ?? new Problem($node->position, "There is no function `{$node->function}`.", $elsewhere, isset($this->broken[$node->function]));
+            // What the first value is says which way of writing it is right here.
+            $first = null;
+            if ($elsewhere === null && count($node->arguments) === 1) {
+                $problems = $this->problems;
+                try {
+                    $first = $this->value($node->arguments[0]);
+                } catch (Problem) {
+                }
+                $this->problems = $problems;
+            }
+            throw ($elsewhere === null ? Habits::call($node->function, $node->arguments, $node->position, $first) : null) ?? new Problem($node->position, "There is no function `{$node->function}`.", $elsewhere, isset($this->broken[$node->function]));
         }
         if ($node->function === 'mysql.each') {
             return $this->each($node, $isHandled);

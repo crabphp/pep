@@ -111,6 +111,14 @@ foreach ([
 ] as [$args, $expected]) {
     same('x ' . implode(' ', $args), $expected, execute(["{$directory}/x", ...$args]));
 }
+// An option of one letter has one `-`, and its `--no-` is what the usage says.
+same('--no- of one letter', ["x [--no-v] [--no-long] | false true | true false | There is no --no-w.\n", '', 0], program(<<<'PEP'
+    struct Both { v: bool = true, long: bool = true }
+    let a: program.Options<Both> = program.readOptions(["--no-v"], "x")
+    let b: program.Options<Both> = program.readOptions(["--no-long", "-v"], "x")
+    let c: program.Options<Both> = program.readOptions(["--no-w"], "x")
+    print("{a.usage} {a.problems.join(";")}| {a.value.v} {a.value.long} | {b.value.v} {b.value.long} | {c.problems.join(";")}")
+    PEP));
 same('wrongUse gives any value', ['', "No.\nUsage: x\n", 2], program("fn f(n: int?): int { n ?? program.wrongUse(\"No.\", \"x\") }\nprint(f(none))"));
 
 modes('options and memory', <<<'PEP'

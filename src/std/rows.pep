@@ -220,42 +220,51 @@ fn @mysql_places(sql: int, place: int, about: int, list: int): int {
 
 // The names in the parentheses before the word `values`, as a list, or 0 when there are none.
 fn @mysql_columns(sql: int, place: int): int {
-    let from = sql + 16
-    // The last `)` before the `?` that has only the word, spaces and comments after it. From the start, as @mysql_find_in reads it:
-    // where a comment or a text in quotes ends is not seen from behind.
-    var end = -1
+    // A copy with spaces for its comments and a `'` for what is in quotes, as @mysql_find_in reads them: where one ends is not seen from behind,
+    // and a comma or a `(` in one is no part of the list.
+    let text = sql + 16
+    let from = @scratch(place + 8)
     var at = 0
     while at < place {
-        let byte = @load_byte(from + at)
-        let next = if at + 1 < place { @load_byte(from + at + 1) } else { 0 }
-        if byte == 35 || (byte == 45 && next == 45 && (at + 2 == place || @load_byte(from + at + 2) <= 32)) {
-            at += @find_byte(from + at, 10, place - at)
-            continue
+        let byte = @load_byte(text + at)
+        let next = if at + 1 < place { @load_byte(text + at + 1) } else { 0 }
+        var after = at + 1
+        var fill = byte
+        if byte == 35 || (byte == 45 && next == 45 && (at + 2 == place || @load_byte(text + at + 2) <= 32)) {
+            after = at + @find_byte(text + at, 10, place - at)
+            fill = 32
+        } else if byte == 47 && next == 42 {
+            after = at + 3
+            while after < place && !(@load_byte(text + after) == 47 && @load_byte(text + after - 1) == 42) { after += 1 }
+            after += 1
+            fill = 32
+        } else if byte == 34 || byte == 39 {
+            while after < place && @load_byte(text + after) != byte { after += if @load_byte(text + after) == 92 { 2 } else { 1 } }
+            after += 1
+            fill = 39
+        } else if byte == 96 {
+            while after < place && @load_byte(text + after) != 96 { after += 1 }
+            after += 1
+            fill = 0
         }
-        if byte == 47 && next == 42 {
-            at += 3
-            while at < place && !(@load_byte(from + at) == 47 && @load_byte(from + at - 1) == 42) { at += 1 }
-            at += 1
-            continue
-        }
-        if byte == 34 || byte == 39 || byte == 96 {
-            at += 1
-            while at < place && @load_byte(from + at) != byte { at += if byte != 96 && @load_byte(from + at) == 92 { 2 } else { 1 } }
-            end = -1
-        } else if byte == 41 {
-            end = at
-        } else if byte > 32 && !@mysql_is_letter(byte) {
-            end = -1
-        }
-        at += 1
+        if after > place || after <= at { after = place }
+        for i in at..after { @store_byte(from + i, if fill == 0 { @load_byte(text + i) } else { fill }) }
+        at = after
     }
-    if end < 0 { return 0 }
+    // The `)` before the `?` that has only the word and spaces after it.
+    var end = place - 1
+    while end >= 0 && (@load_byte(from + end) <= 32 || @mysql_is_letter(@load_byte(from + end))) { end -= 1 }
+    if end < 0 || @load_byte(from + end) != 41 { return 0 }
     at = end
     var count = 1
     while at >= 0 && @load_byte(from + at) != 40 {
         if @load_byte(from + at) == 44 { count += 1 }
         at -= 1
     }
+    // `partition (p0)` names no columns.
+    var word = at
+    while word > 0 && @load_byte(from + word - 1) <= 32 { word -= 1 }
+    if word >= 9 && @mysql_is_word(from + word - 9, 9, @word("partition")) && (word == 9 || !@mysql_is_letter(@load_byte(from + word - 10))) { return 0 }
     let names = @scratch(16 + count * 8)
     @store(names, 0)
     @store(names + 8, count)
