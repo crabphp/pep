@@ -158,8 +158,8 @@ foreach ([
     'test.start("../../admin.pep")' => "{$place}:1:23  There is no script `../../admin.pep`. It is looked for in the folder of this file and in those above it.\n",
     'test.start("wor" + "ker.pep")' => "{$place}:1:29  The script is compiled along with this test, so its name has to stand here as a text, or as a `const`.\nWrite: \"worker.pep\"\n",
     'let f = test.start f("worker.pep", [], [], "")' => "{$place}:1:31  Which script this is was not known when the test was compiled. Write its name in the call of `test.run` or `test.start`.\n",
-    'test.kill(test.Process { id: 1, files: [] })' => "{$place}:1:37  Only the library sets `id` of `test.Process`, and the running program trusts what is in it. Leave it out.\n",
-    'test.stop(test.Process { id: -1, files: [] })' => "{$place}:1:37  Only the library sets `id` of `test.Process`, and the running program trusts what is in it. Leave it out.\n",
+    'test.kill(test.Process { id: 1, files: [] })' => "{$place}:1:22  Only `test.start` makes a `test.Process`.\nWrite: test.start(\"script.pep\")\n",
+    'test.stop(test.Process { id: -1, files: [] })' => "{$place}:1:22  Only `test.start` makes a `test.Process`.\nWrite: test.start(\"script.pep\")\n",
     'test.start("worker.pep", [[0].fromBytes()])' => "{$place}:1:12  The script did not run: there is a byte 0 in an argument or in `env`, or a name in `env` is empty or has a `=`.\n",
 ] as $source => $message) {
     file_put_contents($place, 'test "t" { ' . str_replace(' f(', "\nf(", $source) . ' }');

@@ -102,6 +102,9 @@ final class Routines
     {
         if ($hides) {
             $a->absolute('8B', Registers::RAX, Layout::TASK); // mov rax, [task]
+            // There is no task yet when Linux gives no memory for the very first one.
+            $a->emit('48 85 C0');                           // test rax, rax
+            $a->emit('74 0E');                              // jz over the next two
             $a->emit('48 83 B8 60 01 00 00 00');            // cmp qword [rax + 352], 0
             $a->jump('0F 85', $label);                      // jne
         }

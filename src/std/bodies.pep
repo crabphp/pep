@@ -454,13 +454,18 @@ fn @bodies_open(s: int, b: int) {
         }
         // fstat: how many names it has is at 16. Somebody who has just started may have been faster with the lock, and has deleted it.
         let about = @scratch(144)
-        if @call(73, opened, 6, 0) == 0 && @call(5, opened, about, 0) == 0 && @load(about + 16) > 0 {
+        let mut locked = -4
+        while locked == -4 { locked = @call(73, opened, 6, 0) }
+        let known = if locked == 0 { @call(5, opened, about, 0) } else { -1 }
+        if known == 0 && @load(about + 16) > 0 {
             @store(one, opened)
             @store(one + 8, 0)
             @store(files, count + 1)
             @store(b + 128, one)
             return
         }
+        // Linux did not say that somebody else took it away, so it is still there under its name, and would stay. unlink
+        if known != 0 { @call(87, path + 16, 0, 0) }
         @call(3, opened, 0, 0)
     }
     @store(b + 144, 500)

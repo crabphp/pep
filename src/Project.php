@@ -142,7 +142,7 @@ final class Project
     public function needInstalled(string $name, ?Position $position = null): void
     {
         $lock = "{$this->folder}/" . self::LOCK;
-        $this->isInstalled = $this->isInstalled || (is_file($lock) && file_get_contents($lock) === @file_get_contents("{$this->folder}/" . self::PACKAGES . '/' . self::LOCK));
+        $this->isInstalled = $this->isInstalled || (is_file($lock) && ($text = @file_get_contents($lock)) !== false && $text === @file_get_contents("{$this->folder}/" . self::PACKAGES . '/' . self::LOCK));
         if (!$this->isInstalled) {
             throw new NotInstalled(is_dir($this->folderOf($name))
                 ? 'The packages in `packages` are not those that `pep.lock` names. Run `pep install`.'

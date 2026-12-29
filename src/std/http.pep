@@ -559,7 +559,8 @@ fn @http_processors(memory: int): int {
 fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int, counts: int, number: int, workers: int): int {
     let parent = @call(39, 0, 0, 0)
     let id = @call(57, 0, 0, 0)
-    if id != 0 { return id }
+    // Below 0 is what Linux says when it has no process: then there is none, and never a number that `kill` would read as a group.
+    if id != 0 { return if id < 0 { 0 } else { id } }
     // The new process. It ends with the one that watches, which may have happened already.
     @call(157, 1, 15, 0)
     if @call(110, 0, 0, 0) != parent { @call(231, 1, 0, 0) }
@@ -659,6 +660,12 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
     if settings.log { @store(s + 120, @map_memory(4096)) }
     @http_name_bytes(s + 2048)
     let epoll = @call(291, 524288, 0, 0)
+    if epoll < 0 || signals < 0 {
+        // A worker that cannot hear of connections or of signals ends, and the one that watches starts another a moment later.
+        print("A worker cannot start: Linux gives it no file to wait with. Too many files may be open.")
+        @flush()
+        @call(231, 1, 0, 0)
+    }
     @store(s, epoll)
     @set(40, epoll)
     @set(41, @load(s + 56))

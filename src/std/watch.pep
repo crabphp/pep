@@ -27,11 +27,21 @@ fn @http_watch(listener: int, handle: int, settings: http.Settings, first: int) 
     @store(memory, 84483)
     @syscall(14, 0, memory, memory + 560, 8, 0, 0)
     let signals = @syscall(289, -1, memory, 8, 526336, 0, 0)
+    // Without it nothing could stop this server.
+    if signals < 0 { @stop(@place(@word("")), @word("The server cannot start: Linux gives it no file for its signals. Too many files may be open.")) }
     // Shared, so that each worker can tell how many connections the others have.
     let counts = @syscall(9, 0, count * 64, 3, 33, -1, 0)
     if counts < 0 { @no_memory() }
     @flush()
-    for i in 0..count { @store(memory + 1024 + i * 8, @http_worker(listener, handle, settings, memory, counts, i, count)) }
+    for i in 0..count {
+        let id = @http_worker(listener, handle, settings, memory, counts, i, count)
+        if id == 0 {
+            // Better none than fewer than asked for, which nobody would notice.
+            @http_tell_workers(memory, 9)
+            @stop(@place(@word("")), @word("The server cannot start: Linux gives it no process for a worker."))
+        }
+        @store(memory + 1024 + i * 8, id)
+    }
     // kill
     if first != 0 { @call(62, first, 10, 0) }
     while @load(memory + 528) == 0 || @http_has_others(memory) {
@@ -81,7 +91,7 @@ fn @http_has_others(memory: int): bool {
 fn @http_tell_workers(memory: int, signal: int) {
     for i in 0..@load(memory + 568) {
         let id = @load(memory + 1024 + i * 8)
-        if id != 0 { @call(62, id, signal, 0) }
+        if id > 1 { @call(62, id, signal, 0) }
     }
 }
 
@@ -105,7 +115,21 @@ fn @http_after_end(listener: int, handle: int, settings: http.Settings, memory: 
                 @store(memory, 0)
                 @store(memory + 8, 100000000)
                 @call(35, memory, 0, 0)
-                @store(place, @http_worker(listener, handle, settings, memory, counts, i, count))
+                let mut again = @http_worker(listener, handle, settings, memory, counts, i, count)
+                let mut tries = 0
+                // Linux may have no process just now. It waits for up to 5 seconds, and what came as a signal is still there afterwards.
+                while again == 0 && tries < 50 {
+                    @store(memory, 0)
+                    @store(memory + 8, 100000000)
+                    @call(35, memory, 0, 0)
+                    again = @http_worker(listener, handle, settings, memory, counts, i, count)
+                    tries += 1
+                }
+                if again == 0 {
+                    print("Linux gives no process for another worker, so the server goes on with one less.")
+                    @flush()
+                }
+                @store(place, again)
             }
         }
         if ended == @load(memory + 520) {

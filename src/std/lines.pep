@@ -12,6 +12,8 @@ struct file.Reader { id: int }
 // A file to read line by line, with file.line.
 fn file.open(path: string): file.Reader fails file.Problem {
     @room(16384)
+    // Before the file, which nobody would close when there is no memory for it.
+    @lines_table()
     // open: to read, and closed when another program starts.
     let mut opened = @file_call(2, path, 524288, 0)
     if opened == 0 {
@@ -108,9 +110,32 @@ fn @lines_file(id: int): int {
 
 fn @lines_begin(place: int, id: int) {
     @fill(place, 0, 48)
+    // Number 1 is the standard input.
+    let room = @map_memory_for(65536, if id == 1 { -1 } else { id % 1048576 })
     @store(place, id)
-    @store(place + 8, @map_memory(65536))
+    @store(place + 8, room)
     @store(place + 16, 65536)
+}
+
+// Until there is more. A task has to hear of that from the loop, and false is when Linux cannot tell the loop about this file:
+// then nothing would ever wake the task.
+fn @lines_wait(opened: int): bool {
+    if @get(46) != @get(45) && @get(41) != 0 {
+        @watch(opened)
+        // epoll_ctl, to add it once more: it is there already, or it cannot be.
+        let mark = @get(0)
+        let event = @scratch(16)
+        @store(event, 2147491845)
+        @store(event + 4, opened)
+        let added = @syscall(233, @get(40), 1, opened, event, 0, 0)
+        @set(0, mark)
+        if added != -17 {
+            @unwatch(opened)
+            return false
+        }
+    }
+    @wait_for(opened, 0, 3600)
+    true
 }
 
 // Reads more behind what is there, and gives how much, 0 at the end, or less than 0 for a problem.
@@ -135,8 +160,8 @@ fn @lines_more(opened: int): int {
     if opened == 0 { @flush() }
     let mut count = -4
     while count == -4 || count == -11 {
-        // Reading never waits when whoever started this program has said so. // ASYNC: if count == -11 { @async_watch(opened) }
-        if count == -11 { @wait_for(opened, 0, 3600) }
+        // Reading never waits when whoever started this program has said so.
+        if count == -11 && !@lines_wait(opened) { break }
         count = @syscall(0, opened, @load(place + 8) + @load(place + 32), @load(place + 16) - @load(place + 32), 0, 0, 0)
     }
     if count > 0 { @store(place + 32, @load(place + 32) + count) } else if count == 0 { @store(place + 40, 1) }

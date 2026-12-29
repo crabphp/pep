@@ -483,7 +483,11 @@ final class Packages
         if (!is_file("{$this->folder}/{$path}")) {
             return [];
         }
-        $all = json_decode((string) file_get_contents("{$this->folder}/{$path}"), true);
+        $text = @file_get_contents("{$this->folder}/{$path}");
+        if ($text === false) {
+            throw new \RuntimeException("`{$path}` cannot be read. Does this user have the right to?");
+        }
+        $all = json_decode($text, true);
         $isRight = is_array($all);
         foreach ($isRight ? $all : [] as $name => $one) {
             $isRight = $isRight && preg_match('/^' . Manifest::NAME . '$/D', (string) $name) === 1 && is_array($one) && array_keys($one) === ['from', 'commit', 'content']

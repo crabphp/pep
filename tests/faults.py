@@ -118,9 +118,37 @@ def files():
             assert events[:n]==calls[:n]
             print(f'  {n:2} {call:10} exit {status}')
 
+def others():
+    """Programs where one call fails with something else than EIO: never a signal or a hang, and what a run prints when it ends well is what it prints without any failure."""
+    Path('state').write_text('old\n')
+    count = 'fn open(): int { (file.list("/proc/self/fd") catch { _ -> [] }).len }\n'
+    for name, (source, number, error, never) in {
+        # Linux has no memory, for each time the program asks for some.
+        'attempt': ('let done = async.attempt(fn(): int { 1 })\nprint(match done { Done { value } -> value, Mistake -> 0 })', 9, errno.ENOMEM, ''),
+        'reader': (count + 'let before = open()\nlet done = async.attempt(fn(): int {\n    let reader = file.open("state") catch { _ -> return 0 }\n    file.close(reader)\n    1\n})\nprint(open() - before)', 9, errno.ENOMEM, ''),
+        'writer': (count + 'let before = open()\nlet done = async.attempt(fn(): int {\n    let writer = file.create("made") catch { _ -> return 0 }\n    file.finish(writer) catch { _ -> return 0 }\n    1\n})\nprint(open() - before)', 9, errno.ENOMEM, ''),
+        'locked': (count + 'let before = open()\nlet done = async.attempt(fn(): int {\n    file.lock("state") catch { _ -> return 0 }\n    file.unlock("state")\n    1\n})\nprint(open() - before)', 9, errno.ENOMEM, ''),
+        # A file that says "not now" to a piece of work, which nothing would ever wake.
+        'piece': ('let piece = async.start(fn(): string {\n    let reader = file.open("state") catch { _ -> return "none" }\n    let line = file.line(reader) ?? "end"\n    file.close(reader)\n    line\n})\nprint(async.wait(piece).len > 0)', 0, errno.EAGAIN, ''),
+        # What Linux does not say about a file is not read from memory.
+        'sent': ('let answer = http.file("state") catch { file.Problem { problem } -> http.text(problem) }\nprint(answer.body)', 5, errno.EIO, 'device or a pipe'),
+    }.items():
+        Path('probe.pep').write_text(source+'\n')
+        subprocess.run(['php', '-n', PEP, 'build', 'probe.pep', '-o', 'probe'], check=True, timeout=60)
+        status, right, calls = run('./probe', calls={number: CALLS[number]})
+        assert status == 0, (name, status, right)
+        print(name, 'baseline', len(calls), CALLS[number], right)
+        for n in range(1, len(calls) + 1):
+            status, output, events = run('./probe', calls={number: CALLS[number]}, fail=n, error=error)
+            assert status in [0, 1], (name, n, status, output)
+            assert status == 1 or never != '' or output == right, (name, n, output, right)
+            assert never == '' or never.encode() not in output, (name, n, output)
+            print(f'  {n:2} {CALLS[number]:10} exit {status}')
+
 if __name__=='__main__':
     os.umask(0o022)
     with tempfile.TemporaryDirectory(prefix='peptest-faults-', dir='/dev/shm' if os.path.isdir('/dev/shm') else None) as work:
         os.chdir(work)
         files()
+        others()
     print('all positions passed')

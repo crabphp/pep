@@ -25,7 +25,11 @@ fn http.file(path: string, headers: map<string, string> = []): http.Response fai
     if opened < 0 { fail file.Problem { path, problem: if opened == -24 { "too many files are open" } else { @file_problem(opened) } } }
     // fstat: what it is at 24 and its size at 48.
     let about = @scratch(144)
-    @call(5, opened, about, 0)
+    let known = @call(5, opened, about, 0)
+    if known < 0 {
+        @call(3, opened, 0, 0)
+        fail file.Problem { path, problem: @file_problem(known) }
+    }
     let kind = @load_byte(about + 25) / 16
     if kind != 8 || opened > 65535 {
         @call(3, opened, 0, 0)
@@ -45,8 +49,7 @@ fn http.static(request: http.Request, folder: string): http.Response? {
     if file < 0 { return none }
     // fstat: what it is at 24, its size at 48 and when it changed at 88.
     let about = @scratch(144)
-    @call(5, file, about, 0)
-    if @and(@load(about + 24), 61440) != 32768 {
+    if @call(5, file, about, 0) < 0 || @and(@load(about + 24), 61440) != 32768 {
         @call(3, file, 0, 0)
         return none
     }

@@ -14,6 +14,11 @@ struct file.Writer { id: int }
 fn file.create(path: string, mode: string = ""): file.Writer fails file.Problem {
     let rights = if mode == "" { -1 } else { @file_mode(mode) }
     @room(16384)
+    // Before the file, which nobody would close when there is no memory for it.
+    if @get(39) == 0 {
+        @set(39, @map_memory(67108864))
+        @store(@get(39) + 8, @code(@writes_over))
+    }
     // open: to write, made when it is not there, emptied but with a mode, and closed when another program starts.
     let mut opened = if mode == "" { @file_call(2, path, 524865, 438) } else { @file_call(2, path, 524353, 384) }
     if opened == 0 {
@@ -32,16 +37,13 @@ fn file.create(path: string, mode: string = ""): file.Writer fails file.Problem 
             fail file.Problem { path: path, problem: @file_problem(problem) }
         }
     }
-    if @get(39) == 0 {
-        @set(39, @map_memory(67108864))
-        @store(@get(39) + 8, @code(@writes_over))
-    }
     let table = @get(39)
     @store(table, @load(table) + 1)
     let writer = file.Writer { id: @load(table) * 1048576 + opened }
     let place = table + opened * 64
+    let room = @map_memory_for(65552 + path.len, opened)
     @store(place, writer.id)
-    @store(place + 8, @map_memory(65552 + path.len))
+    @store(place + 8, room)
     @store(@load(place + 8) + 65544, path.len)
     @copy(@load(place + 8) + 65552, @word(path) + 16, path.len)
     @store(place + 16, 0)

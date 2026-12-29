@@ -28,7 +28,7 @@ final readonly class Manifest
         $text = @file_get_contents($path);
         $all = $text === false ? null : json_decode($text, true);
         $refuse = static fn(string $problem): \RuntimeException => new \RuntimeException("{$shown}: {$problem} It is written like this: " . self::EXAMPLE);
-        if (!is_array($all) || ($all !== [] && array_is_list($all))) {
+        if (!is_array($all) || ($all !== [] && array_is_list($all)) || ltrim($text)[0] !== '{') {
             throw $refuse($text === false ? 'It cannot be read.' : 'This is not a JSON object.');
         }
         $other = array_key_first(array_diff_key($all, ['name' => 0, 'folder' => 0, 'packages' => 0]));
@@ -67,7 +67,7 @@ final readonly class Manifest
     public static function write(string $path, array $packages): void
     {
         ksort($packages);
-        $all = is_file($path) ? (array) json_decode((string) file_get_contents($path), true) : [];
+        $all = is_file($path) ? (array) json_decode((string) @file_get_contents($path), true) : [];
         self::put($path, ['packages' => (object) $packages] + $all, array_keys($all));
     }
 

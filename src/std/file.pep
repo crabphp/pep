@@ -276,10 +276,11 @@ fn file.list(path: string): list<string> fails file.Problem {
 fn file.lock(path: string) fails file.Problem {
     let name = path + ".lock"
     @room(16384)
+    // Before the file, which nobody would close when there is no memory for the table.
+    if @get(16) == 0 { @set(16, @map_memory(2097152)) }
     // open: to read, made when it is not there, and closed when another program starts.
     let opened = @file_call(2, name, 524352, 438)
     if opened < 0 { fail file.Problem { path: name, problem: @file_problem(opened) } }
-    if @get(16) == 0 { @set(16, @map_memory(2097152)) }
     let locks = @get(16)
     let about = @scratch(144)
     // fstat. Without its answer nobody could find this lock again, and the next one would wait for it for ever.

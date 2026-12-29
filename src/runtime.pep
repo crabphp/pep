@@ -2932,6 +2932,16 @@ fn @map_memory(size: int): int {
     at
 }
 
+// The same for a file that was just opened and that nobody knows yet: without memory it is closed, or it would stay open for ever.
+fn @map_memory_for(size: int, opened: int): int {
+    let at = @syscall(9, 0, size, 3, 16418, -1, 0)
+    if at < 0 {
+        @syscall(3, opened, 0, 0, 0, 0, 0)
+        @no_memory()
+    }
+    at
+}
+
 fn @copied_text(from: int, length: int): int {
     let text = @scratch(16 + length)
     @store(text, 0)
