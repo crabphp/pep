@@ -518,5 +518,27 @@ same('then it ends', [false, 0], [$now['running'], $now['exitcode']]);
 $log = (string) file_get_contents("{$directory}/log");
 same('and the program goes on after http.serve', ['Listening on http://127.0.0.1:' . PORT, 'stopped'], [strtok($log, "\n"), substr(rtrim($log), -7)]);
 
+// A log that nobody reads any more: the signal for that once ended the worker, and then the server with its next line.
+$place = '127.0.0.1:' . free_port();
+$logged = "{$directory}/logged";
+file_put_contents($logged, (new Pep\Compiler(strtr(<<<'PEP'
+    http.serve("ADDRESS", fn(request) { http.text("ok") }, http.Settings { log: true })?
+    PEP, ['ADDRESS' => $place]), 'server.pep'))->compile());
+chmod($logged, 0o700);
+// PHP ignores that signal and would hand that on, unlike a shell or systemd.
+$deaf = proc_open(['env', '--default-signal=PIPE', 'taskset', '-c', processors(), $logged], [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+fgets($pipes[1]);
+fclose($pipes[1]);
+$answers = [];
+for ($i = 0; $i < 5; $i++) {
+    $answers[] = ask("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", (int) substr($place, 10))[2] ?? null;
+    usleep(100_000);
+}
+same('a server whose log reader has ended answers on', [['ok', 'ok', 'ok', 'ok', 'ok'], true], [$answers, proc_get_status($deaf)['running']]);
+proc_terminate($deaf);
+for ($try = 0; $try < 100 && proc_get_status($deaf)['running']; $try++) {
+    usleep(20_000);
+}
+
 echo $failed === 0 ? "{$checks} checks passed\n" : "{$failed} of {$checks} checks failed\n";
 exit($failed === 0 ? 0 : 1);

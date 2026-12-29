@@ -119,6 +119,16 @@ same('the guide of no package', ['', "There is no package `mony` here. The `pep.
 // Versions.
 same('install with nothing to do', ["1 package is as `pep.lock` says.\n", '', 0], $at('install'));
 same('verify', ["1 package is what `pep.lock` says.\n", '', 0], $at('verify'));
+// A lock file that someone emptied once had nothing wrong in it.
+$kept = (string) file_get_contents("{$app}/pep.lock");
+foreach (["{}\n", "[]\n"] as $empty) {
+    file_put_contents("{$app}/pep.lock", $empty);
+    same('verify with an emptied pep.lock: ' . trim($empty), ['', "`pep.json` names money as ../money@v1.0.0, and `pep.lock` does not have it. Run `pep add ../money@v1.0.0`.\n", 1], $at('verify'));
+}
+file_put_contents("{$app}/pep.lock", $kept);
+same('verify with the lock file back', ["1 package is what `pep.lock` says.\n", '', 0], $at('verify'));
+// A reader that has gone, as with `pep guide | head`, once ended PHP with the status 255.
+same('the guide for a reader that leaves', ['141', "0\n"], [trim((string) shell_exec("bash -c '{$pep} guide | head -n 1 >/dev/null; echo \${PIPESTATUS[0]}'")), (string) shell_exec("bash -c '{$pep} guide json | head -c 100000 >/dev/null; echo \${PIPESTATUS[0]}'")]);
 same('update with nothing to do', ["money v1.0.0 is the newest.\n", '', 0], $at('update'));
 $put("{$folder}/money", ['src/more.pep' => 'pub const more = 1']);
 $second = $commit("{$folder}/money", 'v1.10', 'v1.9.0');

@@ -150,6 +150,12 @@ final class Packages
     public function verify(): string
     {
         $wrong = [];
+        // A lock file that someone emptied, or took a package out of, would have nothing wrong in it.
+        foreach ($this->wishes() as $name => $from) {
+            if (!isset($this->locked[$name])) {
+                $wrong[] = "`pep.json` names {$name} as {$from}, and `pep.lock` does not have it. Run `pep add {$from}`.";
+            }
+        }
         foreach ($this->locked as $name => $one) {
             $content = is_dir("{$this->packages}/{$name}") ? $this->content($name) : null;
             if ($content !== $one['content']) {

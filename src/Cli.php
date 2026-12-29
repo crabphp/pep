@@ -167,7 +167,7 @@ final class Cli
             'message' => $problem->getMessage(),
             'write' => $problem->write,
         ], $problems);
-        echo json_encode($list, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), "\n";
+        self::say(STDOUT, json_encode($list, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
 
         return $problems === [] ? 0 : 1;
     }
@@ -181,13 +181,13 @@ final class Cli
             return $this->usage(STDERR, 2);
         }
         $packages = new Packages();
-        echo match ($command) {
+        self::say(STDOUT, match ($command) {
             'add' => $packages->add($arguments[0]),
             'install' => $packages->install(),
             'update' => $packages->update($arguments[0] ?? null),
             'remove' => $packages->remove($arguments[0]),
             'verify' => $packages->verify(),
-        };
+        });
 
         return 0;
     }
@@ -196,13 +196,13 @@ final class Cli
     {
         if (str_starts_with($word, '@')) {
             [$name, $about] = explode(' ', substr($word, 1), 2) + [1 => ''];
-            echo Guide::ofPackage($name, $about);
+            self::say(STDOUT, Guide::ofPackage($name, $about));
 
             return 0;
         }
         $guide = new Guide((string) file_get_contents(__DIR__ . '/../docs/guide.md'));
         $text = $word === '' ? $guide->all() : $guide->about($word);
-        fwrite($text === null ? STDERR : STDOUT, $text ?? $guide->nothing($word));
+        self::say($text === null ? STDERR : STDOUT, $text ?? $guide->nothing($word));
 
         return $text === null ? 1 : 0;
     }
@@ -223,8 +223,21 @@ final class Cli
     /** @param resource $stream */
     private function usage($stream, int $status): int
     {
-        fwrite($stream, self::USAGE);
+        self::say($stream, self::USAGE);
 
         return $status;
+    }
+
+    /**
+     * When the reader has gone, as with `pep guide | head`, PHP would end with the status 255. This is the status of a program that
+     * the signal for a closed pipe has ended, and 1 is for an output that is not there at all.
+     *
+     * @param resource $stream
+     */
+    private static function say($stream, string $text): void
+    {
+        if ($text !== '' && @fwrite($stream, $text) !== strlen($text) && $stream === STDOUT) {
+            exit(str_contains(error_get_last()['message'] ?? '', 'errno=9') ? 1 : 141);
+        }
     }
 }

@@ -2557,7 +2557,7 @@ WantedBy=multi-user.target
 
 `systemctl enable --now shop` starts it, `systemctl reload shop` puts a new version in its place, and `systemctl restart shop` waits until the old one has stopped. `KillMode=mixed` sends the signal only to the server, and not also to programs that a request has started. `TimeoutStopSec` has to be longer than the `stopLimit`.
 
-**The log.** `print`, and the line for each answer with `log: true`, go to standard output, and mistakes and `program.warn` to standard error. The server writes no files. With systemd both are in `journalctl -u shop`. No line is dropped: when whoever reads the log stops reading, as a full pipe or a collector that hangs, the server waits for it and answers nothing meanwhile.
+**The log.** `print`, and the line for each answer with `log: true`, go to standard output, and mistakes and `program.warn` to standard error. The server writes no files. With systemd both are in `journalctl -u shop`. When whoever reads the log does not read, as a collector that hangs, the pipe gets full and the server waits for it, and answers nothing meanwhile. When the reader has ended, the lines are lost and the server answers on.
 
 **Workers.** There is one for each processor that the program may use, and no setting: `taskset -c 0,1 ./shop`, or `CPUAffinity=0 1` in the unit, gives two. One that dies is replaced.
 

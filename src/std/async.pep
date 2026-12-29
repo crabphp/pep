@@ -254,6 +254,7 @@ fn @async_piece(place: int) {
         @task_ready(starter)
     }
     // Those of async.map have nobody else who waits for them.
+    if group == 0 { @store(place + 56, @or(@load(place + 56), 2)) }
     var next = if group == 0 { @load(place + 16) } else { 0 }
     while next != 0 {
         let waiting = next
@@ -342,12 +343,15 @@ fn @async_wait(id: int): int {
         @async_stop(@word("This piece of work was started by one that is over, and its result went with that. Wait for it there, and give back what it gives."))
     }
     let task = @get(46)
-    @store(place + 56, 1)
-    if @load(place + 8) == 1 {
+    @store(place + 56, @or(@load(place + 56), 1))
+    // Not when its function has given its result, but when it is over: until then it waits for its own pieces and its database,
+    // and what it started still has its place here.
+    if @and(@load(place + 56), 2) == 0 {
         @async_lend()
         @store(task + 312, @load(place + 16))
         @store(place + 16, task)
-        while @load(place + 8) == 1 { @task_wait(3600) }
+        while @load(place + 24) == id && @and(@load(place + 56), 2) == 0 { @task_wait(3600) }
+        if @load(place + 24) != id { @leave() }
     }
     if @load(place + 8) == 3 || @load(task + 280) == 1 { @leave() }
     @async_outcome(place)
@@ -496,7 +500,7 @@ fn @async_lost(task: int): int {
     var place = @load(task + 256)
     var lost = 0
     while place != 0 {
-        if @load(place + 8) > 3 && @load(place + 56) == 0 && @load(place + 24) / 1048576 > @load(task + 392) { lost = place }
+        if @load(place + 8) > 3 && @and(@load(place + 56), 1) == 0 && @load(place + 24) / 1048576 > @load(task + 392) { lost = place }
         place = @load(place + 32)
     }
     lost

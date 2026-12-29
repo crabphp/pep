@@ -1166,11 +1166,11 @@ class Checker
             $this->return($node);
             return Type::never();
         } elseif ($node instanceof StructDeclaration) {
-            if (($this->structs[$node->name] ?? null) === null || $this->depth > 1 || $this->function !== null) {
+            if (($this->structs[$node->name] ?? null) === null || $this->depth > 1 || $this->function !== null || $this->isTest) {
                 throw new Problem($node->position, ($node->isError ? 'An error' : 'A struct') . ' cannot be inside another block. Move it to the top level.');
             }
         } elseif ($node instanceof EnumDeclaration) {
-            if ($this->depth > 1 || $this->function !== null) {
+            if ($this->depth > 1 || $this->function !== null || $this->isTest) {
                 throw new Problem($node->position, 'An enum cannot be inside another block. Move it to the top level.');
             }
         } elseif ($node instanceof Assert) {
@@ -1178,7 +1178,7 @@ class Checker
         } elseif ($node instanceof AssertFails) {
             $this->assertFails($node);
         } elseif ($node instanceof TypeDeclaration) {
-            if ($this->depth > 1 || $this->function !== null) {
+            if ($this->depth > 1 || $this->function !== null || $this->isTest) {
                 throw new Problem($node->position, 'A `type` cannot be inside another block. Move it to the top level.');
             }
         } elseif ($node instanceof Test) {

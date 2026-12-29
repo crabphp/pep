@@ -306,6 +306,10 @@ fn @run_child(places: int, count: int, given: int, around: int, pipes: int, pare
     let memory = @scratch(8)
     @store(memory, 0)
     @syscall(14, 2, memory, 0, 8, 0, 0)
+    // And it does not hear when nobody reads what it writes any more. This one shall, as every program expects.
+    let usual = @scratch(32)
+    @fill(usual, 0, 32)
+    @syscall(13, 13, usual, 0, 8, 0, 0)
     var problem = -2
     for i in 0..count {
         // execve, which comes back only when it did not work. In the next folder may be one that does.

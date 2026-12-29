@@ -17,6 +17,10 @@ fn @http_watch(listener: int, handle: int, settings: http.Settings, first: int) 
     let memory = @map_memory(65536)
     let count = @http_processors(memory)
     @store(memory + 568, count)
+    // rt_sigaction: when nobody reads the log any more, as a pipe whose reader has ended, that shall end no worker and not this one.
+    // The lines are lost then, and the server answers on.
+    @store(memory, 1)
+    @syscall(13, 13, memory, 0, 8, 0, 0)
     // HUP, INT, USR1, USR2, TERM and CHLD come through a file from now on, and end nothing by themselves.
     @store(memory, 84483)
     @syscall(14, 0, memory, memory + 560, 8, 0, 0)

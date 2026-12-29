@@ -1233,6 +1233,9 @@ $program = build(strtr(<<<'PEP'
             } else if request.path == "/table" {
                 let tables: int = mysql.one("select count(*) from pep_left") catch { _ -> -2 }
                 send("{tables}")
+            } else if request.path == "/off-by-query" {
+                let rows: list<int> = mysql.query("set autocommit = 0")
+                send("{rows.len}")
             } else if request.path == "/write" {
                 mysql.run("update pep_stock set amount = 777 where id = 5") catch { _ -> return }
                 let auto: int = mysql.one("select @@autocommit") catch { _ -> -1 }
@@ -1293,6 +1296,10 @@ usleep(300_000);
 $off = $body($ask('/off'));
 usleep(100_000);
 $auto = $body($ask('/write'));
+usleep(100_000);
+$byQuery = $body($ask('/off-by-query'));
+usleep(100_000);
+same('autocommit turned off by a statement that should give rows', ["Something went wrong here.\n", '1'], [$byQuery, $body($ask('/write'))]);
 usleep(100_000);
 $left = $body($ask('/leave'));
 usleep(100_000);

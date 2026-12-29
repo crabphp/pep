@@ -82,6 +82,9 @@ final class Rows
             // Looked at once it is known.
             return;
         }
+        if ($item->generic === 'async.Task') {
+            throw new Problem($rows->position, 'This is a piece of work, which means nothing outside of this program. `async.wait` gives its result.');
+        }
         if ($item->isStruct && $item->generic !== 'json.Field') {
             if ($columns === null) {
                 $names = implode(', ', array_keys($item->fields));
