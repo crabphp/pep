@@ -1578,6 +1578,12 @@ fn @show_text(at: int, text: int): int {
 
 fn @begin_json(): int { @get(0) + 16 }
 
+// The same place, when it is still before the limit of scratch memory: for who writes numbers there, which do not look.
+fn @within(at: int): int {
+    if at > @get(48) { @no_memory() }
+    at
+}
+
 fn @write_str(at: int, text: int): int {
     let length = @load(text + 8)
     if at + length > @get(48) { @no_memory() }

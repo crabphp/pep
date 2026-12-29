@@ -221,19 +221,36 @@ fn @mysql_places(sql: int, place: int, about: int, list: int): int {
 // The names in the parentheses before the word `values`, as a list, or 0 when there are none.
 fn @mysql_columns(sql: int, place: int): int {
     let from = sql + 16
-    var end = place - 1
-    while end >= 0 && @load_byte(from + end) <= 32 { end -= 1 }
-    while end >= 0 && @mysql_is_letter(@load_byte(from + end)) { end -= 1 }
-    while end >= 0 && @load_byte(from + end) <= 32 { end -= 1 }
-    // A comment between the names and the word.
-    while end >= 3 && @load_byte(from + end) == 47 && @load_byte(from + end - 1) == 42 {
-        end -= 2
-        while end >= 1 && !(@load_byte(from + end) == 42 && @load_byte(from + end - 1) == 47) { end -= 1 }
-        end -= 2
-        while end >= 0 && @load_byte(from + end) <= 32 { end -= 1 }
+    // The last `)` before the `?` that has only the word, spaces and comments after it. From the start, as @mysql_find_in reads it:
+    // where a comment or a text in quotes ends is not seen from behind.
+    var end = -1
+    var at = 0
+    while at < place {
+        let byte = @load_byte(from + at)
+        let next = if at + 1 < place { @load_byte(from + at + 1) } else { 0 }
+        if byte == 35 || (byte == 45 && next == 45 && (at + 2 == place || @load_byte(from + at + 2) <= 32)) {
+            at += @find_byte(from + at, 10, place - at)
+            continue
+        }
+        if byte == 47 && next == 42 {
+            at += 3
+            while at < place && !(@load_byte(from + at) == 47 && @load_byte(from + at - 1) == 42) { at += 1 }
+            at += 1
+            continue
+        }
+        if byte == 34 || byte == 39 || byte == 96 {
+            at += 1
+            while at < place && @load_byte(from + at) != byte { at += if byte != 96 && @load_byte(from + at) == 92 { 2 } else { 1 } }
+            end = -1
+        } else if byte == 41 {
+            end = at
+        } else if byte > 32 && !@mysql_is_letter(byte) {
+            end = -1
+        }
+        at += 1
     }
-    if end < 0 || @load_byte(from + end) != 41 { return 0 }
-    var at = end
+    if end < 0 { return 0 }
+    at = end
     var count = 1
     while at >= 0 && @load_byte(from + at) != 40 {
         if @load_byte(from + at) == 44 { count += 1 }

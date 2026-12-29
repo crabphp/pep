@@ -524,3 +524,31 @@ $fields = implode('', array_map(static fn(int $i): string => "    field_long_nam
     PEP);
 same('JSON of structs in each other at the end of the memory', [true, 1], [str_contains($errors, 'There is not enough memory.'), $status]);
 
+// The same with 9,000 numbers in one text: they do not look at the limit themselves, so the text does between them.
+$numbers = str_repeat('{n}', 9000);
+same('a text of many numbers at the end of the memory', ["r1=80030 r2=There is not enough memory.\n", '', 0], program(<<<PEP
+    fn hold(d: int, a: int, b: int): int {
+        if d == 0 {
+            time.sleep(0.05)
+            return a + b
+        }
+        hold(d - 1, a + 1, b + 2) + 1
+    }
+    let t1 = async.start(fn() { hold(20000, 10, 20) })
+    let t2 = async.start(fn() {
+        let n = 1234567890123456789
+        let pad = "a".repeat(268368000)
+        let out = async.attempt(fn() {
+            let s = "{$numbers}"
+            s.len
+        })
+        match out {
+            Done { value } -> "{value} {pad.len}"
+            Mistake { message } -> message
+        }
+    })
+    let r2 = async.wait(t2)
+    let r1 = async.wait(t1)
+    print("r1={r1} r2={r2}")
+    PEP));
+

@@ -121,10 +121,10 @@ fn @test_status(process: test.Process): int {
     // waitid for this number: only when it has ended (4), without waiting (1), and leaving it there (16777216).
     while result == -4 { result = @syscall(247, 1, process.id, about, 16777221, 0, 0) }
     if result < 0 { @stop(@place(@word("")), @word("There is no such process. A `test.Process` comes from `test.start`, in the same test.")) }
-    if @load(about + 16) % 4294967296 == 0 { return -1 }
-    let status = @load(about + 24) % 4294967296
+    if @and(@load(about + 16), 4294967295) == 0 { return -1 }
+    let status = @and(@load(about + 24), 4294967295)
     // It has ended by itself (1), or by a signal.
-    if @load(about + 8) % 4294967296 == 1 { status } else { 128 + status }
+    if @and(@load(about + 8), 4294967295) == 1 { status } else { 128 + status }
 }
 
 fn @test_ends(process: test.Process, seconds: int): bool {
@@ -275,7 +275,7 @@ fn @run_said(from: int): int {
 }
 
 // The numbers of pipes have 4 bytes each.
-fn @run_file(pipes: int, index: int): int { @load(pipes + index * 4) % 4294967296 }
+fn @run_file(pipes: int, index: int): int { @and(@load(pipes + index * 4), 4294967295) }
 
 // The new process. It becomes the program, or says why not.
 fn @run_child(places: int, count: int, given: int, around: int, pipes: int, parent: int) {

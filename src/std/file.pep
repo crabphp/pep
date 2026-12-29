@@ -98,7 +98,7 @@ fn file.replace(path: string, text: string, mode: string = "") fails file.Proble
     let opened = @file_call(2, beside, 524481, if rights < 0 { 438 } else { 384 })
     if opened < 0 { fail file.Problem { path: path, problem: @file_problem(opened) } }
     // fchown: who may not give it to the old owner stays the owner. fchmod
-    if isThere { @syscall(93, opened, @load(about + 28) % 4294967296, @load(about + 32) % 4294967296, 0, 0, 0) }
+    if isThere { @syscall(93, opened, @and(@load(about + 28), 4294967295), @and(@load(about + 32), 4294967295), 0, 0, 0) }
     var problem = if rights < 0 { 0 } else { @syscall(91, opened, rights, 0, 0, 0, 0) }
     // A second number for the open file, as the first is closed when all is written. fsync
     let again = @syscall(32, opened, 0, 0, 0, 0, 0)

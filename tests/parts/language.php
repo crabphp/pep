@@ -118,6 +118,7 @@ foreach ([
     "let a = [1]\na[0] = 2" => [[2, 1, '`a` cannot change. Only a `var` can.', 'var a = ...']],
     'print([1])' => [[1, 7, '`print` can show `string`, `int`, `float`, `bool` and an enum without data, and this is a `list<int>`.', null]],
     'print("a".length)' => [[1, 11, 'A `string` has no `length`.', 'len']],
+    "error E1\ntype Errs = E1\ntype Id<T> = T\nconst x: Id<fn(): int fails Errs> = 5" => [[4, 10, 'A constant is an `int`, a `float`, a `bool` or a `string`. Let a function give any other value.', null]],
     "type MyInt = int\ntype MaybeMyInt = MyInt?\nconst x: MaybeMyInt = 5" => [[3, 10, 'A constant is an `int`, a `float`, a `bool` or a `string`. Let a function give any other value.', null]],
     "type MyInt = int\ntype Id<T> = T\nconst x: Id<fn(): MyInt> = 5" => [[3, 10, 'A constant is an `int`, a `float`, a `bool` or a `string`. Let a function give any other value.', null]],
     "fn id<T>(v: T): T { v }\nlet x: int? = 5\nlet y: int = id(x)\nprint(y)" => [[3, 17, '`id` needs an `int`, and this is an `int?`.', 'x ?? ...']],

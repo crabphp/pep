@@ -1957,7 +1957,14 @@ final class Lowering
         }
         $to = $this->allocate(Type::int());
         $this->add(new Ir\Call($to, '@begin_json', []));
+        $unchecked = 0;
         foreach ($items as [$type, $val]) {
+            // A text looks whether there is room for it. Numbers and bools do not, and 400 of them are 16,000 bytes at most.
+            $unchecked = $type === Type::string() ? 0 : $unchecked + 1;
+            if ($unchecked === 400) {
+                $this->add(new Ir\Call($checked = $this->allocate(Type::int()), '@within', [$to]));
+                [$to, $unchecked] = [$checked, 0];
+            }
             $next = $this->allocate(Type::int());
             $fn = match (true) {
                 $type === Type::string() => '@write_str',

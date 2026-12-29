@@ -1086,7 +1086,14 @@ final class Runtime
     {
         $source = '';
         $before = $name . ' { ';
+        $unchecked = 0;
         foreach (array_keys($fields) as $index => $field) {
+            // Names and numbers look at no limit themselves: after 16,000 bytes of them this does.
+            $unchecked += strlen($before . $field) + 42;
+            if ($unchecked > 16000) {
+                $source .= "if to > @get(48) { @no_memory() }\n";
+                $unchecked = 0;
+            }
             $source .= 'to = @write_bytes(to, @word(' . self::written("{$before}{$field}: ") . "))\nto = " . self::show($fields[$field]['type'], $file) . '(to, @load(value + ' . $first + 8 * $index . "))\n";
             $before = ', ';
         }
@@ -1110,7 +1117,8 @@ final class Runtime
                 . 'to = ' . self::writeJson($field['type']) . '(to, @load(value + ' . 8 * $number . "))\n";
             $unchecked += strlen($key) + 40;
             if ($unchecked > 16000) {
-                $one = "if to > @get(48) { @no_memory() }\n{$one}";
+                // Before the question whether the field is there: one that is left out would leave the look out too.
+                $write .= "if to > @get(48) { @no_memory() }\n";
                 $unchecked = 0;
             }
             $one = $hasGaps ? "if @load_byte(to - 1) != 123 {\n@store_byte(to, 44)\nto += 1\n}\n{$one}" : $one;

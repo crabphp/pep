@@ -345,7 +345,7 @@ fn @mysql_open(d: int): int {
         @store(address, 0)
         @store(address + 8, 4)
         @syscall(55, socket, 1, 4, address, address + 8, 0)
-        if @load(address) % 4294967296 != 0 { @mysql_away(c, @word("The database cannot be reached. Does it run, and at this address?")) }
+        if @and(@load(address), 4294967295) != 0 { @mysql_away(c, @word("The database cannot be reached. Does it run, and at this address?")) }
     }
     @store(address, 1)
     @syscall(54, socket, 6, 1, address, 4, 0)
@@ -807,7 +807,7 @@ fn @mysql_statement(c: int, sql: int): int {
     let columns = @load_byte(packet + 5) + @load_byte(packet + 6) * 256
     let values = @load_byte(packet + 7) + @load_byte(packet + 8) * 256
     let statement = c + 1024 + @load(c + 64) * 32
-    @store(statement + 16, @load(packet + 1) % 4294967296)
+    @store(statement + 16, @and(@load(packet + 1), 4294967295))
     @store(statement + 24, values)
     // About its values and columns, which every result says again.
     let old = @load(c + 32)
@@ -1318,6 +1318,7 @@ fn @mysql_row(c: int, row: int, map: int, columns: int, size: int, isPlain: bool
     if @load_byte(row) != 0 { @mysql_wrong(c) }
     let new = if isPlain { 0 } else { @scratch(size * 8) }
     var at = row + 1 + (columns + 9) / 8
+    @mysql_reaches(c, at)
     var only = 0
     for i in 0..columns {
         let column = map + i * 64
@@ -1329,7 +1330,11 @@ fn @mysql_row(c: int, row: int, map: int, columns: int, size: int, isPlain: bool
                 if !isPlain { @store(new + field * 8, 0) }
             }
         } else {
+            // Before it is read: a value has at least a byte, and one of a fixed size no more than 13. Longer ones say their length, and
+            // are looked at where that is read.
+            @mysql_reaches(c, at + 1)
             var value = @mysql_value(c, column, at)
+            @mysql_reaches(c, @get(61))
             if @load(column + 56) == 1 && @load(column + 8) != 116 {
                 let place = @scratch(8)
                 @store(place, value)
@@ -1381,6 +1386,7 @@ fn @mysql_value(c: int, column: int, at: int): int {
     if type == 7 || type == 10 || type == 12 || type == 11 {
         let length = @load_byte(at)
         @set(61, at + 1 + length)
+        @mysql_reaches(c, at + 1 + length)
         // Nothing, a day, the seconds, and parts of them.
         let isWhole = if type == 11 { length == 8 || length == 12 } else { length == 4 || length == 7 || length == 11 }
         if length != 0 && !isWhole { @mysql_wrong(c) }
@@ -1392,6 +1398,9 @@ fn @mysql_value(c: int, column: int, at: int): int {
     let length = @mysql_size(c, at)
     let from = @get(61)
     @set(61, from + length)
+    // Before any of it is read: the length is what the server says.
+    if length < 0 { @mysql_wrong(c) }
+    @mysql_reaches(c, from + length)
     if kind == 0 { return 0 }
     // Those of a BLOB can be any bytes.
     if kind == 116 { return @copied_text(from, length) }
@@ -1475,7 +1484,7 @@ fn @mysql_clock(to: int, at: int, isThere: bool) {
 // As many digits after the point as the column has. 31 is for one that does not say.
 fn @mysql_fraction(text: int, at: int, digits: int) {
     if digits < 1 || digits > 6 { return }
-    var rest = if at == 0 { 0 } else { @load(at) % 4294967296 }
+    var rest = if at == 0 { 0 } else { @and(@load(at), 4294967295) }
     for i in digits..6 { rest /= 10 }
     let end = text + 16 + @load(text + 8)
     @store_byte(end, 46)
@@ -1489,7 +1498,7 @@ fn @mysql_fraction(text: int, at: int, digits: int) {
 // A time that is not of a day, such as -26:00:00.
 fn @mysql_duration(at: int, length: int, digits: int): int {
     let isNegative = length > 0 && @load_byte(at) == 1
-    let days = if length == 0 { 0 } else { @load(at + 1) % 4294967296 }
+    let days = if length == 0 { 0 } else { @and(@load(at + 1), 4294967295) }
     let hours = days * 24 + if length == 0 { 0 } else { @load_byte(at + 5) }
     let text = @scratch(56)
     let mark = @get(0)

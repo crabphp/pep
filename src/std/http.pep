@@ -696,7 +696,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
             } else if @load(@http_connection(s, socket)) == 2 { // WAIT: if @shared_is_bell(socket) { @shared_ring() }
                 @http_waited(s, socket)
             } else {
-                @http_ready(s, socket, @load(event) % 4294967296)
+                @http_ready(s, socket, @and(@load(event), 4294967295))
             }
         }
         // Tasks that others have made ready, such as one that waited for a free connection to the database.
@@ -918,8 +918,8 @@ fn @http_forget_output(c: int) {
 fn @http_stop(s: int) {
     let memory = s + 1024
     while @call(0, @load(s + 104), memory, 128) == 128 {
-        let signal = @load(memory) % 4294967296
-        let sender = @load(memory + 12) % 4294967296
+        let signal = @and(@load(memory), 4294967295)
+        let sender = @and(@load(memory + 12), 4294967295)
         let boss = @load(s + 480)
         // Others send TERM to all processes of the server, and the one that watches says then what to do.
         if @load(s + 96) == 1 || (boss != 0 && (if signal == 15 { @call(110, 0, 0, 0) == boss } else { sender != boss })) { continue }

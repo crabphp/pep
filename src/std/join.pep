@@ -47,7 +47,7 @@ fn shared.join(name: string) { // ASYNC: @async_finish()
         while @call(73, opened, 1, 0) == -4 { }
         @call(5, opened, about, 0)
         // Whoever was alone for a moment has taken it away, or has made it anew.
-        if (isTest || @load(about + 16) == 1) && @load(about + 48) > 0 { break }
+        if (isTest || @load(about + 16) > 0) && @load(about + 48) > 0 { break }
         @call(3, opened, 0, 0)
     }
     let head = @scratch(64)

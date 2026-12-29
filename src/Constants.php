@@ -315,7 +315,7 @@ final class Constants
             $isMaybe = $isMaybe || $name->isMaybe;
         }
 
-        return new TypeName($name->position, $name->name, array_map($this->withoutNames(...), $name->of), $isMaybe, $name->result === null ? null : $this->withoutNames($name->result), $name->fails);
+        return new TypeName($name->position, $name->name, array_map($this->withoutNames(...), $name->of), $isMaybe, $name->result === null ? null : $this->withoutNames($name->result), []);
     }
 
     /** What cannot be worked out before the program runs, or would not be free where it is used. */

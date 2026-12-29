@@ -38,8 +38,8 @@ fn @http_watch(listener: int, handle: int, settings: http.Settings, first: int) 
             @http_tell_workers(memory, 9)
         }
         if @call(0, signals, memory + 256, 128) != 128 { continue }
-        let signal = @load(memory + 256) % 4294967296
-        let sender = @load(memory + 268) % 4294967296
+        let signal = @and(@load(memory + 256), 4294967295)
+        let sender = @and(@load(memory + 268), 4294967295)
         if signal == 17 {
             @http_after_end(listener, handle, settings, memory, counts)
         } else if signal == 10 && sender == @load(memory + 520) {

@@ -1287,6 +1287,26 @@ same('comments with a `?` in them, and large whole decimals', ["3 12000000000000
     print("{n} {total} {most} {least} {small} {isSome}")
     mysql.run("drop table if exists pep_review")
     PEP));
+// Parts of a second and a time of many hours are four bytes, and what stands after them in the row is not theirs: a negative number there
+// once made them wrong. And comments of each kind between the names and `values`.
+same('times before a negative number, and comments before `values`', ["dt=2026-01-02 03:04:05.123456 n=-1 t=25:04:05 -838:59:59\n40\n", '', 0], program(<<<'PEP'
+    struct Row { dt: string, n: int }
+    struct RowT { t: string, n: int }
+    struct Vc { id: int, v: int }
+    let r: Row = mysql.one("select cast('2026-01-02 03:04:05.123456' as datetime(6)) as dt, -1 as n")?
+    let r2: RowT = mysql.one("select cast('25:04:05' as time) as t, -1 as n")?
+    let r3: RowT = mysql.one("select cast('-838:59:59' as time) as t, -1 as n")?
+    print("dt={r.dt} n={r.n} t={r2.t} {r3.t}")
+    mysql.run("drop table if exists pep_review")
+    mysql.run("create table pep_review (id int, v int)")
+    mysql.run("insert into pep_review (id, v) /* a /* b */ values ?", [Vc { id: 1, v: 2 }])?
+    mysql.run("insert into pep_review (id, v)\n-- line ) comment\nvalues ?", [Vc { id: 2, v: 3 }])?
+    mysql.run("insert into pep_review (id, v)\n# hash comment\nvalues ?", [Vc { id: 3, v: 4 }])?
+    mysql.run("insert into pep_review (`id`, `v`) values ?", [Vc { id: 4, v: 5 }])?
+    let n: int = mysql.one("select sum(id * v) from pep_review")?
+    print(n)
+    mysql.run("drop table if exists pep_review")
+    PEP));
 foreach (['cast(9223372036854775808 as decimal(20, 0))', 'cast(1.5 as decimal(5, 1))'] as $value) {
     same("a decimal that no int holds: {$value}", ['', "test.pep:2:14  The column `{$value}` is a decimal that is no whole number, or too large.\n", 1], program("let n: int = mysql.one(\"select {$value}\")?"));
 }
