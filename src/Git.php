@@ -145,6 +145,8 @@ final class Git
             $said = (string) stream_get_contents($errors);
             // The first line that says why.
             $why = preg_match('/^(?:fatal|error|ERROR): (.*)$/m', $said, $found) === 1 ? $found[1] : trim((string) strtok($said, "\n"));
+            // As the address was written, not as git got it.
+            $why = str_replace($this->target($address), $address, $why);
             throw new \RuntimeException(self::isPath($address) && !is_dir($address[0] === '/' ? $address : "{$this->folder}/{$address}") ? "There is no folder {$address}." : "Git cannot read {$address}: {$why}");
         }
 
