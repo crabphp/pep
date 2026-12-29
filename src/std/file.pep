@@ -94,6 +94,8 @@ fn file.replace(path: string, text: string, mode: string = "") fails file.Proble
     @syscall(318, random, 8, 0, 0, 0, 0)
     let name: string = @value(@hex_text(random, 8))
     let beside = target.slice(0, (target.lastIndexOf("/") ?? -1) + 1) + ".{name}.tmp"
+    // Or the new file would stay beside the old one.
+    @room(32768)
     // open: to write, and only when it is new.
     let opened = @file_call(2, beside, 524481, if rights < 0 { 438 } else { 384 })
     if opened < 0 { fail file.Problem { path: path, problem: @file_problem(opened) } }
@@ -205,6 +207,7 @@ fn @file_mode(mode: string): int {
 
 // Where a path with links in it leads, or the path itself when that is nowhere.
 fn @file_real(path: string): string {
+    @room(16384)
     // open: only its place.
     let opened = @file_call(2, path, 2621440, 0)
     if opened < 0 { return path }
@@ -257,6 +260,7 @@ fn file.list(path: string): list<string> fails file.Problem {
 // async.attempt that took it, or 0, and the request in a server that did, or 0.
 fn file.lock(path: string) fails file.Problem {
     let name = path + ".lock"
+    @room(16384)
     // open: to read, made when it is not there, and closed when another program starts.
     let opened = @file_call(2, name, 524352, 438)
     if opened < 0 { fail file.Problem { path: name, problem: @file_problem(opened) } }

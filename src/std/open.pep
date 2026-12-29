@@ -68,6 +68,8 @@ fn http.download(call: http.Call, path: string, limit: int = 1073741824): http.R
         }
         return http.Response { ...answer, body, stream: 0 }
     }
+    // Each piece of the answer goes through the scratch memory, and a mistake would leave the file open and on the disk.
+    @room(2097152)
     let part = path + ".part-" + @open_chance()
     // open: to write, new, and closed when another program starts.
     let opened = @file_call(2, part, 524481, 438)
@@ -221,6 +223,7 @@ fn @open_follow(call: http.Call, tries: int): http.Response fails http.Failed {
         if @load(place) < 0 { fail http.Failed { reason: if count == 0 { http.Reason.Call } else { http.Reason.Answer }, problem: @value(@load(place + 8)) } }
         if count == 0 { @client_ask_for(place, call.query) }
         let request = @client_request(call, place, method, hasBody, isSame)
+        @room(16384)
         let o = @map_memory(33554432)
         let c = o + 1024
         let whole = start + call.seconds * 1000
@@ -483,6 +486,7 @@ fn @open_give_up(r: int) {
 // The end of the head for a call that sends a file, which stays open for that.
 fn @open_request(call: http.Call, text: string, hasType: bool): int {
     let task = @get(46)
+    @room(16384)
     let opened = @file_call(2, call.file, 526336, 0)
     var size = 0
     if opened >= 0 {

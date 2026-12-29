@@ -151,6 +151,8 @@ foreach ([
     "let t = async.start(fn() { 1 })\nawait t" => [[2, 1, 'Pep has no `await`. `async.wait` gives what a piece of work made.', 'async.wait(task)']],
     "error bad" => [[1, 7, 'The name of an error starts with a capital.', 'error Bad']],
     "http.serve(\"127.0.0.1:8099\", fn(req) { http.text(req.header(\"Host\") ?? \"\") })?" => [[1, 54, '`http.Request` has no `header(...)`. What does something with it is a function that takes it, as in `http.header(req, ...)`.', 'http.header(req, ...)']],
+    // Only when that function takes this type.
+    "let res = http.text(\"hi\")\nprint(res.header(\"Host\") ?? \"\")" => [[2, 11, '`http.Response` has no `header(...)`. What does something with it is a function that takes it, as in `header(res)`.', null]],
     // In a program without any `values ?`, which has nothing of the rows in it.
     "struct R { id: int, name: string }\nmysql.run(\"insert into t (id, name) values (?)\", [R { id: 1, name: \"a\" }])?" => [[2, 50, 'For a list of rows, each with a value for every column, the `?` stands without parentheses.', 'values ?']],
     "print_r(\"a\")" => [[1, 1, 'There is no function `print_r`.', 'print("a")']],

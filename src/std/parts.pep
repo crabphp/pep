@@ -19,6 +19,7 @@ fn @parts_problem(upload: http.Upload): string {
 
 // How long it is, or what is wrong.
 fn @parts_size(path: string): int {
+    @room(16384)
     let opened = @file_call(2, path, 526336, 0)
     if opened < 0 { return opened }
     // fstat: what it is at 24 and its size at 48.
@@ -85,6 +86,7 @@ fn @parts_write(c: int, isSecure: bool, from: int, size: int): bool { if isSecur
 
 // So much of it, as the head says already how long all is.
 fn @parts_give_file(c: int, isSecure: bool, path: string, size: int, room: int): bool {
+    @room(16384)
     let opened = @file_call(2, path, 526336, 0)
     var at = 0
     var isRight = true

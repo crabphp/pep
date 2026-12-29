@@ -13,6 +13,7 @@ fn http.start(handle: fn(http.Request): http.Response, settings: http.Settings =
     if @get(46) != @get(45) { @stop(@place(@word("")), @word("A request cannot start a server. Start it in the script or in the test.")) }
     if workers < 1 || workers > 64 { @stop(@place(@word("")), @word("A server beside a program can have 1 to 64 workers. This one has {workers}.")) }
     @http_check(settings)
+    @room(65536)
     // 127.0.0.1 and the port 0, for which Linux takes a free one.
     let listener = @http_listen(2130706433 * 65536)
     if listener < 0 { @stop(@place(@word("")), @word("Linux gives no port for a server, with error {-listener}.")) }
@@ -43,10 +44,12 @@ fn http.start(handle: fn(http.Request): http.Response, settings: http.Settings =
         }
     }
     @call(3, listener, 0, 0)
+    // munmap: the workers have the counts, and this process never looks at them.
+    @call(11, counts, workers * 64, 0)
     http.Server { address, processes }
 }
 
-// What has started still gets its answer, for up to two seconds. After it nothing listens on the port any more.
+// What has started still gets its answer, for up to a second. After it nothing listens on the port any more.
 fn http.stop(server: http.Server) { for id in server.processes { @end_process(id) } }
 
 // Who http.client gives for the rest of the test, also in its servers.

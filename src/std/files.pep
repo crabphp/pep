@@ -15,6 +15,7 @@
 
 // This file, with the type that its name says. `headers` can have another `Content-Type`.
 fn http.file(path: string, headers: map<string, string> = []): http.Response fails file.Problem {
+    @room(16384)
     // open: to read, not waiting for a pipe, and closed when another program starts.
     let opened = @file_call(2, path, 526336, 0)
     if opened < 0 { fail file.Problem { path, problem: if opened == -24 { "too many files are open" } else { @file_problem(opened) } } }
@@ -107,6 +108,7 @@ fn @http_file_path(text: int): int {
 
 // Opens it to read, or gives a number below 0 when there is no such file for others to see.
 fn @http_open(folder: string, path: int): int {
+    @room(16384)
     let place = @scratch(folder.len + 1)
     @copy(place, @word(folder) + 16, folder.len)
     @store_byte(place + folder.len, 0)

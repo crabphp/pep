@@ -1578,6 +1578,9 @@ fn @show_text(at: int, text: int): int {
 
 fn @begin_json(): int { @get(0) + 16 }
 
+// Whoever opens something of Linux and takes scratch memory before it has given that to its task asks first: a mistake in between would leave it open.
+fn @room(bytes: int) { if @get(48) - @get(0) < bytes { @no_memory() } }
+
 // The same place, when it is still before the limit of scratch memory: for who writes numbers there, which do not look.
 fn @within(at: int): int {
     if at > @get(48) { @no_memory() }

@@ -11,6 +11,7 @@ struct file.Reader { id: int }
 
 // A file to read line by line, with file.line.
 fn file.open(path: string): file.Reader fails file.Problem {
+    @room(16384)
     // open: to read, and closed when another program starts.
     var opened = @file_call(2, path, 524288, 0)
     if opened == 0 {

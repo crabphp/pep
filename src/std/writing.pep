@@ -13,6 +13,7 @@ struct file.Writer { id: int }
 // A new file to write with file.put, or one that is there, emptied. With a mode, such as "600", it has that before anything is in it.
 fn file.create(path: string, mode: string = ""): file.Writer fails file.Problem {
     let rights = if mode == "" { -1 } else { @file_mode(mode) }
+    @room(16384)
     // open: to write, made when it is not there, emptied but with a mode, and closed when another program starts.
     var opened = if mode == "" { @file_call(2, path, 524865, 438) } else { @file_call(2, path, 524353, 384) }
     if opened == 0 {

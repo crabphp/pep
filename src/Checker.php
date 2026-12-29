@@ -3161,7 +3161,7 @@ class Checker
 
         // A function of the library has the name of its module before it.
         $module = strstr($object->name, '.', true);
-        $function = $module !== false && isset($this->functions["{$module}.{$node->method}"]) ? "{$module}.{$node->method}" : $node->method;
+        $function = $module !== false && ($this->functions["{$module}.{$node->method}"]->parameters[0] ?? null) === $object ? "{$module}.{$node->method}" : $node->method;
         $takesMore = count($this->functions[$function]->parameters ?? []) > 1;
         return new Problem($node->position, ucfirst($object->described()) . " has no `{$node->method}(...)`." . ($object->function !== null ? '' : " What does something with it is a function that takes it, as in `{$function}(" . Habits::text($node->object) . ($takesMore ? ', ...' : '') . ')`.'), $function === $node->method ? null : "{$function}(" . Habits::text($node->object) . ($takesMore ? ', ...' : '') . ')');
     }

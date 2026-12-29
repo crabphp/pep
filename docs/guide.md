@@ -1965,10 +1965,10 @@ test "what the server answers itself" {
 }
 ```
 
-- It is ready when `http.start` returns, and gone when the test ends, however it ends. `http.stop(server)` stops it earlier: what has started still gets its answer, for up to two seconds.
+- It is ready when `http.start` returns, and gone when the test ends, however it ends. `http.stop(server)` stops it earlier: what has started still gets its answer, for up to a second.
 - What it prints, with its log and the mistakes in the handler, is shown only when the test fails.
 - It has one worker. `http.start(handle, settings, 4)` starts four, and 64 are the most.
-- Its [settings](#settings) and their limits are those of `http.serve`: a body can have 1 MB, or the `bodyLimit`, which goes up to 100 MB, and with a [`folder`](#large-bodies) to 1 TB. Only `stopLimit` counts up to two seconds here, and `ready` is not called.
+- Its [settings](#settings) and their limits are those of `http.serve`: a body can have 1 MB, or the `bodyLimit`, which goes up to 100 MB, and with a [`folder`](#large-bodies) to 1 TB. Only `stopLimit` counts up to one second here, and `ready` is not called.
 - An answer that the test asks for with `http.get` or `http.send` can have 10 MB, or the `limit` of the call. For more there is [`http.download`](#large-answers-and-files), and an [upload](#calling-other-services) can come from a file.
 - `processes` of the `http.Server` is a list with the number of each worker, as Linux has it. `program.processId()` in a handler is that of the worker which answers.
 - It is a process of its own, with a copy of what the test had when it started: so call `mysql.use` before it, and the test does not see what the handler changes in memory, but for what is in `shared`.

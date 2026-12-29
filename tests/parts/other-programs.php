@@ -89,6 +89,64 @@ same('environment', ["outside other -\ninside other new=1\n", '', 0], program(<<
     print(program.run("sh", show)?.output.trim())
     print(program.run("sh", show, "", ["PEP_RUN": "inside", "PEP_NEW": "new=1"])?.output.trim())
     PEP));
+// The same for all that opens a file, a socket or a place in memory and takes scratch memory before its task knows of it: who has too little left hears so before.
+mkdir("{$directory}/held");
+file_put_contents("{$directory}/held/a.txt", 'hello');
+symlink('a.txt', "{$directory}/held/link");
+same('no memory while something is open', ["file.open: files 0, maps 0, mistakes true true\nfile.lock: files 0, maps 0, mistakes true true\nfile.create: files 0, maps 0, mistakes true true\nfile.replace: files 0, maps 0, mistakes true false\nhttp.file: files 0, maps 0, mistakes true false\nhttp.open: files 0, maps 0, mistakes true false\na.txt a.txt.lock link made.txt\nservers: maps true\n", '', 0], program(str_replace('FOLDER', "{$directory}/held", <<<'PEP'
+    fn open(): int { (file.list("/proc/self/fd") catch { _ -> [] }).len }
+    fn maps(): int { (file.read("/proc/self/maps") catch { _ -> "" }).lines().len }
+    fn sweep(name: string, work: fn(): int) {
+        let before = [open(), maps()]
+        var mistakes = 0
+        for step in 0..120 {
+            let attempt = async.attempt(fn() {
+                let pad = "b".repeat(300000 - step * 150)
+                work() + pad.len
+            })
+            match attempt {
+                Mistake -> mistakes += 1
+                Done -> {}
+            }
+        }
+        print("{name}: files {open() - before[0]}, maps {maps() - before[1]}, mistakes {mistakes > 0} {mistakes < 120}")
+    }
+    let warm = async.attempt(fn() { 1 })
+    match warm {
+        Mistake -> print("warm")
+        Done -> {}
+    }
+    let all = async.start(fn() {
+        let base = "a".repeat(268369920 - 300000)
+        sweep("file.open", fn() {
+            let reader = file.open("FOLDER/a.txt") catch { _ -> return 0 }
+            file.close(reader)
+            1
+        })
+        sweep("file.lock", fn() {
+            file.lock("FOLDER/a.txt") catch { _ -> return 0 }
+            file.unlock("FOLDER/a.txt")
+            1
+        })
+        sweep("file.create", fn() {
+            let writer = file.create("FOLDER/made.txt") catch { _ -> return 0 }
+            file.finish(writer) catch { _ -> return 0 }
+            1
+        })
+        sweep("file.replace", fn() {
+            file.replace("FOLDER/link", "hello") catch { _ -> return 0 }
+            1
+        })
+        sweep("http.file", fn() { (http.file("FOLDER/a.txt") catch { _ -> http.text("") }).status })
+        sweep("http.open", fn() { (http.open(http.Call { url: "http://127.0.0.1:1/", seconds: 1 }) catch { _ -> http.text("") }).status })
+        base.len
+    })
+    async.wait(all)
+    print((file.list("FOLDER") catch { _ -> [] }).sorted().join(" "))
+    let m = maps()
+    for i in 0..20 { http.stop(http.start(fn(r) { http.text("ok") })) }
+    print("servers: maps {maps() - m < 3}")
+    PEP)));
 // With memory for almost nothing left: no step between the first pipe and the end may be the one that runs out, as the pipes, the two places for what is
 // printed and the new process itself would stay. That process once went on as a second copy of this program.
 same('no memory in the middle of it', ["0 0 true true\n", '', 0], program(<<<'PEP'

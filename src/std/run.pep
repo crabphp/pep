@@ -27,9 +27,11 @@ fn program.run(command: string, arguments: list<string> = [], input: string = ""
 // Runs the script of the file that is tested, or another one of the project, as `pep run` would, in a process of its own.
 fn test.run(arguments: list<string> = [], input: string = "", env: map<string, string> = [], script: string = ""): program.Result {
     if @get(29) == 0 { @stop(@place(@word("")), @word("`test.run` works only in a test. Elsewhere `program.run` runs another program.")) }
+    @room(65536)
     let opened = @test_program(script)
     let result = @run([@test_place(opened)], @test_name(script), arguments, input, @test_env(env), 104857600, 0) catch {
         program.Problem { problem } -> {
+            if opened >= 0 { @call(3, opened, 0, 0) }
             @stop(@place(@word("")), @word("The script did not run: {problem}."))
             program.Result { status: 1, output: "", errors: "" }
         }
@@ -51,12 +53,14 @@ struct test.Process { id: int, files: list<int> }
 // the script with it, and the process that runs the tests waits for that: see test.pep.
 fn test.start(script: string, arguments: list<string> = [], env: map<string, string> = [], input: string = ""): test.Process {
     if @get(29) == 0 { @stop(@place(@word("")), @word("`test.start` works only in a test. Elsewhere `program.run` runs another program and waits for it.")) }
-    let opened = @test_program(script)
-    let places = @scratch(8)
-    @store(places, @file_path(@test_place(opened)))
     let given = @run_arguments([@test_name(script)] + arguments)
     let around = @run_environment(@test_env(env))
     if given == 0 || around == 0 { @stop(@place(@word("")), @word("The script did not run: there is a byte 0 in an argument or in `env`, or a name in `env` is empty or has a `=`.")) }
+    // Only now the files, which a mistake would leave open.
+    @room(65536)
+    let opened = @test_program(script)
+    let places = @scratch(8)
+    @store(places, @file_path(@test_place(opened)))
     let from = @memory_file(@word(input) + 16, input.len)
     // lseek: it reads from the start.
     @call(8, from, 0, 0)
@@ -208,7 +212,7 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
     if given == 0 || (files.len > 0 && @load(places) == 0) { fail program.Problem { command: name, problem: "there is a byte 0 in its name or an argument, where Linux would end it" } }
     if around == 0 { fail program.Problem { command: name, problem: "a variable of `env` has a byte 0 in it, or a name that is empty or has a `=`" } }
     // From here on files, a process and memory are open that only the end of this function gives back, so nothing in between may run out of memory.
-    if @get(48) - @get(0) < 16384 { @no_memory() }
+    @room(16384)
     // Two numbers for each: to read and to write. The last one says why the program could not start, and closes when it did.
     let pipes = @scratch(64)
     for i in 0..4 {

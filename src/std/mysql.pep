@@ -185,7 +185,6 @@ fn @mysql_connection(): int {
                 c = 0
             }
         } else if @load(d + 32) < @load(d + 64) || task == @get(45) {
-            @store(d + 32, @load(d + 32) + 1)
             let mark = @get(0)
             c = @mysql_open(d)
             @release(mark)
@@ -310,7 +309,10 @@ fn @mysql_away(c: int, problem: int) {
 }
 
 fn @mysql_open(d: int): int {
+    // Until the task knows the connection, nothing may run out of memory: its place among those of the worker would be taken for ever.
+    @room(16384)
     let c = @map_memory(67108864)
+    @store(d + 32, @load(d + 32) + 1)
     @store(c + 88, d)
     let socket = @call(41, 2, 526337, 0)
     let place = @load(d)

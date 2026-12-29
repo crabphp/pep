@@ -1327,6 +1327,41 @@ foreach (['cast(9223372036854775808 as decimal(20, 0))', 'cast(1.5 as decimal(5,
     same("a decimal that no int holds: {$value}", ['', "test.pep:2:14  The column `{$value}` is a decimal that is no whole number, or too large.\n", 1], program("let n: int = mysql.one(\"select {$value}\")?"));
 }
 
+// No memory at the moment when a connection is opened: its place among those of the worker was taken for ever, with its socket and its 64 MB.
+same('no memory while a connection is opened', ["true\n1 true\n", '', 0], program(<<<'PEP'
+    let warm = async.attempt(fn() { 1 })
+    match warm {
+        Mistake -> print("warm")
+        Done -> {}
+    }
+    let all = async.start(fn() {
+        let base = "a".repeat(268369920 - 300000)
+        var mistakes = 0
+        for step in 0..200 {
+            let attempt = async.attempt(fn() {
+                let pad = "b".repeat(300000 - step * 4)
+                let numbers: list<int> = mysql.query("select 1")
+                numbers.len + pad.len
+            })
+            match attempt {
+                Mistake -> mistakes += 1
+                Done -> {}
+            }
+        }
+        print(mistakes > 0)
+        base.len
+    })
+    async.wait(all)
+    let after = async.attempt(fn() {
+        let numbers: list<int> = mysql.query("select 1")
+        numbers.len
+    })
+    match after {
+        Done { value } -> print("{value} {mysql.connections().open <= 1}")
+        Mistake { message } -> print(message)
+    }
+    PEP));
+
 require __DIR__ . '/rows-one-by-one.php';
 require __DIR__ . '/rows-given-back.php';
 
