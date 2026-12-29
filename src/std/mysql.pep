@@ -1606,6 +1606,8 @@ fn @mysql_sure(sql: int, kinds: int, values: int, duplicate: int): int {
 
 // Whether a transaction is open here: in the function of `mysql.transaction`, and after a `start transaction`.
 fn mysql.inTransaction(): bool {
+    // A script that has asked nothing yet has no task.
+    if @get(46) == 0 { return false }
     let c = @load(@get(46) + 168)
     // ATTEMPT AGAIN: if @transaction_lends(@get(46)) { return true }
     c != 0 && @load(c + 24) % 2 == 1

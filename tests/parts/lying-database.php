@@ -180,3 +180,7 @@ for ($try = 0; $try < 9; $try++) {
 }
 sort($times);
 same('large rows come without a pause', ["61 3902300\n", true], [$output, $times[4] <= 0.035 ?: $times]);
+
+// Before `mysql.use`, in a script that asks nothing else: there was no task to look at, and the program ended with a signal.
+same('mysql.inTransaction before mysql.use', ["false\n", '', 0], program('print(mysql.inTransaction())'));
+same('and the others say that there is no database', ["0\n", "test.pep:2:1  There is no database yet. Say which one with mysql.use(\"mysql://user:password@127.0.0.1:3306/shop\")\n", 1], program("print(mysql.connections().open)\nmysql.run(\"select 1\")"));
