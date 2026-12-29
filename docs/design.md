@@ -13,9 +13,11 @@ When two of these conflict, the smaller language wins.
 
 ```
 let name = "Dau"      // never changes
-var count = 0         // can change
+let mut count = 0     // can change
 count += 1
 ```
+
+A `let` is locked with all that is in it: nothing can be pushed to its list, and no field of its struct can be set. What can change says so where it is made. `mut` is no word of the language anywhere else, so it can be a name. What is `let mut` now was a `var` at first; `tools/let-mut.php` converts older programs.
 
 `const day = 24 * 60 * 60` at the top level of a file is for what never changes and all functions need. It is a number, a text or a `bool`, and the compiler puts it in where its name stands. So there is no order in which files start, nothing runs because of it, and it is free. A list or a struct is refused, as it would be made anew at each use, and a function that gives it says so. Nothing else around a function with a name can be seen in it.
 

@@ -15,7 +15,7 @@ print(2 > 1)         // -> true
 
 ## Where to find what
 
-- [Types](#types), [variables](#variables), [operators](#operators): `let`, `var`, `const`, `==`, `&&`, `??`
+- [Types](#types), [variables](#variables), [operators](#operators): `const`, `==`, `&&`, `??`; [locked and changing values](#locked-and-changing-values): `let`, `let mut`
 - [Whole numbers](#whole-numbers) and [floats](#floats): `int`, `float`, `%`, `&`, `<<`, `round`, `format`, `toInt`, `toFloat`, `math.pi`, `math.e`
 - [Text](#text): `split`, `trim`, `slice`, `indexOf`, `replace`, `lines`, `padLeft`; as [bytes](#bytes-and-the-web): `base64`, `hex`, `urlEncode`, `escapeHtml`, `isUtf8`
 - [Lists](#lists) and [maps](#maps): `0..5`, `push`, `get`, `sorted`, `map`, `filter`, `find`, `has`, `merged`, `keys`
@@ -52,7 +52,7 @@ print(2 > 1)         // -> true
 
 ## Variables
 
-`let` never changes, `var` can. A type may be written, and is not needed.
+A variable made with `let` never changes. One made with `let mut` can. A type may be written, and is not needed.
 
 ```pep
 let width = 4
@@ -63,6 +63,35 @@ print(count)         // -> 10
 ```
 
 Also `-=`, `*=`, `/=` and `%=`, and `&=`, `|=`, `^=`, `<<=` and `>>=` for [bits](#whole-numbers). There is no `++`. A name cannot be used again while the first one can still be seen.
+
+### Locked and changing values
+
+`let` locks a value: the variable stays what it is, and so does all that is in it. `let mut` makes a variable that can change.
+
+```pep
+struct User { name: string, tags: list<string> = [] }
+
+let user = User { name: "Dau" }      // locked
+let mut names = ["Dau", "Bang"]      // can change
+names.push("Crab")
+names[0] = user.name.upper()
+print(names.join(" "))               // -> DAU Bang Crab
+
+let mut changed = user               // a copy, which can change
+changed.name = "Pep"
+changed.tags.push("admin")
+print("{changed.name} {changed.tags.len}") // -> Pep 1
+print("{user.name} {user.tags.len}") // -> Dau 0
+```
+
+- **A `let` is locked inside too.** For the `user` above, `user = changed`, `user.name = "Pep"` and `user.tags.push("admin")` are all refused. So it is with a list or a map: nothing can be put into it, taken out or replaced.
+- **Every value is a copy of its own.** To change what is locked, copy it into a `let mut`, as `changed` above. The first one stays as it was. A `let` made from a `let mut` also keeps what was in it at that moment.
+- **What gets its name in another way is locked as well:** a parameter, what a `for` goes over, and what an `if let` finds. `let mut rest = items` in a function gives a copy that can change, and whoever called it sees nothing of that.
+- **If you know JavaScript:** there a `let` can change. In Pep it cannot, and what can is a `let mut`.
+
+Take `let`, and `let mut` only for what has to change. If you forget the `mut`, the compiler says where it is missing.
+
+### Names that are not needed
 
 `_` throws a value away instead of giving it a name. It can stand anywhere a variable or parameter name does, and more than once in the same place, as in `fn(_, x, _) { x }` or `let _ = ...`. It cannot be read.
 
@@ -89,7 +118,7 @@ Other files see it with a `pub` before it: see [more than one file](#more-than-o
 
 ### Names of variables
 
-The words of the language cannot be names: `let`, `var`, `fn`, `struct`, `enum`, `match`, `assert`, `none`, `fail`, `fails`, `catch`, `return`, `defer`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true` and `false`.
+The words of the language cannot be names: `let`, `var`, `fn`, `struct`, `enum`, `match`, `assert`, `none`, `fail`, `fails`, `catch`, `return`, `defer`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true` and `false`. `var` was once the word for `let mut`, and the compiler says so. `mut` is not one of these words: it means something only between `let` and a name, so `let mut = 1` is a variable called `mut`.
 
 A variable may be called like a part of Pep, such as `file` or `time`. Where it can be seen, `file.name` is about the variable: after `let file = file.read(path)?` there is no `file.write`. So it is with a [file of your own](#more-than-one-file) that is used.
 
@@ -413,9 +442,9 @@ print("{next.path} {next.body} {next.user ?? "nobody"}") // -> /orders tea Dau
 print(request.user ?? "nobody")                         // -> nobody
 ```
 
-This copies no more than writing all fields would: nothing in a `let` or for a call, and nothing when a `var` is made from another `var` that is not used again, as in `request = Request { ...request, user }`. If both go on, the `var` gets copies of the fields it takes over.
+This copies no more than writing all fields would: nothing in a `let` or for a call, and nothing when a `let mut` is made from another `let mut` that is not used again, as in `request = Request { ...request, user }`. If both go on, the new one gets copies of the fields it takes over.
 
-Every value is a copy of its own: changing `user` does not change `before`. Only a `var`, or something in one, can change. Lists, maps and structs cannot be printed as a whole; `json.write` makes a text of them.
+Every value is a copy of its own: changing `user` does not change `before`. Only a [`let mut`](#locked-and-changing-values), or something in one, can change. Lists, maps and structs cannot be printed as a whole; `json.write` makes a text of them.
 
 `==` compares values, and all that is in them. It works on two of any type:
 
@@ -823,7 +852,7 @@ print(all[0]())                      // -> I am a
 ```
 
 - It remembers values of any type, also other functions, and what it uses of a function around it. In a loop each round makes a function with the values of that round.
-- What it remembers never changes. `limit += 1` or `names.push(x)` in the function is refused, as nobody outside would see that. Give the new value back, or put a copy in a `var` of the function: `var mine = names`.
+- What it remembers never changes. `limit += 1` or `names.push(x)` in the function is refused, as nobody outside would see that. Give the new value back, or put a copy in a `let mut` of the function: `let mut mine = names`.
 - Its parameters and variables need other names than those around it.
 - It cannot call itself, as the variable for it is not there yet when it is made. That takes a function with a name.
 - Its type says nothing about what it remembers, so both kinds fit in one list. Two are equal when they are the same `fn` in the program and all that they remember is equal.
@@ -1066,7 +1095,7 @@ fn move(from: int, to: int, amount: int) fails Short, mysql.Duplicate {
 ```
 
 - It belongs to the block it is written in, also to an `if`, a round of a loop or the script, and not to the whole function. Several run in the opposite order. One that was not reached, as there was a `return` before it, does not run.
-- What the block gives is worked out before, and a `defer` cannot change it. It sees the variables above it as they are when it runs, and can change a `var`.
+- What the block gives is worked out before, and a `defer` cannot change it. It sees the variables above it as they are when it runs, and can change a `let mut`.
 - It cannot leave: no `return`, `fail` or `?`, no `break` or `continue` for a loop around it, and no other `defer` in it. A call that can fail is handled there with `catch`.
 - In a [test](#tests) it also runs when an `assert` in that test is not so, after the message.
 - It does not run when the program or the request is stopped: by a [mistake](#mistakes-while-running), `program.exit`, a signal, or a failure that nothing in the script handles. A transaction that a request left open is rolled back by the server.
@@ -1873,7 +1902,7 @@ http.serve("127.0.0.1:8080", handle)?
 - `http.Request` has `method`, `path`, `query` (what comes after the `?`), `head` (all headers, as they were sent) and `body`, all text. `http.header(request, "Accept")` gives a header as a `string?`, the first one with that name. `http.headers(request)` is a `list<http.Header>` of all, in their order, and `http.cookie(request, "session")` a cookie.
 - `http.client()` says who sent the request that is being answered: an `http.Client` with `address`, such as `192.0.2.5`, and `port`. Behind a proxy that is the proxy. What a proxy says about the client is in a header such as `X-Forwarded-For`, which anybody can send, so read it only when the address is that of your own proxy. In the script it is `127.0.0.1` with the port 0, and in a test as well until [http.setClient](#testing-a-handler) says otherwise.
 - `http.setCookie("session", token, 86400)` makes the header that gives a client a cookie for a day, and 0 seconds take it away. It adds `Path=/; HttpOnly; Secure; SameSite=Lax`: the cookie is for the whole site, no script can read it, and browsers send it only over HTTPS or to `localhost`. The value can be any text: what a cookie cannot have, such as `;`, a space or a new line, is sent as `%3B`, and `http.cookie` gives back the original. The name can have letters, digits and signs such as `-` and `_`; any other is a mistake.
-- `http.Response` has `status` (200), `type` (`text/plain; charset=utf-8`), `body` (empty) and `headers`, a `list<http.Header>` with `name` and `value`. `http.text(body)` and `http.json(body)` make one. `http.redirect("/login")` sends the client elsewhere with the status 303, and `http.redirect("/new", 301)` with another one. To add a header, put the response in a `var`: `response.headers.push(http.setCookie(...))`. With a new line in a header or in the type the client gets the status 500 instead, so what a stranger wrote cannot add a header.
+- `http.Response` has `status` (200), `type` (`text/plain; charset=utf-8`), `body` (empty) and `headers`, a `list<http.Header>` with `name` and `value`. `http.text(body)` and `http.json(body)` make one. `http.redirect("/login")` sends the client elsewhere with the status 303, and `http.redirect("/new", 301)` with another one. To add a header, put the response in a `let mut`: `response.headers.push(http.setCookie(...))`. With a new line in a header or in the type the client gets the status 500 instead, so what a stranger wrote cannot add a header.
 - `path` and `query` are as they were sent, with `%20` for a space. `http.values(request.query)` makes a `map<string, string>` of `page=2&search=red+crab`. Of a name that is there twice the last counts, and `http.allValues(request.query, "tag")` gives both of `tag=a&tag=b` as a `list<string>`. HTML forms send their body in the same form.
 - A request can have 64 KB of headers and 1 MB of body, and has to be complete within 30 seconds. The body can be any bytes. A head that is not UTF-8 is refused.
 
@@ -2233,7 +2262,7 @@ http.serve("127.0.0.1:8080", fn(_) { history() })?
 ```
 
 - It is an `http.Response` like any other, so a function around the handler can change its status and add headers. In a server its `body` is `""`, and a text that is put there is sent in its place. The function runs when the handler and all around it are done. For HEAD, and with the status 204 or 304, it does not run.
-- **What a round of the loop makes is gone at its end**, as in any loop, so memory stays small however much is sent. What grows is only what you let grow, such as a `var` to which each round adds.
+- **What a round of the loop makes is gone at its end**, as in any loop, so memory stays small however much is sent. What grows is only what you let grow, such as a `let mut` to which each round adds.
 - **`send` waits while the client is slow**, and other requests go on meanwhile. A text can have any length and any bytes. Many small ones leave together: when 64 KB are there, or when the function waits for something. `http.asked()` and `http.client()` work as in the handler.
 - **The server writes `Content-Length`, `Transfer-Encoding`, `Connection` and `Date` itself**, here and in every other answer, as two that disagree would break the connection. A program that puts one of these in the headers gets a 500, and the log says `The server writes the header` with its name. So a stream has no length in its head, also when the program knows it, and a browser shows no progress. A file has one: for a download use [`http.file`](#files), which also answers a `Range`. The `Content-Type` is `type` in an `http.Response`, and stands in `headers` only in the calls that make one, as here.
 - **The head leaves with the first `send`**, and `send("")` sends only that. A mistake before it, such as a wrong statement, is a 500 as always.
@@ -2928,7 +2957,7 @@ print(asked(fn() { 7 }) ?? 0)                    // -> 7
 - What the function fails with is no mistake. It comes out as always, with a `?` or a `catch`.
 - It works in a script, a test and a request, which then goes on. A function that gives nothing gives `true` here, and leaves early with a bare `return`.
 - Nothing is written to standard error, as the `Mistake` says it all. So an `async.attempt` alone on a line is refused: take the outcome, and look at it with `match`. Who really wants nothing of it says so with `let _ = async.attempt(...)`. A program that wants the line in its log writes it, as others have it there: `Mistake { message, file, line, column } -> program.warn("{file}:{line}:{column}  {message}")`. When several pieces of the same attempt make a mistake, the first one is told.
-- Any mistake is meant: a place that is not in a list, a wrong statement, a database that is gone, calls that go too deep, `program.exit` where it is not allowed. Also using up the memory: the function can have 256 MB for its `var`s, and as much for its values, together with those of the request around it.
+- Any mistake is meant: a place that is not in a list, a wrong statement, a database that is gone, calls that go too deep, `program.exit` where it is not allowed. Also using up the memory: the function can have 256 MB for its `let mut` variables, and as much for its values, together with those of the request around it.
 - The function is a [piece of work](#work-that-runs-at-once) and all that is said there holds: it has copies of its variables, and pieces that it has started are waited for, also after a mistake. When one of those makes a mistake it is one of the whole attempt.
 - **In the function of a [`mysql.transaction`](#transactions) it is a part of that**, on the same connection: it sees what was changed there, and without a mistake its own changes are kept or taken back with all others. After a mistake only what it did itself is taken back, and the transaction goes on. Anywhere else, also after a `start transaction` alone, it has a connection of its own, which is not in the transaction of the caller.
 
@@ -3222,7 +3251,7 @@ Without the function, `mysql.run("start transaction")` begins one and `mysql.run
 
 ### Statements in parts
 
-A statement has the type `mysql.Sql`, and only what the source says can be one: a text that is written, or parts that are a `mysql.Sql` themselves, with `+`, `+=`, in the braces of a text, or with `join`. A `string` never becomes one, whatever functions it goes through. So say the type where a part gets its first text, as `var where = "id > ?"` is a `string`:
+A statement has the type `mysql.Sql`, and only what the source says can be one: a text that is written, or parts that are a `mysql.Sql` themselves, with `+`, `+=`, in the braces of a text, or with `join`. A `string` never becomes one, whatever functions it goes through. So say the type where a part gets its first text, as `let mut where = "id > ?"` is a `string`:
 
 ```pep server
 fn find(sort: string, most: int?): list<string> {
