@@ -688,11 +688,11 @@ final class Runtime
         if ($type->item !== null) {
             $write = self::writeJson($type->item);
             $readItem = self::name('read_json', $type->item);
-            $this->source .= 'fn ' . self::writeJson($type) . "(at: int, list: int): int {\n@store_byte(at, 91)\nvar to = at + 1\n"
+            $this->source .= 'fn ' . self::writeJson($type) . "(at: int, list: int): int {\n@store_byte(at, 91)\nlet mut to = at + 1\n"
                 // Only a text looks whether there is room for it. So much is always left behind the limit that one item without any fits.
                 . "for i in 0..@load(list + 8) {\nif to > @get(48) { @no_memory() }\nif i != 0 {\n@store_byte(to, 44)\nto += 1\n}\nto = {$write}(to, @item(list, i))\n}\n@store_byte(to, 93)\nto + 1\n}\n"
                 // How many there will be is not known, so the list doubles when it is full.
-                . "fn {$read}(): int {\nif @json_open(91, @word(\"needs a list\")) == 0 { return 0 }\nvar room = 8\nvar list = @scratch(80)\nvar count = 0\nvar more = @json_first(93)\n"
+                . "fn {$read}(): int {\nif @json_open(91, @word(\"needs a list\")) == 0 { return 0 }\nlet mut room = 8\nlet mut list = @scratch(80)\nlet mut count = 0\nlet mut more = @json_first(93)\n"
                 . "while more == 1 {\nlet value = {$readItem}()\nif @get(52) != 0 { @json_item(count) }\n"
                 . "if count == room {\nroom *= 2\nlet larger = @scratch(16 + room * 8)\n@copy(larger + 16, list + 16, count * 8)\nlist = larger\n}\n"
                 . "@set_item(list, count, value)\ncount += 1\nmore = @json_more(93)\n}\n@store(list, 0)\n@store(list + 8, count)\nlist\n}\n";
@@ -707,12 +707,12 @@ final class Runtime
         if ($type->value !== null) {
             $isText = $type->key === Type::string();
             $kind = $isText ? 1 : 0;
-            $this->source .= 'fn ' . self::writeJson($type) . "(at: int, map: int): int {\n@store_byte(at, 123)\nvar to = at + 1\n"
+            $this->source .= 'fn ' . self::writeJson($type) . "(at: int, map: int): int {\n@store_byte(at, 123)\nlet mut to = at + 1\n"
                 . "for i in 0..@load(map + 16) {\nif to > @get(48) { @no_memory() }\nlet entry = map + 32 + i * 32\nif @load(entry) >= 0 {\nif to != at + 1 {\n@store_byte(to, 44)\nto += 1\n}\n"
                 // The name of a field is always a text.
                 . ($isText ? 'to = @write_json_text(to, @load(entry + 8))' : "@store_byte(to, 34)\nto = @write_json_int(to + 1, @load(entry + 8))\n@store_byte(to, 34)\nto += 1")
                 . "\n@store_byte(to, 58)\nto = " . self::writeJson($type->value) . "(to + 1, @load(entry + 16))\n}\n}\n@store_byte(to, 125)\nto + 1\n}\n"
-                . "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\nvar map = @map_new(4)\nvar more = @json_first(125)\nwhile more == 1 {\n"
+                . "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\nlet mut map = @map_new(4)\nlet mut more = @json_first(125)\nwhile more == 1 {\n"
                 . "let name = @json_name()\nif name == 0 {\nmore = @json_more(125)\ncontinue\n}\n"
                 . ($isText ? "let key = name\n" : self::numberAsKey())
                 . 'let value = ' . self::name('read_json', $type->value) . "()\n@json_inside_key(name)\nmap = @map_with(map, key, {$kind}, value)\nmore = @json_more(125)\n}\nmap\n}\n";
@@ -772,7 +772,7 @@ final class Runtime
     private static function readValue(Type $type, string $name, \Closure $reader): string
     {
         $reads = "fn {$name}(): int {\nlet number = @mysql_kind(@json_next())\nif number < 0 { return @json_wrong(@word(\"needs a number, a text, true, false, null or a list of one of these\")) }\n"
-            . "if number == 0 { return if @json_word(@word(\"null\"), 4) == 1 { " . self::variant(0) . " } else { @json_skip() } }\nvar value = 0\n";
+            . "if number == 0 { return if @json_word(@word(\"null\"), 4) == 1 { " . self::variant(0) . " } else { @json_skip() } }\nlet mut value = 0\n";
         foreach (array_values($type->variants) as $number => $fields) {
             foreach ($fields as $field) {
                 $reads .= "if number == {$number} { value = {$reader($field['type'])}() }\n";
@@ -790,7 +790,7 @@ final class Runtime
     {
         $read = self::name('read_all_json', $type);
         // What is there in place of an item or a value that does not fit.
-        $orNothing = static fn(Type $inside): string => 'var value = ' . self::readsAll($inside) . "()\nif @json_is_other() { value = " . self::nothing($inside) . " }\n";
+        $orNothing = static fn(Type $inside): string => 'let mut value = ' . self::readsAll($inside) . "()\nif @json_is_other() { value = " . self::nothing($inside) . " }\n";
         if ($type->generic === 'json.Read') {
             $value = $type->fields['value']['type'];
             $this->source .= 'fn ' . self::readAllJson($type) . "(text: int): int {\n@json_start(text)\n{$this->takeMode()}let value = " . self::readsAll($value) . "()\n"
@@ -799,7 +799,7 @@ final class Runtime
                 . "let read = @scratch(16)\n@store(read, value)\n@store(read + 8, if @get(52) == 0 { @json_no_items() } else { @load(@json_error() + 16) })\nread\n}\n";
         }
         if ($type->item !== null) {
-            $this->source .= "fn {$read}(): int {\nif @json_open(91, @word(\"needs a list\")) == 0 { return 0 }\nvar list = @json_no_items()\nvar room = 0\nvar more = @json_first(93)\n"
+            $this->source .= "fn {$read}(): int {\nif @json_open(91, @word(\"needs a list\")) == 0 { return 0 }\nlet mut list = @json_no_items()\nlet mut room = 0\nlet mut more = @json_first(93)\n"
                 . "while more == 1 {\n{$orNothing($type->item)}let count = @load(list + 8)\nif @get(52) != 0 { @json_item(count) }\n"
                 . "if count == room {\nroom = room * 2 + 8\nlet larger = @scratch(16 + room * 8)\n@copy(larger, list, 16 + count * 8)\nlist = larger\n}\n"
                 . "@set_item(list, count, value)\n@store(list + 8, count + 1)\nmore = @json_more(93)\n}\nlist\n}\n";
@@ -810,7 +810,7 @@ final class Runtime
         }
         if ($type->value !== null) {
             $isText = $type->key === Type::string();
-            $this->source .= "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\nvar map = @map_new(4)\nvar more = @json_first(125)\nwhile more == 1 {\n"
+            $this->source .= "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\nlet mut map = @map_new(4)\nlet mut more = @json_first(125)\nwhile more == 1 {\n"
                 . "let name = @json_name()\nif name == 0 {\nmore = @json_more(125)\ncontinue\n}\n" . ($isText ? "let key = name\n" : self::numberAsKey())
                 . $orNothing($type->value) . "@json_inside_key(name)\nmap = @map_with(map, key, " . (int) $isText . ", value)\nmore = @json_more(125)\n}\nmap\n}\n";
         }
@@ -844,7 +844,7 @@ final class Runtime
         foreach (array_keys($type->fields) as $number => $name) {
             $field = $type->fields[$name];
             $without = $field['default'] === null ? self::nothing($field['type']) : self::default($type, $name) . '()';
-            $variables .= "var f{$number} = 0\nvar has{$number} = 0\n";
+            $variables .= "let mut f{$number} = 0\nlet mut has{$number} = 0\n";
             $keys .= 'if length == ' . strlen($name) . " && @equal(@get(55), @word(\"{$name}\") + 16, " . strlen($name) . ") == 1 {\n"
                 . "f{$number} = " . self::readsAll($field['type']) . "()\nif @json_is_other() { f{$number} = {$without} }\nhas{$number} = 1\n@json_inside(@word(\"{$name}\"))\nmore = @json_more(125)\ncontinue\n}\n";
             $missing .= "if has{$number} == 0 {\nf{$number} = {$without}\n"
@@ -853,7 +853,7 @@ final class Runtime
             $empty .= '@store(new + ' . 8 * $number . ", {$without})\n";
         }
         $new = 'let new = @scratch(' . 8 * max(1, count($type->fields)) . ")\n";
-        $this->source .= "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\n{$variables}var more = @json_first(125)\nwhile more == 1 {\nlet length = @json_key()\n"
+        $this->source .= "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\n{$variables}let mut more = @json_first(125)\nwhile more == 1 {\nlet length = @json_key()\n"
             . "{$keys}{$this->passOver()}more = @json_more(125)\n}\nif @get(51) == 0 { return 0 }\n{$missing}{$new}{$fill}new\n}\n"
             . 'fn ' . self::name('empty_json', $type) . "(): int {\n{$new}{$empty}new\n}\n";
     }
@@ -884,8 +884,8 @@ final class Runtime
             $item = $one->item ?? $one;
             $length = strlen($name);
             $isName = "(length == {$length} && @equal(name, @word(\"{$name}\") + 16, {$length}) == 1)";
-            $variables .= "var f{$number} = 0\n";
-            $given .= "var f{$number} = @load(texts + " . 8 * $number . ")\n";
+            $variables .= "let mut f{$number} = 0\n";
+            $given .= "let mut f{$number} = @load(texts + " . 8 * $number . ")\n";
             $names .= $one->item === null
                 ? "if {$isName} {\nf{$number} = @form_value(mark, from, part, size)\ncontinue\n}\n"
                 : "if {$isName} || (length == {$length} + 2 && @equal(name, @word(\"{$name}[]\") + 16, {$length} + 2) == 1) {\nf{$number} = @form_add(f{$number}, @form_value(mark, from, part, size))\ncontinue\n}\n";
@@ -901,7 +901,7 @@ final class Runtime
             $values .= $one->item === null
                 ? "if {$isThere("f{$number}")} {\nlet place = {$read}(f{$number}, @word(\"{$name}\"), -1)\nf{$number} = if place == 0 { {$without} } else { {$value($field['type'], 'place')} }\n} else {\n"
                     . ($isNeeded ? "@form_note(@word(\"{$name}\"), @word(\"is missing\"))\n" : '') . "f{$number} = {$without}\n}\n"
-                : "if f{$number} != 0 {\nvar count = 0\nfor i in 0..@load(f{$number} + 8) {\nlet one = @item(f{$number}, i)\nif {$isThere('one')} {\nlet place = {$read}(one, @word(\"{$name}\"), count)\n"
+                : "if f{$number} != 0 {\nlet mut count = 0\nfor i in 0..@load(f{$number} + 8) {\nlet one = @item(f{$number}, i)\nif {$isThere('one')} {\nlet place = {$read}(one, @word(\"{$name}\"), count)\n"
                     . "@set_item(f{$number}, count, if place == 0 { " . self::nothing($item) . " } else { {$value($item, 'place')} })\ncount += 1\n}\n}\n@store(f{$number} + 8, count)\nif count == 0 { f{$number} = 0 }\n}\n"
                     . "if f{$number} == 0 { f{$number} = {$without} }\n";
             $fill .= '@store(new + ' . 8 * $number . ", f{$number})\n";
@@ -911,7 +911,7 @@ final class Runtime
         if ($this->readsTexts) {
             $this->source .= 'fn ' . self::readTexts($type) . "(texts: int): int {\n@json_start(@word(\"\"))\n{$given}" . strtr($values, $maybe);
         }
-        $this->source .= !$this->readsForms ? '' : 'fn ' . self::readForm($type) . "(text: int): int {\n@json_start(text)\n{$variables}var at = text + 16\nlet end = at + @load(text + 8)\nwhile at < end {\n"
+        $this->source .= !$this->readsForms ? '' : 'fn ' . self::readForm($type) . "(text: int): int {\n@json_start(text)\n{$variables}let mut at = text + 16\nlet end = at + @load(text + 8)\nwhile at < end {\n"
             . "let from = at\nlet size = @find_byte(at, 38, end - at)\nat += size + 1\nlet part = @find_byte(from, 61, size)\nlet mark = @get(0)\nlet decoded = @url_decoded(from, part, 1)\n"
             . "let name = decoded + 16\nlet length = @load(decoded + 8)\n{$names}@release(mark)\n}\n{$values}";
     }
@@ -1037,7 +1037,7 @@ final class Runtime
     {
         $show = static fn(Type $of): string => self::show($of, $file);
         // What has no end of its own, a number or a name, fits behind the limit. All else looks whether it is still before it.
-        $source = "fn {$show($type)}(at: int, value: int): int {\nvar to = at\nif to > @get(48) { @no_memory() }\n";
+        $source = "fn {$show($type)}(at: int, value: int): int {\nlet mut to = at\nif to > @get(48) { @no_memory() }\n";
         if ($type->item !== null) {
             $source .= "for i in 0..@load(value + 8) {\nif to > @get(48) { @no_memory() }\nto = @write_bytes(to, @word(if i == 0 { \"[\" } else { \", \" }))\nto = {$show($type->item)}(to, @item(value, i))\n}\n"
                 . "@write_bytes(to, @word(if to == at { \"[]\" } else { \"]\" }))\n";
@@ -1105,7 +1105,7 @@ final class Runtime
     {
         // A struct in a struct in a struct has no list or text between that would look at the limit, so each does at its start. Behind
         // the limit is room for 65,536 bytes: names and numbers of more than a quarter of that get a look of their own.
-        $write = 'fn ' . self::writeJson($type) . "(at: int, value: int): int {\nvar to = at\nif to > @get(48) { @no_memory() }\n";
+        $write = 'fn ' . self::writeJson($type) . "(at: int, value: int): int {\nlet mut to = at\nif to > @get(48) { @no_memory() }\n";
         $variables = $keys = $missing = $fill = '';
         $number = $unchecked = 0;
         // With a field that can be left out, only what is written already says whether a comma comes first.
@@ -1123,7 +1123,7 @@ final class Runtime
             }
             $one = $hasGaps ? "if @load_byte(to - 1) != 123 {\n@store_byte(to, 44)\nto += 1\n}\n{$one}" : $one;
             $write .= $field['type']->generic === 'json.Field' ? 'if @load(@load(value + ' . 8 * $number . ")) != 0 {\n{$one}}\n" : $one;
-            $variables .= "var f{$number} = 0\nvar has{$number} = 0\n";
+            $variables .= "let mut f{$number} = 0\nlet mut has{$number} = 0\n";
             // One after the other, not inside each other as with `else if`: there may be hundreds.
             $keys .= 'if length == ' . strlen($name) . " && @equal(@get(55), @word(\"{$name}\") + 16, " . strlen($name) . ") == 1 {\n"
                 . "f{$number} = " . self::name('read_json', $field['type']) . "()\nhas{$number} = 1\n@json_inside(@word(\"{$name}\"))\nmore = @json_more(125)\ncontinue\n}\n";
@@ -1138,7 +1138,7 @@ final class Runtime
         }
         $write .= $number === 0 ? "@store_byte(to, 123)\nto += 1\n" : '';
         $this->source .= "{$write}@store_byte(to, 125)\nto + 1\n}\n"
-            . "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\n{$variables}var more = @json_first(125)\nwhile more == 1 {\nlet length = @json_key()\n"
+            . "fn {$read}(): int {\nif @json_open(123, @word(\"needs an object\")) == 0 { return 0 }\n{$variables}let mut more = @json_first(125)\nwhile more == 1 {\nlet length = @json_key()\n"
             . "{$keys}{$this->passOver()}more = @json_more(125)\n}\nif @get(51) == 0 { return 0 }\n{$missing}"
             . 'let new = @scratch(' . 8 * max(1, $number) . ")\n{$fill}new\n}\n";
     }

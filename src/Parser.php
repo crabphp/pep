@@ -198,7 +198,7 @@ final class Parser
                 $this->hiding = $hiding;
                 if (in_array($this->tokens[$start]->text, ['let', 'var'], true)) {
                     // It is a variable all the same, so what comes after it is not wrong because of this.
-                    $this->hide($this->tokens[$start + 1]->text);
+                    $this->hide($this->tokens[$start + ($this->isMut($start + 1) ? 2 : 1)]->text);
                 }
                 $this->open = 0;
                 $this->skipStatement($start);
@@ -532,25 +532,37 @@ final class Parser
         return str_ends_with($sign, '=') && Comparison::tryFrom($sign) === null;
     }
 
+    /** Whether the `mut` of a `let mut name` stands here. Anywhere else it is a name like any other, as in `let mut = 1`. */
+    private function isMut(int $index): bool
+    {
+        return $this->tokens[$index]->text === 'mut' && $this->tokens[$index]->kind === TokenKind::Name
+            && in_array($this->tokens[$index + 1]->kind, [TokenKind::Name, TokenKind::Keyword], true);
+    }
+
     private function declaration(): Declaration
     {
         $word = $this->take();
+        $changes = $this->isMut($this->index);
+        if ($changes) {
+            $this->take();
+        }
         $name = $this->ownName('a name for the variable');
         $type = null;
         if ($this->at(TokenKind::Colon)) {
             $this->take();
             $type = $this->type();
         }
-        if ($name->text === 'mut' && $this->at(TokenKind::Name)) {
-            throw new Problem($name->position, 'A variable that can change is a `var`.', "var {$this->current()->text} = ...");
+        if ($word->text === 'var') {
+            throw new Problem($word->position, '`var` is now `let mut`.', "let mut {$name->text}" . ($type === null ? '' : ": {$type->written()}") . ' = ...');
         }
+        $start = $changes ? 'let mut' : 'let';
         if (!$this->at(TokenKind::Assign)) {
             $first = match (true) {
                 $type === null => '...',
                 $type->isMaybe => 'none',
                 default => ['int' => '0', 'float' => '0.0', 'bool' => 'false', 'string' => '""', 'list' => '[]', 'map' => '[]'][$type->name] ?? '...',
             };
-            throw new Problem($this->current()->position, 'A variable needs a value from the start.', "{$word->text} {$name->text}" . ($type === null || $first === '...' ? '' : ': ' . $type->written()) . " = {$first}");
+            throw new Problem($this->current()->position, 'A variable needs a value from the start.', "{$start} {$name->text}" . ($type === null || $first === '...' ? '' : ': ' . $type->written()) . " = {$first}");
         }
         $this->take();
         $this->skipNewlines();
@@ -558,7 +570,7 @@ final class Parser
         // Only from here on: `let file = file.read(path)?` is right.
         $this->hide($name->text);
 
-        return new Declaration($name->position, $name->text, $word->text === 'var', $type, $value);
+        return new Declaration($name->position, $name->text, $changes, $type, $value);
     }
 
     private function test(): Test
@@ -980,6 +992,9 @@ final class Parser
         $name = null;
         if ($isLet) {
             $this->take();
+            if ($this->isMut($this->index)) {
+                throw new Problem($this->current()->position, 'What an `if let` gives a name to never changes. In the block, a `let mut` can get a copy of it.', "if let {$this->tokens[$this->index + 1]->text} = ... {");
+            }
             $name = $this->ownName('a name for the value');
             $this->expect(TokenKind::Assign);
         }

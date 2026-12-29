@@ -1254,10 +1254,58 @@ Write: var names: list<string> = []
 3:10 A variable needs a value from the start.
 Write: var count = ...
 ====
-let mut count = 5
+# What can change was once a `var`.
+var count = 5
+var names: list<string> = []
+fn f(): int {
+    var best: map<string, int?> = ["a": none]
+    if true { var more
+    }
+    1
+}
 ----
-1:5 A variable that can change is a `var`.
-Write: var count = ...
+1:1 `var` is now `let mut`.
+Write: let mut count = ...
+2:1 `var` is now `let mut`.
+Write: let mut names: list<string> = ...
+4:5 `var` is now `let mut`.
+Write: let mut best: map<string, int?> = ...
+5:15 `var` is now `let mut`.
+Write: let mut more = ...
+====
+let var = 1
+let mut var = 1
+let mut if = 1
+----
+1:5 `var` is a word of the language. Choose another name.
+2:9 `var` is a word of the language. Choose another name.
+3:9 `if` is a word of the language. Choose another name.
+====
+let mut
+let mut count
+let mut size: int
+----
+1:8 A variable needs a value from the start.
+Write: let mut = ...
+2:14 A variable needs a value from the start.
+Write: let mut count = ...
+3:18 A variable needs a value from the start.
+Write: let mut size: int = 0
+====
+let mut = 1
+mut = 2
+let mut other = mut
+other += 1
+print(other)
+----
+2:1 `mut` cannot change. Only a `let mut` can.
+Write: let mut mut = ...
+====
+let first: int? = 1
+if let mut one = first { print(one) }
+----
+2:8 What an `if let` gives a name to never changes. In the block, a `let mut` can get a copy of it.
+Write: if let one = ... {
 ====
 fn f(n: int = 5, m: int) { }
 fn g(a: int = 1, b: list<int>, c: int) { }

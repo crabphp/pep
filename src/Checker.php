@@ -1382,7 +1382,7 @@ class Checker
         }
     }
 
-    /** Whether it is a `var`, or a field of one, that can get a new value. */
+    /** Whether it is a `let mut`, or a field of one, that can get a new value. */
     private function canChange(Expression $node): bool
     {
         while ($node instanceof Field) {
@@ -1392,7 +1392,7 @@ class Checker
         return $node instanceof Name && ($this->variables[$node->name]['changes'] ?? false);
     }
 
-    /** What is changed must be a `var`, or inside one. */
+    /** What is changed must be a `let mut`, or inside one. */
     private function refuseFixed(Expression $target): void
     {
         $root = $target;
@@ -1405,7 +1405,7 @@ class Checker
         }
         $constant = Constants::nameOf($root);
         if ($constant !== null) {
-            throw new Problem($root->position, "`{$constant}` is a constant, and never changes. Only a `var` can.", "var other = {$constant}");
+            throw new Problem($root->position, "`{$constant}` is a constant, and never changes. Only a `let mut` can.", "let mut other = {$constant}");
         }
         if ($root instanceof Name && $this->constants->isBroken($root) && $this->seen($root->name) === null) {
             throw self::follows($root);
@@ -1419,10 +1419,10 @@ class Checker
         if (!isset($this->variables[$root->name])) {
             throw isset($this->scriptNames[$root->name]) && ($this->function !== null || $this->isTest)
                 ? $this->outside($root->name, $root->position)
-                : new Problem($root->position, "There is no variable `{$root->name}`.", "var {$root->name} = ...");
+                : new Problem($root->position, "There is no variable `{$root->name}`.", "let mut {$root->name} = ...");
         }
         if (!$this->variables[$root->name]['changes']) {
-            throw new Problem($root->position, "`{$root->name}` cannot change. Only a `var` can.", "var {$root->name} = ...");
+            throw new Problem($root->position, "`{$root->name}` cannot change. Only a `let mut` can.", "let mut {$root->name} = ...");
         }
     }
 
@@ -2011,7 +2011,7 @@ class Checker
             $first = $from->value instanceof ListOf && $from->value->items === [] ? '[]' : Habits::calculated($from->value);
             $first = strlen($first) > 80 || str_contains($first, "\n") || str_contains($first, '(...)') ? '...' : $first;
 
-            return new Problem($node->position, "{$start} {$given}." . ($of === $node ? ' If it is a value, write `?` and give it after the statement.' : ''), ($from->changes ? 'var' : 'let') . " {$of->name}: {$wanted} = {$first}");
+            return new Problem($node->position, "{$start} {$given}." . ($of === $node ? ' If it is a value, write `?` and give it after the statement.' : ''), ($from->changes ? 'let mut' : 'let') . " {$of->name}: {$wanted} = {$first}");
         }
         $field = $node instanceof Field ? $this->types[$node->object] ?? null : null;
         if ($field !== null && isset($field->fields[$node->name])) {

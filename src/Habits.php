@@ -615,12 +615,12 @@ final class Habits
             $value = self::whole($node->value);
             $value .= str_ends_with((string) $problem->write, '?') && ($node->value instanceof Call || $node->value instanceof MethodCall) ? '?' : '';
             $type = $problem->type === '...' ? $guessed() : $problem->type;
-            return new Problem($problem->position, $problem->getMessage(), ($node->changes ? 'var ' : 'let ') . "{$node->name}: {$type} = {$value}");
+            return new Problem($problem->position, $problem->getMessage(), ($node->changes ? 'let mut ' : 'let ') . "{$node->name}: {$type} = {$value}");
         }
         if ($node->type !== null || !str_ends_with($problem->getMessage(), self::UNTYPED)) {
             return $problem;
         }
 
-        return new Problem($problem->position, substr($problem->getMessage(), 0, -strlen(self::UNTYPED)) . " is. Write the type of `{$node->name}`, and it follows from that.", ($node->changes ? 'var ' : 'let ') . "{$node->name}: ... =");
+        return new Problem($problem->position, substr($problem->getMessage(), 0, -strlen(self::UNTYPED)) . " is. Write the type of `{$node->name}`, and it follows from that.", ($node->changes ? 'let mut ' : 'let ') . "{$node->name}: ... =");
     }
 }

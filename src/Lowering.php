@@ -88,7 +88,7 @@ final class Lowering
     private const string TESTED = self::TEST . 'script';
 
     /**
-     * What comes after the name of a function that leaves its result in owned memory, for a `var` or something
+     * What comes after the name of a function that leaves its result in owned memory, for a `let mut` or something
      * in one. It is made next to the usual one, or in place of it, when a program calls it that way.
      */
     private const string OWNED = ':owned';

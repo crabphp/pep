@@ -45,6 +45,13 @@ foreach ([
     "let a = 1 == 2\nif a { print(1) }\nprint(a)" => "false\n",
     "for i in 5..2 { print(i) }\nfor i in 9223372036854775806..9223372036854775807 { print(i) }" => "9223372036854775806\n",
     "var n = 3\nfor i in 0..n { n = 10\n print(i) }" => "0\n1\n2\n",
+    // `mut` is a word only between `let` and a name. Anywhere else it is a name like any other.
+    "let mut a = 1\na += 1\nlet mut b: list<int> = [a]\nb.push(3)\nprint(a + b.len)" => "4\n",
+    "let mut = 1\nprint(mut)" => "1\n",
+    "let mut: int = 1\nprint(mut)" => "1\n",
+    "let mut mut = 1\nmut += 1\nprint(mut)" => "2\n",
+    "let mut _ = 1\nlet mut other: int =\n 2\nother = 3\nprint(other)" => "3\n",
+    "struct S { mut: int }\nfn mut(mut: int): S { S { mut } }\nlet mut s = mut(2)\ns.mut += 1\nprint(s.mut)\nfor mut in 0..1 { print(mut) }\nif let mut = [7].first() { print(mut) }" => "3\n0\n7\n",
     // A range as a value is a list.
     "let n = 3\nfn count(all: list<int>): int { all.len }\nprint(json.write(0..n) + json.write((1..n + 1).map(fn(i) { i * i })) + json.write(-2..1))\nprint(count(5..2) + count(3..3) + count(-2..2))\nprint((0..2) == [0, 1])" => "[0,1,2][1,4,9][-2,-1,0]\n4\ntrue\n",
     "var a = 0..2\nlet b = a\na.push(9)\na += 5..7\nlet c: list<list<int>> = [a, 0..1, b, 7..7]\nprint(json.write(c))\nfor i in (0..2) { print(i) }" => "[[0,1,9,5,6],[0],[0,1],[]]\n0\n1\n",

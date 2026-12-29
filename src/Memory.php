@@ -23,9 +23,9 @@ use Pep\Ir\Store;
 /**
  * Decides where a value must be copied: docs/memory.md, "When a value is copied".
  *
- * Storing in a `var` and leaving a function always copy, and are in the IR
- * already. What is left is reading from a `var`, which gives an address inside
- * it. That address is good until the `var` changes or is freed. If the value,
+ * Storing in a `let mut` and leaving a function always copy, and are in the IR
+ * already. What is left is reading from a `let mut`, which gives an address inside
+ * it. That address is good until the `let mut` changes or is freed. If the value,
  * or anything built from it, is still needed after such a step, it gets a copy
  * of its own right where it is read.
  */
