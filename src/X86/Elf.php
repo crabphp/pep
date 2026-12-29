@@ -41,12 +41,18 @@ final class Elf
             // Read once. The package can choose neither the digest nor the layout.
             // Only a plain file: a pipe in its place would be waited for.
             $image = is_file($sqlite) ? @file_get_contents($sqlite, length: 1048576) : false;
-            if ($image === false || hash('sha256', $image) !== '07131f9ef35bb7e706d1d665b2094e03a2fe75a7dbd7af64c91902e62e2a1007') {
+            // The images this compiler knows, each with where what it writes begins: the VMA of `.rw` that native/build.sh
+            // prints, less 0x20000000. An older one stays while projects have it; all speak ABI 2.
+            $known = [
+                '07131f9ef35bb7e706d1d665b2094e03a2fe75a7dbd7af64c91902e62e2a1007' => 0x8c000, // package 0.3.0
+                'a9a16e085a58ae3c0dd359f036dffea3486469eeabf15c241d5cf22d2c568fc0' => 0x8d000, // package 0.4.0
+            ];
+            $rw = $image === false ? null : $known[hash('sha256', $image)] ?? null;
+            if ($rw === null) {
                 throw new \RuntimeException('Install the SQLite package matching this compiler. Its native image is missing or has a different SHA-256.');
             }
             $padding = (-$codeEnd - strlen($data)) & (self::PAGE - 1);
             $offset = $codeEnd + strlen($data) + $padding;
-            $rw = 0x8c000;
             $segments .= self::segment(1, self::READ | self::EXECUTE, $offset, 0x20000000, $rw, $rw)
                 . self::segment(1, self::READ | self::WRITE, $offset + $rw, 0x20000000 + $rw, strlen($image) - $rw, 0x4000000 - $rw)
                 . self::segment(1, self::READ | self::WRITE, 0, 0x28000000, 0, 0x800000);
