@@ -1558,7 +1558,8 @@ Write: list<A>
 Write: n: ...
 6:7 `print` can show `string`, `int`, `float`, `bool` and an enum without data, and this is `B`.
 7:7 `match` looks at a value of an enum, a list, an `int`, a `string` or a `bool`, and this is `B`.
-9:9 There is nothing called `U`.
+9:9 This is the name of a struct. A value of it has its fields in `{ }`, each with its name.
+Write: U { n: ... }
 ====
 if true { type G = int }
 ----
