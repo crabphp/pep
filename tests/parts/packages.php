@@ -127,6 +127,9 @@ foreach (["{}\n", "[]\n"] as $empty) {
 }
 file_put_contents("{$app}/pep.lock", $kept);
 same('verify with the lock file back', ["1 package is what `pep.lock` says.\n", '', 0], $at('verify'));
+rename("{$app}/packages/pep.lock", "{$app}/packages/pep.lock.away");
+same('verify without the lock file of the folder', ['', "The packages in `packages` are not those that `pep.lock` names. Run `pep install`.\n", 1], $at('verify'));
+rename("{$app}/packages/pep.lock.away", "{$app}/packages/pep.lock");
 // A reader that has gone, as with `pep guide | head`, once ended PHP with the status 255.
 same('the guide for a reader that leaves', ['141', "0\n"], [trim((string) shell_exec("bash -c '{$pep} guide | head -n 1 >/dev/null; echo \${PIPESTATUS[0]}'")), (string) shell_exec("bash -c '{$pep} guide json | head -c 100000 >/dev/null; echo \${PIPESTATUS[0]}'")]);
 same('update with nothing to do', ["money v1.0.0 is the newest.\n", '', 0], $at('update'));
@@ -167,7 +170,7 @@ $inApp('cp pep.lock before && cp -r packages packages.before');
 $at('add ../money@v1.10');
 $inApp('mv pep.lock after && cp before pep.lock');
 same('another version than the lock file', ['', "The packages in `packages` are not those that `pep.lock` names. Run `pep install`.\n", 1], $at('run main.pep'));
-same('verify another version', ['', "packages/money is another version than the one in `pep.lock`. Run `pep install`.\n", 1], $at('verify'));
+same('verify another version', ['', "`pep.json` names money as ../money@v1.10, and `pep.lock` has ../money@v1.0.0. Run `pep add ../money@v1.10`.\npackages/money is another version than the one in `pep.lock`. Run `pep install`.\n", 1], $at('verify'));
 same('install with another pep.json', ['', "`pep.json` names money as ../money@v1.10, and `pep.lock` has ../money@v1.0.0. Run `pep add ../money@v1.10`.\n", 1], $at('install'));
 file_put_contents("{$app}/pep.json", '{"packages": {"money": "../money@v1.0.0"}}');
 same('install goes to the version of the lock file', ["money v1.0.0 is in packages/money\n1 package is as `pep.lock` says.\n", '', 0], $at('install'));

@@ -11,13 +11,14 @@ final class Routines
      * @param bool $keeps Whether the program asks for what a mistake said.
      * @param bool $hides Whether it has async.attempt, whose caller gets that in place of standard error.
      * @param array<string, true> $used Which hand-written routines the program calls.
+     * @param bool $serves Whether it is a server, which goes on when nobody reads its log any more.
      */
-    public static function write(Assembler $a, bool $keeps, bool $hides, array $used): void
+    public static function write(Assembler $a, bool $keeps, bool $hides, array $used, bool $serves = false): void
     {
         $hasGuard = isset($used['@guarded']) || isset($used['@guarded_value']);
         self::stop($a, $keeps, $hides, $hasGuard);
         self::print($a);
-        self::flush($a);
+        self::flush($a, $serves);
         self::copy($a);
         if (isset($used['@equal'])) {
             self::equal($a);
@@ -254,7 +255,7 @@ final class Routines
         $a->jump('E9', '@copy');                            // jmp @copy
     }
 
-    private static function flush(Assembler $a): void
+    private static function flush(Assembler $a, bool $serves): void
     {
         $a->label('@flush');
         $a->label('flush');
@@ -273,6 +274,11 @@ final class Routines
         $a->emit('0F 05');                                  // syscall
         $a->emit('48 83 F8 FC');                            // cmp rax, -4 (interrupted)
         $a->jump('0F 84', 'write');                         // je
+        if ($serves) {
+            // A server ignores the signal for a pipe whose reader has ended, so the call says that. The lines are lost.
+            $a->emit('48 83 F8 E0');                        // cmp rax, -32
+            $a->jump('0F 84', 'write.done');                // je
+        }
         $a->emit('48 85 C0');                               // test rax, rax
         $a->jump('0F 8E', 'fail');                          // jle
         $a->emit('48 01 C6');                               // add rsi, rax

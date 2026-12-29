@@ -175,6 +175,7 @@ fn @http_type_of(ending: string): string {
 fn @http_moment(text: int): int {
     let from = text + 16
     if @load(text + 8) != 29 || @equal(from + 25, @word(" GMT") + 16, 4) == 0 { return -1 }
+    if @load_byte(from + 3) != 44 || @load_byte(from + 4) != 32 || @load_byte(from + 7) != 32 || @load_byte(from + 11) != 32 || @load_byte(from + 16) != 32 || @load_byte(from + 19) != 58 || @load_byte(from + 22) != 58 { return -1 }
     var month = 0
     while month < 12 && @equal(from + 8, @word("JanFebMarAprMayJunJulAugSepOctNovDec") + 16 + month * 3, 3) == 0 { month += 1 }
     let day = @http_number(from + 5, 2)
@@ -261,7 +262,8 @@ fn @files_range(place: int, response: http.Response, isHead: bool): int {
     for header in http.headers(request) { if header.name.lower() == "range" { asked.push(header.value) } }
     if asked.len != 1 || !asked[0].slice(0, 6).lower().startsWith("bytes=") { return 200 }
     // The part that is missing of a file that was another one then would be of no use.
-    if let known = http.header(request, "If-Range") { if known != changed && (known != tag || known.startsWith("W/")) { return 200 } }
+    // The one of the two that this answer does not have is empty, and so may the header be.
+    if let known = http.header(request, "If-Range") { if known == "" || (known != changed && (known != tag || known.startsWith("W/"))) { return 200 } }
     let range = asked[0].slice(6)
     let middle = range.indexOf("-") ?? return 200
     let size = @load(place + 16)

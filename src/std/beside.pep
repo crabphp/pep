@@ -79,6 +79,11 @@ fn @http_beside(listener: int, handle: int, settings: http.Settings, counts: int
         @call(33, @load(page + 64) - 1, 1, 0)
         @call(33, @load(page + 64) - 1, 2, 0)
     }
+    // rt_sigaction: when nobody reads its log any more, it answers on, as that of `http.serve`.
+    let ignored = @scratch(32)
+    @fill(ignored, 0, 32)
+    @store(ignored, 1)
+    @syscall(13, 13, ignored, 0, 8, 0, 0)
     let memory = @scratch(8)
     // TERM comes through a file.
     @store(memory, 16384)

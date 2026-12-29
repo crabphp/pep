@@ -142,6 +142,8 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     ]));
     usleep(20_000);
     file_put_contents("{$directory}/sent/changes", 'the other one');
+    // Without a value it once was the same as the one of the two that the answer does not have.
+    same("{$how}: an empty If-Range, and a time with other signs in it", [200, 200, 200], [$part('/changes', 'bytes=4-8', "If-Range:\r\n")[0], $part('/static/changes', 'bytes=4-8', "If-Range:\r\n")[0], $one("/static/changes", "If-Modified-Since: XXXXX14 Nov 2099X22X13X20 GMT\r\n")[0]]);
     same("{$how}: another one", $all('the other one'), $part('/changes', 'bytes=4-8', "If-Range: {$tag}\r\n"));
     same("{$how}: with a tag of its own", [['"a"', 206], ['"a"', 200], ['W/"a"', 200]], array_map(static fn(array $two): array => [($r = $one("/tagged?{$two[0]}", "Range: bytes=1-2\r\nIf-Range: {$two[1]}\r\n"))[1]['etag'], $r[0]], [['"a"', '"a"'], ['"a"', '"b"'], ['W/"a"', 'W/"a"']]));
 

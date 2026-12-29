@@ -209,3 +209,29 @@ foreach ([
     same("a request with {$given}", ['', "test.pep:1:7  {$said}\n", 1], program("print(http.makeRequest(http.Call { url: \"/\", method: \"POST\", {$given} }).body)"));
 }
 same('and a request with a path beside one', "\"size\":1}\n", substr(program('print(json.write(http.uploads(http.makeRequest(http.Call { url: "/", method: "POST", uploads: [http.Upload { name: "x", file: "y", body: "a" }] }))[0]))' . "\nprint(http.Request { path: \"/\" }.path)")[0], -12, 10));
+
+// Closing an answer that a piece of work reads at that moment: the reader works in the memory of the answer, which went back to Linux.
+[$output, $errors, $status] = program(<<<'PEP'
+    let server = http.start(fn(request) {
+        http.stream([], fn(send) {
+            send("first")
+            time.sleep(0.5)
+            send("second")
+        })
+    })
+    let answer = http.open(http.Call { url: server.address })?
+    print(http.read(answer)? ?? "none")
+    let reader = async.start(fn() { http.read(answer) catch { _ -> "failed" } ?? "end" })
+    let outcome = async.attempt(fn() {
+        http.close(answer)
+        1
+    })
+    match outcome {
+        Mistake { message } -> print(message)
+        Done -> print("closed")
+    }
+    print(async.wait(reader))
+    http.close(answer)
+    print(http.read(answer)? ?? "closed")
+    PEP);
+same('closing an answer that a piece reads', ["first\nAnother piece of work is reading this answer. Wait for it before `http.close`.\nsecond\nclosed\n", '', 0], [$output, $errors, $status]);

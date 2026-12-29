@@ -235,19 +235,9 @@ fn @mysql_end(c: int) {
         return
     }
     if @load(c + 216) == 1 {
-        // Something may be left on it, or autocommit is off: MySQL makes it as new, which also ends a transaction and forgets what was prepared.
-        @store(task + 192, @word("At the end of a request: "))
-        @mysql_command(c, 31, @word(""))
-        // An older database does not know this, and one may have gone.
-        if @load_byte(@mysql_packet(c)) != 0 {
-            @mysql_close(c)
-            return
-        }
-        @store(c + 216, 0)
-        @store(c + 24, 0)
-        @store(c + 8, 0)
-        @store(c + 64, 0)
-        @store(c + 72, 0)
+        // Something may be left on it, or autocommit is off. Closing takes all of it away, also another database after a `use`.
+        @mysql_close(c)
+        return
     }
     if @load(c + 24) % 2 == 1 {
         // A transaction that nobody ended.
@@ -1040,51 +1030,65 @@ fn @mysql_is_word(from: int, length: int, word: int): bool {
 }
 
 // Whether a statement can leave something on its connection that the next request would meet: a variable, a temporary table,
-// a lock, another database. What begins with an unknown word can. This is asked once for a statement, when it is prepared.
+// a lock, another database. What begins with an unknown word can, and so can all that MySQL reads inside a comment with `/*!`.
+// A text with such words in it counts too, which costs only time. This is asked once for a statement, when it is prepared.
 fn @mysql_leaves(sql: int): bool {
     let end = sql + 16 + @load(sql + 8)
-    var from = sql + 16
+    var at = sql + 16
+    while at + 2 < end {
+        if @load_byte(at) == 47 && @load_byte(at + 1) == 42 && @load_byte(at + 2) == 33 { return true }
+        at += 1
+    }
+    var from = @mysql_gap(sql + 16, end)
+    while from < end && @load_byte(from) == 40 { from = @mysql_gap(from + 1, end) }
+    if from >= end { return false }
+    var to = from
+    while to < end && @mysql_is_letter(@load_byte(to)) { to += 1 }
+    let next = @mysql_gap(to, end)
+    var after = next
+    while after < end && @mysql_is_letter(@load_byte(after)) { after += 1 }
+    let size = to - from
+    if @mysql_is_word(from, size, @word("create")) && @mysql_is_word(next, after - next, @word("temporary")) { return true }
+    var isKnown = false
+    for word in ["select", "insert", "update", "delete", "replace", "with", "start", "begin", "commit", "rollback", "savepoint", "release", "show", "explain", "describe", "desc", "create", "alter", "drop", "truncate", "rename", "analyze", "optimize", "table", "values"] {
+        if @mysql_is_word(from, size, @word(word)) { isKnown = true }
+    }
+    if !isKnown { return true }
+    // `@a := 1`, `into @a` and `get_lock(`, with whatever MySQL allows in between.
+    at = to
+    while at + 1 < end {
+        if @load_byte(at) == 58 && @load_byte(at + 1) == 61 { return true }
+        if at + 4 <= end && @mysql_is_word(at, 4, @word("into")) {
+            let then = @mysql_gap(at + 4, end)
+            if then < end && @load_byte(then) == 64 { return true }
+        }
+        if at + 4 <= end && @mysql_is_word(at, 4, @word("lock")) {
+            let then = @mysql_gap(at + 4, end)
+            if then < end && @load_byte(then) == 40 { return true }
+        }
+        at += 1
+    }
+    false
+}
+
+// The next place that is no blank and in no comment.
+fn @mysql_gap(start: int, end: int): int {
+    var from = start
     while from < end {
         let byte = @load_byte(from)
         if byte == 47 && from + 1 < end && @load_byte(from + 1) == 42 {
             from += 2
             while from + 1 < end && (@load_byte(from) != 42 || @load_byte(from + 1) != 47) { from += 1 }
             from += 2
-        } else if @is_blank(byte) || byte == 40 {
+        } else if byte == 35 || (byte == 45 && from + 1 < end && @load_byte(from + 1) == 45) {
+            while from < end && @load_byte(from) != 10 { from += 1 }
+        } else if @is_blank(byte) {
             from += 1
         } else {
-            break
+            return from
         }
     }
-    if from >= end { return false }
-    var to = from
-    while to < end && @mysql_is_letter(@load_byte(to)) { to += 1 }
-    var next = to
-    while next < end && @is_blank(@load_byte(next)) { next += 1 }
-    var after = next
-    while after < end && @mysql_is_letter(@load_byte(after)) { after += 1 }
-    let size = to - from
-    if @mysql_is_word(from, size, @word("set")) { return !@mysql_is_word(next, after - next, @word("transaction")) }
-    if @mysql_is_word(from, size, @word("create")) && @mysql_is_word(next, after - next, @word("temporary")) { return true }
-    var isKnown = false
-    for word in ["select", "insert", "update", "delete", "replace", "with", "start", "begin", "commit", "rollback", "savepoint", "release", "show", "explain", "describe", "desc", "create", "alter", "drop", "truncate", "rename", "analyze", "optimize", "table", "values", "xa"] {
-        if @mysql_is_word(from, size, @word(word)) { isKnown = true }
-    }
-    if !isKnown { return true }
-    // `@a := 1`, `into @a` and `get_lock(`.
-    var at = to
-    while at + 1 < end {
-        let byte = @load_byte(at)
-        if byte == 58 && @load_byte(at + 1) == 61 { return true }
-        if at + 5 <= end && @mysql_is_word(at, 5, @word("lock(")) { return true }
-        if at + 4 < end && @mysql_is_word(at, 4, @word("into")) {
-            var then = at + 4
-            while then < end && @is_blank(@load_byte(then)) { then += 1 }
-            if then < end && then > at + 4 && @load_byte(then) == 64 { return true }
-        }
-        at += 1
-    }
-    false
+    end
 }
 
 // The statement, the letters and the values for MySQL, as a list of three.

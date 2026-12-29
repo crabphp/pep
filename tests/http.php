@@ -522,7 +522,10 @@ same('and the program goes on after http.serve', ['Listening on http://127.0.0.1
 $place = '127.0.0.1:' . free_port();
 $logged = "{$directory}/logged";
 file_put_contents($logged, (new Pep\Compiler(strtr(<<<'PEP'
-    http.serve("ADDRESS", fn(request) { http.text("ok") }, http.Settings { log: true })?
+    http.serve("ADDRESS", fn(request) {
+        print("asked")
+        http.text("ok")
+    }, http.Settings { log: true })?
     PEP, ['ADDRESS' => $place]), 'server.pep'))->compile());
 chmod($logged, 0o700);
 // PHP ignores that signal and would hand that on, unlike a shell or systemd.

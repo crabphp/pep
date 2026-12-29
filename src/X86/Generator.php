@@ -170,7 +170,7 @@ final class Generator
                 }
             }
         }
-        Routines::write($this->assembler, $hides || in_array('http.mistake', $names, true), $hides, $used);
+        Routines::write($this->assembler, $hides || in_array('http.mistake', $names, true), $hides, $used, in_array('@http_work', $names, true));
         if (in_array('@stopping_start', $names, true)) {
             Routines::signalEnd($this->assembler);
         }

@@ -20,6 +20,8 @@ fn @http_watch(listener: int, handle: int, settings: http.Settings, first: int) 
     // rt_sigaction: when nobody reads the log any more, as a pipe whose reader has ended, that shall end no worker and not this one.
     // The lines are lost then, and the server answers on.
     @store(memory, 1)
+    // What was asked about the processors is still there.
+    @fill(memory + 8, 0, 24)
     @syscall(13, 13, memory, 0, 8, 0, 0)
     // HUP, INT, USR1, USR2, TERM and CHLD come through a file from now on, and end nothing by themselves.
     @store(memory, 84483)

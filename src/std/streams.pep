@@ -545,5 +545,5 @@ fn @stream_leave() {
 fn @stream_lend() {
     if @get(35) == 0 || @stream_running() == 0 { return }
     // STREAM MYSQL: let c = @load(@get(46) + 168)
-    // STREAM MYSQL: if c != 0 && @load(c + 8) == 0 && @load(c + 24) % 2 == 0 { @mysql_end(c) }
+    // STREAM MYSQL: if c != 0 && @load(c + 8) == 0 && @load(c + 24) % 2 == 0 && @load(c + 216) == 0 { @mysql_end(c) }
 }

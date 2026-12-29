@@ -367,7 +367,7 @@ fn @async_rest(task: int) {
 // Whoever waits for others needs no connection to the database meanwhile, but they may. In a transaction it has to keep it.
 fn @async_lend() {
     // ASYNC MYSQL: let c = @load(@get(46) + 168)
-    // ASYNC MYSQL: if c != 0 && @load(c + 8) == 0 && @load(c + 24) % 2 == 0 { @mysql_end(c) }
+    // ASYNC MYSQL: if c != 0 && @load(c + 8) == 0 && @load(c + 24) % 2 == 0 && @load(c + 216) == 0 { @mysql_end(c) }
 }
 
 // Runs one piece and waits for it. A mistake that is nobody's but the caller's ends the caller too.

@@ -152,8 +152,9 @@ final class Packages
         $wrong = [];
         // A lock file that someone emptied, or took a package out of, would have nothing wrong in it.
         foreach ($this->wishes() as $name => $from) {
-            if (!isset($this->locked[$name])) {
-                $wrong[] = "`pep.json` names {$name} as {$from}, and `pep.lock` does not have it. Run `pep add {$from}`.";
+            $locked = $this->locked[$name]['from'] ?? null;
+            if ($locked === null || !self::isSame($locked, $from)) {
+                $wrong[] = "`pep.json` names {$name} as {$from}, and `pep.lock` " . ($locked === null ? 'does not have it' : "has {$locked}") . ". Run `pep add {$from}`.";
             }
         }
         foreach ($this->locked as $name => $one) {
@@ -163,6 +164,10 @@ final class Packages
                     : ($content === ($this->installed[$name]['content'] ?? null) ? "packages/{$name} is another version than the one in `pep.lock`. Run `pep install`."
                     : "packages/{$name} is not what `pep.lock` says{$this->differences($name)} Delete the folder and run `pep install`.");
             }
+        }
+        if ($wrong === [] && $this->installed !== $this->locked) {
+            // Each folder is right, and still a program would not be built.
+            $wrong[] = 'The packages in `packages` are not those that `pep.lock` names. Run `pep install`.';
         }
         if ($wrong !== []) {
             throw new \RuntimeException(implode("\n", $wrong));

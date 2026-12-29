@@ -1236,6 +1236,38 @@ $program = build(strtr(<<<'PEP'
             } else if request.path == "/off-by-query" {
                 let rows: list<int> = mysql.query("set autocommit = 0")
                 send("{rows.len}")
+            } else if request.path == "/s1" {
+                mysql.run("/*! set @pep_a = 1 */") catch { _ -> return }
+            } else if request.path == "/s2" {
+                mysql.run("select 3 into@pep_a")
+            } else if request.path == "/s3" {
+                mysql.run("select 3 into /* c */ @pep_a")
+            } else if request.path == "/s4" {
+                let got: int = mysql.one("SELECT GET_LOCK ('pep_s', 0)") catch { _ -> -1 }
+            } else if request.path == "/s5" {
+                mysql.run("create /* c */ temporary table pep_stock (id int, amount int)")
+            } else if request.path == "/s6" {
+                mysql.run("use mysql")
+            } else if request.path == "/s7" {
+                mysql.run("set transaction read only")
+            } else if request.path == "/s8" {
+                mysql.run("-- a note\n set @pep_a = 1")
+            } else if request.path == "/found" {
+                let a: int? = mysql.one("select @pep_a") catch { _ -> -1 }
+                let base: string = mysql.one("select database()") catch { _ -> "" }
+                let rows: int = mysql.one("select count(*) from pep_stock") catch { _ -> -1 }
+                mysql.run("update pep_stock set amount = amount where id = 5") catch { _ -> return }
+                send("{a ?? 0} {base == "mysql"} {rows > 0}")
+            } else if request.path == "/lend" {
+                mysql.run("create temporary table pep_lend (id int)")
+                mysql.run("insert into pep_lend values (1)") catch { _ -> return }
+                let piece = async.start(fn() {
+                    time.sleep(0.05)
+                    1
+                })
+                let one = async.wait(piece)
+                let count: int = mysql.one("select count(*) from pep_lend") catch { _ -> -1 }
+                send("{one} {count}")
             } else if request.path == "/write" {
                 mysql.run("update pep_stock set amount = 777 where id = 5") catch { _ -> return }
                 let auto: int = mysql.one("select @@autocommit") catch { _ -> -1 }
@@ -1300,6 +1332,16 @@ usleep(100_000);
 $byQuery = $body($ask('/off-by-query'));
 usleep(100_000);
 same('autocommit turned off by a statement that should give rows', ["Something went wrong here.\n", '1'], [$byQuery, $body($ask('/write'))]);
+usleep(100_000);
+$found = [];
+foreach (range(1, 8) as $number) {
+    $body($ask("/s{$number}"));
+    usleep(50_000);
+    $found[] = $body($ask('/found'));
+    usleep(50_000);
+}
+same('in every spelling', [['0 false true'], 1], [array_values(array_unique($found)), (int) $pdo->query("select is_free_lock('pep_s')")->fetchColumn()]);
+same('a request keeps what it set while it waits for a piece', '1 1', $body($ask('/lend')));
 usleep(100_000);
 $left = $body($ask('/leave'));
 usleep(100_000);
