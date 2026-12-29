@@ -225,7 +225,11 @@ final class Program
     private function add(string $source, string $path, ?string $shown, ?string $package): int
     {
         [$tokens, $problems] = self::$read["{$shown}\n{$source}"] ??= self::read($source, $shown);
-        if ($package === 'sqlite' && basename($path) === 'sqlite.pep' && str_starts_with($source, '// Pep SQLite ABI 1')) {
+        if ($package === 'sqlite' && basename($path) === 'sqlite.pep' && str_starts_with($source, '// Pep SQLite ABI ')) {
+            // The whole line: this compiler speaks one version with the image, and knows that one by its bytes.
+            if (strtok($source, "\n") !== '// Pep SQLite ABI 2') {
+                throw new \RuntimeException('This version of the package `sqlite` needs another version of Pep: it says `' . substr((string) strtok($source, "\n"), 3) . '`, and this compiler has `Pep SQLite ABI 2`. Take the version of the package that goes with it.');
+            }
             $this->sqlite = $this->project->top($package) . '/native/sqlite.bin';
         }
         $number = count($this->files);

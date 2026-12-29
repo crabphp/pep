@@ -39,8 +39,9 @@ final class Elf
 
         if ($sqlite !== null) {
             // Read once. The package can choose neither the digest nor the layout.
-            $image = @file_get_contents($sqlite, length: 1048576);
-            if ($image === false || hash('sha256', $image) !== 'ce88cb0012db26d3b75b2460906da6b2a2138b885eddc9bbbd1093610c0808c1') {
+            // Only a plain file: a pipe in its place would be waited for.
+            $image = is_file($sqlite) ? @file_get_contents($sqlite, length: 1048576) : false;
+            if ($image === false || hash('sha256', $image) !== '07131f9ef35bb7e706d1d665b2094e03a2fe75a7dbd7af64c91902e62e2a1007') {
                 throw new \RuntimeException('Install the SQLite package matching this compiler. Its native image is missing or has a different SHA-256.');
             }
             $padding = (-$codeEnd - strlen($data)) & (self::PAGE - 1);

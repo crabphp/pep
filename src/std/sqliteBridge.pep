@@ -53,19 +53,22 @@ fn sqliteDecode<T>(names: list<string?>, row: list<string?>): json.Read<T> {
     while at < end {
         let n = @find_byte(at, 9, end - at)
         let name: string = @value(@copied_text(at, n))
-        if @load_byte(at + n + 2) == 108 { @stop(@word(""), @word("Read one value per SQLite column, without a list.")) }
+        if @load_byte(at + n + 2) == 108 { @stop(@place(@word("")), @word("Read one value per SQLite column, without a list.")) }
         let mut found = -1
         for i in 0..names.len {
             if (names[i] ?? "") == name {
-                if found >= 0 { @stop(@word(""), @word("Give each column a different name with AS.")) }
+                if found >= 0 { @stop(@place(@word("")), @word("Two columns of this result are called `{name}`. Give each a name of its own with AS.")) }
                 found = i
             }
         }
-        if found < 0 || found >= row.len { @stop(@word(""), @word("Select the column {name} for this struct.")) }
+        if found < 0 || found >= row.len { @stop(@place(@word("")), @word("The struct has a field `{name}`, and the result has no column with that name. Names are compared as they are written, also large and small letters.")) }
         let cell = @word(row[found])
         let binary = @load_byte(at + n + 1) == 116 && cell != 0
         @store(bytes + (to - texts), if binary { cell } else { 0 })
-        @store(to, if binary { @word("") } else { cell })
+        // For a form an empty text is a field that was not filled in. Here it is a value that is there, and no number:
+        // a byte that no number, bool or name has makes the reader say so.
+        let isEmpty = !binary && cell != 0 && @load(cell + 8) == 0
+        @store(to, if binary { @word("") } else if isEmpty { @word("?") } else { cell })
         to += 8
         at += @find_byte(at, 10, end - at) + 1
     }

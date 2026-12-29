@@ -1,5 +1,7 @@
 # SQLite as a package, experiment 17
 
+**Since 2026-12-30** the package, its native sources and its tests are a repository of their own (`pep-sqlite`, beside this one: `tests/check.py` there). The links to `experiments/sqlite` below are to what is `tests/` and `native/` in that repository now. The image this compiler knows is that of version 0.3.0 (`Pep SQLite ABI 2`), after review round 18: `reviews/opus-round-18.md`.
+
 ## Choice before building
 
 | Way | What arrives on a Linux server | What Pep would have to trust and maintain |
