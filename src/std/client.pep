@@ -205,7 +205,7 @@ fn @client_reason(number: int): http.Reason {
 
 // What is a mistake of the program, and not of the data it works with.
 fn @client_settings(call: http.Call) {
-    if call.seconds < 1 || call.seconds > 86400 || call.connectSeconds < 1 { @stop(@place(@word("")), @word("The `seconds` of a call can be 1 to 86400, and `connectSeconds` has to be at least 1.")) }
+    if call.seconds < 1 || call.seconds > 86400 || call.connectSeconds < 1 || call.connectSeconds > 86400 { @stop(@place(@word("")), @word("The `seconds` and the `connectSeconds` of a call can be 1 to 86400.")) }
     if call.retries < 0 || call.pause < 0 || call.pause > 86400 { @stop(@place(@word("")), @word("The `retries` and the `pause` of a call cannot be below 0, and a pause is at most 86400 seconds.")) }
     if call.pauseLimit < 0 || call.pauseLimit > 86400 { @stop(@place(@word("")), @word("The `pauseLimit` of a call can be 0 to 86400 seconds. This one is {call.pauseLimit}.")) }
     if call.limit < 0 || call.limit > 104857600 { @stop(@place(@word("")), @word("The `limit` of a call can be 0 to 104857600 bytes, which is 100 MB. This one is {call.limit}.")) }

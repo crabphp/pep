@@ -120,6 +120,12 @@ fn test.kill(process: test.Process): program.Result {
 
 // Its status, or -1 while it runs. Nobody takes that away from Linux before the test is over, so until then no other process gets this
 // number, and a signal never meets a stranger.
+// How long to wait at most. poll takes 32 bits: more than 24 days would be a negative number there, which waits for ever.
+fn @run_left(end: int): int {
+    let left = end - @run_clock()
+    if left > 3600000 { 3600000 } else { left }
+}
+
 fn @test_patience(seconds: int) {
     if seconds < 0 || seconds > 86400 { @stop(@place(@word("")), @word("A test waits 0 to 86400 seconds for a script, which is a day. This is {seconds}.")) }
 }
@@ -360,7 +366,7 @@ fn @run_talk(to: int, from: int, other: int, input: string, output: int, errors:
     let mut isAll = true
     if input == "" { @run_close(files, asked, 0) }
     while isAll && @load(files) + @load(files + 8) + @load(files + 16) != -3 {
-        let left = if end == 0 { 3600000 } else { end - @run_clock() }
+        let left = if end == 0 { 3600000 } else { @run_left(end) }
         if left <= 0 { break }
         if @get(46) == @get(45) {
             // Nothing came, or a signal in between, and that says nothing about them.
@@ -421,7 +427,7 @@ fn @run_status(id: int, end: int): int {
     if ended >= 0 {
         @watch(ended)
         while @syscall(61, id, place, 1, 0, 0, 0) == 0 {
-            let left = if end == 0 { 3600000 } else { end - @run_clock() }
+            let left = if end == 0 { 3600000 } else { @run_left(end) }
             if left <= 0 {
                 @unwatch(ended)
                 @call(3, ended, 0, 0)

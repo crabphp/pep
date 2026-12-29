@@ -1437,6 +1437,10 @@ class Checker
                 $node instanceof OrElse => $node->value,
                 default => throw new Problem($target->position, 'Only a variable, or something in one, can change.'),
             };
+            if ($node instanceof Field && !$node->position->isLibrary && self::isKept($this->types[$of], $node->name)) {
+                $owner = $this->types[$of]->generic ?? $this->types[$of]->name;
+                throw new Problem($node->position, "Only the library sets `{$node->name}` of `{$owner}`, and the running program trusts what is in it.");
+            }
             if ($node instanceof Field && !$this->types[$of]->isStruct) {
                 throw new Problem($node->position, "`{$node->name}` cannot change by itself. It says what is there.");
             }
@@ -2870,6 +2874,9 @@ class Checker
             }
             $given[$name] = true;
             $field = $fields[$name] ?? throw $this->noField($owner, $fields, $name, $position);
+            if (!$position->isLibrary && in_array($name, self::KEPT[$owner] ?? [], true)) {
+                throw new Problem($position, "Only the library sets `{$name}` of `{$owner}`, and the running program trusts what is in it." . ($hasOthers ? '' : ' Leave it out.'));
+            }
             if ($value instanceof Name && $value->position === $position && $value->name === $name && $this->seen($name) === null && !$this->constants->isBroken($value) && !$this->isFunction($value->function ?? $name)) {
                 // `Count { word }`
                 throw new Problem($position, "There is no variable `{$name}` here to give the field its value.", "{$name}: ...");
@@ -3631,9 +3638,47 @@ class Checker
         }
     }
 
+    /**
+     * Fields that only the library sets: numbers that mean an open file, a process or a place in memory to the runtime. A program
+     * that wrote one by hand, or changed one, could close what is not its own, read what another request has open, or end
+     * a process that it never started.
+     */
+    private const array KEPT = [
+        'http.Response' => ['file', 'stream', 'ended'],
+        'async.Task' => ['id'],
+        'json.Raw' => ['text'],
+        'test.Process' => ['id', 'files'],
+        'http.Server' => ['processes'],
+    ];
+
+    private static function isKept(?Type $type, string $field): bool
+    {
+        return $type !== null && in_array($field, self::KEPT[$type->generic ?? $type->name] ?? [], true);
+    }
+
+    /** What comes from outside can be none of these, as their numbers would be anyone's. */
+    private function refuseKept(Type $type, Position $position): void
+    {
+        $next = [$type];
+        $seen = [];
+        while ($next !== []) {
+            $part = array_pop($next);
+            if (in_array($part, $seen, true)) {
+                continue;
+            }
+            $seen[] = $part;
+            $name = $part->generic ?? $part->name;
+            if (isset(self::KEPT[$name]) && $name !== 'json.Raw' && $name !== 'async.Task' && array_intersect(self::KEPT[$name], array_keys($part->fields)) !== []) {
+                throw new Problem($position, ($part === $type ? "This is `{$name}`" : ucfirst($type->described()) . " has `{$name}` in it") . ', which only the library makes: numbers in it mean something to the running program, and those from outside could be anyone\'s. Read into a struct of your own.');
+            }
+            array_push($next, ...array_filter([$part->item, $part->value, $part->inner, ...array_column($part->fields, 'type'), ...($part->arguments ?? [])]));
+        }
+    }
+
     /** Nobody but `async.start` makes one: its number from outside could be that of a piece with a value of another type. */
     private function refuseTask(Type $type, Position $position): void
     {
+        $this->refuseKept($type, $position);
         if (($type->inner ?? $type)->generic === 'async.Task' || ($type->item?->inner ?? $type->item)?->generic === 'async.Task') {
             throw new Problem($position, 'This is a piece of work, which means nothing outside of this program. `async.wait` gives its result.');
         }
@@ -3787,6 +3832,7 @@ class Checker
             $result = $expected ?? throw new Problem($node->position, "`{$node->function}` has to know what to give. Write the type.", "let value: ... = {$node->function}(...)" . ($signature->fails === [] ? '' : '?'), type: '...');
             if ($node->function === 'json.read' || $node->function === '@json_read_all') {
                 $this->needJson($result, $node->position);
+                $this->refuseKept($result, $node->position);
             }
             if ($node->function === '@http_read_values') {
                 $this->needForm($result->arguments[0], $node->position);

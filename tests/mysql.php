@@ -1341,6 +1341,8 @@ $found = [];
 foreach (range(1, 8) as $number) {
     $body($ask("/s{$number}"));
     usleep(50_000);
+    // Right after it: a later one of these closed the connection and gave the lock back for this one too.
+    $number === 4 && same('get_lock is seen', 1, (int) $pdo->query("select is_free_lock('pep_s')")->fetchColumn());
     $found[] = $body($ask('/found'));
     usleep(50_000);
 }

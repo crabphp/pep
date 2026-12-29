@@ -39,7 +39,6 @@ $source = <<<'PEP'
             open("large")
             return http.text("{1 / request.body.len}")
         }
-        if path == "made" { return http.Response { file: request.query.toInt() ?? 0 } }
         if path == "own" { return open("large", ["Content-Length": "5"]) }
         if path == "nothing" { return http.Response { ...open("large"), status: 204 } }
         open(path)
@@ -88,7 +87,7 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     foreach (['none1' => 'there is no such file', 'folder' => 'it is a directory', 'pipe' => 'it is no file with an end, but a device or a pipe', ...posix_getuid() === 0 ? [] : ['locked' => 'this program may not do that']] as $name => $problem) {
         same("{$how}: no file {$name}", [404, substr("/{$name}", -5) . ": {$problem}"], [($r = $one("/{$name}"))[0], $r[2]]);
     }
-    foreach (['/mistake', '/made?5', '/made?-5', '/made?65541', '/made?9223372036854775807', '/own'] as $target) {
+    foreach (['/mistake', '/own'] as $target) {
         same("{$how}: {$target} is a mistake, whose answer can be a file", [500, '<b>small</b>'], [($r = $one($target))[0], $r[2]]);
     }
     same("{$how}: so can that to a request that is refused", [400, '<b>small</b>', 'close'], [($r = ask("GET / HTTP/1.1\r\n\r\n", $port))[0], $r[2], $r[1]['connection']]);
@@ -238,8 +237,8 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     same("{$how}: and then it ends", [false, 0], [$now['running'], $now['exitcode']]);
     $log = (string) file_get_contents("{$file}.log");
     same("{$how}: the log has its length", true, preg_match_all('~ GET /large 200 25166\d\d\d ~', $log) > 5);
-    same("{$how}: and what went wrong", [true, 4, true, false], [
-        str_contains($log, 'A file became shorter while it was sent, so its answer was broken off.'), substr_count($log, 'The file of this response is closed, as it was opened for another request. Call `http.file` or `http.static` for each answer.'),
+    same("{$how}: and what went wrong", [true, true, false], [
+        str_contains($log, 'A file became shorter while it was sent, so its answer was broken off.'),
         str_contains($log, 'The server writes the header `Content-Length` itself.'), str_contains($log, 'left owned memory'),
     ]);
 }

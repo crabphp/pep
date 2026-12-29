@@ -366,7 +366,11 @@ fn @files_over(s: int, task: int) {
 // The connection gets the file that is the answer of this request before that is over, for http.ended. What the request has open stays with it.
 fn @files_hand_over(task: int, file: int, c: int) {
     let mut place = task + 400
-    while @load(place) != file { place = @load(place) + 24 }
+    while @load(place) != file {
+        // Not one of this request.
+        if @load(place) == 0 { return }
+        place = @load(place) + 24
+    }
     @store(place, @load(file + 24))
     @store(task + 408, 0)
     @store(c + 96, (file - @get(41)) / 128 + 1)

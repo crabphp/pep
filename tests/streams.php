@@ -47,7 +47,6 @@ $source = <<<'PEP'
                 made([7])
                 second
             }
-            "/number" -> http.Response { stream: numbers[0] }
             "/nothing" -> http.Response { ...made([5]), status: 204 }
             "/own" -> http.stream(["Transfer-Encoding": "chunked"], fn(send) { send("a") })
             "/lines" -> http.stream([], fn(send) { for i in 0..numbers[0] { send("line {i}\n") } })
@@ -242,9 +241,6 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     }
     same("{$how}: a mistake in a piece of work", [200, 'firstsecond', false], [($r = $one('/broken-piece?0'))[0], $r[2], $r[4]]);
     same("{$how}: and none", [200, 'firstsecond', true], [($r = $one('/broken-piece?1'))[0], $r[2], $r[4]]);
-    foreach (['0', '1', '-1', '65541', '9223372036854775807'] as $number) {
-        same("{$how}: the stream {$number}, which is of nobody", $number === '0' ? [200, ''] : [500, 'The stream of this response was made for another request. Call `http.stream` for each answer.'], [($r = $one("/number?{$number}"))[0], $r[2]]);
-    }
     same("{$how}: a header of the server", [500, 'The server writes the header `Transfer-Encoding` itself.'], [($r = $one('/own'))[0], $r[2]]);
 
     // In the order of the requests, also when the client reads only later.

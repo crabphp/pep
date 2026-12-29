@@ -59,7 +59,8 @@ fn @ended_keep(function: int, before: int): int {
     @store(one + 8, @get(37))
     @store(one + 16, @keep_function(function))
     @store(one + 24, @get(60))
-    @store(one + 32, before)
+    // Only one that was there before this one can come before it.
+    @store(one + 32, if before > 0 && before < @get(37) { before } else { 0 })
     @store(one + 40, 0)
     @store(one + 48, 0)
     @store(@get(1) + 8, count)

@@ -442,11 +442,15 @@ fn @mysql_need(c: int, size: int) {
         if room < 1 { @mysql_lost(c, @word("This result is too large: more than 40 MB. Ask for fewer rows with `limit`.")) }
         // Just after a question there is nothing yet, so a task does not even look. In all other
         // cases it has to: what came with something else is not said again.
+        // Nor when something came while nobody waited for it: the end of the connection is said once, and it may have come before the question.
         let mut count = -11
-        let isFresh = @load(c + 96) == 1 && @get(46) != @get(45)
+        let came = if @get(41) == 0 { 0 } else { @get(41) + @load(c) * 128 + 16 }
+        let isFresh = @load(c + 96) == 1 && @get(46) != @get(45) && came != 0 && @load(came) == 0
         @store(c + 96, 0)
         if !isFresh { count = @call(0, @load(c), c + 25165824 + end, room) }
         if count == -11 {
+            // Now it is known that nothing is there. What comes from here on is said again.
+            if came != 0 { @store(came, 0) }
             @mysql_wait(c, end)
             count = @call(0, @load(c), c + 25165824 + end, room)
         }
@@ -1025,7 +1029,11 @@ fn @mysql_is_letter(byte: int): bool { byte >= 128 || byte == 95 || byte == 36 |
 // The word is in small letters.
 fn @mysql_is_word(from: int, length: int, word: int): bool {
     if length != @load(word + 8) { return false }
-    for i in 0..length { if @or(@load_byte(from + i), 32) != @load_byte(word + 16 + i) { return false } }
+    for i in 0..length {
+        // Only letters have a small one: a `_` with that bit would be another sign.
+        let byte = @load_byte(from + i)
+        if (if byte >= 65 && byte <= 90 { byte + 32 } else { byte }) != @load_byte(word + 16 + i) { return false }
+    }
     true
 }
 
@@ -1063,8 +1071,9 @@ fn @mysql_leaves(sql: int): bool {
             if then < end && @load_byte(then) == 64 { return true }
         }
         // Not a table that is called `block` or `clock`.
-        if at + 8 <= end && !@mysql_is_letter(@load_byte(at - 1)) && @mysql_is_word(at, 8, @word("get_lock")) {
-            let then = @mysql_gap(at + 8, end)
+        if at + 8 <= end && (!@mysql_is_letter(@load_byte(at - 1)) || @load_byte(at - 1) == 96) && @mysql_is_word(at, 8, @word("get_lock")) {
+            // A name may stand in backticks.
+            let then = @mysql_gap(if at + 8 < end && @load_byte(at + 8) == 96 { at + 9 } else { at + 8 }, end)
             if then < end && @load_byte(then) == 40 { return true }
         }
         at += 1

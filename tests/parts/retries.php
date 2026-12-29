@@ -61,4 +61,8 @@ same('asking again', ["ok      as the server says\nok      not longer than wante
         assert told(server, ["after": "30", "status": "404"])? == Told { tries: 1, status: 404, seconds: 0 }
     }
     PEP));
+foreach (['seconds: 0', 'seconds: 86401', 'connectSeconds: 0', 'connectSeconds: 86401', 'connectSeconds: 9223372036854775807'] as $wrong) {
+    // Times a thousand, the last one was a time long ago, and the call ended at once with a word about the server.
+    same("a wrong time: {$wrong}", ['', "test.pep:1:1  The `seconds` and the `connectSeconds` of a call can be 1 to 86400.\n", 1], program("http.send(http.Call { url: \"http://127.0.0.1:1\", {$wrong} })?"));
+}
 same('a wrong limit', ['', "test.pep:1:1  The `pauseLimit` of a call can be 0 to 86400 seconds. This one is -1.\n", 1], program('http.send(http.Call { url: "http://127.0.0.1:1", pauseLimit: -1 })?'));

@@ -236,36 +236,22 @@ same('and a request with a path beside one', "\"size\":1}\n", substr(program('pr
     PEP);
 same('closing an answer that a piece reads', ["first\nAnother piece of work is reading this answer. Wait for it before `http.close`.\nsecond\nclosed\n", '', 0], [$output, $errors, $status]);
 
-// The same when an attempt that opened the answer ends by a mistake while a piece reads it: closing it took the reader's memory away.
-[$output, $errors, $status] = program(<<<'PEP'
-    let server = http.start(fn(request) {
-        http.stream([], fn(send) {
-            send("first")
-            time.sleep(0.4)
-            send("second")
-        })
-    })
-    let zero = [0][0]
-    let reader = async.start(fn() {
-        let id = shared.wait("opened", 0, 5)
-        http.read(http.Response { stream: id }) catch { _ -> "failed" } ?? "end"
-    })
-    let outcome = async.attempt(fn() {
-        let answer = http.open(http.Call { url: server.address }) catch { _ -> return 0 }
-        let _ = http.read(answer) catch { _ -> none }
-        let _ = shared.add("opened", answer.stream, 60)
-        time.sleep(0.1)
-        1 / zero
-    })
-    match outcome {
-        Mistake { message } -> print(message)
-        Done -> print("done")
-    }
-    print(async.wait(reader))
-    PEP);
-same('an attempt that ends while a piece reads what it opened', ["Division by zero.\nsecond\n", '', 0], [$output, $errors, $status]);
+// The numbers in an answer, a server and a piece of work mean something to the running program. Written by hand they once
+// closed an answer under its reader, ended the whole group of processes, and made a text of a number.
+foreach ([
+    "let answer = http.open(http.Call { url: \"http://127.0.0.1:1/\" })?\nprint(http.read(http.Response { stream: answer.stream })? ?? \"\")" => 'Only the library sets `stream` of `http.Response`, and the running program trusts what is in it. Leave it out.',
+    "let answer = http.open(http.Call { url: \"http://127.0.0.1:1/\" })?\nlet mut other = http.text(\"\")\nother.stream = answer.stream" => 'Only the library sets `stream` of `http.Response`, and the running program trusts what is in it.',
+    "let server = http.start(fn(request) { http.text(\"\") })\nhttp.stop(http.Server { address: \"\", processes: [0] })" => 'Only the library sets `processes` of `http.Server`, and the running program trusts what is in it. Leave it out.',
+    "let mut server = http.start(fn(request) { http.text(\"\") })\nserver.processes.push(0)" => 'Only the library sets `processes` of `http.Server`, and the running program trusts what is in it.',
+    "let a = async.start(fn(): int { 42 })\nlet mut b = async.start(fn(): string { \"x\" })\nb.id = a.id" => 'Only the library sets `id` of `async.Task`, and the running program trusts what is in it.',
+    "let mut raw = json.rawOf(1)\nraw.text = \"}\"" => 'Only the library sets `text` of `json.Raw`, and the running program trusts what is in it.',
+    "let answer = http.open(http.Call { url: \"http://127.0.0.1:1/\" })?\nlet other: http.Response = json.read(\"{}\")?" => null,
+] as $source => $said) {
+    [$output, $errors, $status] = program($source);
+    same('a number of the library by hand: ' . strtok($source, "\n"), $said === null ? [true, -1] : ["refused: {$said}", -1], [$said === null ? str_contains($errors, 'which only the library makes') : $errors, $status]);
+}
+// And one that keeps what another one has is still fine.
+same('an answer with the fields of another', ["201 a\n", '', 0], program("let answer = http.Response { ...http.text(\"a\"), status: 201 }\nprint(\"{answer.status} {answer.body}\")"));
 
 // Nothing else of the client is named: the files that the client needs were not taken along, and the compiler ended with a trace.
 same('http.close alone', ["fine\n", '', 0], program("http.close(http.Response {})\nprint(\"fine\")"));
-// A server whose numbers somebody wrote by hand: 0 is the whole group of this program for Linux, and -1 every process of the user.
-same('http.stop with a number that is no process', ["before\nafter\n", '', 0], program("let server = http.start(fn(request) { http.text(\"\") })\nprint(\"before\")\nhttp.stop(http.Server { address: \"\", processes: [0, 1, -5] })\nprint(\"after\")\nhttp.stop(server)"));

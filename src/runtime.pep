@@ -2899,7 +2899,8 @@ fn @call(number: int, a: int, b: int, c: int): int { @syscall(number, a, b, c, 0
 // Ends a process that this one started: with TERM, so that it can finish, and after two seconds with KILL.
 fn @end_process(id: int) {
     // 0 and -1 are a whole group and all processes of the user, for Linux. A number that somebody wrote by hand could be one.
-    if id <= 1 { return }
+    // Linux looks at 32 bits of it, so 2^32 would be 0 again. No process has a number above 4194304.
+    if id <= 1 || id > 4194304 { return }
     let mark = @get(0)
     let memory = @scratch(16)
     // A millisecond.
