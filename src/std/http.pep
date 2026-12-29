@@ -1349,6 +1349,7 @@ fn @http_send_rest(s: int, c: int, socket: int) {
 fn @http_parse(s: int, data: int, total: int): int {
     @store(s + 232, 0)
     @store(s + 248, 0)
+    @store(s + 2464, 0)
     @store(s + 264, 0)
     @store(s + 272, 0)
     @store(s + 280, 0)
@@ -1393,7 +1394,8 @@ fn @http_parse(s: int, data: int, total: int): int {
     }
     at += 2
     if at > 65536 { return -431 }
-    if minor == 1 && @load(s + 264) != 1 { return -400 }
+    // One `Host` at most, also from a client with HTTP/1.0: of two, a proxy before this server may have taken the other one.
+    if @load(s + 264) > 1 || (minor == 1 && @load(s + 264) != 1) { return -400 }
     if !@is_utf8(data, at) { return -400 }
     @store(s + 224, at) // BODIES: if @load(s + 2400) != 0 { // BODIES: if @load(s + 2448) != 0 { // BODIES: @store(s + 232, @load(s + 2448) - 1) // BODIES: @store(s + 2448, 0) // BODIES: return at + @load(s + 232) } // BODIES: if @bodies_takes(s, data, at) { // BODIES: @store(s + 2440, 1) // BODIES: return 0 } // BODIES: }
     var end = at + @load(s + 232)
@@ -1532,6 +1534,11 @@ fn @http_field(s: int, from: int, length: int): int {
     while size > 0 && @http_is_space(@load_byte(value + size - 1)) { size -= 1 }
     if name == 4 && @http_same(from, @word("host"), 4) {
         @store(s + 264, @load(s + 264) + 1)
+        // A name or an address, and a port: nothing of a path, a user or a space.
+        for i in 0..size {
+            let byte = @load_byte(value + i)
+            if byte <= 32 || byte == 47 || byte == 64 || byte == 63 || byte == 35 || byte == 92 || byte >= 127 { return 400 }
+        }
     } else if name == 14 && @http_same(from, @word("content-length"), 14) {
         let number = @http_number(value, size)
         if number < 0 || (@load(s + 272) == 1 && @load(s + 232) != number) { return 400 }
@@ -1548,9 +1555,11 @@ fn @http_field(s: int, from: int, length: int): int {
         // A client with HTTP/1.0 would not know what to do with the go.
         @store(s + 248, @load(s + 256))
     } else if name == 10 && @http_same(from, @word("connection"), 10) {
+        // Several of these lines are one list, and `close` in it counts, wherever it stands.
         if @http_has(value, size, @word("close"), 5) {
             @store(s + 240, 0)
-        } else if @http_has(value, size, @word("keep-alive"), 10) {
+            @store(s + 2464, 1)
+        } else if @load(s + 2464) == 0 && @http_has(value, size, @word("keep-alive"), 10) {
             @store(s + 240, 1)
         }
     }
@@ -1841,6 +1850,7 @@ fn @http_known(s: int): http.Request {
 fn @http_known_head(s: int, from: int, most: int): int {
     let end = if @load(s + 416) < most { @load(s + 416) } else { most }
     @store(s + 232, 0)
+    @store(s + 2464, 0)
     @store(s + 264, 0)
     @store(s + 272, 0)
     @store(s + 360, 0)

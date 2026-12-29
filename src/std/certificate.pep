@@ -587,6 +587,8 @@ fn @certificate_problem(v: int, x: int): int {
     if @load(x + 176) == 0 { return @join(who, @word(" is not for servers.")) }
     let kind = @load(x + 80)
     if kind == 0 { return @join(who, @word(" has a key of a kind that Pep does not know.")) }
+    // The first byte counts too: 256 bytes that start with less than 128 are 2047 bits at most.
+    if kind == 1 && @load(x + 96) == 256 && @load_byte(@load(x + 88)) < 128 { return @join(who, @word(" has an RSA key of less than 2048 bits, which is not safe.")) }
     if kind == 1 && @load(x + 96) < 256 { return @join(@join(who, @word(" has an RSA key of ")), @join(@int_text(@load(x + 96) * 8), @word(" bits, and less than 2048 is not safe."))) }
     if kind == 1 && @load(x + 96) > 1024 { return @join(who, @word(" has an RSA key of more than 8192 bits.")) }
     if @load(x + 224) != 3 && x == @load(v + 16) { return @join(who, @word(" is of an old version.")) }

@@ -105,6 +105,12 @@ $reference = <<<'TEXT'
 same('the guide of a package', ['`pep guide @money WORD` prints only', true, '', 0], [substr($output, 0, 35), str_ends_with($output, "\n\n" . file_get_contents("{$folder}/money/README.md") . "\n{$reference}"), $errors, $status]);
 same('its names', [$reference, '', 0], $at('guide @money reference', 'sub'));
 same('one of its files', ["# @money/deep/two, in packages/money/src/deep/two.pep\ntwo.two(n: int): string\n", '', 0], $at('guide @money deep/two'));
+// With the mark that some editors put before the first byte, which the compiler does not see either.
+$marked = glob("{$folder}/*/packages/money/src/deep/two.pep")[0] ?? '';
+$plain = (string) @file_get_contents($marked);
+file_put_contents($marked, "\xEF\xBB\xBF{$plain}");
+same('a file with a byte order mark in the guide', ["# @money/deep/two, in packages/money/src/deep/two.pep\ntwo.two(n: int): string\n", '', 0], $at('guide @money deep/two'));
+file_put_contents($marked, $plain);
 same('one name', ["money.show(money: money.Money, all: list<money.Money> = []): string\n\n## Names\n\n`money.show` is all.\n\n", '', 0], $at('guide @money money.show'));
 same('one section', ["## Rounding\n\nIt cuts off.\n\n", '', 0], $at('guide @money rounding'));
 same('nothing about it', ['', "The package `money` says nothing about `xyzzy`. It has these sections:\npep guide @money rounding\npep guide @money names\npep guide @money reference\n", 1], $at('guide @money xyzzy'));

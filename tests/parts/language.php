@@ -156,6 +156,13 @@ foreach ([
     "fn run(work: fn(int)) { work(1) }\nrun(fn(x) { x + 1 })" => [[2, 15, 'This value is not used, and who calls this function wants nothing back from it. Put it in a variable, show it with `print`, or remove it.', null]],
     "fn f() { 5 }\nf()" => [[1, 10, 'This value is not used. To give it back, the function needs a result type.', '): int {']],
     "mysql.use(\"mysql://a:b@127.0.0.1/c\")\nlet m: map<string, int> = mysql.query(\"select 1\")?\nprint(m.len)" => [[2, 27, '`mysql.query` gives a list, and this is to be a `map<string, int>`.', null]],
+    // A piece of work comes from `async.start` only: its number from outside could be that of one with a value of another type.
+    "let real = async.start(fn(): int { 5 })\nlet r: json.Read<async.Task<string>> = http.readValues(\"id={real.id}\")\nprint(async.wait(r.value))" => [[2, 40, '`http.readValues` does not work with `T` as `async.Task<string>`. This is a piece of work, which means nothing outside of this program. `async.wait` gives its result.', null]],
+    "let t: async.Task<string> = csv.read(\"1\", [\"id\"])?\nprint(async.wait(t))" => [[1, 29, '`csv.read` does not work with `T` as `async.Task<string>`. This is a piece of work, which means nothing outside of this program. `async.wait` gives its result.', null]],
+    "let o: program.Options<async.Task<int>> = program.readOptions([\"--id\", \"1\"], \"x\")\nprint(async.wait(o.value))" => [[1, 43, '`program.readOptions` does not work with `T` as `async.Task<int>`. This is a piece of work, which means nothing outside of this program. `async.wait` gives its result.', null]],
+    "mysql.use(\"mysql://a:b@127.0.0.1/c\")\nlet m: async.Task<string>? = mysql.one(\"select 1 as id\")?" => [[2, 30, 'This is a piece of work, which means nothing outside of this program. `async.wait` gives its result.', null]],
+    "mysql.use(\"mysql://a:b@127.0.0.1/c\")\nlet q: list<async.Task<string>> = mysql.query(\"select 1 as id\")?" => [[2, 35, 'This is a piece of work, which means nothing outside of this program. `async.wait` gives its result.', null]],
+    "mysql.use(\"mysql://a:b@127.0.0.1/c\")\nlet x: async.Task<int> = mysql.query(\"select 1\")?" => [[2, 26, 'This is a piece of work, which means nothing outside of this program. `async.wait` gives its result.', null]],
     // No list is proposed of what no row can become.
     "enum E { A { x: int } }\nmysql.use(\"mysql://a:b@127.0.0.1/c\")\nlet e: E = mysql.query(\"select 1\")?" => [[3, 12, '`mysql.query` gives a list, and this is to be `E`.', null]],
     "struct R { id: int }\nmysql.use(\"mysql://a:b@127.0.0.1/c\")\nlet r: R = mysql.query(\"select 1\")?" => [[3, 12, '`mysql.query` gives a list, and this is to be `R`.', 'list<R>']],

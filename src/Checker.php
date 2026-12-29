@@ -3556,6 +3556,7 @@ class Checker
     private function needRow(Call $node, Type $result): void
     {
         $row = $node->function === 'mysql.query' ? $result->item : $result;
+        $this->refuseTask($row ?? $result, $node->position);
         if ($row === null) {
             throw new Problem($node->position, "`mysql.query` gives a list, and this is to be {$result->described()}.", $this->canBeRow($node, $result) ? "list<{$result->name}>" : null);
         }
@@ -3589,6 +3590,7 @@ class Checker
             // Looked at once it is known.
             return;
         }
+        $this->refuseTask($type, $position);
         if (!$type->isStruct || $type->fields === [] || $type->name === 'json.Raw') {
             throw new Problem($position, "A query and a form have a name for each value, so they become a struct with a field for each, and not {$type->described()}.", 'struct Filter { search: string?, page: int = 1 }');
         }
@@ -3611,6 +3613,7 @@ class Checker
             return;
         }
         $isLine = $position->file === 'csv.pep';
+        $this->refuseTask($type, $position);
         if (!$type->isStruct || $type->fields === [] || $type->name === 'json.Raw') {
             throw $isLine
                 ? new Problem($position, "A line of CSV becomes a struct with a field for each column that you need, and not {$type->described()}. `csv.fields` gives all of them as texts.", 'struct Order { product: string, price: float }')
@@ -3625,6 +3628,14 @@ class Checker
             throw new Problem($position, "The field `{$name}` is {$field->described()}, and " . ($isLine
                 ? 'a line of CSV has only texts. A field can be a `string`, an `int`, a `float`, a `bool` or an enum without data, also with a `?`.'
                 : 'an option is only a text. A field can be a `string`, an `int`, a `float`, a `bool`, an enum without data or a list of one of these but `bool`, also with a `?`.'));
+        }
+    }
+
+    /** Nobody but `async.start` makes one: its number from outside could be that of a piece with a value of another type. */
+    private function refuseTask(Type $type, Position $position): void
+    {
+        if (($type->inner ?? $type)->generic === 'async.Task' || ($type->item?->inner ?? $type->item)?->generic === 'async.Task') {
+            throw new Problem($position, 'This is a piece of work, which means nothing outside of this program. `async.wait` gives its result.');
         }
     }
 

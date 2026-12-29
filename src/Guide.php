@@ -168,6 +168,8 @@ final class Guide
      */
     private static function publicOf(string $source, string $file): array
     {
+        // The mark that some editors put before the first byte, which the compiler does not see either.
+        $source = str_starts_with($source, "\xEF\xBB\xBF") ? substr($source, 3) : $source;
         $lines = self::declarations($source, '/^pub (fn|struct|error|enum|type|const) \w+/m');
         $types = array_filter(preg_replace('/^(?:(?:struct|error|enum|type) (\w+))?.*$/s', '$1', $lines));
         $text = '"(?:\\\\.|[^"\\\\])*"(*SKIP)(*FAIL)|';

@@ -439,6 +439,8 @@ $chains = [
     'a wrong signature of RSA' => [[$authority->damaged($authority->make('/CN=leaf', $rootRsa, $forHost))], $notTrusted('the signature of `RSA Root` is wrong.')],
     'a wrong signature between' => [[$leaf, $authority->damaged($middle)], $notTrusted('the signature of `Test Root` is wrong.')],
     'a small key' => [[$authority->make('/CN=leaf', $root, $forHost, 'rsa1024')], $notTrusted('it has an RSA key of 1024 bits, and less than 2048 is not safe.')],
+    // 256 bytes too, but the first one is below 128.
+    'a key of 2047 bits' => [[$authority->make('/CN=leaf', $root, $forHost, 'rsa2047')], $notTrusted('it has an RSA key of less than 2048 bits, which is not safe.')],
     'a small key between' => [$signedBy($ca, 'rsa1024'), $notTrusted('that of `Signer` has an RSA key of 1024 bits, and less than 2048 is not safe.')],
     'SHA-1' => [[$authority->make('/CN=leaf', $rootRsa, $forHost, more: ['-sha1'])], $notTrusted('it is signed with SHA-1 or MD5, which is not safe.')],
     'SHA-224' => [[$authority->make('/CN=leaf', $rootRsa, $forHost, more: ['-sha224'])], $notTrusted('it is signed in a way that Pep does not know.')],

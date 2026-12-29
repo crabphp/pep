@@ -162,6 +162,8 @@ same('one byte at a time', ['/slowly', 'body', '/next'], [($r = json_decode(resp
 
 same('HTTP/1.0 closes', ['close', null], [ask("GET / HTTP/1.0\r\n\r\n")[1]['connection'], (static function () { $s = connect(); fwrite($s, "GET / HTTP/1.0\r\n\r\n"); response($s); return response($s); })()]);
 same('HTTP/1.0 can stay', 'keep-alive', ask("GET / HTTP/1.0\r\nConnection: Keep-Alive\r\n\r\n")[1]['connection']);
+// Several lines are one list, and `close` in it counts wherever it stands: a proxy that read the first line would take the next request for its own.
+same('close and then keep-alive', ['close', 'close', null], [ask("GET / HTTP/1.0\r\nConnection: close\r\nConnection: Keep-Alive\r\n\r\n")[1]['connection'], ask("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\nConnection: keep-alive\r\n\r\n")[1]['connection'], (static function () { $s = connect(); fwrite($s, "GET /1 HTTP/1.1\r\nHost: x\r\nConnection: close\r\nConnection: keep-alive\r\n\r\nGET /2 HTTP/1.1\r\nHost: x\r\n\r\n"); response($s); return response($s); })()]);
 $largest = str_repeat('x', 1048576);
 same('the largest body', 1048576, json_decode(ask($post('/', $largest))[2])->length);
 $socket = connect();
@@ -193,6 +195,10 @@ foreach ([
     'a header without a name' => [400, "GET / HTTP/1.1\r\nHost: x\r\n: a\r\n\r\n"],
     'no host' => [400, "GET / HTTP/1.1\r\n\r\n"],
     'two hosts' => [400, "GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n"],
+    // Where a proxy before this server may have read another one.
+    'two hosts with HTTP/1.0' => [400, "GET / HTTP/1.0\r\nHost: a\r\nHost: b\r\n\r\n"],
+    'a host with a user' => [400, "GET / HTTP/1.1\r\nHost: user@evil.example\r\n\r\n"],
+    'a host with a space and a path' => [400, "GET / HTTP/1.1\r\nHost: a b/c\r\n\r\n"],
     'two lengths' => [400, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab"],
     'a list of lengths' => [400, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 1, 1\r\n\r\na"],
     'a length with a sign' => [400, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: +1\r\n\r\na"],
