@@ -668,6 +668,12 @@ final class Generics
         };
     }
 
+    /** Whether this `T` stands in it as `T?`, at any depth. */
+    private static function hasMaybe(Type $type, int $parameter): bool
+    {
+        return ($type->inner?->isParameter === true && spl_object_id($type->inner) === $parameter) || array_any($type->parts(), static fn(Type $part): bool => self::hasMaybe($part, $parameter));
+    }
+
     /**
      * Whether every `T` in it is known.
      *
@@ -720,7 +726,8 @@ final class Generics
                         $types = $more;
                     }
                 }
-                $guessed = array_diff_key($types, $before);
+                // Only a `T` that stands with a `?` in what comes back can be an `int?` as well.
+                $guessed = array_filter(array_diff_key($types, $before), fn(int $id): bool => self::hasMaybe($result, $id), ARRAY_FILTER_USE_KEY);
             }
             if ($round === 2 && array_diff_key(array_flip(array_map(spl_object_id(...), $this->parameters[$name])), $types) !== []) {
                 // `each([up(fn(link) { link.id })], fn(link: Link) { ... })`: the last one says it for the first.

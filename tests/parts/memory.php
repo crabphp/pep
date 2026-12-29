@@ -467,3 +467,60 @@ $grown = static fn(int $rounds): string => <<<PEP
     PEP;
 modes('a value that holds itself five times', $grown(6), "543210\ngoes on\n");
 same('a value that holds itself five times, too often', ["There is not enough memory.\ngoes on\n", '', 0], program($grown(12)));
+
+// A function with more values than the reserve of the stack has room for, called at every depth near its end: each time it either
+// runs or says that there are too many calls, and never takes its values first and then finds no stack to say so.
+$values = implode('', array_map(static fn(int $i): string => "    let v{$i} = leaf(n + {$i})\n", range(0, 9499)));
+$sum = implode('', array_map(static fn(int $i): string => "    s += v{$i}\n", range(0, 9499)));
+same('a very large function at the end of the stack', ["ok\n", '', 0], program(<<<PEP
+    fn leaf(x: int): int { x + 1 }
+    fn big(n: int): int {
+    {$values}    var s = leaf(n)
+    {$sum}    s
+    }
+    fn rec(d: int): int {
+        if d == 0 { return big(1) }
+        rec(d - 1) + 1
+    }
+    // The last depth that still runs, and then each of the 600 after it: there the values of `big` no longer fit.
+    var low = 1
+    var high = 4000000
+    while high - low > 1 {
+        let depth = (low + high) / 2
+        match async.attempt(fn() { rec(depth) }) {
+            Done { value } -> { low = depth }
+            Mistake { message } -> { high = depth }
+        }
+    }
+    var other = 0
+    for depth in low + 1..low + 600 {
+        match async.attempt(fn() { rec(depth) }) {
+            Done { value } -> { other += 1 }
+            Mistake { message } -> { if message != "Too many calls inside each other." { other += 1 } }
+        }
+    }
+    print(if low > 1000 && other == 0 { "ok" } else { "{low} {other}" })
+    PEP));
+
+// A struct in a struct in a struct, written as JSON at the very end of the memory of a piece: it stops there, and writes nothing into
+// what belongs to the piece beside it.
+$fields = implode('', array_map(static fn(int $i): string => "    field_long_name_{$i}: int = 1234567890\n", range(0, 39)));
+[$output, $errors, $status] = program(<<<PEP
+    struct Node {
+    {$fields}    next: Node? = none
+    }
+    let t1 = async.start(fn() {
+        time.sleep(0.05)
+        "ok"
+    })
+    let t2 = async.start(fn() {
+        var x = Node {}
+        for _ in 0..1500 { x = Node { next: x } }
+        let pad = "a".repeat(268000000)
+        let j = json.write(x)
+        j.len + pad.len
+    })
+    print(async.wait(t1))
+    PEP);
+same('JSON of structs in each other at the end of the memory', [true, 1], [str_contains($errors, 'There is not enough memory.'), $status]);
+

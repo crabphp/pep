@@ -1565,6 +1565,7 @@ fn @show_float(at: int, bits: int): int { @write_float(at, bits) }
 // Bytes that are no text would only make a mess.
 fn @show_text(at: int, text: int): int {
     if @is_text(text) { return @write_json_text(at, text) }
+    if at + @load(text + 8) * 2 + 12 > @get(48) { @no_memory() }
     @store_byte(at, 34)
     @write_bytes(@write_hex(at + 1, text + 16, @load(text + 8)), @word("\".fromHex()"))
 }

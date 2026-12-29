@@ -68,7 +68,7 @@ final class Packages
             $files = new Project("{$this->folder}/pep.json")->files($name);
             $lines[] = $files === []
                 ? "It has no file that others can use."
-                : 'A file uses it with `use "@' . $name . '/' . (in_array($name, $files, true) ? $name : $files[0]) . '"`, and `pep guide @' . $name . '` says what it has.';
+                : 'A file uses it with `use "@' . $name . '/' . ($file = in_array($name, $files, true) ? $name : $files[0]) . '"' . (in_array(basename($file), Lexer::MODULES, true) ? ' as ' . basename($file) . 'Of' . ucfirst($name) : '') . '`, and `pep guide @' . $name . '` says what it has.';
             $others = array_values(array_filter(array_keys(self::sums("{$this->packages}/{$name}")), static fn(int|string $path): bool => !str_ends_with((string) $path, '.pep') && $path !== 'pep.json' && $path !== 'README.md'));
             if ($others !== []) {
                 $lines[] = (count($others) === 1 ? "1 file of it is no Pep file: `{$others[0]}`." : count($others) . " files of it are no Pep files, such as `{$others[0]}`.") . " Pep has put that into packages/{$name} too, and does nothing with it.";

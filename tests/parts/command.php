@@ -40,4 +40,7 @@ same('full disk', 1, execute("{$directory}/a > /dev/full")[2]);
 file_put_contents("{$directory}/never.pep", "test \"fine\" {\n    assert 1 == 1\n}\ntest \"never\" {\n    while true {}\n}\ntest \"after\" {\n    assert 2 == 2\n}\n");
 putenv('PEP_TEST_SECONDS=1');
 same('a test that never ends', ["ok      fine\nFAILED  never: it did not end within 1 seconds. PEP_TEST_SECONDS=600 gives it more\nok      after\n2 of 3 tests passed\n", 1], [execute([$pep, 'test', "{$directory}/never.pep"])[0], execute([$pep, 'test', "{$directory}/never.pep"])[2]]);
+putenv('PEP_TEST_SECONDS=4294967297');
+file_put_contents("{$directory}/slow.pep", "test \"slow\" {\n    time.sleep(2)\n}\n");
+same('a limit that is more than Linux can count', ["ok      slow\n1 of 1 tests passed\n", 0], [execute([$pep, 'test', "{$directory}/slow.pep"])[0], execute([$pep, 'test', "{$directory}/slow.pep"])[2]]);
 putenv('PEP_TEST_SECONDS');

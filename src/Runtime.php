@@ -759,7 +759,7 @@ final class Runtime
     /** A `mysql.Value` is the value in it, whose type says which one it is: see std/values.pep. */
     private function jsonOfValue(Type $type): void
     {
-        $write = 'fn ' . self::writeJson($type) . "(at: int, value: int): int {\nlet number = @load(value)\n";
+        $write = 'fn ' . self::writeJson($type) . "(at: int, value: int): int {\nif at > @get(48) { @no_memory() }\nlet number = @load(value)\n";
         foreach (array_values($type->variants) as $number => $fields) {
             foreach ($fields as $field) {
                 $write .= "if number == {$number} { return " . self::writeJson($field['type']) . "(at, @load(value + 8)) }\n";
@@ -1036,12 +1036,13 @@ final class Runtime
     private function shownIn(int $file, Type $type): void
     {
         $show = static fn(Type $of): string => self::show($of, $file);
-        $source = "fn {$show($type)}(at: int, value: int): int {\nvar to = at\n";
+        // What has no end of its own, a number or a name, fits behind the limit. All else looks whether it is still before it.
+        $source = "fn {$show($type)}(at: int, value: int): int {\nvar to = at\nif to > @get(48) { @no_memory() }\n";
         if ($type->item !== null) {
-            $source .= "for i in 0..@load(value + 8) {\nto = @write_bytes(to, @word(if i == 0 { \"[\" } else { \", \" }))\nto = {$show($type->item)}(to, @item(value, i))\n}\n"
+            $source .= "for i in 0..@load(value + 8) {\nif to > @get(48) { @no_memory() }\nto = @write_bytes(to, @word(if i == 0 { \"[\" } else { \", \" }))\nto = {$show($type->item)}(to, @item(value, i))\n}\n"
                 . "@write_bytes(to, @word(if to == at { \"[]\" } else { \"]\" }))\n";
         } elseif ($type->value !== null) {
-            $source .= "for i in 0..@load(value + 16) {\nlet entry = value + 32 + i * 32\nif @load(entry) < 0 { continue }\nto = @write_bytes(to, @word(if to == at { \"[\" } else { \", \" }))\n"
+            $source .= "for i in 0..@load(value + 16) {\nlet entry = value + 32 + i * 32\nif @load(entry) < 0 { continue }\nif to > @get(48) { @no_memory() }\nto = @write_bytes(to, @word(if to == at { \"[\" } else { \", \" }))\n"
                 . "to = {$show($type->key ?? $type)}(to, @load(entry + 8))\nto = @write_bytes(to, @word(\": \"))\nto = {$show($type->value)}(to, @load(entry + 16))\n}\n"
                 . "@write_bytes(to, @word(if to == at { \"[]\" } else { \"]\" }))\n";
         } elseif ($type->inner !== null) {
@@ -1095,9 +1096,11 @@ final class Runtime
 
     private function jsonOfStruct(Type $type, string $read): void
     {
-        $write = 'fn ' . self::writeJson($type) . "(at: int, value: int): int {\nvar to = at\n";
+        // A struct in a struct in a struct has no list or text between that would look at the limit, so each does at its start. Behind
+        // the limit is room for 65,536 bytes: names and numbers of more than a quarter of that get a look of their own.
+        $write = 'fn ' . self::writeJson($type) . "(at: int, value: int): int {\nvar to = at\nif to > @get(48) { @no_memory() }\n";
         $variables = $keys = $missing = $fill = '';
-        $number = 0;
+        $number = $unchecked = 0;
         // With a field that can be left out, only what is written already says whether a comma comes first.
         $hasGaps = array_any($type->fields, static fn(array $field): bool => $field['type']->generic === 'json.Field');
         $write .= $hasGaps ? "@store_byte(to, 123)\nto += 1\n" : '';
@@ -1105,6 +1108,11 @@ final class Runtime
             $key = ($hasGaps ? '' : ($number === 0 ? '{' : ',')) . "\"{$name}\":";
             $one = '@copy(to, @word("' . addcslashes($key, '"{') . '") + 16, ' . strlen($key) . ")\nto += " . strlen($key) . "\n"
                 . 'to = ' . self::writeJson($field['type']) . '(to, @load(value + ' . 8 * $number . "))\n";
+            $unchecked += strlen($key) + 40;
+            if ($unchecked > 16000) {
+                $one = "if to > @get(48) { @no_memory() }\n{$one}";
+                $unchecked = 0;
+            }
             $one = $hasGaps ? "if @load_byte(to - 1) != 123 {\n@store_byte(to, 44)\nto += 1\n}\n{$one}" : $one;
             $write .= $field['type']->generic === 'json.Field' ? 'if @load(@load(value + ' . 8 * $number . ")) != 0 {\n{$one}}\n" : $one;
             $variables .= "var f{$number} = 0\nvar has{$number} = 0\n";

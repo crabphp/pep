@@ -961,7 +961,8 @@ fn @mysql_find_in(sql: int, number: int): int {
             continue
         }
         if byte == 47 && next == 42 {
-            at += 2
+            // From the third sign on: the `*` of the start is not that of the end, as in `/*/`.
+            at += 3
             while at < length && !(@load_byte(from + at) == 47 && @load_byte(from + at - 1) == 42) { at += 1 }
             at += 1
             continue
@@ -1396,12 +1397,11 @@ fn @mysql_value(c: int, column: int, at: int): int {
     if kind == 116 { return @copied_text(from, length) }
     if kind == 102 && (type == 246 || type == 0) { return @read_float(from, from + length) }
     // A sum is a decimal, also of whole numbers.
-    let isNegative = length > 0 && @load_byte(from) == 45
-    let skip = if isNegative { 1 } else { 0 }
-    let number = if type == 246 || type == 0 { @mysql_number(from + skip, length - skip) } else { -1 }
+    let parsed = if (type == 246 || type == 0) && length > 0 && length < 21 && @load_byte(from) != 43 { @to_int(@copied_text(from, length)) } else { 0 }
     @set(61, from + length)
-    if number < 0 { @mysql_wrong_column(c, column, if type == 246 || type == 0 { @word("` is a decimal that is no whole number, or too large.") } else { @word("` is not a number, and the field is.") }) }
-    if kind == 98 { if number == 0 { 0 } else { 1 } } else if isNegative { -number } else { number }
+    if parsed == 0 { @mysql_wrong_column(c, column, if type == 246 || type == 0 { @word("` is a decimal that is no whole number, or too large.") } else { @word("` is not a number, and the field is.") }) }
+    let number = @load(parsed)
+    if kind == 98 { if number == 0 { 0 } else { 1 } } else { number }
 }
 
 // A FLOAT, which has half the bits. What counts is what MySQL shows for it: 0.1 and not 0.10000000149011612.

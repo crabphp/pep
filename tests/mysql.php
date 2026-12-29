@@ -1271,6 +1271,26 @@ for ($try = 0; $try < 1000 && proc_get_status($server)['running']; $try++) {
 }
 same('and nothing is left of the streams', [0, false], [$open(), str_contains((string) file_get_contents("{$directory}/streams"), 'left owned memory')]);
 
+// What a round of review found: a comment that starts with `/*/`, one before `values`, and whole decimals of any size, as a sum is one.
+same('comments with a `?` in them, and large whole decimals', ["3 1200000000000000 9223372036854775807 -9223372036854775808 6 false\n", '', 0], program(<<<'PEP'
+    struct Vc { id: int, v: int }
+    mysql.run("drop table if exists pep_review")
+    mysql.run("create table pep_review (id int primary key, v int)")
+    mysql.run("insert into pep_review (id, v) /* names */ values ?", [Vc { id: 1, v: 2 }, Vc { id: 2, v: 2 }, Vc { id: 3, v: 2 }])?
+    let ids = [1, 2, 3]
+    let n: int = mysql.one("select /*/ ? */ count(*) from pep_review where id in (?)", ids)?
+    let total: int = mysql.one("select sum(x) from (select 600000000000000 as x union all select 600000000000000 as x) t")?
+    let most: int = mysql.one("select cast(9223372036854775807 as decimal(20, 0))")?
+    let least: int = mysql.one("select cast(-9223372036854775808 as decimal(20, 0))")?
+    let small: int = mysql.one("select sum(v) from pep_review")?
+    let isSome: bool = mysql.one("select cast(0 as decimal(5, 0))")?
+    print("{n} {total} {most} {least} {small} {isSome}")
+    mysql.run("drop table if exists pep_review")
+    PEP));
+foreach (['cast(9223372036854775808 as decimal(20, 0))', 'cast(1.5 as decimal(5, 1))'] as $value) {
+    same("a decimal that no int holds: {$value}", ['', "test.pep:2:14  The column `{$value}` is a decimal that is no whole number, or too large.\n", 1], program("let n: int = mysql.one(\"select {$value}\")?"));
+}
+
 require __DIR__ . '/rows-one-by-one.php';
 require __DIR__ . '/rows-given-back.php';
 

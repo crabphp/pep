@@ -225,6 +225,13 @@ fn @mysql_columns(sql: int, place: int): int {
     while end >= 0 && @load_byte(from + end) <= 32 { end -= 1 }
     while end >= 0 && @mysql_is_letter(@load_byte(from + end)) { end -= 1 }
     while end >= 0 && @load_byte(from + end) <= 32 { end -= 1 }
+    // A comment between the names and the word.
+    while end >= 3 && @load_byte(from + end) == 47 && @load_byte(from + end - 1) == 42 {
+        end -= 2
+        while end >= 1 && !(@load_byte(from + end) == 42 && @load_byte(from + end - 1) == 47) { end -= 1 }
+        end -= 2
+        while end >= 0 && @load_byte(from + end) <= 32 { end -= 1 }
+    }
     if end < 0 || @load_byte(from + end) != 41 { return 0 }
     var at = end
     var count = 1

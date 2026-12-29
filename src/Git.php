@@ -46,12 +46,18 @@ final class Git
         throw new \RuntimeException("`{$address}` is no address of a package. That is one of a git repository, such as https://github.com/dau/dates or git@github.com:dau/dates, or a path that starts with `/`, `./` or `../`.{$write}");
     }
 
+    /** For git: a path from the folder of the project, as git itself would start at the top of a repository that is around it. */
+    private function target(string $address): string
+    {
+        return self::isPath($address) && $address[0] !== '/' ? "{$this->folder}/{$address}" : $address;
+    }
+
     /** @return array{?string, array<string, string>} The newest commit, and that of each tag. */
     public function versions(string $address): array
     {
         self::check($address);
         $commits = [];
-        foreach (array_filter(explode("\n", $this->run(['ls-remote', '--', $address, 'HEAD', 'refs/tags/*'], $address))) as $line) {
+        foreach (array_filter(explode("\n", $this->run(['ls-remote', '--', $this->target($address), 'HEAD', 'refs/tags/*'], $address))) as $line) {
             [$commit, $name] = explode("\t", $line, 2) + [1 => ''];
             // A tag with a text of its own has a second line, with the commit that it is on.
             $commits[preg_replace('/\^\{\}$/', '', $name)] = $commit;
@@ -75,10 +81,10 @@ final class Git
         $this->run(['init', '-q', '--bare', '--template=', '--object-format=' . (strlen($commit) === 64 ? 'sha256' : 'sha1'), '--', $workspace], $address);
         $fetch = ["--git-dir={$workspace}", 'fetch', '-q', '--no-tags', '--no-recurse-submodules'];
         try {
-            $this->run([...$fetch, '--depth=1', '--', $address, $commit], $address);
+            $this->run([...$fetch, '--depth=1', '--', $this->target($address), $commit], $address);
         } catch (\RuntimeException) {
             // Some servers only give what a branch or a tag is on, with all that was before it.
-            $this->run([...$fetch, '--', $address, '+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*'], $address);
+            $this->run([...$fetch, '--', $this->target($address), '+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*'], $address);
         }
         try {
             $list = $this->run(["--git-dir={$workspace}", 'ls-tree', '-r', '-z', '--full-tree', $commit], $address);

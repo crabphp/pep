@@ -309,11 +309,13 @@ final class Constants
     /** The same with what each other name of a type stands for, also in its `< >`: the checker does not know these names yet. */
     private function withoutNames(TypeName $name): TypeName
     {
-        for ($i = 0; isset($this->types[$name->name]) && !$name->isMaybe && $name->of === [] && $i < 100; $i++) {
+        $isMaybe = $name->isMaybe;
+        for ($i = 0; isset($this->types[$name->name]) && $name->of === [] && $i < 100; $i++) {
             $name = $this->types[$name->name];
+            $isMaybe = $isMaybe || $name->isMaybe;
         }
 
-        return $name->of === [] ? $name : new TypeName($name->position, $name->name, array_map($this->withoutNames(...), $name->of), $name->isMaybe, $name->result, $name->fails);
+        return new TypeName($name->position, $name->name, array_map($this->withoutNames(...), $name->of), $isMaybe, $name->result === null ? null : $this->withoutNames($name->result), $name->fails);
     }
 
     /** What cannot be worked out before the program runs, or would not be free where it is used. */

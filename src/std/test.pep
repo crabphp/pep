@@ -88,7 +88,8 @@ fn @test_moved(): int {
 // How long one test may take: two minutes, or what PEP_TEST_SECONDS says.
 fn @test_seconds(): int {
     let given = @test_given("PEP_TEST_SECONDS=").toInt() ?? 0
-    if given > 0 { given } else { 120 }
+    // Linux takes 32 bits of it: no more than a day.
+    if given < 1 { 120 } else if given > 86400 { 86400 } else { given }
 }
 
 // What a script has from the test that started it, in its environment, or "".

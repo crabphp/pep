@@ -273,16 +273,27 @@ final class Generator
             }
             $a->emit('55');                                 // push rbp
             $a->emit('48 89 E5');                           // mov rbp, rsp
+        }
+        // One with very many values takes too much of the reserve, or more than all of it: so it looks before it takes them, as
+        // the message needs a stack that is still one.
+        $isLarge = $size > 8192;
+        $isChecked = !$this->inRuntime() && ($isLarge || $this->callsFunctions());
+        $isDeep = !$isChecked && ($isLarge || Runtime::goesDeep($this->routine->name));
+        if ($isLarge) {
+            // The last 16 KiB are for what one of the runtime calls besides.
+            $a->memory('8D', self::RAX, Registers::RSP, ($isDeep ? 49152 : 0) - $size); // lea rax, [rsp - size]
+            $a->absolute('3B', self::RAX, Layout::STACK_END); // cmp rax, [stack end]
+            $isDeep ? $a->jump('0F 82', $this->stop("{$this->file}  A value is nested too deeply.\n")) : $this->stopIf('0F 82', $this->routine->position, 'Too many calls inside each other.'); // jb
+        }
+        if ($this->hasFrame) {
             $a->emit('48 81 EC');                           // sub rsp, size
             $a->int32($size);
         }
-        // One with very many values takes too much of the reserve.
-        $isLarge = $size > 8192;
-        if (!$this->inRuntime() && ($isLarge || $this->callsFunctions())) {
+        if ($isChecked && !$isLarge) {
             // The runtime never goes deep, and has the reserve.
             $a->absolute('3B', Registers::RSP, Layout::STACK_END); // cmp rsp, [stack end]
             $this->stopIf('0F 82', $this->routine->position, 'Too many calls inside each other.'); // jb
-        } elseif ($isLarge || Runtime::goesDeep($this->routine->name)) {
+        } elseif ($isDeep && !$isLarge) {
             // It calls itself for what is inside a value. The last 16 KiB are for what it calls besides.
             $a->memory('8D', self::RAX, Registers::RSP, 49152); // lea rax, [rsp + 49152]
             $a->absolute('3B', self::RAX, Layout::STACK_END); // cmp rax, [stack end]
