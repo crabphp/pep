@@ -15,6 +15,10 @@
 
 // This file, with the type that its name says. `headers` can have another `Content-Type`.
 fn http.file(path: string, headers: map<string, string> = []): http.Response fails file.Problem {
+    // All that takes memory of its own before the file is open: a mistake after that would leave it so.
+    var type = @http_type_of(@value(@http_ending(@file_path(path))))
+    var others: list<http.Header> = []
+    for name, value in headers { if name.lower() == "content-type" { type = value } else { others.push(http.Header { name, value }) } }
     @room(16384)
     // open: to read, not waiting for a pipe, and closed when another program starts.
     let opened = @file_call(2, path, 526336, 0)
@@ -27,9 +31,6 @@ fn http.file(path: string, headers: map<string, string> = []): http.Response fai
         @call(3, opened, 0, 0)
         fail file.Problem { path, problem: if kind == 8 { "too many files are open" } else if kind == 4 { @file_problem(-21) } else { "it is no file with an end, but a device or a pipe" } }
     }
-    var type = @http_type_of(@value(@http_ending(@file_path(path))))
-    var others: list<http.Header> = []
-    for name, value in headers { if name.lower() == "content-type" { type = value } else { others.push(http.Header { name, value }) } }
     @files_answer(opened, about, type, others)
 }
 
@@ -108,7 +109,8 @@ fn @http_file_path(text: int): int {
 
 // Opens it to read, or gives a number below 0 when there is no such file for others to see.
 fn @http_open(folder: string, path: int): int {
-    @room(16384)
+    // Also for the headers of the request that http.static looks at while the file is open.
+    @room(131072)
     let place = @scratch(folder.len + 1)
     @copy(place, @word(folder) + 16, folder.len)
     @store_byte(place + folder.len, 0)

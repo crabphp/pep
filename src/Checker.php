@@ -910,6 +910,9 @@ class Checker
         $result = $node->result !== null ? $this->resultOf($node->result, $node->fails) : $wanted?->result ?? Type::nothing();
         $isFound = $node->fails === [] && $expected?->takesAnyFailure() === true;
         $signature = new Signature($parameters, $result, $node->fails !== [] ? $this->errors($node->fails) : ($isFound ? [] : $wanted?->fails ?? []));
+        if ($wanted !== null && $node->result === null && $wanted->result === Type::nothing()) {
+            $this->wantNothing[] = $signature;
+        }
 
         $outside = [$this->variables, $this->around, $this->remembered, $this->unfinished, $this->declaring, $this->loops, $this->function, $this->isTest, $this->isDeferred, $this->isTarget, $this->isGivenAway, $this->isDefault, $this->ofParameter, $this->isPiece, $this->isOnlyDone, $this->returned, $this->found];
         $this->around = $this->variables + $this->around;
@@ -1228,6 +1231,8 @@ class Checker
                 $node instanceof Compare && $node->comparison === Comparison::Equal && $this->canChange($node->left)
                     => new Problem($node->position, 'This only compares, and nothing uses the answer. To give a variable a value write `=`.', Habits::text($node->left) . ' = ...'),
                 $this->isDeferred => new Problem($node->position, 'This value is not used, and a `defer` gives none. Put it in a variable, show it with `print`, or remove it.'),
+                $this->function !== null && in_array($this->function, $this->wantNothing, true)
+                    => new Problem($node->position, 'This value is not used, and who calls this function wants nothing back from it. Put it in a variable, show it with `print`, or remove it.'),
                 $this->function !== null && $this->function->result === Type::nothing()
                     => $this->withoutResult(new Problem($node->position, 'This value is not used. To give it back, the function needs a result type.', "): {$type->name} {")),
                 $this->function !== null && $this->function->result === $type
@@ -1251,6 +1256,9 @@ class Checker
 
         return Type::nothing();
     }
+
+    /** @var list<Signature> Functions without a name at a place that wants nothing back from them. */
+    private array $wantNothing = [];
 
     private function withoutResult(Problem $problem): Problem
     {
@@ -3537,7 +3545,7 @@ class Checker
     {
         $row = $node->function === 'mysql.query' ? $result->item : $result;
         if ($row === null) {
-            throw new Problem($node->position, "`mysql.query` gives a list, and this is to be {$result->described()}.", "list<{$result->name}>");
+            throw new Problem($node->position, "`mysql.query` gives a list, and this is to be {$result->described()}.", $result->key !== null || $result->function !== null ? null : "list<{$result->name}>");
         }
         $simple = [Type::int(), Type::float(), Type::string(), Type::bool()];
         if (($row->inner ?? $row)->isParameter) {

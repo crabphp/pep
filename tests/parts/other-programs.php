@@ -93,15 +93,15 @@ same('environment', ["outside other -\ninside other new=1\n", '', 0], program(<<
 mkdir("{$directory}/held");
 file_put_contents("{$directory}/held/a.txt", 'hello');
 symlink('a.txt', "{$directory}/held/link");
-same('no memory while something is open', ["file.open: files 0, maps 0, mistakes true true\nfile.lock: files 0, maps 0, mistakes true true\nfile.create: files 0, maps 0, mistakes true true\nfile.replace: files 0, maps 0, mistakes true false\nhttp.file: files 0, maps 0, mistakes true false\nhttp.open: files 0, maps 0, mistakes true false\na.txt a.txt.lock link made.txt\nservers: maps true\n", '', 0], program(str_replace('FOLDER', "{$directory}/held", <<<'PEP'
+same('no memory while something is open', ["file.open: files 0, maps 0, mistakes true true\nfile.lock: files 0, maps 0, mistakes true true\nfile.create: files 0, maps 0, mistakes true true\nfile.replace: files 0, maps 0, mistakes true false\nhttp.file: files 0, maps 0, mistakes true false\nhttp.open: files 0, maps 0, mistakes true false\nhttp.file with a long header: files 0, maps 0, mistakes true true\na.txt a.txt.lock link made.txt\nservers: maps true\n", '', 0], program(str_replace('FOLDER', "{$directory}/held", <<<'PEP'
     fn open(): int { (file.list("/proc/self/fd") catch { _ -> [] }).len }
     fn maps(): int { (file.read("/proc/self/maps") catch { _ -> "" }).lines().len }
-    fn sweep(name: string, work: fn(): int) {
+    fn sweep(name: string, work: fn(): int, scale: int = 150, room: int = 300000) {
         let before = [open(), maps()]
         var mistakes = 0
         for step in 0..120 {
             let attempt = async.attempt(fn() {
-                let pad = "b".repeat(300000 - step * 150)
+                let pad = "b".repeat(room - step * scale)
                 work() + pad.len
             })
             match attempt {
@@ -142,6 +142,13 @@ same('no memory while something is open', ["file.open: files 0, maps 0, mistakes
         base.len
     })
     async.wait(all)
+    // A header of 20,000 bytes, which takes more than the little that is asked for before a file is opened.
+    let more = async.start(fn() {
+        let base = "a".repeat(268369920 - 3000000)
+        sweep("http.file with a long header", fn() { (http.file("FOLDER/a.txt", ["X-" + "a".repeat(20000): "1"]) catch { _ -> http.text("") }).status }, 25000, 3000000)
+        base.len
+    })
+    async.wait(more)
     print((file.list("FOLDER") catch { _ -> [] }).sorted().join(" "))
     let m = maps()
     for i in 0..20 { http.stop(http.start(fn(r) { http.text("ok") })) }
