@@ -50,7 +50,7 @@ final class Compiler
     /** Reads what the program is made of, so that this and other programs of this process and its copies need not. */
     public function prepare(): void
     {
-        Library::load(new Program($this->source, $this->file)->tokens(), $this->tests, $this->isBeside);
+        Library::load(new Program($this->source, $this->file)->tokens(), $this->tests, $this->isBeside, false, $this->target ?? Target::chosen());
     }
 
     /** The same program under other rules for memory or optimization, without reading it again. */
@@ -85,7 +85,8 @@ final class Compiler
             Memory::manage($routine, $this->copyAll);
         }
         $optimize = $this->optimize && !in_array(getenv('PEP_NO_OPTIMIZE'), ['1', 'true'], true);
-        array_push($routines, ...Runtime::routines($routines, $checked, $this->checking, !$optimize));
+        $target = $this->target ?? Target::chosen();
+        array_push($routines, ...Runtime::routines($routines, $checked, $this->checking, !$optimize, $target));
         if ($optimize) {
             Optimize::all($routines);
         }
@@ -142,7 +143,7 @@ final class Compiler
         if ($missing !== null) {
             return [null, [new Problem($missing->position, "`{$missing->text}` works only on x86-64 so far, and this program is for ARM. `program.run`, which waits for the other program, works on both.")]];
         }
-        $library = Library::load($tokens, $this->tests, $this->isBeside, $this->isTested);
+        $library = Library::load($tokens, $this->tests, $this->isBeside, $this->isTested, $this->target ?? Target::chosen());
         $isGeneric = array_any([...$script->statements, ...$library], static fn(Ast\Node $node): bool => ($node->types ?? []) !== []);
         $checker = new ($isGeneric ? GenericChecker::class : Checker::class)($library === [] ? [] : Runtime::signatures(), $this->program);
         $checked = $checker->check($library === [] ? $script : new Ast\Block($script->position, [...$script->statements, ...$library]));

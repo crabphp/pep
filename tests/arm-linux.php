@@ -26,8 +26,32 @@ foreach ($files as $file) {
         }
     }
 }
+// An address of an arena written out as a number is right for x86-64 only: the name (PROGRAM, SCRATCH) is right for both.
+// `http.stream` in a script stopped on every ARM machine for one such number (review of the ARM follow-up).
+foreach ($files as $file) {
+    foreach (file($file, FILE_IGNORE_NEW_LINES) ?: [] as $line => $text) {
+        if (preg_match('/\b(?:1759218604\d{4}|3518437208\d{4})\b/', $text, $found) === 1) {
+            $missing[] = sprintf('%s:%d the address %s is written out; use PROGRAM or SCRATCH', $file, $line + 1, $found[0]);
+        }
+    }
+}
 if ($missing !== []) {
     fwrite(STDERR, "ARM64 Linux calls without a translation\n" . implode("\n", $missing) . "\n");
+    exit(1);
+}
+for ($combination = 0; $combination < 16; $combination++) {
+    $flags = (($combination & 1) ? 0x4000 : 0) | (($combination & 2) ? 0x8000 : 0)
+        | (($combination & 4) ? 0x10000 : 0) | (($combination & 8) ? 0x20000 : 0);
+    $wanted = $flags & ~0x3c000;
+    if ($flags & 0x4000) $wanted |= 0x10000;
+    if ($flags & 0x10000) $wanted |= 0x4000;
+    if ($flags & 0x20000) $wanted |= 0x8000;
+    if (Pep\Arm64\Linux::translateOpenFlags($flags) !== $wanted) {
+        $missing[] = sprintf('open flags %#x', $flags);
+    }
+}
+if ($missing !== []) {
+    fwrite(STDERR, "ARM64 open flag translation failed\n" . implode("\n", $missing) . "\n");
     exit(1);
 }
 // The ARM crypto entry points are selected by these names. Keep a renamed or

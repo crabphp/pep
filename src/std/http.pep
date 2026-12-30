@@ -83,7 +83,7 @@ fn http.makeHead(headers: map<string, string>): string {
 }
 
 // Who sent the request that is being answered. Outside of a server, as in a test, it is this machine with the port 0.
-fn http.client(): http.Client { // TEST: if @get(29) != 0 && @load(@get(29)) == 1 { return http.Client { address: @value(@copied_text(@get(29) + 24, @load(@get(29) + 16))), port: @load(@get(29) + 8) } } // ASYNC: if @get(21) == 1 { return http.Client {} }
+fn http.client(): http.Client { // TEST: if @get(29) != 0 && @load_shared(@get(29)) == 1 { return http.Client { address: @value(@copied_text(@get(29) + 24, @load(@get(29) + 16))), port: @load(@get(29) + 8) } } // ASYNC: if @get(21) == 1 { return http.Client {} }
     let mut task = @get(46)
     if task == @get(45) { return http.Client {} } // ASYNC: if @async_is_in_request() { task = @async_request() }
     // When the client has left, its connection may be that of somebody else by now.

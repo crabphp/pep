@@ -61,10 +61,10 @@ fn http.setClient(client: http.Client) {
     if client.address == "localhost" || @http_address(@word("{client.address}:{client.port}")) < 0 {
         @stop(@place(@word("")), @word("`{client.address}` with the port {client.port} is nobody who could ask. Write it like http.Client \{ address: \"203.0.113.9\" \}."))
     }
-    @store(page + 8, client.port)
-    @store(page + 16, client.address.len)
+    @store_shared(page + 8, client.port)
+    @store_shared(page + 16, client.address.len)
     @copy(page + 24, @word(client.address) + 16, client.address.len)
-    @store(page, 1)
+    @store_shared(page, 1)
 }
 
 fn @http_beside(listener: int, handle: int, settings: http.Settings, counts: int, number: int, workers: int, parent: int): int {

@@ -1115,16 +1115,20 @@ final class Generator
                 $a->jump('E9', 'fail');                     // jmp fail
                 break;
             case '@load':
+            case '@load_shared':
                 $this->fromMemory($step, '8B', $offset);    // mov result, [address]
                 break;
             case '@load_byte':
+            case '@load_byte_shared':
                 $this->fromMemory($step, '0F B6', $offset); // movzx result, byte [address]
                 break;
             case '@store':
             case '@store_byte':
+            case '@store_shared':
+            case '@store_byte_shared':
                 $address = $this->inRegister($arguments[0], self::RAX);
                 $value = $this->inRegister($arguments[1], self::RCX);
-                $a->memory($step->function === '@store' ? '89' : '88', $value, $address, $offset, $step->function === '@store'); // mov [address], value
+                $a->memory(str_contains($step->function, 'byte') ? '88' : '89', $value, $address, $offset, !str_contains($step->function, 'byte')); // mov [address], value
                 break;
             case '@item':
                 $list = $this->inRegister($arguments[0], self::RAX);

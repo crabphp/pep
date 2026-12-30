@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Pep\Arm64;
 
+use Pep\Layout;
+
 /** The raw-call ABI used by runtime.pep, including calls whose number is a parameter. */
 final class Linux
 {
@@ -29,6 +31,19 @@ final class Linux
     {
         return isset(self::DIRECT[$number]) || in_array($number, self::ADAPTED, true);
     }
+
+    /** Translate x86 open flags to their AArch64 values. */
+    public static function translateOpenFlags(int $flags): int
+    {
+        $result = $flags & ~0x3c000;
+        foreach (self::OPEN_FLAGS as [$from, $to]) {
+            if (($flags & $from) !== 0) $result |= $to;
+        }
+        return $result;
+    }
+
+    /** @var list<array{int, int}> Source and AArch64 values, including x86 O_LARGEFILE -> 0. */
+    private const array OPEN_FLAGS = [[0x4000, 0x10000], [0x8000, 0], [0x10000, 0x4000], [0x20000, 0x8000]];
 
     /** Keep the kernel page size in x26 and capabilities in x27 across all calls. */
     public static function start(Assembler $a): void
@@ -112,7 +127,7 @@ final class Linux
         }
         // The child is about to exec. Use free scratch for the new argv.
         $a->memory('ldr', 3, 28);
-        $a->memory('ldr', 5, 28, 48 * 8);
+        $a->memory('ldr', 5, 28, Layout::SCRATCH_LIMIT - Layout::WORDS);
         $a->add(5, 5, -24);
         $a->cmp(3, 5);
         $a->b('too.many', 'hs');
@@ -190,19 +205,27 @@ final class Linux
         $a->label('linux.257');
         // Translate x86 open flags. ARM has a different DIRECT bit, no
         // LARGEFILE bit, and lower DIRECTORY and NOFOLLOW bits.
-        foreach ([0x4000 => [0x10000, '<<', 0], 0x8000 => [0, '', 0],
-                  0x10000 => [0x4000, 'lsr', 2], 0x20000 => [0x8000, 'lsr', 2]] as $from => [$to, $shift, $places]) {
+        // Clear every source bit first. O_DIRECT and O_DIRECTORY swap bits,
+        // so translating in one pass would erase a bit mapped by an earlier
+        // step when both flags are present.
+        $a->mov(7, 2);
+        foreach ([0x4000, 0x8000, 0x10000, 0x20000] as $from) {
             $a->number(6, $from);
-            $a->op('&', 7, 2, 6);
-            $a->op('^', 2, 2, 7);
-            if ($to !== 0) {
-                $a->number(5, $places);
-                $a->op($shift, 7, 7, 5);
-                $a->number(6, $to);
-                $a->op('&', 7, 7, 6);
-                $a->op('|', 2, 2, 7);
-            }
+            $a->op('&', 4, 2, 6);
+            $a->op('^', 7, 7, 4);
         }
+        foreach (self::OPEN_FLAGS as [$from, $to]) {
+            if ($to === 0) continue;
+            $a->number(6, $from);
+            $a->op('&', 4, 2, 6);
+            $places = (int) round(log($to / $from, 2));
+            $a->number(5, abs($places));
+            $a->op($places > 0 ? '<<' : 'lsr', 4, 4, 5);
+            $a->number(6, $to);
+            $a->op('&', 4, 4, 6);
+            $a->op('|', 7, 7, 4);
+        }
+        $a->mov(2, 7);
         $a->syscall(56);
         $a->ret();
         foreach ([21 => 48, 83 => 34, 84 => 35, 87 => 35, 89 => 78, 90 => 53] as $from => $to) {

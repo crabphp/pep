@@ -174,7 +174,7 @@ final class Library
      * @param bool $isTested Whether the program is a script that a test runs, for which hashes are as cheap as in the test.
      * @return list<Node> The structs, errors and functions of the parts it uses.
      */
-    public static function load(array $tokens, bool $tests, bool $isBeside = false, bool $isTested = false): array
+    public static function load(array $tokens, bool $tests, bool $isBeside = false, bool $isTested = false, ?Target $target = null): array
     {
         // Also for a script that a test runs, which may have to know what time that has.
         $modules = $tests || $isTested ? ['test' => true] : [];
@@ -220,7 +220,7 @@ final class Library
         $marks = [...$tests || $isTested ? ['// TEST: '] : [], ...$tests && $isBeside ? ['// BESIDE: '] : [], ...isset($modules['lines']) ? ['// LINES: '] : [], ...in_array('askedAt', $names['http'] ?? [], true) ? ['// SINCE: '] : [], ...in_array('mistake', $names['http'] ?? [], true) ? ['// MISTAKE: '] : [], ...isset($modules['files']) ? ['// FILES: '] : [],
             ...isset($modules['async']) ? ['// ASYNC: ', ...isset($modules['mysql']) ? ['// ASYNC MYSQL: '] : []] : [], ...self::marksOfStreams($modules), ...isset($modules['ended']) ? ['// ENDED: '] : [], ...isset($modules['parts']) ? ['// UPLOADS: '] : [], ...isset($modules['bodies']) ? ['// BODIES: ', ...isset($modules['async']) ? ['// BODIES ASYNC: '] : []] : [], ...isset($modules['open']) ? ['// OPEN: ', ...isset($modules['async']) ? ['// ASYNC OPEN: '] : [], ...in_array('attempt', $names['async'] ?? [], true) ? ['// ATTEMPT OPEN: '] : []] : [], ...isset($modules['client']) && (isset($modules['open']) || in_array('passOn', $names['http'] ?? [], true)) ? ['// PASSING: '] : [], ...self::marksOfAttempts($modules, $names), ...self::marksOfHeld($modules, $names), ...isset($modules['stopping']) ? ['// STOPPING: '] : [], ...isset($modules['waiting']) ? ['// WAIT: ', ...isset($modules['async']) ? ['// ASYNC WAIT: '] : []] : [], ...isset($modules['join']) ? ['// JOIN: '] : [], ...isset($modules['mysql']) ? ['// MYSQL: '] : [], ...isset($modules['rows']) ? ['// ROWS: '] : [], ...isset($modules['each']) ? ['// EACH: '] : [], ...isset($modules['writing']) ? ['// WRITES: '] : [], ...isset($modules['processes']) ? ['// PROCESSES: ', ...isset($modules['async']) ? ['// ASYNC PROCESSES: '] : []] : [], ...in_array('Mode', $names['json'] ?? [], true) ? ['// STRICT: '] : []];
 
-        return array_merge(...array_map(static fn(string $module): array => self::statements($module, $marks), array_keys($modules)));
+        return array_merge(...array_map(static fn(string $module): array => self::statements($module, $marks, $target), array_keys($modules)));
     }
 
     /**
@@ -303,11 +303,18 @@ final class Library
      * @param list<string> $marks What follows one of these in a line is only for a program that runs tests, that reads lines, that asks when a request came in or what a mistake was, that answers with files or that has work that runs at once. In any other it is a comment.
      * @return list<Node>
      */
-    private static function statements(string $module, array $marks): array
+    private static function statements(string $module, array $marks, ?Target $target = null): array
     {
-        return self::$statements[$module . implode($marks)] ??= (static function () use ($module, $marks): array {
+        return self::$statements[$module . implode($marks) . ':' . ($target?->value ?? '')] ??= (static function () use ($module, $marks, $target): array {
             $file = "{$module}.pep";
             $source = self::source($module);
+            if ($target !== null) {
+                $source = str_replace(
+                    ['PROGRAM_END', 'SCRATCH_END', 'PROGRAM', 'SCRATCH', 'ARENA_SIZE'],
+                    [(string) $target->runtimeConstants()['PROGRAM_END'], (string) $target->runtimeConstants()['SCRATCH_END'], (string) $target->runtimeConstants()['PROGRAM'], (string) $target->runtimeConstants()['SCRATCH'], (string) $target->runtimeConstants()['ARENA_SIZE']],
+                    $source
+                );
+            }
             $lexer = new Lexer(str_replace($marks, "\n", $source), true, $file);
             $parser = new Parser($lexer->tokens());
             $statements = $parser->script()->statements;

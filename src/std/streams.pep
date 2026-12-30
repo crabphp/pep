@@ -96,7 +96,7 @@ fn @stream_collected(function: int): int {
     let pieces = @copy_text(@load(r + 128))
     @free_text(@load(r + 120))
     @free_text(@load(r + 128))
-    @set(1, 17592186044928)
+    @set(1, PROGRAM + 512)
     let count = @load(@get(1) + 8)
     let stream = @own(32)
     @set(37, @get(37) + 1)

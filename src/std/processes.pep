@@ -166,7 +166,7 @@ fn @process_limit(seconds: int?, name: string): int {
 
 // That of this process, or 0. A worker of a server has a copy of what the script had, and that is none of its own.
 fn @processes(): int {
-    let table = @load(17592186044416 + 1064)
+    let table = @load(PROGRAM + 1064)
     if table != 0 && @load(table) == @call(39, 0, 0, 0) { table } else { 0 }
 }
 
@@ -186,7 +186,7 @@ fn @processes_table(): int {
         return guard
     }
     @store(table + 8, guard)
-    @store(17592186044416 + 1064, table)
+    @store(PROGRAM + 1064, table)
     table
 }
 
@@ -269,7 +269,7 @@ fn @process_look(p: int, times: int): bool {
 fn @process_check(p: int) {
     if @load(p + 24) == 0 { return }
     if @load(p + 16) < 0 {
-        let status = @run_over(@load(p + 8), 0, @load(17592186044416 + 1064) + 128)
+        let status = @run_over(@load(p + 8), 0, @load(PROGRAM + 1064) + 128)
         if status == -1 { return }
         // Below 0 is one that something else in this process has waited for, and that nobody knows any more.
         @store(p + 16, status.max(0))
@@ -570,7 +570,7 @@ fn @process_signal_number(name: string): int {
 // Milliseconds that no change of the time of day changes: clock_gettime.
 fn @process_clock(): int {
     // A place that is there also before the first program.
-    @process_clock_at(17592186044416 + 1080)
+    @process_clock_at(PROGRAM + 1080)
 }
 
 fn @process_clock_at(time: int): int {
@@ -614,7 +614,7 @@ fn @process_began(id: int, room: int): int {
 
 // poll: for each the file, and in the higher half that it waits to read. It passes over a number below 0.
 fn @process_poll(p: int, time: int) {
-    let asked = @load(17592186044416 + 1064) + 64
+    let asked = @load(PROGRAM + 1064) + 64
     for i in 0..3 { @store(asked + i * 8, if @process_file(p, i) < 0 || (i > 0 && @process_is_full(p, i - 1)) { 4294967295 } else { @process_file(p, i) + 4294967296 }) }
     @call(7, asked, 3, time)
 }

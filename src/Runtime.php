@@ -24,6 +24,10 @@ final class Runtime
         '@load_byte' => [1, true],
         '@store' => [2, false],
         '@store_byte' => [2, false],
+        '@load_shared' => [1, true],
+        '@load_byte_shared' => [1, true],
+        '@store_shared' => [2, false],
+        '@store_byte_shared' => [2, false],
         '@copy' => [3, false],
         '@fill' => [3, false],
         '@equal' => [3, true],
@@ -80,7 +84,7 @@ final class Runtime
     private const array NO_CALLS = ['@word', '@value', '@failure', '@told', '@kept', '@freed', '@code', '@invoke', '@invoke_both', '@invoke_code'];
 
     /** Those that may get one more argument, a fixed number to add to the address, and with how many they come. */
-    public const array WITH_OFFSET = ['@load' => 1, '@store' => 2, '@load_byte' => 1, '@store_byte' => 2];
+    public const array WITH_OFFSET = ['@load' => 1, '@store' => 2, '@load_byte' => 1, '@store_byte' => 2, '@load_shared' => 1, '@store_shared' => 2, '@load_byte_shared' => 1, '@store_byte_shared' => 2];
 
     /** @var ?array<string, Signature> */
     private static ?array $signaturesCache = null;
@@ -106,6 +110,8 @@ final class Runtime
     private string $source = '';
 
     private int $checking = 0;
+
+    private Target $target;
 
     /** @var array<string, true> The routines that there are already. */
     private array $given = [];
@@ -386,9 +392,10 @@ final class Runtime
      * @param list<Routine> $routines
      * @return list<Routine>
      */
-    public static function routines(array $routines, Checked $checked, int $checking, bool $foldOffsets = true): array
+    public static function routines(array $routines, Checked $checked, int $checking, bool $foldOffsets = true, ?Target $target = null): array
     {
         $runtime = new self();
+        $runtime->target = $target ?? Target::chosen();
         $runtime->checking = $checking;
         $runtime->invalid = $checked->errors['json.Invalid']->error ?? 0;
         $runtime->usesMysql = isset($checked->errors['mysql.NoRow']);
@@ -472,12 +479,20 @@ final class Runtime
         $tasks = isset($this->given['@stream_send']) ? '32768' : '4096';
         $hasWrites = isset($this->given['@writes_over']);
         $hasLimits = isset($this->given['@limit_next']);
-        $key = "{$checking}:{$tasks}:" . (int) $hasWrites . (int) $hasLimits;
-        $base = self::$runtimeFunctions[$key] ??= self::functionsIn(str_replace(
+        $key = "{$this->target->value}:{$checking}:{$tasks}:" . (int) $hasWrites . (int) $hasLimits;
+        $runtimeSource = (string) file_get_contents(__DIR__ . '/runtime.pep');
+        $constants = $this->target->runtimeConstants();
+        $runtimeSource = str_replace(
+            ['PROGRAM_END', 'SCRATCH_END', 'PROGRAM', 'SCRATCH', 'ARENA_SIZE'],
+            [(string) $constants['PROGRAM_END'], (string) $constants['SCRATCH_END'], (string) $constants['PROGRAM'], (string) $constants['SCRATCH'], (string) $constants['ARENA_SIZE']],
+            $runtimeSource,
+        );
+        $runtimeSource = str_replace(
             ['CHECKING', 'TASKS', ...$hasWrites ? ['// WRITES: '] : [], ...$hasLimits ? ['// LIMITS: '] : []],
             [(string) $checking, $tasks, ...$hasWrites ? ["\n"] : [], ...$hasLimits ? ["\n"] : []],
-            (string) file_get_contents(__DIR__ . '/runtime.pep'),
-        ));
+            $runtimeSource,
+        );
+        $base = self::$runtimeFunctions[$key] ??= self::functionsIn($runtimeSource);
         $functions = null;
         $hasNumbers = false;
         $seen = [];
@@ -489,7 +504,7 @@ final class Runtime
             }
             $seen[$name] = true;
             if (isset($this->directTypes[$name])) {
-                $direct = RuntimeIr::build($name, $this->directTypes[$name], $checking);
+                $direct = RuntimeIr::build($name, $this->directTypes[$name], $checking, $this->target);
                 if ($direct !== null) {
                     $this->built[] = $direct[0];
                     array_push($names, ...$direct[1]);
@@ -497,7 +512,7 @@ final class Runtime
                 }
             }
             if (isset($this->directCares[$name])) {
-                $direct = RuntimeIr::buildCare($name, $this->directCares[$name], $checking, $this->compares);
+                $direct = RuntimeIr::buildCare($name, $this->directCares[$name], $checking, $this->compares, $this->target);
                 $this->built[] = $direct[0];
                 array_push($names, ...$direct[1]);
                 continue;

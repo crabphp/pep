@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Pep\Arm64;
 
+use Pep\Layout;
+
 /** Alternate entries for the portable routines in std/cipher.pep. */
 final class Crypto
 {
@@ -163,7 +165,7 @@ final class Crypto
         $a->add(31, 31, 128);
         $a->memory('ldr', 0, 28);
         $a->add(1, 0, 32);
-        $a->memory('ldr', 2, 28, 48 * 8);
+        $a->memory('ldr', 2, 28, Layout::SCRATCH_LIMIT - Layout::WORDS);
         $a->cmp(1, 2);
         $a->b($noMemory, 'hi');
         $a->memory('str', 1, 28);

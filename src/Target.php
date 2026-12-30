@@ -39,6 +39,14 @@ enum Target: string
         return [$emulator, $file, ...$arguments];
     }
 
+    /** Values used by the runtime for its fixed arenas. */
+    public function runtimeConstants(): array
+    {
+        return $this === self::Arm64
+            ? ['PROGRAM' => 34359738368, 'PROGRAM_END' => 68719476736, 'SCRATCH' => 68719476736, 'SCRATCH_END' => 103079215104, 'ARENA_SIZE' => 34359738368]
+            : ['PROGRAM' => 17592186044416, 'PROGRAM_END' => 17660905521152, 'SCRATCH' => 35184372088832, 'SCRATCH_END' => 35253091565568, 'ARENA_SIZE' => 68719476736];
+    }
+
     /** @param list<Ir\Routine> $routines */
     public function image(array $routines, string $file, ?string $place = null, bool $checking = false): string
     {

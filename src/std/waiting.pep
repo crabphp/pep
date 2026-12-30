@@ -31,13 +31,13 @@ fn shared.wait(key: string, seen: int, seconds: int): int {
         let number = @shared_look(page, set, first, second, seen, bell)
         if number != seen { return number } // ATTEMPT: if @limit_first(end) != end { @limit_look() }
         // STOPPING: if @get(23) != 0 && @load(@get(46) + 368) != 2 {
-        // STOPPING: @store(@get(46) + 368, 2)
+        // STOPPING: @store_shared(@get(46) + 368, 2)
         // STOPPING: return number
         // STOPPING: }
         let mut left = end - @shared_clock(page)
         if left <= 0 { return number }
         // It is another one as well when it is forgotten.
-        if @load(page + 264) > 0 { left = left.min(@load(page + 264)) }
+        if @load_shared(page + 264) > 0 { left = left.min(@load_shared(page + 264)) }
         // Without a socket, as when there are no files left, it looks once a second.
         if bell < 0 { left = left.min(1000) }
         // STREAM MYSQL: @stream_lend()
@@ -49,33 +49,33 @@ fn shared.wait(key: string, seen: int, seconds: int): int {
 
 fn @shared_clock(page: int): int {
     @call(228, 1, page + 416, 0)
-    @load(page + 416) * 1000 + @load(page + 424) / 1000000
+    @load_shared(page + 416) * 1000 + @load_shared(page + 424) / 1000000
 }
 
 fn @shared_sender(page: int) {
     // socket: AF_UNIX for single messages, never waiting, closed in programs that this one starts.
     let socket = @call(41, 1, 526338, 0)
     if socket < 0 { @stop(@word(""), @word("Linux gives no more files.")) }
-    @store(page + 176, socket)
+    @store_shared(page + 176, socket)
     @call(318, page + 248, 16, 0)
 }
 
 // The name with this number, 24 bytes of it. A 0 in front makes it one that is no file.
 fn @shared_name(page: int, number: int): int {
     let name = page + 272
-    @store(name, 123580973056001)
+    @store_shared(name, 123580973056001)
     @copy(name + 6, page + 248, 16)
-    @store_byte(name + 22, number)
-    @store_byte(name + 23, 0)
+    @store_byte_shared(name + 22, number)
+    @store_byte_shared(name + 23, 0)
     name
 }
 
 // The number of this process, or -1. One that was made out of another has the socket of that, which is none of its own.
 fn @shared_bell(page: int): int {
-    if @load(page + 184) != 0 && @load(page + 192) == @get(59) { return @load(page + 200) }
-    if @load(page + 184) != 0 { @call(3, @load(page + 184) - 1, 0, 0) }
-    @store(page + 184, 0)
-    @store(page + 216, 0)
+    if @load_shared(page + 184) != 0 && @load_shared(page + 192) == @get(59) { return @load_shared(page + 200) }
+    if @load_shared(page + 184) != 0 { @call(3, @load_shared(page + 184) - 1, 0, 0) }
+    @store_shared(page + 184, 0)
+    @store_shared(page + 216, 0)
     let socket = @call(41, 1, 526338, 0)
     if socket < 0 { return -1 }
     let mut number = 0
@@ -85,10 +85,10 @@ fn @shared_bell(page: int): int {
         @call(3, socket, 0, 0)
         return -1
     }
-    if @load(page + 208) == 0 { @store(page + 208, @map_memory(1048576)) }
-    @store(page + 184, socket + 1)
-    @store(page + 192, @get(59))
-    @store(page + 200, number)
+    if @load_shared(page + 208) == 0 { @store_shared(page + 208, @map_memory(1048576)) }
+    @store_shared(page + 184, socket + 1)
+    @store_shared(page + 192, @get(59))
+    @store_shared(page + 200, number)
     @watch(socket)
     number
 }
@@ -96,7 +96,7 @@ fn @shared_bell(page: int): int {
 // The loop of a script or a test comes later than its first wait.
 fn @shared_watch() {
     let page = @get(13)
-    if @load(page + 184) != 0 && @load(page + 192) == @get(59) { @watch(@load(page + 184) - 1) }
+    if @load_shared(page + 184) != 0 && @load_shared(page + 192) == @get(59) { @watch(@load_shared(page + 184) - 1) }
 }
 
 // As @shared_count. When it is still what was seen, whoever changes it from here on rings at this process.
@@ -107,20 +107,20 @@ fn @shared_look(page: int, set: int, first: int, second: int, seen: int, bell: i
     @shared_lock(set)
     let mut row = set + 32
     while row < set + 512 {
-        if @load(row) == first && @load(row + 8) == second && @load(row + 16) > now {
-            number = @load(row + 24)
-            left = @load(row + 16) - now
+        if @load_shared(row) == first && @load_shared(row + 8) == second && @load_shared(row + 16) > now {
+            number = @load_shared(row + 24)
+            left = @load_shared(row + 16) - now
             break
         }
         row += 32
     }
     if number == seen && bell >= 0 {
         let word = set + 8 + bell / 63 * 8
-        @store(word, @or(@load(word), @double(1, bell % 63)))
+        @store_shared(word, @or(@load_shared(word), @double(1, bell % 63)))
     }
-    @store(page + 240, @load(set + 24))
+    @store_shared(page + 240, @load_shared(set + 24))
     @shared_unlock(set)
-    @store(page + 264, left)
+    @store_shared(page + 264, left)
     number
 }
 
@@ -128,21 +128,21 @@ fn @shared_look(page: int, set: int, first: int, second: int, seen: int, bell: i
 fn @shared_take(set: int) {
     let page = @get(13)
     for i in 1..3 {
-        @store(page + 216 + i * 8, @load(set + i * 8))
-        @store(set + i * 8, 0)
+        @store_shared(page + 216 + i * 8, @load_shared(set + i * 8))
+        @store_shared(set + i * 8, 0)
     }
-    @store(set + 24, @load(set + 24) + 1)
+    @store_shared(set + 24, @load_shared(set + 24) + 1)
 }
 
 // And without it.
 fn @shared_tell() {
     let page = @get(13)
     for i in 0..2 {
-        let mut bits = @load(page + 224 + i * 8)
+        let mut bits = @load_shared(page + 224 + i * 8)
         let mut number = i * 63
         while bits != 0 {
             // sendto, without waiting and without a signal. One that has more of these than it has read finds out anyway, and one that is gone needs none.
-            if @and(bits, 1) == 1 { @syscall(44, @load(page + 176), page, 1, 16448, @shared_name(page, number), 24) }
+            if @and(bits, 1) == 1 { @syscall(44, @load_shared(page + 176), page, 1, 16448, @shared_name(page, number), 24) }
             bits = @shift_right(bits, 1)
             number += 1
         }
@@ -153,48 +153,48 @@ fn @shared_tell() {
 fn @shared_ring() {
     let page = @get(13)
     // recvfrom, until there is no more.
-    while @syscall(45, @load(page + 184) - 1, page + 392, 8, 64, 0, 0) >= 0 { }
-    let mut i = @load(page + 216) - 1
+    while @syscall(45, @load_shared(page + 184) - 1, page + 392, 8, 64, 0, 0) >= 0 { }
+    let mut i = @load_shared(page + 216) - 1
     while i >= 0 {
-        let place = @load(page + 208) + i * 32
-        let task = @load(place)
-        if @load(@load(place + 8) + 24) != @load(place + 16) {
+        let place = @load_shared(page + 208) + i * 32
+        let task = @load_shared(place)
+        if @load_shared(@load_shared(place + 8) + 24) != @load_shared(place + 16) {
             @shared_leave(page, task)
-            // STOPPING: @store(task + 376, 0)
+            // STOPPING: @store_shared(task + 376, 0)
             @task_ready(task)
         }
         i -= 1
     }
 }
 
-fn @shared_is_bell(socket: int): bool { @load(@get(13) + 184) == socket + 1 }
+fn @shared_is_bell(socket: int): bool { @load_shared(@get(13) + 184) == socket + 1 }
 
 // Until it rings for this set, or the time is over.
 fn @shared_rest(page: int, set: int, bell: int, seconds: int) {
     let task = @get(46)
     if bell >= 0 {
-        let count = @load(page + 216)
-        let place = @load(page + 208) + count * 32
-        @store(place, task)
-        @store(place + 8, set)
-        @store(place + 16, @load(page + 240))
-        @store(page + 216, count + 1)
-        @store(task + 1040, count + 1)
+        let count = @load_shared(page + 216)
+        let place = @load_shared(page + 208) + count * 32
+        @store_shared(place, task)
+        @store_shared(place + 8, set)
+        @store_shared(place + 16, @load_shared(page + 240))
+        @store_shared(page + 216, count + 1)
+        @store_shared(task + 1040, count + 1)
     }
-    // STOPPING: @store(task + 376, 1)
+    // STOPPING: @store_shared(task + 376, 1)
     @task_wait(seconds)
-    // STOPPING: @store(task + 376, 0)
+    // STOPPING: @store_shared(task + 376, 0)
     if @load(task + 1040) != 0 { @shared_leave(page, task) }
 }
 
 // The last one takes its place.
 fn @shared_leave(page: int, task: int) {
-    let place = @load(page + 208) + (@load(task + 1040) - 1) * 32
-    let last = @load(page + 208) + (@load(page + 216) - 1) * 32
-    @store(@load(last) + 1040, @load(task + 1040))
+    let place = @load_shared(page + 208) + (@load(task + 1040) - 1) * 32
+    let last = @load_shared(page + 208) + (@load_shared(page + 216) - 1) * 32
+    @store_shared(@load_shared(last) + 1040, @load(task + 1040))
     @copy(place, last, 24)
-    @store(page + 216, @load(page + 216) - 1)
-    @store(task + 1040, 0)
+    @store_shared(page + 216, @load_shared(page + 216) - 1)
+    @store_shared(task + 1040, 0)
 }
 
 // A script that has no loop.
@@ -202,10 +202,10 @@ fn @shared_poll(page: int, time: int) {
     // What was printed is there meanwhile.
     @flush()
     let mut count = 1
-    @store(page + 400, @load(page + 184) - 1 + 4294967296)
-    // STOPPING: @store(page + 408, @get(24) + 4294967296)
+    @store_shared(page + 400, @load_shared(page + 184) - 1 + 4294967296)
+    // STOPPING: @store_shared(page + 408, @get(24) + 4294967296)
     // STOPPING: if @load(@get(46) + 368) != 2 { count = 2 }
     // poll. It may come back for a signal, and then whoever asked looks again.
     @call(7, page + 400, count, time)
-    while @load(page + 184) != 0 && @syscall(45, @load(page + 184) - 1, page + 392, 8, 64, 0, 0) >= 0 { }
+    while @load_shared(page + 184) != 0 && @syscall(45, @load_shared(page + 184) - 1, page + 392, 8, 64, 0, 0) >= 0 { }
 }
