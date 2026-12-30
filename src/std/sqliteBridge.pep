@@ -39,6 +39,103 @@ fn sqliteRequest(op: int, key: int, timeout: int, path: string, sql: mysql.Sql, 
     }
 }
 
+// What a piece of work has begun
+//
+// In the package a transaction, a part, a read and an `each` are an async.attempt each. The task of that piece knows at 848 the number that it
+// begins them with, or 0, at 856 the handle that counts in it, or 0, as in an `each`, at 864 the handle of the database that means
+// this one there, and has at 872 the 48 bytes of a request. All that is one word is a number that SQLite gave: never an address.
+
+// From here on what this piece begins with the number that this gives is taken back when it is over and has not said sqliteEnded().
+fn sqliteBegins(): int {
+    let from = sqliteRequest(13, 0, 0, "", "", []).id
+    @store(@get(46) + 848, from)
+    from
+}
+
+// It has begun a transaction, a part of one or a read. From here on the handle of the database, `of`, means `key` in it.
+fn sqliteBegan(key: int, of: int, isReading: bool) {
+    let task = @get(46)
+    @store(task + 856, key * 2 + if isReading { 1 } else { 0 })
+    @store(task + 864, of)
+}
+
+fn sqliteEnded() { @fill(@get(46) + 848, 0, 24) }
+
+// At the end of a piece whose own pieces are over. A mistake runs no `defer`, and when the time of an async.attempt around the caller is over
+// or another piece of the caller has made a mistake, the caller does not go on either. So it happens here and not in the package. It takes no
+// scratch memory, as there may be none left.
+fn @sqlite_over(task: int) {
+    let request = task + 872
+    @fill(request, 0, 48)
+    @store(request, 14)
+    @store(request + 8, @load(task + 848))
+    @fill(task + 848, 0, 24)
+    @invoke_code(536870912, request, 0, 0)
+}
+
+// The task whose transaction, part or read this one works in, or 0. As with MySQL that is the function of an async.attempt or a transaction in it too,
+// for which its caller does nothing but wait, and no piece of async.start or async.map.
+fn @sqlite_inside(): int {
+    let mut task = @get(46)
+    while @load(task + 856) == 0 {
+        let group = @load(task + 336)
+        if group == 0 || @load(task + 288) != group + 48 { return 0 }
+        task = @load(task + 296)
+    }
+    task
+}
+
+// What this handle means here: the transaction, part or read that this piece is in for that of the database, and else itself.
+fn sqliteMeans(key: int): int {
+    let task = @sqlite_inside()
+    if task != 0 && @load(task + 864) == key { @load(task + 856) / 2 } else { key }
+}
+
+// 0 outside of any, 1 in a transaction and 2 in a read.
+fn sqliteInside(): int {
+    let task = @sqlite_inside()
+    if task == 0 { 0 } else { 1 + @load(task + 856) % 2 }
+}
+
+// The handle of the database in what this piece is in, or 0.
+fn sqliteOf(): int {
+    let task = @sqlite_inside()
+    if task == 0 { 0 } else { @load(task + 864) }
+}
+
+// A row, whose first problem is what it fails with.
+fn sqliteRow<T>(names: list<string?>, row: list<string?>): T fails json.Invalid {
+    let nothing: T? = none
+    let about = @columns_of(nothing)
+    // No field has a line of less than three bytes.
+    let texts = @scratch(about.len * 3 + 8)
+    let mut at = @word(about) + 16
+    let end = at + about.len
+    let mut to = texts
+    while at < end {
+        let length = @find_byte(at, 9, end - at)
+        let mut found = if length == 0 { 0 } else { -1 }
+        for i in 0..if length == 0 { 0 } else { names.len } {
+            let name = @item(@word(names), i)
+            if name != 0 && @load(name + 8) == length && @equal(name + 16, at, length) == 1 {
+                if found >= 0 { fail json.Invalid { field: @value(@copied_text(at, length)), problem: "is the name of two columns of this result. Give each a name of its own with AS." } }
+                found = i
+            }
+        }
+        if found < 0 || found >= row.len { fail json.Invalid { field: @value(@copied_text(at, length)), problem: "is a field of the struct, and the result has no column with that name. Names are compared as they are written, also large and small letters." } }
+        let cell = @item(@word(row), found)
+        // For a form an empty text is a field that was not filled in. Here it is a value that is there, and no number:
+        // a byte that no number, bool or name has makes the reader say so.
+        @store(to, if cell != 0 && @load(cell + 8) == 0 && @load_byte(at + length + 1) == 118 { @word("?") } else { cell })
+        to += 8
+        at += length + 3
+    }
+    let read: json.Read<T> = @read_columns(texts)
+    if let first = read.problems.get(0) { fail json.Invalid { field: first.field, problem: first.problem, problems: read.problems } }
+    read.value
+}
+
+// Packages before v0.23.0 call this in place of sqliteRow.
 // Same generated field readers as CSV. Unlike CSV an empty text and NULL differ.
 fn sqliteDecode<T>(names: list<string?>, row: list<string?>): json.Read<T> {
     let nothing: T? = none

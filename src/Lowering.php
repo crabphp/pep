@@ -2146,18 +2146,23 @@ final class Lowering
             $this->writeJson($node, $result);
             return;
         }
-        if ($node->function === '@http_read_values' || $node->function === '@read_texts') {
+        if (in_array($node->function, ['@http_read_values', '@read_texts', '@read_columns'], true)) {
             $type = $this->type($node);
-            $function = $node->function === '@read_texts' ? Runtime::readTexts($type) : Runtime::readForm($type);
+            $function = match ($node->function) {
+                '@read_texts' => Runtime::readTexts($type),
+                '@read_columns' => Runtime::readColumns($type),
+                default => Runtime::readForm($type),
+            };
             $this->read[] = $type;
             $this->called[$function] = true;
             $this->add(new Ir\Call($result ?? $this->allocate($type), $function, $this->operands($node->arguments)));
             return;
         }
-        if ($node->function === '@fields_of') {
+        if ($node->function === '@fields_of' || $node->function === '@columns_of') {
             // Only its type counts.
             $type = $this->program->types[$node->arguments[0]];
-            $this->add(new StaticText($result ?? $this->allocate(Type::string()), Runtime::fieldsAsText($type->inner ?? $type)));
+            $type = $type->inner ?? $type;
+            $this->add(new StaticText($result ?? $this->allocate(Type::string()), $node->function === '@fields_of' ? Runtime::fieldsAsText($type) : Runtime::columnsAsText($type)));
             return;
         }
         if ($node->function === 'mysql.run') {

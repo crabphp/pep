@@ -226,9 +226,9 @@ final class Program
     {
         [$tokens, $problems] = self::$read["{$shown}\n{$source}"] ??= self::read($source, $shown);
         if ($package === 'sqlite' && basename($path) === 'sqlite.pep' && str_starts_with($source, '// Pep SQLite ABI ')) {
-            // The whole line: this compiler speaks one version with the image, and knows that one by its bytes.
-            if (strtok($source, "\n") !== '// Pep SQLite ABI 2') {
-                throw new \RuntimeException('This version of the package `sqlite` needs another version of Pep: it says `' . substr((string) strtok($source, "\n"), 3) . '`, and this compiler has `Pep SQLite ABI 2`. Take the version of the package that goes with it.');
+            // The whole line. What version 2 calls is still there, and 3 needs what came with it: see std/sqliteBridge.pep.
+            if (!in_array(strtok($source, "\n"), ['// Pep SQLite ABI 2', '// Pep SQLite ABI 3'], true)) {
+                throw new \RuntimeException('This version of the package `sqlite` needs another version of Pep: it says `' . substr((string) strtok($source, "\n"), 3) . '`, and this compiler has `Pep SQLite ABI 3`. Take the version of the package that goes with it.');
             }
             // What is wrong with it is said at `pep check` already, not first by the build.
             $this->sqlite = $this->target->sqlite($this->project->top($package) . '/native');
