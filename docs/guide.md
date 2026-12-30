@@ -1567,8 +1567,10 @@ print(time.text(summer + time.offset(zone, summer)?))           // -> 2026-07-15
 // Every night at 3: the next one after this moment, today or tomorrow.
 fn nextNight(zone: string, moment: int): int fails time.NoZone, time.NoMoment {
     let now = time.date(moment + time.offset(zone, moment)?)
-    let day = if now.hour < 3 { now.day } else { now.day + 1 }
-    time.fromLocal(zone, time.Date { ...now, day, hour: 3, minute: 0, second: 0 })?
+    // By the moment and not by the hour: where clocks go back over 3, that hour comes twice.
+    let today = time.fromLocal(zone, time.Date { ...now, hour: 3, minute: 0, second: 0 })?
+    if today > moment { return today }
+    time.fromLocal(zone, time.Date { ...now, day: now.day + 1, hour: 3, minute: 0, second: 0 })?
 }
 print(time.iso(nextNight(zone, summer)?))                       // -> 2026-07-16T01:00:00Z
 print(time.iso(nextNight(zone, summer + 11 * 3600)?))           // -> 2026-07-16T01:00:00Z
