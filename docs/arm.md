@@ -180,7 +180,9 @@ stack range. The list-of-1,000-texts check in
 `tests/arm-generator/addresses.php` passes under
 `qemu-aarch64-static -R 0x8000000000` and on the 4 KiB Raspberry Pi berry.
 The user's constants near 2^44 and 2^45 remain unchanged. x86 keeps its original
-addresses and bytes.
+addresses. Its bytes are the same for programs without tasks; a program with
+tasks is 61 bytes larger, as `@task_take` now refuses memory that Linux gives
+below the program on both targets. The answers are the same.
 
 Burrow built for AArch64 and its `check`, `data`, `people`, `running` and
 `sound` suites ran on Ampere. The `beyond` suite passed history, search, bin,
