@@ -94,4 +94,4 @@ same('defer: tests', [
 ], [$output, preg_match_all('/^\S+a\.pep:\d+:\d+  (.*)$/m', $said, $found) > 0 ? $found[1] : $said, $status]);
 
 // It costs nothing where it is not used.
-same('defer: the size of the smallest program', 830, strlen((string) (new Pep\Compiler((string) file_get_contents(__DIR__ . '/../../examples/hello.pep'), 'examples/hello.pep'))->compile()));
+same('defer: the size of the smallest program', Pep\Target::chosen() === Pep\Target::Arm64 ? 925 : 830, strlen((string) (new Pep\Compiler((string) file_get_contents(__DIR__ . '/../../examples/hello.pep'), 'examples/hello.pep'))->compile()));

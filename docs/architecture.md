@@ -12,7 +12,7 @@ source -> tokens -> tree -> types -> IR -> memory -> optimize -> machine code ->
 | Lowering | typed tree | IR: simple steps, in blocks, per function |
 | Memory pass | IR | the IR with every copy and free in it |
 | Optimizer | IR | simplified IR with small helpers inlined |
-| Code generator | IR | x86-64 machine code |
+| Code generator | IR | x86-64 or AArch64 machine code |
 | ELF writer | machine code | a program Linux can run |
 
 A program of more than one file becomes one tree. `Program` reads each file once, finds what it declares from the tokens, and gives everything a name that no other file has: `User` in the third file is `2.User`, and so is `users.User` where another file uses it. The stages after the parser know nothing of files. Messages turn those names back into the words of the file they are about. A program of one file skips all of this.
@@ -205,7 +205,7 @@ This is the only unsafe code in the system, so it stays small. A bug in the comp
 
 ## Platforms
 
-Linux on x86-64 first, then Linux on ARM. macOS comes later: Apple supports system calls only through its own library, which needs dynamic linking.
+Linux on x86-64 and experimental [Linux on AArch64](arm.md). macOS comes later: Apple supports system calls only through its own library, which needs dynamic linking.
 
 ## Consequences of having no C
 

@@ -32,13 +32,40 @@ final class Routines
         $a->memory('ldr', 2, 0, 8);
         $a->add(1, 0, 16);
         $a->label('line');
+        $a->memory('ldr', 0, 28, 63 * 8);
+        $a->op('+', 3, 0, 2);
+        $a->test(3, Layout::BUFFER_SIZE - 1);
+        $a->b('room', 'ls');
         $a->mov(7, 30);
+        $a->mov(5, 1);
+        $a->mov(6, 2);
+        $a->call('@flush');
+        $a->mov(1, 5);
+        $a->mov(2, 6);
+        $a->test(2, Layout::BUFFER_SIZE - 1);
+        $a->b('empty', 'ls');
         $a->number(0, 1);
         $a->call('write');
+        $a->number(2, 0);
+        $a->label('empty');
         $a->mov(30, 7);
-        $a->text(1, "\n");
-        $a->number(2, 1);
+        $a->number(0, 0);
+        $a->mov(3, 2);
+        $a->label('room');
+        $a->number(4, Layout::BUFFER);
+        $a->op('+', 0, 0, 4);
+        $a->op('+', 4, 3, 4);
+        $a->add(3, 3, 1);
+        $a->memory('str', 3, 28, 63 * 8);
+        $a->number(3, 10);
+        $a->memory('strb', 3, 4);
+        $a->b('@copy');
+        $used['@copy'] = true;
+        $a->label('@flush');
         $a->number(0, 1);
+        $a->number(1, Layout::BUFFER);
+        $a->memory('ldr', 2, 28, 63 * 8);
+        $a->memory('str', 31, 28, 63 * 8);
         $a->b('write');
 
         // Signed x0 into the bytes ending at x1. Return address and count in x1,x2.
@@ -86,7 +113,6 @@ final class Routines
         $a->op('-', 2, 2, 0);
         $a->b('more');
         $a->label('done');
-        $a->label('@flush');
         $a->ret();
         self::errors($a, $used, $names);
         self::bytes($a, $used);
@@ -96,7 +122,7 @@ final class Routines
             $a->syscall(139);
         }
         if (isset($used['@syscall'])) {
-            Linux::write($a);
+            Linux::write($a, $used['emulator'] ?? null);
         }
         if (isset($used['@divide'])) {
             // Unsigned (x0:x1) / x2 with x0 < x2. Shift the dividend out
@@ -308,6 +334,9 @@ final class Routines
         $pair(0);
         $a->number(2, 1);
         $a->label('tell');
+        $a->mov(6, 2);
+        $a->call('@flush');
+        $a->mov(2, 6);
         $a->number(0, 2);
         $a->add(1, 31, 0);
         $hides = in_array('@async_attempt', $names, true);

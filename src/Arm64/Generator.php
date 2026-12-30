@@ -40,6 +40,15 @@ final class Generator
             $a->number(0, -100);
             $a->text(1, $this->place . "\0");
             $a->number(2, 0);
+            if (in_array('@test_run', $names, true) && in_array('@run_child', $names, true)
+                && \Pep\Target::host() !== \Pep\Target::Arm64 && getenv('PEP_EMULATOR')) {
+                $this->used['emulator'] = getenv('PEP_EMULATOR');
+                $a->number(2, 524288);
+                $a->syscall(56); // keep the runner available after unlink for test.run
+                $a->mov(25, 0);
+                $a->number(0, -100);
+                $a->number(2, 0);
+            }
             $a->syscall(35); // unlinkat
             $a->number(0, 2);
             $a->text(1, pack('P', 0));
@@ -114,11 +123,11 @@ final class Generator
         $a->add(29, 31, -$this->size);
         $runtime = $this->runtime();
         if (!$runtime || Runtime::goesDeep($routine->name) || $this->size > 8192) {
-            $a->memory('ldr', 25, 28, 47 * 8);
+            $a->memory('ldr', 17, 28, 47 * 8);
             if ($runtime) {
-                $a->add(25, 25, -49152);
+                $a->add(17, 17, -49152);
             }
-            $a->cmp(29, 25);
+            $a->cmp(29, 17);
             $a->b($this->stop($runtime ? 'A value is nested too deeply.' : 'Too many calls inside each other.', $runtime ? null : $routine->position), 'lo');
         }
         $a->add(31, 29, 0);
@@ -448,6 +457,20 @@ final class Generator
     {
         $a = $this->a;
         switch ($s->function) {
+            case '@swap_if':
+                $a->word(0xd5033bbf); // dmb ish, publish the pending robust-list entry
+                $a->label($loop = $a->unique());
+                $a->word(0xc85ffc03); // ldaxr x3,[x0]
+                $a->cmp(3, 1);
+                $a->b($done = $a->unique(), 'ne');
+                $a->word(0xc804fc02); // stlxr w4,x2,[x0]
+                $a->cmp(4);
+                $a->b($loop, 'ne');
+                $a->label($done);
+                $a->word(0xd5033f5f); // clrex
+                $a->word(0xd5033bbf);
+                $a->mov(0, 3);
+                return;
             case '@load':
             case '@load_byte':
             case '@store':
@@ -455,7 +478,15 @@ final class Generator
                 $load = str_starts_with($s->function, '@load');
                 $offset = $s->arguments[Runtime::WITH_OFFSET[$s->function]] ?? null;
                 $kind = ($load ? 'ldr' : 'str') . (str_ends_with($s->function, 'byte') ? 'b' : '');
+                // Raw words can be unaligned. Barriers also cover fallback unlocks,
+                // worker counters and headers published outside critical sections.
+                if (!$load) {
+                    $a->word(0xd5033bbf); // dmb ish
+                }
                 $a->memory($kind, $load ? 0 : 1, 0, $offset === null ? 0 : $this->constants[$offset]);
+                if ($load) {
+                    $a->word(0xd50339bf); // dmb ishld
+                }
                 return;
             case '@item':
             case '@set_item':
@@ -493,6 +524,7 @@ final class Generator
                 $a->call('@syscall');
                 return;
             case '@leave':
+                $a->call('@flush');
                 $a->b('fail');
                 return;
             case '@stop':

@@ -44,12 +44,97 @@ final class Linux
         $a->b('aux', 'ne');
     }
 
-    public static function write(Assembler $a): void
+    /**
+     * qemu-user does not handle the next execve. Only in a temporary cross-test
+     * runner, start the emulator again for test.run and test.start. The named
+     * script is a close-on-exec memfd. Use the parent's descriptor while it
+     * waits for exec, or inherit a duplicate so the parent can close it.
+     */
+    private static function testExec(Assembler $a, string $emulator): void
+    {
+        $a->test(8, 59);
+        $a->b('ordinary', 'ne');
+        foreach (str_split('/proc/self/') as $i => $char) {
+            $a->memory('ldrb', 6, 0, $i);
+            $a->test(6, ord($char));
+            $a->b('ordinary', 'ne');
+        }
+        $a->mov(9, 30);
+        $a->mov(10, 1);
+        $a->mov(11, 2);
+        $a->memory('ldrb', 6, 0, 11);
+        $a->test(6, ord('e'));
+        $a->b('self', 'eq');
+        $a->test(6, ord('f'));
+        $a->b('ordinary', 'ne');
+        $a->mov(1, 0);
+        $a->number(0, -100);
+        $a->number(2, 0);
+        $a->syscall(56);
+        $a->b('opened');
+        $a->label('self');
+        $a->mov(0, 25);
+        $a->number(1, 0); // F_DUPFD without CLOEXEC
+        $a->number(2, 3);
+        $a->syscall(25);
+        $a->label('opened');
+        $a->cmp(0);
+        $a->b('done', 'lt');
+        $a->mov(12, 0);
+        $a->add(31, 31, -48);
+        $a->memory('str', 31, 31, 40);
+        $a->add(1, 31, 40);
+        $a->call('digits');
+        $a->add(1, 1, -14);
+        foreach (str_split('/proc/self/fd/') as $i => $char) {
+            $a->number(2, ord($char));
+            $a->memory('strb', 2, 1, $i);
+        }
+        // The child is about to exec. Use free scratch for the new argv.
+        $a->memory('ldr', 3, 28);
+        $a->text(0, $emulator . "\0");
+        $a->memory('str', 0, 3);
+        $a->text(2, "-0\0");
+        $a->memory('str', 2, 3, 8);
+        $a->memory('ldr', 2, 10);
+        $a->memory('str', 2, 3, 16);
+        $a->memory('str', 1, 3, 24);
+        $a->mov(1, 3);
+        $a->mov(2, 11);
+        $a->memory('ldr', 5, 28, 48 * 8);
+        $a->label('arg');
+        $a->add(3, 3, 8);
+        $a->add(10, 10, 8);
+        $a->cmp(3, 5);
+        $a->b('too.many', 'hs');
+        $a->memory('ldr', 4, 10);
+        $a->memory('str', 4, 3, 24);
+        $a->cmp(4);
+        $a->b('arg', 'ne');
+        $a->syscall(221);
+        $a->b('refused');
+        $a->label('too.many');
+        $a->number(0, -7);
+        $a->label('refused');
+        $a->mov(1, 0);
+        $a->mov(0, 12);
+        $a->syscall(57);
+        $a->mov(0, 1);
+        $a->add(31, 31, 48);
+        $a->mov(30, 9);
+        $a->ret();
+        $a->label('ordinary');
+    }
+
+    public static function write(Assembler $a, ?string $emulator): void
     {
         $a->label('@syscall');
         $a->mov(8, 0);
         for ($i = 0; $i < 6; $i++) {
             $a->mov($i, $i + 1);
+        }
+        if ($emulator !== null) {
+            self::testExec($a, $emulator);
         }
         $table = array_fill(0, 438, 0);
         foreach (self::DIRECT as $from => $to) {
@@ -66,7 +151,7 @@ final class Linux
         $a->ret();
 
         $a->label('adapt');
-        foreach ([2, 4, 5, 6, 7, 9, 21, 22, 28, 33, 37, 57, 82, 83, 84, 87, 89, 90] as $from) {
+        foreach ([2, 4, 5, 6, 7, 9, 21, 22, 28, 33, 37, 57, 82, 83, 84, 87, 89, 90, 232, 233] as $from) {
             $a->test(8, $from);
             $a->b("linux.$from", 'eq');
         }
@@ -209,6 +294,51 @@ final class Linux
         $a->ret();
         $a->label('map');
         $a->syscall(222);
+        $a->ret();
+
+        // The library passes packed 12-byte events. Linux wants 16 bytes
+        // with the data at +8. Never expose the padding to a caller.
+        $a->label('linux.233');
+        $a->cmp(3);
+        $a->b('no.event', 'eq');
+        $a->add(31, 31, -16);
+        $a->memory('ldrw', 4, 3);
+        $a->memory('ldr', 5, 3, 4);
+        $a->memory('str', 4, 31);
+        $a->memory('str', 5, 31, 8);
+        $a->add(3, 31, 0);
+        $a->syscall(21);
+        $a->add(31, 31, 16);
+        $a->ret();
+        $a->label('no.event');
+        $a->syscall(21);
+        $a->ret();
+
+        $a->label('linux.232');
+        $a->test(2, 256);
+        $a->b('wait', 'ls');
+        $a->number(2, 256);
+        $a->label('wait');
+        $a->add(31, 31, -4096);
+        $a->mov(6, 1);
+        $a->add(1, 31, 0);
+        $a->number(4, 0);
+        $a->number(5, 8);
+        $a->syscall(22);
+        $a->mov(2, 0);
+        $a->label('events');
+        $a->cmp(2);
+        $a->b('wait.end', 'le');
+        $a->memory('ldrw', 3, 1);
+        $a->memory('ldr', 4, 1, 8);
+        $a->memory('strw', 3, 6);
+        $a->memory('str', 4, 6, 4);
+        $a->add(1, 1, 16);
+        $a->add(6, 6, 12);
+        $a->add(2, 2, -1);
+        $a->b('events');
+        $a->label('wait.end');
+        $a->add(31, 31, 4096);
         $a->ret();
 
         $a->label('linux.28');
