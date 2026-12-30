@@ -44,6 +44,7 @@ foreach ([
     ['["--state="]', [], [], false, ['--state needs one of open, in work, and got "".']],
     ['["--tag"]', [], [], false, ['--tag needs a value.']],
     ['["--tag", "--done"]', ['done' => true], [], false, ['--tag needs a value.']],
+    ['["--help=yes"]', [], [], false, ['--help takes no value.']],
     ['["--done=yes", "--no-top"]', ['done' => true], [], false, ['--done takes no value.', 'There is no --no-top.']],
     ['["--colour", "--tga", "--dryrun", "--whe", "-t", "--Done", "-n5", "--x", "---"]', [], [], false, [
         'There is no --colour. Did you mean --color?', 'There is no --tga. Did you mean --tag?', 'There is no --dryrun. Did you mean --dry-run?', 'There is no --whe. Did you mean --where?', 'There is no -t. Did you mean --tag?',

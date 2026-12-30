@@ -1327,6 +1327,10 @@ final class Parser
         $this->refuseMixed($left, $operator);
         $right = $this->bits();
         $this->refuseMixed($right, $operator);
+        if ($left instanceof Nothing && !$right instanceof Nothing && ($comparison === Comparison::Equal || $comparison === Comparison::NotEqual)) {
+            // `none == x` is `x == none`.
+            [$left, $right] = [$right, $left];
+        }
         $result = new Compare($operator->position, $comparison, $left, $right);
         if ($this->nextComparison() !== null) {
             throw new Problem($this->current()->position, 'Comparisons cannot be chained.', 'a < b && b < c');

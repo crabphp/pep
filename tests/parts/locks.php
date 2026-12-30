@@ -80,4 +80,15 @@ modes('a lock whose file somebody removed', strtr(<<<'PEP'
     file.lock("DIR/other")?
     print((file.list("/proc/self/fd")?).len - before)
     PEP, ['DIR' => $directory]), "1\n");
+// The lock table knows a lock by its name too, and that is not the same number for every name before the first map.
+same('giving back one that was never taken leaves the others', ['', "test.pep:3:1  This program has the lock on `{$directory}/early` already, and would wait for itself. Give it back with `file.unlock` first.\n", 1], program("file.lock(\"{$directory}/early\")?\nfile.unlock(\"{$directory}/never\")\nfile.lock(\"{$directory}/early\")?"));
+modes('a lock from before the first map, whose file somebody removed', strtr(<<<'PEP'
+    let before = (file.list("/proc/self/fd")?).len
+    file.lock("DIR/first")?
+    let mut seen: map<string, int> = []
+    seen["a{before}"] = 1
+    file.delete("DIR/first.lock")?
+    file.unlock("DIR/first")
+    print("{seen.len} {(file.list("/proc/self/fd")?).len - before}")
+    PEP, ['DIR' => $directory]), "1 0\n");
 same('twice', ['', "test.pep:2:1  This program has the lock on `{$directory}/./a` already, and would wait for itself. Give it back with `file.unlock` first.\n", 1], program("file.lock(\"{$directory}/a\")?\nfile.lock(\"{$directory}/./a\")?"));

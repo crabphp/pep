@@ -443,3 +443,11 @@ $folder = files(['money/pep.json' => '{"name": "money"}', 'money/money.pep' => $
 $commit("{$folder}/money", 'v1.2.0');
 same('the guide: its test', ["ok      cents have two numbers\n1 of 1 tests passed\n", '', 0], execute([$pep, 'test', "{$folder}/money/money.pep"]));
 same('the guide: its program', ["12.50\n", '', 0], execute("cd {$folder}/app && {$pep} add ../money > /dev/null && {$pep} run main.pep"));
+
+// A file whose name is no word of a program: what `pep add` says to write works as it stands.
+$folder = files(['caps/pep.json' => '{"name": "caps"}', 'caps/Big-one.pep' => 'pub fn x(): int { 7 }', 'app/pep.json' => '{}']);
+$commit("{$folder}/caps", 'v1');
+[$said] = execute("cd {$folder}/app && HOME={$folder} {$pep} add ../caps");
+same('add: a file with a name that is no word', "caps v1 is in packages/caps\nA file uses it with `use \"@caps/Big-one\" as capsBigOne`, and `pep guide @caps` says what it has.\n", $said);
+file_put_contents("{$folder}/app/main.pep", "use \"@caps/Big-one\" as capsBigOne\nprint(capsBigOne.x())\n");
+same('and that line works', ["7\n", '', 0], execute("cd {$folder}/app && HOME={$folder} {$pep} run main.pep"));

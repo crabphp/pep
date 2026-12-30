@@ -2526,6 +2526,8 @@ class Checker
                     $actual->inner === $type => Habits::text($node) . ' ?? ...',
                     $type->item !== null && $this->isSqlValue($type->item) => $actual->item === null ? '[' . Habits::text($node) . ']' : Habits::text($node) . '.map(fn(x): mysql.Value { x })',
                     $who === '`file.close`' && $actual->name === 'file.Writer' => 'file.finish(' . Habits::text($node) . ')?',
+                    // With a `T` in it there is no line to write: what the `T` is, this value would say.
+                    $type->function !== null && $type->isOpen() => null,
                     $type->function !== null => Habits::example($type, $node instanceof Name && $actual->function !== null ? $node->name : null),
                     $type === Type::bool() && $actual === Type::int() && $node instanceof Name => "{$node->name} != 0",
                     $type === Type::bool() && $node instanceof Binary && $node->operator->isOfBits() => Habits::calculated($node) . ' != 0',

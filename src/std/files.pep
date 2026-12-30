@@ -49,7 +49,14 @@ fn http.static(request: http.Request, folder: string): http.Response? {
     if file < 0 { return none }
     // fstat: what it is at 24, its size at 48 and when it changed at 88.
     let about = @scratch(144)
-    if @call(5, file, about, 0) < 0 || @and(@load(about + 24), 61440) != 32768 {
+    let mut known = -4
+    while known == -4 { known = @call(5, file, about, 0) }
+    if known < 0 {
+        // It is there, and Linux does not say what it is: that is not "no such file".
+        @call(3, file, 0, 0)
+        @stop(@place(@word("")), @word("http.static cannot read a file: Linux error {-known}."))
+    }
+    if @and(@load(about + 24), 61440) != 32768 {
         @call(3, file, 0, 0)
         return none
     }
@@ -128,11 +135,11 @@ fn @http_open(folder: string, path: int): int {
     @store(how + 8, 0)
     @store(how + 16, 10)
     let mut file = -11
-    for i in 0..10 { if file == -11 { file = @syscall(437, start, path, how, 24, 0, 0) } }
+    for i in 0..10 { if file == -11 || file == -4 { file = @syscall(437, start, path, how, 24, 0, 0) } }
     @call(3, start, 0, 0)
     if file == -38 { @stop(@place(@word("")), @word("http.static needs Linux 5.6 or later.")) }
-    // No files left, or no memory: that says nothing about this one.
-    if file == -23 || file == -24 || file == -12 { @stop(@place(@word("")), @word("http.static cannot open a file: Linux error {-file}.")) }
+    // No files left, no memory, or a disk that does not answer: that says nothing about this one.
+    if file == -23 || file == -24 || file == -12 || file == -5 || file == -4 { @stop(@place(@word("")), @word("http.static cannot open a file: Linux error {-file}.")) }
     file
 }
 

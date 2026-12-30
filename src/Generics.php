@@ -288,7 +288,12 @@ final class Generics
                 throw new Problem($node->position, "`{$name}` would have itself in it, without end. Only a `struct` or an `enum` can have that.");
             }
             $this->unfinished[$key] = true;
-            $type = $this->chosen(fn(): Type => ($this->type)($node->type, $types), $name, $types, $position);
+            try {
+                $type = $this->chosen(fn(): Type => ($this->type)($node->type, $types), $name, $types, $position);
+            } finally {
+                // One that does not work is no circle when it is written a second time.
+                unset($this->unfinished[$key]);
+            }
             if ($type->function !== null) {
                 Type::$given += [$type->name => self::nameWith($name, $arguments)];
             }
@@ -637,9 +642,13 @@ final class Generics
             return false;
         }
         if ($type->isParameter) {
+            if (!$actual->hasValue()) {
+                // A function that gives nothing is no `fn(): T`.
+                return false;
+            }
             $types[spl_object_id($type)] ??= $actual;
 
-            return $actual->hasValue();
+            return true;
         }
         if ($type->function !== null) {
             if ($actual->function === null || count($actual->function->parameters) !== count($type->function->parameters)) {
@@ -937,6 +946,37 @@ final class Generics
     }
 
     /**
+     * As `match` for a function, but what it may fail with itself only says what an `E` is when the functions it takes
+     * have not: one that fails with less fits where more is allowed.
+     *
+     * @param array<int, Type> $types
+     */
+    private static function matchValue(Type $type, Type $expected, array &$types): bool
+    {
+        $wanted = $type->function;
+        $actual = $expected->function;
+        if ($wanted === null || $actual === null || count($actual->parameters) !== count($wanted->parameters)) {
+            return false;
+        }
+        foreach ($wanted->parameters as $index => $parameter) {
+            if (!self::match($parameter, $actual->parameters[$index], $types)) {
+                return false;
+            }
+        }
+        // What comes back says an `E` before the failures of the function itself do.
+        if ($wanted->result->isOpen() && !self::match($wanted->result, $actual->result, $types)) {
+            return false;
+        }
+        $open = array_values(array_filter($wanted->fails, static fn(Type $one): bool => $one->isParameter));
+        $last = $open === [] ? null : spl_object_id($open[count($open) - 1]);
+        if ($last !== null && !isset($types[$last]) && !isset($types[-$last])) {
+            self::matchFailures($wanted->fails, $actual->fails, $types, false);
+        }
+
+        return true;
+    }
+
+    /**
      * A function with a `T` as a value: which one it is follows from what is wanted.
      *
      * @return array{string, Signature}
@@ -946,7 +986,7 @@ final class Generics
         $name = $node->function ?? $node->name;
         $type = Type::function(($this->signature)($this->functions[$name], $this->parameters[$name]));
         $types = [];
-        $isIt = $expected?->function !== null && self::match($type, $expected, $types);
+        $isIt = $expected?->function !== null && self::matchValue($type, $expected, $types);
         $types = self::withFailures($this->parameters[$name], $types);
         if ($isIt && self::isKnown($type, $types)) {
             return $this->function($name, array_values(array_map(static fn(Type $type): Type => $types[spl_object_id($type)], $this->parameters[$name])), $node->position);

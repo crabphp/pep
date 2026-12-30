@@ -487,3 +487,33 @@ modes('a value that may be missing for the `T` of a `list<T?>`, and other names 
     const six: MyInt = 6
     print("{f(5).len} {g(none).v ?? 7} {maybeGet(5, true) ?? -1} {r != none} {s ?? "-"} {five + six}")
     PEP, "2 7 5 true a 11\n");
+
+// A function that gives nothing is no `fn(): T`: no `T` is "nothing", which no `==` and no JSON knows.
+same('a function without a result for a `fn(): T`', ['', 'refused: `f` needs a `fn(): T`, and this is a `fn()`.', -1], program("fn noop() {}\nstruct Box<T> { f: fn(): T, xs: list<T> = [] }\nlet a = Box { f: noop }\nprint(a == a)"));
+same('and for a function with a `T`', ['', 'refused: `take` needs a `fn(): T`, and this is a `fn()`.', -1], program("fn noop() {}\nfn take<T>(f: fn(): T): T { f() }\nprint(take(noop))"));
+
+// As a value, where more failures are allowed than the function it takes has.
+modes('a function with an `E` as a value where more may fail', <<<'PEP'
+    error E1
+    error E2
+    fn run<T, E>(f: fn(): T fails E): T fails E { f()? }
+    fn one(): int fails E1 { fail E1 }
+    fn two(): int { 2 }
+    let g: fn(fn(): int fails E1): int fails E1, E2 = run
+    let h: fn(fn(): int): int fails E1 = run
+    let k: fn(fn(): int fails E1): int fails E1 = run
+    print("{g(one) catch { E1 -> 1, E2 -> 2 }} {h(two) catch { E1 -> 1 }} {k(one) catch { E1 -> 5 }}")
+    PEP, "1 2 5\n");
+
+// A type that does not work is no circle when it is written twice.
+same('a type with a `T` that does not work, twice', ['', 'refused: `Bad` does not work with `T` as a `list<int>`. In line 1: A key is a `string` or an `int`, and not a `list<int>`.', -1], program("type Bad<T> = map<T, int>\nlet a: Bad<list<int>> = []\nlet b: Bad<list<int>> = []"));
+
+// An `E` that stands in what comes back as well: that says it, and the function itself may fail with more.
+modes('an `E` in the result of a function taken as a value', <<<'PEP'
+    error E1
+    error E2
+    fn f<T, E>(x: T): (fn(): T fails E) fails E { fn() { x } }
+    let h: fn(int): (fn(): int fails E1) fails E1, E2 = f
+    let inner = h(4) catch { E1 -> fn(): int fails E1 { 2 }, E2 -> fn(): int fails E1 { 3 } }
+    print(inner() catch { E1 -> 1 })
+    PEP, "4\n");

@@ -306,7 +306,7 @@ fn file.lock(path: string) fails file.Problem {
     @copy(lock, about, 16)
     @store(lock + 16, opened)
     // For `file.unlock` when the lock file is gone by then, or cannot be asked about.
-    @store(lock + 40, @map_hash_text(@word(name)))
+    @store(lock + 40, @map_hash(@word(name), 1))
     @store(locks, count + 1)
     // ATTEMPT: @async_holds(lock + 24) // HOLDS: @http_holds(lock + 32)
 }
@@ -322,7 +322,7 @@ fn file.unlock(path: string) {
     if lock == 0 {
         // Somebody removed the lock file, or Linux does not say which file it is: the lock is still this program's, with
         // its open file. By the name it was taken with.
-        let hash = @map_hash_text(@word(name))
+        let hash = @map_hash(@word(name), 1)
         for i in 0..@load(@get(16)) {
             let one = @get(16) + 8 + i * 48
             if lock == 0 && @load(one + 40) == hash { lock = one }
