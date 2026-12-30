@@ -28,9 +28,9 @@ fn shared.reserve(bytes: int) { // ASYNC: @async_finish()
     if bytes < 1048576 || bytes > 68719476736 { @stop(@place(@word("")), @word("shared.reserve takes 1048576 bytes, which is 1 MB, to 68719476736, which is 64 GB. This is {bytes}.")) }
     if @get(46) != @get(45) { @stop(@place(@word("")), @word("shared.reserve inside a request comes too late, as the workers are there already. Call it before the server starts.")) }
     let page = @get(13)
-    if @load(page + 136) != 0 { @stop(@place(@word("")), @word("shared.reserve comes before anything else of `shared`, as it starts with nothing in it.")) }
+    if @load_shared(page + 136) != 0 { @stop(@place(@word("")), @word("shared.reserve comes before anything else of `shared`, as it starts with nothing in it.")) }
     // munmap
-    @call(11, @load(page + 40), @load(page + 48), 0)
+    @call(11, @load_shared(page + 40), @load_shared(page + 48), 0)
     @shared_map(bytes)
 }
 
@@ -69,7 +69,7 @@ fn @shared_start() {
     @set(13, page)
     // getrandom, which cannot fail for so little.
     @call(318, page + 64, 32, 0)
-    @store(page + 152, 100000000) // WAIT: @shared_sender(page)
+    @store_shared(page + 152, 100000000) // WAIT: @shared_sender(page)
     @shared_register(page)
     @shared_map(16777216)
 }
@@ -86,21 +86,21 @@ fn @shared_lay(page: int, region: int, size: int) {
     let sets = @double(1, @log2(size / 2048))
     let part = (size - sets * 512) / 512 * 64
     let index = @double(1, @log2(part / 1152))
-    @store(page + 40, region)
-    @store(page + 48, size)
-    @store(page + 56, sets - 1)
-    @store(page + 96, region + sets * 512)
-    @store(page + 104, part)
-    @store(page + 112, index - 1)
-    @store(page + 120, 64 + index * 128)
-    @store(page + 128, part - 64 - index * 128)
+    @store_shared(page + 40, region)
+    @store_shared(page + 48, size)
+    @store_shared(page + 56, sets - 1)
+    @store_shared(page + 96, region + sets * 512)
+    @store_shared(page + 104, part)
+    @store_shared(page + 112, index - 1)
+    @store_shared(page + 120, 64 + index * 128)
+    @store_shared(page + 128, part - 64 - index * 128)
 }
 
 // Linux forgets it for a process that is made out of this one, which has another number too. Word 59 tells those apart.
 fn @shared_register(page: int) {
-    @store(page, page)
-    @store(page + 24, @call(39, 0, 0, 0))
-    @store(page + 32, @get(59))
+    @store_shared(page, page)
+    @store_shared(page + 24, @call(39, 0, 0, 0))
+    @store_shared(page + 32, @get(59))
     // set_robust_list
     @call(273, page, 24, 0)
 }
@@ -110,19 +110,19 @@ fn @shared_register(page: int) {
 
 fn @shared_lock(lock: int) {
     let page = @get(13)
-    if @load(page + 32) != @get(59) { @shared_register(page) }
-    @store(page + 136, 1)
+    if @load_shared(page + 32) != @get(59) { @shared_register(page) }
+    @store_shared(page + 136, 1)
     // First, so that Linux finds it whenever this process dies.
-    @store(page + 16, lock)
-    if @swap_if(lock, 0, @load(page + 24)) != 0 { @shared_wait(page, lock) }
+    @store_shared(page + 16, lock)
+    if @swap_if(lock, 0, @load_shared(page + 24)) != 0 { @shared_wait(page, lock) }
 }
 
 fn @shared_wait(page: int, lock: int) {
-    let me = @load(page + 24)
+    let me = @load_shared(page + 24)
     let mut mine = me
     let mut tries = 0
     while true {
-        let now = @load(lock)
+        let now = @load_shared(lock)
         let owner = @and(now, 1073741823)
         // Free, or of one that has died. This process itself never waits for what it has.
         if owner == 0 || owner == me {
@@ -143,20 +143,20 @@ fn @shared_wait(page: int, lock: int) {
 
 fn @shared_unlock(lock: int) {
     let page = @get(13)
-    let me = @load(page + 24)
+    let me = @load_shared(page + 24)
     if @swap_if(lock, me, 0) != me {
-        @store(lock, 0)
+        @store_shared(lock, 0)
         // futex: wake one.
         @syscall(202, lock, 1, 1, 0, 0, 0)
     }
-    @store(page + 16, 0)
+    @store_shared(page + 16, 0)
 }
 
 // Thousandths of a second on a clock that only goes forward and is the same for all processes. It is the coarse one, a few of
 // them behind, as Linux needs up to 1 us to read the exact one on some machines. A test can move it, also back, and it stays above 0.
 fn @shared_now(page: int): int {
-    @call(228, 6, page + 160, 0) // TEST: @store(page + 160, @load(page + 160) + @test_moved() + 4102444800)
-    @load(page + 160) * 1000 + @load(page + 168) / 1000000
+    @call(228, 6, page + 160, 0) // TEST: @store_shared(page + 160, @load_shared(page + 160) + @test_moved() + 4102444800)
+    @load_shared(page + 160) * 1000 + @load_shared(page + 168) / 1000000
 }
 
 // 100 years are enough, and fit into a sum.
@@ -164,28 +164,28 @@ fn @shared_end(now: int, seconds: int): int { now + if seconds > 3153600000 { 31
 
 // As @map_hash in runtime.pep, but with numbers that all workers have.
 fn @shared_hash(key: int, secrets: int): int {
-    let first = @load(secrets)
-    let second = @load(secrets + 8)
-    let length = @load(key + 8)
+    let first = @load_shared(secrets)
+    let second = @load_shared(secrets + 8)
+    let length = @load_shared(key + 8)
     let end = key + 16 + length
     let mut hash = @xor(second, length)
     if length >= 8 {
         let mut at = key + 16
         while at + 8 < end {
-            hash = @fold(@xor(@load(at), first), @xor(hash, second))
+            hash = @fold(@xor(@load_shared(at), first), @xor(hash, second))
             at += 8
         }
-        hash = @fold(@xor(@load(end - 8), first), @xor(hash, second))
+        hash = @fold(@xor(@load_shared(end - 8), first), @xor(hash, second))
     } else {
         // There are 16 bytes before every text, and those are shifted out.
-        hash = @fold(@xor(if length == 0 { 0 } else { @shift_right(@load(end - 8), 64 - length * 8) }, first), @xor(hash, second))
+        hash = @fold(@xor(if length == 0 { 0 } else { @shift_right(@load_shared(end - 8), 64 - length * 8) }, first), @xor(hash, second))
     }
     @fold(@xor(hash, first), second)
 }
 
 // Counters
 
-fn @shared_set(page: int, hash: int): int { @load(page + 40) + @and(hash, @load(page + 56)) * 512 }
+fn @shared_set(page: int, hash: int): int { @load_shared(page + 40) + @and(hash, @load_shared(page + 56)) * 512 }
 
 fn @shared_add(key: int, amount: int, seconds: int): int {
     let page = @get(13)
@@ -200,19 +200,19 @@ fn @shared_add(key: int, amount: int, seconds: int): int {
     let mut soonest = 9223372036854775807
     let mut row = set + 32
     while row < set + 512 {
-        let ends = @load(row + 16)
+        let ends = @load_shared(row + 16)
         if ends <= now {
             if soonest != 0 {
                 place = row
                 soonest = 0
             }
-        } else if @load(row) == first && @load(row + 8) == second {
-            let before = @load(row + 24)
+        } else if @load_shared(row) == first && @load_shared(row + 8) == second {
+            let before = @load_shared(row + 24)
             if if amount < 0 { before < -9223372036854775807 - 1 - amount } else { before > 9223372036854775807 - amount } {
                 @shared_unlock(set)
                 @stop(@place(@word("")), @word("A shared number does not fit in an int any more."))
             }
-            @store(row + 24, before + amount) // WAIT: @shared_take(set)
+            @store_shared(row + 24, before + amount) // WAIT: @shared_take(set)
             @shared_unlock(set) // WAIT: @shared_tell()
             return before + amount
         } else if ends < soonest {
@@ -221,12 +221,12 @@ fn @shared_add(key: int, amount: int, seconds: int): int {
         }
         row += 32
     }
-    @store(place + 16, 0)
-    @store(place, first)
-    @store(place + 8, second)
-    @store(place + 24, amount)
+    @store_shared(place + 16, 0)
+    @store_shared(place, first)
+    @store_shared(place + 8, second)
+    @store_shared(place + 24, amount)
     // From here on it is there.
-    @store(place + 16, end) // WAIT: @shared_take(set)
+    @store_shared(place + 16, end) // WAIT: @shared_take(set)
     @shared_unlock(set) // WAIT: @shared_tell()
     amount
 }
@@ -241,8 +241,8 @@ fn @shared_count(key: int): int {
     @shared_lock(set)
     let mut row = set + 32
     while row < set + 512 {
-        if @load(row) == first && @load(row + 8) == second && @load(row + 16) > now {
-            number = @load(row + 24)
+        if @load_shared(row) == first && @load_shared(row + 8) == second && @load_shared(row + 16) > now {
+            number = @load_shared(row + 24)
             break
         }
         row += 32
@@ -261,8 +261,8 @@ fn @shared_left(key: int): int {
     @shared_lock(set)
     let mut row = set + 32
     while row < set + 512 {
-        if @load(row) == first && @load(row + 8) == second && @load(row + 16) > now {
-            end = @load(row + 16)
+        if @load_shared(row) == first && @load_shared(row + 8) == second && @load_shared(row + 16) > now {
+            end = @load_shared(row + 16)
             break
         }
         row += 32
@@ -280,7 +280,7 @@ fn @shared_forget_number(key: int) {
     let mut row = set + 32
     while row < set + 512 {
         // Also one whose time is over: another process may have looked at the clock a moment before.
-        if @load(row) == first && @load(row + 8) == second { @store(row + 16, 0) }
+        if @load_shared(row) == first && @load_shared(row + 8) == second { @store_shared(row + 16, 0) }
         row += 32
     }
     // WAIT: @shared_take(set)
@@ -290,22 +290,22 @@ fn @shared_forget_number(key: int) {
 // Texts
 
 // Other bits than those for the index.
-fn @shared_part(page: int, hash: int): int { @load(page + 96) + @and(@shift_right(hash, 60), 7) * @load(page + 104) }
+fn @shared_part(page: int, hash: int): int { @load_shared(page + 96) + @and(@shift_right(hash, 60), 7) * @load_shared(page + 104) }
 
-fn @shared_rows(page: int, part: int, hash: int): int { part + 64 + @and(hash, @load(page + 112)) * 128 }
+fn @shared_rows(page: int, part: int, hash: int): int { part + 64 + @and(hash, @load_shared(page + 112)) * 128 }
 
-fn @shared_entry(page: int, part: int, position: int): int { part + @load(page + 120) + position % @load(page + 128) }
+fn @shared_entry(page: int, part: int, position: int): int { part + @load_shared(page + 120) + position % @load_shared(page + 128) }
 
 // The row of this key, or 0. With the lock.
 fn @shared_row(page: int, part: int, hash: int, key: int): int {
     let rows = @shared_rows(page, part, hash)
-    let start = @load(part + 16)
-    let length = @load(key + 8)
+    let start = @load_shared(part + 16)
+    let length = @load_shared(key + 8)
     let mut row = rows
     while row < rows + 128 {
-        if @load(row) == hash && @load(row + 8) > start {
-            let entry = @shared_entry(page, part, @load(row + 8) - 1)
-            if @load(entry + 16) == length && @equal(entry + 32, key + 16, length) == 1 { return row }
+        if @load_shared(row) == hash && @load_shared(row + 8) > start {
+            let entry = @shared_entry(page, part, @load_shared(row + 8) - 1)
+            if @load_shared(entry + 16) == length && @equal(entry + 32, key + 16, length) == 1 { return row }
         }
         row += 16
     }
@@ -314,10 +314,10 @@ fn @shared_row(page: int, part: int, hash: int, key: int): int {
 
 // Takes the oldest entries out of the ring until it can go on up to here.
 fn @shared_make_room(page: int, part: int, end: int) {
-    let mut start = @load(part + 16)
-    while start + @load(page + 128) < end {
-        start += @load(@shared_entry(page, part, start))
-        @store(part + 16, start)
+    let mut start = @load_shared(part + 16)
+    while start + @load_shared(page + 128) < end {
+        start += @load_shared(@shared_entry(page, part, start))
+        @store_shared(part + 16, start)
     }
 }
 
@@ -326,47 +326,47 @@ fn @shared_put(key: int, text: int, seconds: int): int {
     let hash = @shared_hash(key, page + 64)
     let part = @shared_part(page, hash)
     let end = @shared_end(@shared_now(page), seconds)
-    let keyLength = @load(key + 8)
-    let textLength = @load(text + 8)
+    let keyLength = @load_shared(key + 8)
+    let textLength = @load_shared(text + 8)
     let toText = 32 + (keyLength + 7) / 8 * 8
     let size = (toText + textLength + 15) / 16 * 16
-    let ring = @load(page + 128)
+    let ring = @load_shared(page + 128)
     @shared_lock(part)
     let mut row = @shared_row(page, part, hash, key)
     if size > ring {
         // What was there before is out of date.
-        if row != 0 { @store(row + 8, 0) }
+        if row != 0 { @store_shared(row + 8, 0) }
         @shared_unlock(part)
         return 0
     }
-    let mut position = @load(part + 8)
+    let mut position = @load_shared(part + 8)
     let left = ring - position % ring
     if left < size {
         // An entry is in one piece, so what is left before the end of the ring is one that no row knows.
         @shared_make_room(page, part, position + left)
-        @store(@shared_entry(page, part, position), left)
+        @store_shared(@shared_entry(page, part, position), left)
         position += left
-        @store(part + 8, position)
+        @store_shared(part + 8, position)
     }
     @shared_make_room(page, part, position + size)
     let entry = @shared_entry(page, part, position)
-    @store(entry, size)
-    @store(entry + 8, end)
-    @store(entry + 16, keyLength)
-    @store(entry + 24, textLength)
+    @store_shared(entry, size)
+    @store_shared(entry + 8, end)
+    @store_shared(entry + 16, keyLength)
+    @store_shared(entry + 24, textLength)
     @copy(entry + 32, key + 16, keyLength)
     @copy(entry + toText, text + 16, textLength)
     // Now it is in the ring, and no row knows it yet.
-    @store(part + 8, position + size)
+    @store_shared(part + 8, position + size)
     if row == 0 {
         // The oldest of the set. One that means nothing any more is older than all others.
         let rows = @shared_rows(page, part, hash)
         row = rows
-        for i in 1..8 { if @load(rows + i * 16 + 8) < @load(row + 8) { row = rows + i * 16 } }
+        for i in 1..8 { if @load_shared(rows + i * 16 + 8) < @load_shared(row + 8) { row = rows + i * 16 } }
     }
-    @store(row + 8, 0)
-    @store(row, hash)
-    @store(row + 8, position + 1)
+    @store_shared(row + 8, 0)
+    @store_shared(row, hash)
+    @store_shared(row + 8, position + 1)
     @shared_unlock(part)
     1
 }
@@ -379,21 +379,21 @@ fn @shared_text(key: int): int {
     let now = @shared_now(page)
     @shared_lock(part)
     let row = @shared_row(page, part, hash, key)
-    let entry = if row == 0 { 0 } else { @shared_entry(page, part, @load(row + 8) - 1) }
-    if entry == 0 || @load(entry + 8) <= now {
+    let entry = if row == 0 { 0 } else { @shared_entry(page, part, @load_shared(row + 8) - 1) }
+    if entry == 0 || @load_shared(entry + 8) <= now {
         @shared_unlock(part)
         return 0
     }
-    let length = @load(entry + 24)
+    let length = @load_shared(entry + 24)
     if @get(0) + length + 32 > @get(48) {
         // @scratch would say so with the lock.
         @shared_unlock(part)
         @no_memory()
     }
     let text = @scratch(16 + length)
-    @store(text, 0)
-    @store(text + 8, length)
-    @copy(text + 16, entry + 32 + (@load(entry + 16) + 7) / 8 * 8, length)
+    @store_shared(text, 0)
+    @store_shared(text + 8, length)
+    @copy(text + 16, entry + 32 + (@load_shared(entry + 16) + 7) / 8 * 8, length)
     @shared_unlock(part)
     text
 }
@@ -404,6 +404,6 @@ fn @shared_forget_text(key: int) {
     let part = @shared_part(page, hash)
     @shared_lock(part)
     let row = @shared_row(page, part, hash, key)
-    if row != 0 { @store(row + 8, 0) }
+    if row != 0 { @store_shared(row + 8, 0) }
     @shared_unlock(part)
 }

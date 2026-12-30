@@ -21,8 +21,8 @@ fn shared.join(name: string) { // ASYNC: @async_finish()
     }
     if @get(46) != @get(45) { @stop(@place(@word("")), @word("shared.join inside a request comes too late, as the workers are there already. Call it before the server starts.")) }
     let page = @get(13)
-    if @load(page + 1008) != 0 { @stop(@place(@word("")), @word("This program has joined a name already, and can have only one.")) }
-    if @load(page + 136) != 0 { @stop(@place(@word("")), @word("shared.join comes before anything else of `shared`, as what is in there would be gone. Only `shared.reserve` can stand before it.")) }
+    if @load_shared(page + 1008) != 0 { @stop(@place(@word("")), @word("This program has joined a name already, and can have only one.")) }
+    if @load_shared(page + 136) != 0 { @stop(@place(@word("")), @word("shared.join comes before anything else of `shared`, as what is in there would be gone. Only `shared.reserve` can stand before it.")) }
     // geteuid
     let user = @call(107, 0, 0, 0)
     let mut path = "/dev/shm/pep-shared-{user}-{name}"
@@ -30,7 +30,7 @@ fn shared.join(name: string) { // ASYNC: @async_finish()
     // TEST: path = @test_shared()
     // TEST: isTest = true
     @copy(page + 1024, @word(path) + 16, path.len)
-    @store_byte(page + 1024 + path.len, 0)
+    @store_byte_shared(page + 1024 + path.len, 0)
     let about = @scratch(144)
     let head = @scratch(64)
     let mut opened = 0
@@ -42,7 +42,7 @@ fn shared.join(name: string) { // ASYNC: @async_finish()
         }
         // fstat: how many names it has is at 16, whose it is at 28, its size at 48.
         @call(5, opened, about, 0)
-        if @and(@load(about + 28), 4294967295) != user { @stop(@place(@word("")), @word("`{path}` belongs to another user of this machine, so shared.join does not use it. Give another name.")) }
+        if @and(@load_shared(about + 28), 4294967295) != user { @stop(@place(@word("")), @word("`{path}` belongs to another user of this machine, so shared.join does not use it. Give another name.")) }
         // flock: alone, without waiting. Then nobody else is there.
         if @call(73, opened, 6, 0) == 0 { @shared_make(page, opened) }
         while @call(73, opened, 1, 0) == -4 { }
@@ -52,31 +52,31 @@ fn shared.join(name: string) { // ASYNC: @async_finish()
         // they are 0, the file is nobody's yet, and the next one who is alone makes it.
         @fill(head, 0, 64)
         @syscall(17, opened, head, 64, 0, 0, 0)
-        if (isTest || @load(about + 16) > 0) && @load(about + 48) > 0 && @load(head) != 0 { break }
+        if (isTest || @load_shared(about + 16) > 0) && @load_shared(about + 48) > 0 && @load_shared(head) != 0 { break }
         @call(3, opened, 0, 0)
         // sched_yield: others may be at the same point.
         @call(24, 0, 0, 0)
     }
-    if @load(head) != @shared_layout() { @stop(@place(@word("")), @word("The programs that have joined `{name}` were built with another version of Pep. Build all of them with the same one, and stop those first.")) }
+    if @load_shared(head) != @shared_layout() { @stop(@place(@word("")), @word("The programs that have joined `{name}` were built with another version of Pep. Build all of them with the same one, and stop those first.")) }
     // munmap
-    @call(11, @load(page + 40), @load(page + 48), 0)
-    let size = @load(head + 8)
+    @call(11, @load_shared(page + 40), @load_shared(page + 48), 0)
+    let size = @load_shared(head + 8)
     @shared_lay(page, @syscall(9, 0, size, 3, 1, opened, 4096), size)
     @copy(page + 64, head + 16, 32)
     @copy(page + 248, head + 48, 16)
     if isTest {
         // The first half of each pair of numbers.
         let own = @shared_hash(@word(name), head + 16)
-        for i in 0..4 { @store(page + 64 + i * 8, @fold(@xor(@load(page + 64 + i * 8), own), 2305843009213693951 - i * 2)) }
+        for i in 0..4 { @store_shared(page + 64 + i * 8, @fold(@xor(@load_shared(page + 64 + i * 8), own), 2305843009213693951 - i * 2)) }
     }
-    @store(page + 136, 1)
-    @store(page + 1000, opened)
-    @store(page + 1008, @call(39, 0, 0, 0))
+    @store_shared(page + 136, 1)
+    @store_shared(page + 1000, opened)
+    @store_shared(page + 1008, @call(39, 0, 0, 0))
 }
 
 fn @shared_is_name(name: string): bool {
     for i in 0..name.len {
-        let byte = @load_byte(@word(name) + 16 + i)
+        let byte = @load_byte_shared(@word(name) + 16 + i)
         if !((byte >= 97 && byte <= 122) || (byte >= 65 && byte <= 90) || (byte >= 48 && byte <= 57) || byte == 45 || byte == 95) { return false }
     }
     true
@@ -88,21 +88,21 @@ fn @shared_layout(): int { 5783813250318127 }
 // Nobody else has the file: as large as shared.reserve has said, with nothing in it.
 fn @shared_make(page: int, opened: int) {
     let head = @scratch(64)
-    @store(head, @shared_layout())
-    @store(head + 8, @load(page + 48))
+    @store_shared(head, @shared_layout())
+    @store_shared(head + 8, @load_shared(page + 48))
     @copy(head + 16, page + 64, 32)
     @copy(head + 48, page + 248, 16)
     // ftruncate and pwrite64
     @call(77, opened, 0, 0)
     // Without its size or its first words the file would stay empty, and everybody would wait for the one who fills it.
-    let made = @call(77, opened, 4096 + @load(page + 48), 0)
-    if made < 0 || @syscall(18, opened, head, 64, 0, 0, 0) != 64 { @stop(@place(@word("")), @word("shared.join cannot make its file of {4096 + @load(page + 48)} bytes" + (if made < 0 { ": Linux error {-made}." } else { "." }))) }
+    let made = @call(77, opened, 4096 + @load_shared(page + 48), 0)
+    if made < 0 || @syscall(18, opened, head, 64, 0, 0, 0) != 64 { @stop(@place(@word("")), @word("shared.join cannot make its file of {4096 + @load_shared(page + 48)} bytes" + (if made < 0 { ": Linux error {-made}." } else { "." }))) }
 }
 
 // The end of the program. One of its workers is not the one that has joined.
 fn @shared_part_with() {
     let page = @get(13)
     // unlink, when nobody else has it.
-    if @load(page + 1008) != 0 && @load(page + 1008) == @call(39, 0, 0, 0) && @call(73, @load(page + 1000), 6, 0) == 0 { @call(87, page + 1024, 0, 0) }
-    @store(page + 1008, 0)
+    if @load_shared(page + 1008) != 0 && @load_shared(page + 1008) == @call(39, 0, 0, 0) && @call(73, @load_shared(page + 1000), 6, 0) == 0 { @call(87, page + 1024, 0, 0) }
+    @store_shared(page + 1008, 0)
 }

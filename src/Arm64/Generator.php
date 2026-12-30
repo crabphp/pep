@@ -32,7 +32,8 @@ final class Generator
 
     /** Raw helpers that stay in the current routine and do not emit a link. */
     private const array RAW_LEAVES = [
-        '@scratch', '@item', '@set_item', '@load', '@load_byte', '@store', '@store_byte', '@swap_if',
+        '@scratch', '@item', '@set_item', '@load', '@load_byte', '@store', '@store_byte',
+        '@load_shared', '@load_byte_shared', '@store_shared', '@store_byte_shared', '@swap_if',
         '@and', '@or', '@shift_right', '@xor', '@log2', '@fold', '@double', '@get', '@set', '@high',
         '@float_of', '@float_negate', '@float_abs', '@float_sqrt', '@float_round', '@float_floor', '@float_ceil',
         '@no_memory', '@stop',
@@ -568,16 +569,20 @@ final class Generator
             case '@load_byte':
             case '@store':
             case '@store_byte':
+            case '@load_shared':
+            case '@load_byte_shared':
+            case '@store_shared':
+            case '@store_byte_shared':
                 $load = str_starts_with($s->function, '@load');
-                $offset = $s->arguments[Runtime::WITH_OFFSET[$s->function]] ?? null;
-                $kind = ($load ? 'ldr' : 'str') . (str_ends_with($s->function, 'byte') ? 'b' : '');
-                // Raw words can be unaligned. Barriers also cover fallback unlocks,
-                // worker counters and headers published outside critical sections.
-                if (!$load) {
+                $shared = str_ends_with($s->function, '_shared');
+                $offsetAt = Runtime::WITH_OFFSET[$s->function] ?? null;
+                $offset = $offsetAt === null ? null : ($s->arguments[$offsetAt] ?? null);
+                $kind = ($load ? 'ldr' : 'str') . (str_contains($s->function, 'byte') ? 'b' : '');
+                if ($shared && !$load) {
                     $a->fixed('dmb ish');
                 }
                 $a->memory($kind, $load ? 0 : 1, 0, $offset === null ? 0 : $this->constants[$offset]);
-                if ($load) {
+                if ($shared && $load) {
                     $a->fixed('dmb ishld');
                 }
                 return;

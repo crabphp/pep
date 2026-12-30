@@ -86,10 +86,40 @@ final class Compiler
         }
         $optimize = $this->optimize && !in_array(getenv('PEP_NO_OPTIMIZE'), ['1', 'true'], true);
         array_push($routines, ...Runtime::routines($routines, $checked, $this->checking, !$optimize));
+        if (($this->target ?? Target::chosen()) === Target::Arm64) {
+            self::lowerArmAddresses($routines);
+        }
         if ($optimize) {
             Optimize::all($routines);
         }
         return ($this->target ?? Target::chosen())->image($routines, $this->file, $place, $this->checking !== 0);
+    }
+
+    /** Keep the runtime's two 64 GiB arenas below the 39-bit ARM address limit. */
+    private static function lowerArmAddresses(array &$routines): void
+    {
+        foreach ($routines as $routine) {
+            if (!$routine->position->isLibrary && !str_starts_with($routine->name, '@')) {
+                continue;
+            }
+            foreach ($routine->blocks as $block) {
+                foreach ($block->steps as $index => $step) {
+                    if (!$step instanceof Ir\Constant) {
+                        continue;
+                    }
+                    $value = match (true) {
+                        $step->value >= 17592186044416 && $step->value < 17660905521152
+                            => 68719476736 + ($step->value - 17592186044416),
+                        $step->value >= 35184372088832 && $step->value < 35253091565568
+                            => 137438953472 + ($step->value - 35184372088832),
+                        default => $step->value,
+                    };
+                    if ($value !== $step->value) {
+                        $block->steps[$index] = new Ir\Constant($step->result, $value);
+                    }
+                }
+            }
+        }
     }
 
     /** @return list<string> The files that the program is made of, the one that is started first. */

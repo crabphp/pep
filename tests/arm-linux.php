@@ -27,6 +27,21 @@ if ($missing !== []) {
     fwrite(STDERR, "ARM64 Linux calls without a translation\n" . implode("\n", $missing) . "\n");
     exit(1);
 }
+for ($combination = 0; $combination < 16; $combination++) {
+    $flags = (($combination & 1) ? 0x4000 : 0) | (($combination & 2) ? 0x8000 : 0)
+        | (($combination & 4) ? 0x10000 : 0) | (($combination & 8) ? 0x20000 : 0);
+    $expected = $flags & ~0x34000;
+    if ($flags & 0x4000) $expected |= 0x10000;
+    if ($flags & 0x10000) $expected |= 0x4000;
+    if ($flags & 0x20000) $expected |= 0x8000;
+    if (Pep\Arm64\Linux::translateOpenFlags($flags) !== $expected) {
+        $missing[] = sprintf('open flags %#x', $flags);
+    }
+}
+if ($missing !== []) {
+    fwrite(STDERR, "ARM64 open flag translation failed\n" . implode("\n", $missing) . "\n");
+    exit(1);
+}
 // The ARM crypto entry points are selected by these names. Keep a renamed or
 // inlined routine from silently disabling the accelerated AES and SHA paths.
 $cipher = file_get_contents(dirname(__DIR__) . '/src/std/cipher.pep') ?: '';
