@@ -28,7 +28,7 @@ print(2 > 1)         // -> true
 - [Packages](#packages), files of other projects: `pep add`, `pep install`, `pep update`, `pep remove`, `pep verify`, `pep guide @money`, `pep.json`, `pep.lock`; [making one](#making-a-package)
 - [Files](#reading-and-writing-files): `file.read`, `file.part`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; [piece by piece](#piece-by-piece): `file.create`, `file.put`, `file.finish`, `file.Writer`; `file.lock`, `file.unlock`
 - [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.asText`, `csv.Invalid`
-- [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
+- [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`; [time zones](#time-zones): `time.offset`, `time.local`, `time.Local`, `time.fromLocal`, `time.NoZone`, `time.NoMoment`
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.code`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
 - [The program itself](#the-program-itself): `program.args`, `program.env`, `program.processId`, `program.input`, `program.line`, `program.warn`, `program.exit`; [stopping](#a-script-that-runs-until-it-is-told-to-stop): `program.stopping`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`
 - [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`; [strict](#names-that-nobody-knows): `json.Mode`; [parts as they are](#parts-that-stay-as-they-are): `json.Raw`, `json.rawOf`
@@ -1551,7 +1551,61 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 - `time.sleep(0.2)` goes on after so many seconds, 0 to 86400, and never too early, but when the program [is told to stop](#a-script-that-runs-until-it-is-told-to-stop) and asks for that. What was printed before is shown first. A request of a server sleeps alone: others go on meanwhile. If it has asked MySQL before, it keeps its connection until it is over, or waits for [pieces of work](#work-that-runs-at-once), and a worker has [10](#connections). For an `int` write `time.sleep(pause.toFloat())`.
 - `time.read` takes what `time.text` and `time.iso` give, also without a time of day or with a zone, and gives an `int?`.
 - `weekday` is 1 for Monday to 7 for Sunday.
-- To show the time of a zone, add its seconds: `time.text(time.now() + 7 * 3600)`.
+- What clocks show somewhere is the next section. Adding a fixed number of hours is wrong for half of the year in most of Europe and America.
+
+### Time zones
+
+`time.offset(zone, moment)` is how many seconds the clocks of a place are ahead of UTC at that moment. Added to the moment it gives what they show, for `time.text` and `time.date`:
+
+```pep
+let zone = "Europe/Amsterdam"
+let winter = time.read("2026-01-15 12:00:00") ?? 0
+let summer = time.read("2026-07-15 12:00:00") ?? 0
+print(time.offset(zone, winter)?)                               // -> 3600
+print(time.text(summer + time.offset(zone, summer)?))           // -> 2026-07-15 14:00:00
+
+// Every night at 3: the next one after this moment, today or tomorrow.
+fn nextNight(zone: string, moment: int): int fails time.NoZone, time.NoMoment {
+    let now = time.date(moment + time.offset(zone, moment)?)
+    // By the moment and not by the hour: where clocks go back over 3, that hour comes twice.
+    let today = time.fromLocal(zone, time.Date { ...now, hour: 3, minute: 0, second: 0 })?
+    if today > moment { return today }
+    time.fromLocal(zone, time.Date { ...now, day: now.day + 1, hour: 3, minute: 0, second: 0 })?
+}
+print(time.iso(nextNight(zone, summer)?))                       // -> 2026-07-16T01:00:00Z
+print(time.iso(nextNight(zone, summer + 11 * 3600)?))           // -> 2026-07-16T01:00:00Z
+```
+
+The other way, from what the clocks show to the moment, has no single answer twice a year. `time.local` tells which of the three it is:
+
+```pep
+fn when(day: int, month: int): string fails time.NoZone, time.NoMoment {
+    match time.local("Europe/Amsterdam", time.Date { year: 2026, month, day, hour: 2, minute: 30 })? {
+        Once { moment } -> time.iso(moment)
+        Twice { first, second } -> "{time.iso(first)} and {time.iso(second)}"
+        Never { moment, shows } -> "never: at {time.iso(moment)} the clocks go on to {shows.hour}:00"
+    }
+}
+print(when(15, 1)?)       // -> 2026-01-15T01:30:00Z
+print(when(25, 10)?)      // -> 2026-10-25T00:30:00Z and 2026-10-25T01:30:00Z
+print(when(29, 3)?)       // -> never: at 2026-03-29T01:00:00Z the clocks go on to 3:00
+
+let offset = time.offset("Europe/Amsterdm", 0) catch {
+    time.NoZone { zone, problem } -> {
+        print("{zone}: {problem}")   // -> Europe/Amsterdm: there is no such zone in /usr/share/zoneinfo
+        0
+    }
+}
+```
+
+- `Once` is any usual time. `Twice` is one in the hour that comes again when the clocks go back, with the earlier moment first. `Never` is one in the hour that is left out when they go forward: `moment` is when they do, and `shows` the `time.Date` that they show then.
+- `time.fromLocal(zone, date)` is for who wants one moment in any case: the first of two, and for a time that is never there the moment at which the clocks go forward.
+- In a `time.Date` what is too much goes on in the next, as for `time.from`: the 32nd of a month, or hour 24.
+- A date more than 292 billion years from 1970 has no moment, as an `int` ends there. For such a one `time.local` and `time.fromLocal` fail with `time.NoMoment { date }`, whatever is in its fields, so a date that somebody has sent never stops the program.
+- Zones have the names of the [tz database](https://www.iana.org/time-zones), such as `Asia/Ho_Chi_Minh`, with their capitals. They come from the files of the system in `/usr/share/zoneinfo`, which are the package `tzdata`. A small container may not have it: then only `"UTC"` is there, which needs no file.
+- For any other name, also one that a user has sent, it is a `time.NoZone { zone, problem }`, and `problem` says why. A name cannot lead out of that folder, only a link that the system has put there.
+- To keep something that happens at a place in the future, such as an appointment, keep its local time and its zone. Countries change their rules, and then the moment is another one.
+- The file of a zone is read when it is asked for the first time, and then kept until the program ends, by each worker of a server. So new rules of the system count after a restart, or after [a new version](#running-it-for-real) has taken over.
 
 ## Passwords and tokens
 
@@ -2583,6 +2637,8 @@ Restart=on-failure
 [Install]
 WantedBy=multi-user.target
 ```
+
+The usual settings that close a service in work with a Pep server: `ProtectSystem=strict`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, `RestrictSUIDSGID=yes`, `SystemCallFilter=@system-service`, `MemoryDenyWriteExecute=yes` and `DynamicUser=yes`. With `ProtectSystem=strict` the folders that it writes to stand in `ReadWritePaths=`.
 
 `systemctl enable --now shop` starts it, `systemctl reload shop` puts a new version in its place, and `systemctl restart shop` waits until the old one has stopped. `KillMode=mixed` sends the signal only to the server, and not also to programs that a request has started. `TimeoutStopSec` has to be longer than the `stopLimit`.
 

@@ -3152,6 +3152,13 @@ Write: let row: ... = csv.read("a,b", ["n", "p"])?
 Write: print(csv.line(...))
 7:1 There is no such thing in `csv`. It has `Invalid`, `fields`, `read`, `line` and `asText`.
 ====
+# A line that may be none is no struct: the compiler stopped with an error of its own.
+struct F { n: int }
+let one: F? = csv.read("1", ["n"]) catch { _ -> none }
+----
+2:15 `csv.read` does not work with `T` as `F?`. A line of CSV becomes a struct, and not `F?`: there is nothing in it that could say `none`. Read `F`, and give `none` where it fails.
+Write: let value: F = ... catch { _ -> return none }
+====
 let link = url.parse("https://a")
 url.text(url.parse("https://a")?)
 parse_url("https://a")
@@ -3868,13 +3875,13 @@ Write: find(1) catch {
 # Names that a part of the library does not have, where only an error or a type can stand.
 fn a(): int fails json.Wrong { 1 }
 fn b(): int fails file.Problem | http.Problem { 1 }
-fn c(): int fails time.Late { 1 }
+fn c(): int fails crypto.Late { 1 }
 fn d(): int fails json.Read { 1 }
 ----
 1:19 There is no error `Wrong` in `json`. It has `Invalid`.
 Write: json.Invalid
 2:34 There is no error `Problem` in `http`. It has `CannotListen` and `Failed`.
-3:19 There is no error `Late` in `time`, which has no errors.
+3:19 There is no error `Late` in `crypto`, which has no errors.
 ====
 type Problems = file.Problem | json.Wrong
 ----

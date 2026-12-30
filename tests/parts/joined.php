@@ -174,6 +174,17 @@ same('shared.join: a layout that it does not know', "1:1  The programs that have
 proc_terminate($one[0]);
 proc_close($one[0]);
 unlink($path);
+// Whoever made the file was killed after giving it its size and before writing into it: it is nobody's, and is made anew.
+file_put_contents($path, str_repeat("\0", 4096 + 65536));
+chmod($path, 0o600);
+// Another one waits at it meanwhile, as the second of two that start together does: so it is not alone at first.
+// (A program of its own holds it: what this test opens, the program it starts would have too.)
+$other = proc_open(['flock', '-s', $path, 'sleep', '0.4'], [], $pipes);
+usleep(150_000);
+$late = begin($adds);
+proc_close($other);
+same('shared.join: a file that was never filled', "1\n", finished($late));
+@unlink($path);
 file_put_contents("{$folder}/mine", 'mine');
 symlink("{$folder}/mine", $path);
 same('shared.join: a link', "1:1  `{$path}` belongs to another user of this machine, so shared.join does not use it. Give another name.\n", preg_replace('/^.*?:(?=1:1)/', '', execute([$adds])[1]));
