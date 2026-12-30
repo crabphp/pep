@@ -53,6 +53,21 @@ final class Packages
         $this->installed = $this->lock(Project::PACKAGES . '/' . Project::LOCK);
     }
 
+    /** The `as` for a file whose name cannot stand in a program as it is. */
+    private static function called(string $file, string $package): string
+    {
+        if (in_array($file, Lexer::MODULES, true)) {
+            return " as {$file}Of" . ucfirst($package);
+        }
+        if (preg_match('/^[a-z_][A-Za-z0-9_]*$/', $file) === 1 && !in_array($file, Lexer::KEYWORDS, true)) {
+            return '';
+        }
+        $words = preg_split('/[^A-Za-z0-9]+/', "{$package} {$file}", -1, PREG_SPLIT_NO_EMPTY);
+        $name = lcfirst(implode('', array_map(ucfirst(...), $words)));
+
+        return ' as ' . (preg_match('/^[a-z]/', $name) === 1 ? $name : "file{$name}");
+    }
+
     public function add(string $from): string
     {
         [$address, $version] = Git::parts($from);
@@ -68,7 +83,7 @@ final class Packages
             $files = new Project("{$this->folder}/pep.json")->files($name);
             $lines[] = $files === []
                 ? "It has no file that others can use."
-                : 'A file uses it with `use "@' . $name . '/' . ($file = in_array($name, $files, true) ? $name : $files[0]) . '"' . (in_array(basename($file), Lexer::MODULES, true) ? ' as ' . basename($file) . 'Of' . ucfirst($name) : '') . '`, and `pep guide @' . $name . '` says what it has.';
+                : 'A file uses it with `use "@' . $name . '/' . ($file = in_array($name, $files, true) ? $name : $files[0]) . '"' . self::called(basename($file), $name) . '`, and `pep guide @' . $name . '` says what it has.';
             $others = array_values(array_filter(array_keys(self::sums("{$this->packages}/{$name}")), static fn(int|string $path): bool => !str_ends_with((string) $path, '.pep') && $path !== 'pep.json' && $path !== 'README.md'));
             if ($others !== []) {
                 $lines[] = (count($others) === 1 ? "1 file of it is no Pep file: `{$others[0]}`." : count($others) . " files of it are no Pep files, such as `{$others[0]}`.") . " Pep has put that into packages/{$name} too, and does nothing with it.";

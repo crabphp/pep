@@ -482,6 +482,8 @@ fn @stream_out(r: int, from: int, size: int) {
 
 // Sending has failed. Closing the socket now would take it from under the server, but Linux says from now on that it has ended.
 fn @stream_lost(r: int) {
+    // A client with HTTP/1.0 takes a plain end for the end of the answer: it has to see that this one broke.
+    if @load(r + 64) == 0 && @load(r + 24) == 0 { @stream_reset(r) }
     @call(48, @load(r + 16), 2, 0)
     @stream_is_gone(r)
 }

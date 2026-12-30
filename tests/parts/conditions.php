@@ -84,3 +84,12 @@ modes('arms with conditions, in order', <<<'PEP'
     abc=abc
 
     TEXT);
+
+// `none` on the left of `==` is as on the right.
+modes('`none` on the left side', <<<'PEP'
+    let x: int? = 1
+    let y: string? = none
+    print("{none == x} {none != x} {none == y} {none != y}")
+    if none != x && none == y { print("so") }
+    PEP, "false true true false\nso\n");
+same('`none == none` says nothing', ['', 'refused: `none` alone does not tell what is missing. Write the type.', -1], program("print(none == none)"));

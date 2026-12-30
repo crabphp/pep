@@ -11,15 +11,18 @@ import errno
 import os
 from pathlib import Path
 import signal
+import socket
 import stat
 import subprocess
 import tempfile
+import threading
+import time
 
 HERE = Path(__file__).resolve().parent
 PEP = HERE.parent / 'bin/pep'
 CALLS = {0:'read', 1:'write', 2:'open', 3:'close', 4:'stat', 5:'fstat', 6:'lstat',
          9:'mmap', 17:'pread', 18:'pwrite', 32:'dup', 72:'fcntl', 73:'flock',
-         74:'fsync', 82:'rename', 87:'unlink', 89:'readlink', 91:'fchmod', 93:'fchown', 318:'getrandom'}
+         74:'fsync', 82:'rename', 87:'unlink', 89:'readlink', 91:'fchmod', 93:'fchown', 318:'getrandom', 437:'openat2'}
 libc = C.CDLL(None, use_errno=True)
 TRACEME, GETREGS, SETREGS, SYSCALL, SETOPTIONS = 0, 12, 13, 24, 0x4200
 SYSGOOD, EXITKILL = 1, 0x100000
@@ -132,6 +135,9 @@ def others():
         'piece': ('let piece = async.start(fn(): string {\n    let reader = file.open("state") catch { _ -> return "none" }\n    let line = file.line(reader) ?? "end"\n    file.close(reader)\n    line\n})\nprint(async.wait(piece).len > 0)', 0, errno.EAGAIN, ''),
         # What Linux does not say about a file is not read from memory.
         'sent': ('let answer = http.file("state") catch { file.Problem { problem } -> http.text(problem) }\nprint(answer.body)', 5, errno.EIO, 'device or a pipe'),
+        # A file that is there is not "not there" when Linux was interrupted or the disk does not answer.
+        'static': ('let answer = http.static(http.Request { path: "/state" }, ".")\nprint(answer != none)', 437, errno.EINTR, ''),
+        'broken': ('let answer = http.static(http.Request { path: "/state" }, ".")\nprint(answer != none)', 437, errno.EIO, 'false'),
     }.items():
         Path('probe.pep').write_text(source+'\n')
         subprocess.run(['php', '-n', PEP, 'build', 'probe.pep', '-o', 'probe'], check=True, timeout=60)
@@ -145,10 +151,109 @@ def others():
             assert never == '' or never.encode() not in output, (name, n, output)
             print(f'  {n:2} {CALLS[number]:10} exit {status}')
 
+def asked(port, pids):
+    """One request with HTTP/1.0: what came after the head, and whether the connection was reset."""
+    body, reset = b'', False
+    try:
+        for _ in range(250):
+            try:
+                connection = socket.create_connection(('127.0.0.1', port), timeout=5)
+                break
+            except OSError:
+                time.sleep(0.02)
+        with connection:
+            connection.sendall(b'GET / HTTP/1.0\r\n\r\n')
+            try:
+                while piece := connection.recv(65536):
+                    body += piece
+            except ConnectionResetError:
+                reset = True
+    finally:
+        for pid in list(pids):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    return body.partition(b'\r\n\r\n')[2], reset
+
+def served(exe, fail):
+    """A server and its workers, where the sendto with this number fails. What one client with HTTP/1.0 got."""
+    with socket.socket() as free:
+        free.bind(('127.0.0.1', 0))
+        port = free.getsockname()[1]
+    regs = (C.c_ulonglong * 27)()
+    root = os.fork()
+    if not root:
+        null = os.open('/dev/null', os.O_WRONLY)
+        os.dup2(null, 1)
+        os.dup2(null, 2)
+        trace(TRACEME, 0)
+        os.execv(exe, [str(exe), str(port)])
+    assert os.waitpid(root, 0)[1] == (signal.SIGTRAP << 8) | 0x7f
+    # Also what it forks is traced.
+    trace(SETOPTIONS, root, SYSGOOD | EXITKILL | 2 | 4 | 8)
+    trace(SYSCALL, root)
+    pids, inside, failing, count, got = {root}, {}, set(), 0, []
+    client = threading.Thread(target=lambda: got.append(asked(port, pids)), daemon=True)
+    client.start()
+    previous = signal.signal(signal.SIGALRM, timed_out)
+    signal.alarm(30)
+    try:
+        while pids:
+            child, status = os.waitpid(-1, 0x40000000)
+            if not os.WIFSTOPPED(status):
+                pids.discard(child)
+                continue
+            pids.add(child)
+            stopped, passed = os.WSTOPSIG(status), 0
+            try:
+                if stopped == signal.SIGTRAP | 128:
+                    inside[child] = not inside.get(child, False)
+                    if inside[child]:
+                        trace(GETREGS, child, C.byref(regs))
+                        if regs[ORIG_RAX] == 44:
+                            count += 1
+                            if count == fail:
+                                regs[ORIG_RAX] = -1
+                                trace(SETREGS, child, C.byref(regs))
+                                failing.add(child)
+                    elif child in failing:
+                        failing.discard(child)
+                        trace(GETREGS, child, C.byref(regs))
+                        regs[RAX] = -errno.EIO
+                        trace(SETREGS, child, C.byref(regs))
+                elif status >> 16 == 0 and stopped not in (signal.SIGSTOP, signal.SIGTRAP):
+                    passed = stopped
+                trace(SYSCALL, child, passed)
+            except OSError:
+                pass
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+        for pid in list(pids):
+            os.kill(pid, signal.SIGKILL)
+    client.join(10)
+    return got[0], count
+
+def streams():
+    """A stream to a client with HTTP/1.0, which takes the end of the connection for the end of the answer: when sending fails in the middle, the connection is reset and does not just end."""
+    Path('stream.pep').write_text('let port = (program.args().get(0) ?? "").toInt() ?? 0\nhttp.serve("127.0.0.1:{port}", fn(request: http.Request): http.Response {\n    http.stream(["Content-Type": "text/plain"], fn(send) {\n        send("X".repeat(32768))\n        send("Y".repeat(32768))\n        send("Z".repeat(32768))\n    })\n})?\n')
+    subprocess.run(['php', '-n', PEP, 'build', 'stream.pep', '-o', 'stream'], check=True, timeout=60)
+    (body, reset), count = served('./stream', 0)
+    assert len(body) == 98304 and not reset and count >= 2, (len(body), reset, count)
+    cut = 0
+    for n in range(1, count + 1):
+        (body, reset), _ = served('./stream', n)
+        assert reset or len(body) == 98304, (n, len(body), reset)
+        cut += reset
+        print(f'stream {n:2} sendto: {len(body):6} bytes{", reset" if reset else ""}')
+    assert cut >= 2, cut
+
 if __name__=='__main__':
     os.umask(0o022)
     with tempfile.TemporaryDirectory(prefix='peptest-faults-', dir='/dev/shm' if os.path.isdir('/dev/shm') else None) as work:
         os.chdir(work)
         files()
         others()
+        streams()
     print('all positions passed')

@@ -128,11 +128,11 @@ fn @http_open(folder: string, path: int): int {
     @store(how + 8, 0)
     @store(how + 16, 10)
     let mut file = -11
-    for i in 0..10 { if file == -11 { file = @syscall(437, start, path, how, 24, 0, 0) } }
+    for i in 0..10 { if file == -11 || file == -4 { file = @syscall(437, start, path, how, 24, 0, 0) } }
     @call(3, start, 0, 0)
     if file == -38 { @stop(@place(@word("")), @word("http.static needs Linux 5.6 or later.")) }
-    // No files left, or no memory: that says nothing about this one.
-    if file == -23 || file == -24 || file == -12 { @stop(@place(@word("")), @word("http.static cannot open a file: Linux error {-file}.")) }
+    // No files left, no memory, or a disk that does not answer: that says nothing about this one.
+    if file == -23 || file == -24 || file == -12 || file == -5 || file == -4 { @stop(@place(@word("")), @word("http.static cannot open a file: Linux error {-file}.")) }
     file
 }
 
