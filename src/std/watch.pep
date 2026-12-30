@@ -103,7 +103,7 @@ fn @http_after_end(listener: int, handle: int, settings: http.Settings, memory: 
         @store(memory, 0)
         let ended = @syscall(61, -1, memory, 1, 0, 0, 0)
         if ended < 1 { return }
-        let how = @load(memory) % 65536
+        let how = @load(memory) % 65536 // PROCESSES: @process_reaped(ended, how)
         for i in 0..count + 64 {
             let place = memory + 1024 + i * 8
             if @load(place) != ended { continue }

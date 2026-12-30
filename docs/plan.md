@@ -33,7 +33,7 @@ Decided by the owner on 2026-12-30. Licence: [MIT](../LICENSE).
 3. The SQLite package, with its door in the compiler. It goes into `main` when a review round on it is clean and the owner says so.
 4. Linux on ARM (aarch64), if it is ready in time. Else it is v0.3.
 5. Three features, each small and in the style of the library: guide first, then code, each with tests and a review of its own.
-   - **A program beside this one:** start it, read its output while it runs, send it a signal, wait with a limit, and no child left behind.
+   - **A program beside this one (done):** start it, read its output while it runs, send it a signal, wait with a limit, and no child left behind.
    - **A time limit for a piece of work:** `async.wait` with seconds, and a way to end the piece so that everything it holds is given back. If ending a piece is not safe with Pep's memory, only the limit for waiting comes, and the guide says why.
    - **Time zones** from the zone files of the system: the offset of a zone at a moment and the moment of a local time, with the doubled and the missing hour told clearly.
 

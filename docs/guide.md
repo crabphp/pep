@@ -30,7 +30,7 @@ print(2 > 1)         // -> true
 - [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.asText`, `csv.Invalid`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.code`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
-- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.processId`, `program.input`, `program.line`, `program.warn`, `program.exit`; [stopping](#a-script-that-runs-until-it-is-told-to-stop): `program.stopping`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`
+- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.processId`, `program.input`, `program.line`, `program.warn`, `program.exit`; [stopping](#a-script-that-runs-until-it-is-told-to-stop): `program.stopping`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`; [that run beside this one](#a-program-that-runs-beside-this-one): `program.start`, `program.lineOf`, `program.output`, `program.errors`, `program.signal`, `program.wait`, `program.stop`, `program.kill`, `program.Process`
 - [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`; [strict](#names-that-nobody-knows): `json.Mode`; [parts as they are](#parts-that-stay-as-they-are): `json.Raw`, `json.rawOf`
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.headers`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
@@ -1740,6 +1740,68 @@ let missing = program.run("no-such-program") catch {
 - The sixth value is a limit in time: `program.run("git", ["fetch"], "", [], 104857600, 30)` gives it 30 seconds. After that it gets a TERM signal, and when it still runs two seconds later a KILL signal, and the call fails with `it still ran after 30 seconds, and was stopped`. What that program has started itself may go on.
 - It also waits for what the program has left running with the same output, but not longer than that limit.
 - When your program ends first, the other one gets a TERM signal. In a server the request waits, and others go on.
+- To go on while it runs, or to read its lines as they come, take [`program.start`](#a-program-that-runs-beside-this-one).
+
+### A program that runs beside this one
+
+`program.start(command, arguments, env, input)` starts another program and goes on, while [`program.run`](#other-programs) waits for its end. `program.lineOf` waits for its next line, and `program.wait` for its end:
+
+```pep
+let build = program.start("sh", ["-c", "echo compiling; sleep 0.1; echo a warning >&2; sleep 0.1; echo done; exit 3"])?
+while true {
+    let line = program.lineOf(build)? ?? break
+    print("build: {line}")                        // -> build: compiling build: a warning build: done
+}
+print(program.wait(build)?.status)                // -> 3
+```
+
+One that has no end of its own is told to stop:
+
+```pep
+let worker = program.start("sh", ["-c", "echo ready; exec sleep 100"])?
+print(program.lineOf(worker, 10)? ?? "nothing")   // -> ready
+let result = program.wait(worker, 1) catch { _ -> program.stop(worker) }
+print(result.status)                              // -> 143
+```
+
+- `program.start` gives a `program.Process`, whose `id` is its number in Linux and whose `command` is what was started. It fails with `program.Problem` when the program cannot be started. There is no shell, and a name is looked for in `PATH`, as for `program.run`.
+- `program.lineOf(process)` waits for the next whole line of its output or of its errors, whichever comes first, and gives it without its end. After the last one it gives `none`. Lines of both that come at the same moment may change places.
+- `program.output(process)` gives what is there of its output, without waiting: `""` when nothing is, and also a part of a line. `program.errors(process)` is the same for what it wrote to standard error. Each piece is given once, by one of these three.
+- `program.wait(process)` waits until it is over and gives its [`program.Result`](#other-programs), with the `output` and the `errors` that nobody has read before.
+- **A limit in seconds** is the second value of `program.lineOf` and `program.wait`. After it they fail with `program.Problem`, and the program runs on. With 0 they only look: `program.wait(worker, 0) catch { _ -> continue }`. In a server and between pieces of work a limit can come up to two seconds late.
+- `program.stop(process)` sends a TERM signal, and a KILL signal when it still runs after 10 seconds, or as many as the second value says. `program.kill(process)` sends KILL at once, which ends it in the middle of whatever it does. Both wait for the end and give the `program.Result`. The status is 143 after TERM and 137 after KILL, unless the program has caught TERM and ended by itself.
+- `program.wait`, `program.stop` and `program.kill` give the same result again when they are called again. This holds for the last 1000 programs that are over, and for 100 MB of what they wrote, so one that starts others for years does not grow.
+- `program.signal(process, "HUP")` sends another signal: `HUP`, `INT`, `QUIT`, `KILL`, `USR1`, `USR2`, `ALRM`, `TERM`, `CONT`, `STOP`, `TSTP` or `WINCH`. When the program is over already nothing happens.
+
+**What nobody reads** waits in Linux, which keeps 64 KB of the output and as much of the errors. A program that writes more waits at that place, until you ask for its output, its lines or its end. So read what it writes, or let it write to where yours does: with `true` as the fifth value, `shown`, its output goes where that of your program goes, and there is nothing to read. That is the right way for a worker with a log:
+
+```pep server
+fn begin(): program.Process fails program.Problem {
+    program.start("/proc/self/exe", ["work"], [], "", true)?       // this same program once more
+}
+
+if program.args().first() == "work" {
+    while !program.stopping() { time.sleep(1) }                    // the work
+    program.exit(0)
+}
+let mut worker = begin()?
+while !program.stopping() {
+    let result = program.wait(worker, 1) catch { _ -> continue }   // it still runs
+    program.warn("the worker ended with {result.status}, and another one starts")
+    time.sleep(1)
+    worker = begin()?
+}
+program.stop(worker)
+```
+
+- While `program.wait`, `program.stop` or `program.kill` waits, all is read. Of more than 60 MB of output, or of errors, only the end is kept, at least the last 50 MB.
+- `/proc/self/exe` is a name that Linux has for the program itself, also when its file was replaced meanwhile. In a [test](#testing-a-command) it is the script of the file, as with `program.run`.
+- **A program does not outlive what started it.** At the end of the script, of the request, or after a mistake in the [`async.attempt`](#work-that-may-make-a-mistake), it gets a TERM signal, and a KILL signal when it still runs two seconds later. An answer goes out after that. It is so as well when your script ends with a mistake, with `program.exit` or by a signal, also by KILL. After an `async.attempt` without a mistake it runs on and belongs to what is around that, like a [file that is open](#line-by-line). In a test it gets a KILL signal at once.
+- A [piece of work](#work-that-runs-at-once) can start one and give it back. It belongs to the request or the script.
+- **What the program has started itself** gets no signal from you, and may go on after it: `sh -c "sleep 100; echo done"` starts `sleep`, and only `sh` is ended. Start such a program without a shell, or write `exec` before it, as above. `program.wait` does not wait for it, and what it writes after the end of the program nobody reads.
+- Ctrl+C goes to all programs of the terminal, so also to these.
+- In a server and between pieces of work, others go on while one waits. Two may wait for the same program: one reads its lines, and another one stops it.
+- 1000 can run at the same time.
 
 ## JSON
 
@@ -2896,7 +2958,7 @@ print(json.write(all))                                            // -> ["/gone"
 ```
 
 - `async.start` runs the function until it waits for the first time, and then the line after it. `async.wait` gives the result, waiting if it is not there yet, and gives the same again when it is asked twice.
-- **Only waiting is shared**: for the database, another service, `time.sleep`, `program.run`. Pieces take turns on one processor, so calculating is not faster in them, and one that calculates for long holds up all others, as do files, `file.lock` and reading standard input.
+- **Only waiting is shared**: for the database, another service, `time.sleep`, another program. Pieces take turns on one processor, so calculating is not faster in them, and one that calculates for long holds up all others, as do files, `file.lock` and reading standard input.
 - **A failure waits for `async.wait`.** That takes a `?` or a `catch` when the piece can fail, and only then, and fails in the same way when it is asked twice.
 - **A failure that nobody waited for is a mistake**, at the end of who started the piece and with the line of its `async.start`: the request has the status 500, a script ends with status 1 and a test fails. So an `async.start` of a piece that can fail may not stand alone in a line. It is no mistake when another failure came out of an `async.wait` or `async.map` after the piece was started: with `async.wait(a)? + async.wait(b)?` the first one leaves, and is the one that is told. Whoever leaves for another reason, with a `return` before the `async.wait`, starts the piece after that, or handles its failures in the piece.
 - When an item of `async.map` fails, it starts no more, waits for those that run, and fails like the first of them in the order of the items. To go on with the others, handle it in the function with `catch`.
@@ -2961,7 +3023,7 @@ print(asked(fn() { 7 }) ?? 0)                    // -> 7
 - The function is a [piece of work](#work-that-runs-at-once) and all that is said there holds: it has copies of its variables, and pieces that it has started are waited for, also after a mistake. When one of those makes a mistake it is one of the whole attempt.
 - **In the function of a [`mysql.transaction`](#transactions) it is a part of that**, on the same connection: it sees what was changed there, and without a mistake its own changes are kept or taken back with all others. After a mistake only what it did itself is taken back, and the transaction goes on. Anywhere else, also after a `start transaction` alone, it has a connection of its own, which is not in the transaction of the caller.
 
-**What is given back after a mistake**, however often that happens: all of its memory; its connection to the database, which is rolled back and closed, so nothing that was set there is left, no temporary table and no `get_lock` (in a `mysql.transaction` it is rolled back to where the attempt began, and closed when the request is over); the files that it has opened with `file.open` and the locks from `file.lock`. What it has done elsewhere stays: rows that were committed, files that were written, [`shared`](#what-all-workers-share), a request that was sent. A [`defer`](#cleaning-up) in it does not run, as after any mistake: it could count on values that were never finished, or need the memory that is not there. So what has to happen after a mistake stands behind the `async.attempt`.
+**What is given back after a mistake**, however often that happens: all of its memory; its connection to the database, which is rolled back and closed, so nothing that was set there is left, no temporary table and no `get_lock` (in a `mysql.transaction` it is rolled back to where the attempt began, and closed when the request is over); the files that it has opened with `file.open`, the locks from `file.lock` and the programs from `program.start`. What it has done elsewhere stays: rows that were committed, files that were written, [`shared`](#what-all-workers-share), a request that was sent. A [`defer`](#cleaning-up) in it does not run, as after any mistake: it could count on values that were never finished, or need the memory that is not there. So what has to happen after a mistake stands behind the `async.attempt`.
 
 When the function comes to its end or fails, nothing is closed for it: a `file.Reader` can be its result, and a file that it has forgotten stays open.
 

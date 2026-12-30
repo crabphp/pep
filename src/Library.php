@@ -12,10 +12,10 @@ use Pep\Ast\Node;
 final class Library
 {
     /** What a part needs from others. Those that are not in Lexer::MODULES are only for them. */
-    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'http' => ['watch', 'said'], 'async' => ['said'], 'rows' => ['values'], 'transaction' => ['async', 'said', 'time'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash', 'time'], 'lines' => ['file'], 'writing' => ['file'], 'files' => ['http', 'file'], 'streams' => ['http'], 'ended' => ['http', 'streams'], 'open' => ['client', 'streams', 'file'], 'bodies' => ['http', 'file'], 'form' => ['http', 'json', 'fields'], 'run' => ['file', 'program', 'test'], 'options' => ['program', 'json', 'fields'], 'csv' => ['json', 'fields'], 'clock' => ['time', 'test'], 'waiting' => ['shared'], 'join' => ['waiting', 'shared'], 'events' => ['http']];
+    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'http' => ['watch', 'said'], 'async' => ['said'], 'rows' => ['values'], 'transaction' => ['async', 'said', 'time'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash', 'time'], 'lines' => ['file'], 'writing' => ['file'], 'files' => ['http', 'file'], 'streams' => ['http'], 'ended' => ['http', 'streams'], 'open' => ['client', 'streams', 'file'], 'bodies' => ['http', 'file'], 'form' => ['http', 'json', 'fields'], 'run' => ['file', 'program', 'test'], 'processes' => ['run'], 'options' => ['program', 'json', 'fields'], 'csv' => ['json', 'fields'], 'clock' => ['time', 'test'], 'waiting' => ['shared'], 'join' => ['waiting', 'shared'], 'events' => ['http']];
 
     /** Other files of a part, as most programs with a server ask nobody else anything: the names in one bring it along. */
-    private const array MORE = ['file' => ['lines', 'writing'], 'http' => ['files', 'streams', 'ended', 'bodies', 'client', 'open', 'beside', 'form', 'events'], 'json' => ['fields'], 'mysql' => ['values', 'transaction'], 'program' => ['lines', 'run', 'options', 'stopping'], 'shared' => ['waiting', 'join'], 'test' => ['run', 'clock']];
+    private const array MORE = ['file' => ['lines', 'writing'], 'http' => ['files', 'streams', 'ended', 'bodies', 'client', 'open', 'beside', 'form', 'events'], 'json' => ['fields'], 'mysql' => ['values', 'transaction'], 'program' => ['lines', 'run', 'processes', 'options', 'stopping'], 'shared' => ['waiting', 'join'], 'test' => ['run', 'clock']];
 
     /** What the compiler makes itself: see Checker and Runtime. */
     private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run', 'each', 'Sql']];
@@ -210,7 +210,7 @@ final class Library
         } while (count($modules) > $before);
 
         $marks = [...$tests || $isTested ? ['// TEST: '] : [], ...$tests && $isBeside ? ['// BESIDE: '] : [], ...isset($modules['lines']) ? ['// LINES: '] : [], ...in_array('askedAt', $names['http'] ?? [], true) ? ['// SINCE: '] : [], ...in_array('mistake', $names['http'] ?? [], true) ? ['// MISTAKE: '] : [], ...isset($modules['files']) ? ['// FILES: '] : [],
-            ...isset($modules['async']) ? ['// ASYNC: ', ...isset($modules['mysql']) ? ['// ASYNC MYSQL: '] : []] : [], ...self::marksOfStreams($modules), ...isset($modules['ended']) ? ['// ENDED: '] : [], ...isset($modules['parts']) ? ['// UPLOADS: '] : [], ...isset($modules['bodies']) ? ['// BODIES: ', ...isset($modules['async']) ? ['// BODIES ASYNC: '] : []] : [], ...isset($modules['open']) ? ['// OPEN: ', ...isset($modules['async']) ? ['// ASYNC OPEN: '] : [], ...in_array('attempt', $names['async'] ?? [], true) ? ['// ATTEMPT OPEN: '] : []] : [], ...isset($modules['client']) && (isset($modules['open']) || in_array('passOn', $names['http'] ?? [], true)) ? ['// PASSING: '] : [], ...self::marksOfAttempts($modules, $names), ...self::marksOfHeld($modules, $names), ...isset($modules['stopping']) ? ['// STOPPING: '] : [], ...isset($modules['waiting']) ? ['// WAIT: ', ...isset($modules['async']) ? ['// ASYNC WAIT: '] : []] : [], ...isset($modules['join']) ? ['// JOIN: '] : [], ...isset($modules['mysql']) ? ['// MYSQL: '] : [], ...isset($modules['rows']) ? ['// ROWS: '] : [], ...isset($modules['each']) ? ['// EACH: '] : [], ...isset($modules['writing']) ? ['// WRITES: '] : [], ...in_array('Mode', $names['json'] ?? [], true) ? ['// STRICT: '] : []];
+            ...isset($modules['async']) ? ['// ASYNC: ', ...isset($modules['mysql']) ? ['// ASYNC MYSQL: '] : []] : [], ...self::marksOfStreams($modules), ...isset($modules['ended']) ? ['// ENDED: '] : [], ...isset($modules['parts']) ? ['// UPLOADS: '] : [], ...isset($modules['bodies']) ? ['// BODIES: ', ...isset($modules['async']) ? ['// BODIES ASYNC: '] : []] : [], ...isset($modules['open']) ? ['// OPEN: ', ...isset($modules['async']) ? ['// ASYNC OPEN: '] : [], ...in_array('attempt', $names['async'] ?? [], true) ? ['// ATTEMPT OPEN: '] : []] : [], ...isset($modules['client']) && (isset($modules['open']) || in_array('passOn', $names['http'] ?? [], true)) ? ['// PASSING: '] : [], ...self::marksOfAttempts($modules, $names), ...self::marksOfHeld($modules, $names), ...isset($modules['stopping']) ? ['// STOPPING: '] : [], ...isset($modules['waiting']) ? ['// WAIT: ', ...isset($modules['async']) ? ['// ASYNC WAIT: '] : []] : [], ...isset($modules['join']) ? ['// JOIN: '] : [], ...isset($modules['mysql']) ? ['// MYSQL: '] : [], ...isset($modules['rows']) ? ['// ROWS: '] : [], ...isset($modules['each']) ? ['// EACH: '] : [], ...isset($modules['writing']) ? ['// WRITES: '] : [], ...isset($modules['processes']) ? ['// PROCESSES: ', ...isset($modules['async']) ? ['// ASYNC PROCESSES: '] : []] : [], ...in_array('Mode', $names['json'] ?? [], true) ? ['// STRICT: '] : []];
 
         return array_merge(...array_map(static fn(string $module): array => self::statements($module, $marks), array_keys($modules)));
     }
@@ -253,7 +253,7 @@ final class Library
      */
     private static function marksOfStreams(array $modules): array
     {
-        $parts = array_filter(['async', 'mysql', 'writing'], static fn(string $part): bool => isset($modules[$part]));
+        $parts = array_filter(['async', 'mysql', 'writing', 'processes'], static fn(string $part): bool => isset($modules[$part]));
 
         return isset($modules['streams']) ? ['// STREAM: ', ...array_map(static fn(string $part): string => '// STREAM ' . strtoupper($part) . ': ', array_values($parts))] : [];
     }
@@ -272,7 +272,7 @@ final class Library
             return $isAgain ? ['// ALONE: ', '// AGAIN: '] : [];
         }
 
-        return ['// ALONE: ', '// ATTEMPT: ', ...$isAgain ? ['// AGAIN: ', '// ATTEMPT AGAIN: '] : [], ...isset($modules['file']) ? ['// ATTEMPT FILE: '] : [], ...isset($modules['lines']) ? ['// ATTEMPT LINES: '] : [], ...isset($modules['writing']) ? ['// ATTEMPT WRITES: '] : []];
+        return ['// ALONE: ', '// ATTEMPT: ', ...$isAgain ? ['// AGAIN: ', '// ATTEMPT AGAIN: '] : [], ...isset($modules['file']) ? ['// ATTEMPT FILE: '] : [], ...isset($modules['lines']) ? ['// ATTEMPT LINES: '] : [], ...isset($modules['writing']) ? ['// ATTEMPT WRITES: '] : [], ...isset($modules['processes']) ? ['// ATTEMPT PROCESSES: '] : []];
     }
 
     /**
@@ -286,7 +286,7 @@ final class Library
     {
         $isHeld = isset($modules['http']) && (isset($modules['file']) || isset($modules['client']));
 
-        return [...$isHeld || in_array('attempt', $names['async'] ?? [], true) ? ['// MOMENT: '] : [], ...$isHeld ? ['// HOLDS: ', ...isset($modules['file']) ? ['// HOLDS FILE: '] : [], ...isset($modules['lines']) ? ['// HOLDS LINES: '] : []] : []];
+        return [...$isHeld || in_array('attempt', $names['async'] ?? [], true) ? ['// MOMENT: '] : [], ...$isHeld ? ['// HOLDS: ', ...isset($modules['file']) ? ['// HOLDS FILE: '] : [], ...isset($modules['lines']) ? ['// HOLDS LINES: '] : [], ...isset($modules['processes']) ? ['// HOLDS PROCESSES: '] : []] : []];
     }
 
     /**

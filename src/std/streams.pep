@@ -209,7 +209,7 @@ fn @stream_answer(s: int, response: http.Response): int {
     // STREAM MYSQL: if !isRight && @load(task + 160) == 0 { @store(task + 160, 2) }
     // MISTAKE: if !isRight && @load(r + 24) == 0 { @said_keep(@load(task + 416)) }
     @set(60, 0)
-    @task_settle() // ASYNC: if !@async_settle(isRight) { isRight = false }
+    @task_settle() // ASYNC: if !@async_settle(isRight) { isRight = false } // HOLDS PROCESSES: @processes_over(task)
     // MISTAKE: if !isRight && @load(r + 24) == 0 && @load(@load(task + 416) + 8) == 0 { @said_keep(@load(task + 416)) }
     @store(task + 448, 0)
     // ENDED: if @load(task + 248) != 0 {
@@ -286,7 +286,7 @@ fn @stream_ended(s: int, response: http.Response) {
     @store(told + 16, @load(task + 456))
     let isRight = @guarded(@code(@stream_tell), told) == 1
     @set(60, 0)
-    @task_settle() // ASYNC: @async_settle(isRight)
+    @task_settle() // ASYNC: @async_settle(isRight) // HOLDS PROCESSES: @processes_over(task)
     // HOLDS: @http_held_over(task, isRight)
     @store(s + 240, @load(task + 144))
     @store(s + 256, @load(task + 152))
