@@ -79,25 +79,38 @@ shared-worker and stopping parts for at least 10 minutes. Build and run with
 `php bin/pep build --target arm64 examples/fib.pep -o /tmp/fib` and
 `PEP_TARGET=arm64 php bin/pep test examples/shop`.
 
-The SQLite x86 package uses a freestanding GCC and linker script. An ARM
-package needs an AArch64 freestanding compiler and binutils, an AAPCS64
-entry point with x0 and a 16-byte aligned stack, ARM syscall and page-size
-adapters, and a 64 KiB-safe linker layout. Its build script must still
-reject unresolved symbols and verify the resulting `.rx` and `.rw` image
-hashes.
+## SQLite on ARM
 
-An ARM SQLite package prototype was built in the private copy of the
-`pep-work/sqlite` branch `arm64-sqlite` with Zig 0.17.0. Its linker puts `.rx`
-at `0x20000000`, aligns `.rw` at `0x20100000`, and reports a 4 KiB runtime page
-size. The image is 1,061,112 bytes with SHA-256
-`904299d8189dc176b1f7a12a627c719edef1b0ba17954d8824fff190ad75f931`. The
-build rejects unresolved symbols and uses AArch64 `openat` and `newfstatat`
-adapters. Under `qemu-aarch64-static`, the package example wrote and read its
-first row and printed `{"id":1,"name":"lime"}`. Reproduce it from that copy
-with `ZIG=$HOME/.local/opt/zig/zig sh native/build.sh`, then build with
-`PEP_TARGET=arm64 php bin/pep build example.pep -o /tmp/sqlite-example-arm`
-and run it with
-`qemu-aarch64-static /tmp/sqlite-example-arm`.
+The package `sqlite` has a second image, `native/sqlite-arm64.bin`, from v0.22.0 on. Zig 0.17.0 builds it with the
+package's `native/build.sh arm64`, which refuses unresolved symbols and sections that the layout does not name. It is
+739,152 bytes with SHA-256 `335dbd2c99e1c262353bf412d7d89c74faf1b2d62d8b2eab40850764ba0a4b65`. `Arm64\Elf::image()`
+knows it by that, as `X86\Elf` knows the others. An older version of the package is refused for ARM with a message that
+says which one to take.
+
+| Address | What |
+| --- | --- |
+| `0x20000000` | code and constants, with the entry at the first byte |
+| `0x200b0000` to `0x24000000` | what it writes, with its heap of 32 MiB and its reply of 16 MiB |
+| `0x28000000` to `0x28800000` | its stack |
+
+All of it is aligned to 64 KiB and below the arenas of Pep. `sqliteBridge.pep` is the same for both targets. The entry
+follows AAPCS64: the request in x0, a stack aligned to 16 bytes, x19 and x30 put away. It also takes the page size of
+the kernel from x26, where `Arm64\Linux::start` puts it, because SQLite maps the `-shm` file in whole pages. The
+package's `native/README.md` says what else its image for ARM has of its own, among that a memory barrier that SQLite
+leaves out in this build.
+
+Tested on 2026-12-31 with the package's `tests/arm.py`: the example, two-way reading with Python's SQLite, 20 MiB read
+row by row, two processes that write at once, and all 76 lines of `findings` and `findings2`. It passed in
+`qemu-aarch64-static` and on Ampere (Linux 7.0.0, 4 KiB pages). A program with two tasks that write passed on both too.
+The example, that program and `findings2` also passed with `qemu-aarch64-static -R 0x8000000000`. With 64 KiB pages only
+the `-shm` mapping was looked at, by changing x26 in the emulator. Not run on ARM: kills in the middle of a write, disk
+errors, 1,000 random statements, long runs and `http.serve` with the package.
+
+An earlier prototype, which is lost, failed in `findings2` on Ampere with `attempt to write a readonly database`, when
+the file could be written again. That was most likely not ARM: the image of package v0.19.0 stops on x86-64 at the same
+write with the same message. Its adapter opened the new connection before it closed the one that could only read, and the
+two share what they know of the `-shm` file. v0.20.0 closes the old one first. With today's sources the case passes on
+Ampere.
 
 ## Ampere verification update
 
@@ -189,11 +202,9 @@ Burrow built for AArch64 and its `check`, `data`, `people`, `running` and
 counting, webhooks, agents and killed-server checks. Its `own` subtest could
 not create a commit because the temporary Git repository contained no files.
 
-The v0.21.0 SQLite package's complete check reached `findings2` and failed at
-the permission-recovery write with `attempt to write a readonly database`.
-Its dedicated 50-SIGKILL WAL test passed on Ampere, retaining every committed
-acknowledgment and leaving an intact database. This read-only reopening case
-still needs a native ARM fix before the package can be called complete.
+The 50-SIGKILL WAL test of the SQLite package passed on Ampere with the lost prototype of its ARM image, retaining every
+committed acknowledgment and leaving an intact database. It has not been repeated with the image of today: see
+[SQLite on ARM](#sqlite-on-arm).
 
 The Linux review fixes are in commits `2b09221` and `3e9eb94`. On the ARM
 server, a unit with `RestrictSUIDSGID=yes` ran `tests/faults.py` to completion,

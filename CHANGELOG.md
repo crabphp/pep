@@ -6,7 +6,7 @@ Versions are tags of this repository. To use one: `git clone --branch v0.2.1 --d
 
 ### New
 
-- **The door for the SQLite package** is in the compiler: a program that uses the package `sqlite` gets SQLite inside its one file, with no library to install. On x86-64 only so far; a build for ARM says so.
+- **The door for the SQLite package** is in the compiler: a program that uses the package `sqlite` gets SQLite inside its one file, with no library to install. On ARM it needs the package from v0.22.0 on; a build with an older one says so.
 
 ## v0.2.1, 2026-12-31
 
