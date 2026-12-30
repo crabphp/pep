@@ -1050,7 +1050,7 @@ final class RandomMemory
             'V' => ["for q in {$v} { print(q(\"v\")) }\n", "foreach (\${$v} as \$q) p(\$q('v'));\n"],
             'W' => ["print({$v}.f({$v}.t))\nif let q = {$v}.g { print((q(S { t: {$v}.t }) catch { _ -> S { t: \"failed\" } }).t) }\n", "p(\${$v}['f'](\${$v}['t']));\nif (\${$v}['g'] !== null) p(c(\${$v}['g'], [['t' => \${$v}['t'], 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0]], fn(\$e) => ['t' => 'failed'])['t']);\n"],
             'Y' => ["if let q = {$v} { print(q(\"y\")) } else { print(\"none\") }\n", "p(\${$v} === null ? 'none' : \${$v}('y'));\n"],
-            'Z' => ["for q, r in {$v} { print(q + r(q)) }\n", "foreach (\${$v} as \$q => \$r) p(\$q . \$r(\$q));\n"],
+            'Z' => ["for q, r in {$v} { print(q + r(q)) }\n", "foreach (\${$v} as \$q => \$r) p(\$q . \$r((string) \$q));\n"],
             'B' => ["print(({$v}(S { t: \"four\" }) catch { _ -> S { t: \"failed\" } }).t)\n", "p(c(\${$v}, [['t' => 'four', 'l' => [], 'n' => 7, 'o' => null, 'f' => 1.0]], fn(\$e) => ['t' => 'failed'])['t']);\n"],
             'A' => ["for q, r in {$v} { for s in r { print(s(\"a{q}\")) } }\n", "foreach (\${$v} as \$q => \$r) foreach (\$r as \$s) p(\$s('a' . \$q));\n"],
             'F' => ["for q in {$v} { print(q) }\nfor q in {$v}.sorted() { print(\"<{q}>\") }\nprint(json.write({$v}))\n", "foreach (\${$v} as \$q) p(\$q);\nforeach (sorted(\${$v}) as \$q) p('<' . f(\$q) . '>');\np(f(\${$v}));\n"],
@@ -1193,7 +1193,7 @@ final class RandomMemory
                 ["({$v}[{$t}] ?? {$t3}) += \"+\"\n", "\$k = {$u}; if (!isset(\${$v}[\$k])) { \$u = {$u3}; \${$v}[\$k] = \$u; } \${$v}[\$k] .= '+';\n"],
                 ["let {$popped} = {$v}.remove({$t})\nprint({$popped} ?? \"none\")\n", "\$k = {$u}; \${$popped} = \${$v}[\$k] ?? null; unset(\${$v}[\$k]);\np(\${$popped} ?? 'none');\n"],
                 ["for q in {$v}.keys() { {$v}[q] = \"new\" + q }\n", "foreach (array_keys(\${$v}) as \$q) \${$v}[\$q] = 'new' . \$q;\n"],
-                ["for q, r in {$v} { if r.len % 2 == 0 { {$v}.remove(q) } else { {$v}[r] = q } }\n", "foreach (\${$v} as \$q => \$r) { if (strlen(\$r) % 2 === 0) unset(\${$v}[\$q]); else \${$v}[\$r] = \$q; }\n"],
+                ["for q, r in {$v} { if r.len % 2 == 0 { {$v}.remove(q) } else { {$v}[r] = q } }\n", "foreach (\${$v} as \$q => \$r) { if (strlen(\$r) % 2 === 0) unset(\${$v}[\$q]); else \${$v}[\$r] = (string) \$q; }\n"],
             ],
             'G' => [
                 ["({$v}[({$t}).len % 7] ?? []).push({$t3})\n", "\$k = strlen({$u}) % 7; \$u = {$u3}; \${$v}[\$k][] = \$u;\n"],
