@@ -227,7 +227,9 @@ final class Linux
         $a->label('stat');
         $a->cmp(0);
         $a->b('done', 'ne');
-        // Repack the middle of struct stat in place. Timestamps start at 72 in both.
+        // Repack ARM struct stat into the x86 layout expected by std files.
+        // ARM has mode/nlink at 16/20 and size, blocks and timestamps eight
+        // bytes earlier than x86.
         $a->memory('ldr', 1, 6, 32);
         $a->memory('str', 1, 6, 40);
         $a->memory('ldr', 1, 6, 24);
@@ -236,6 +238,16 @@ final class Linux
         $a->memory('str', 3, 6, 16);
         $a->memory('strw', 2, 6, 24);
         $a->memory('str', 1, 6, 28);
+        $a->memory('ldr', 1, 6, 40);
+        $a->memory('str', 1, 6, 48);
+        $a->memory('ldrw', 2, 6, 48);
+        $a->memory('strw', 2, 6, 56);
+        $a->memory('ldr', 1, 6, 56);
+        $a->memory('str', 1, 6, 64);
+        foreach ([64, 72, 80, 88, 96, 104] as $offset) {
+            $a->memory('ldr', 1, 6, $offset);
+            $a->memory('str', 1, 6, $offset + 8);
+        }
         $a->ret();
 
         $a->label('linux.22');
