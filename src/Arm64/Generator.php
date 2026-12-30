@@ -63,6 +63,16 @@ final class Generator
         }
         foreach ($this->stops as $label => $text) {
             $a->label($label);
+            if (is_array($text)) {
+                $a->memory('ldr', 0, 28, 60 * 8);
+                $a->cmp(0);
+                $a->b($caller = $a->unique(), 'ne');
+                $a->text(0, self::string($text[0]));
+                $a->label($caller);
+                $a->text(1, self::string($text[1]));
+                $a->b('@stop');
+                continue;
+            }
             $a->text(1, $text);
             $a->number(2, strlen($text));
             $a->b('stop');
@@ -252,7 +262,7 @@ final class Generator
         } elseif ($s instanceof Ir\FunctionAddress) {
             $a->function(0, "fn $s->function", $s->isWord);
         } else {
-            throw new \LogicException($s::class);
+            $this->memory($s);
         }
         if ($s->writes() !== null) {
             $this->save($s->writes());
@@ -334,10 +344,168 @@ final class Generator
         }
     }
 
+    private function memory(Ir\Step $s): void
+    {
+        $a = $this->a;
+        if ($s instanceof Ir\StaticWord) {
+            $a->text(0, pack('P', $s->word));
+        } elseif ($s instanceof Ir\PlaceText) {
+            $a->text(0, self::string($this->where($s->position)));
+        } elseif ($s instanceof Ir\Duplicate) {
+            $this->read($s->value);
+            $a->call('fn ' . Runtime::copy($s->type));
+        } elseif ($s instanceof Ir\Mark) {
+            $a->memory('ldr', 0, 28);
+        } elseif ($s instanceof Ir\Release) {
+            $this->read($s->mark);
+            $a->call('fn @release');
+        } elseif ($s instanceof Ir\Build || $s instanceof Ir\BuildOwned) {
+            $count = count($s->values);
+            $header = $s->isList ? 16 : 0;
+            $a->number(0, $header + 8 * max($s->isList ? 0 : 1, $count));
+            if ($s instanceof Ir\BuildOwned) {
+                $a->call($s->isList ? 'fn @own_growing' : 'fn @own');
+            } else {
+                $this->scratch();
+                if ($s->isList) {
+                    $a->memory('str', 31, 0);
+                }
+            }
+            if ($s->isList) {
+                $a->number(1, $count);
+                $a->memory('str', 1, 0, 8);
+            }
+            foreach ($s->values as $i => $value) {
+                $this->read($value, 1);
+                $a->memory('str', 1, 0, $header + 8 * $i);
+            }
+        } elseif ($s instanceof Ir\Load) {
+            $this->read($s->address);
+            $a->memory('ldr', 0, 0, $s->offset);
+        } elseif ($s instanceof Ir\LoadItem) {
+            $this->read($s->list);
+            $this->item($s->index, $s->position);
+            $a->memory('ldr', 0, 0);
+        } elseif ($s instanceof Ir\Store) {
+            $this->read($s->address);
+            $this->read($s->value, 1);
+            $a->memory('str', 1, 0, $s->offset);
+        } elseif ($s instanceof Ir\AddressOf) {
+            if ($s->path === []) {
+                $a->add(0, 31, $this->at($s->variable));
+                return;
+            }
+            $this->read($s->variable);
+            foreach ($s->path as $i => $part) {
+                if ($i > 0) {
+                    $a->memory('ldr', 0, 0);
+                }
+                is_int($part) ? $a->add(0, 0, $part * 8) : $this->item(...$part);
+            }
+        } else {
+            throw new \LogicException($s::class);
+        }
+    }
+
+    private function scratch(): void
+    {
+        $a = $this->a;
+        $a->add(1, 0, 7);
+        $a->word(0x927df021); // and x1,x1,#-8
+        $a->memory('ldr', 0, 28);
+        $a->op('+', 1, 0, 1);
+        $a->memory('ldr', 2, 28, 48 * 8);
+        $a->cmp(1, 2);
+        $a->b($this->stop('There is not enough memory.'), 'hi');
+        $a->memory('str', 1, 28);
+    }
+
+    private function item(int $index, ?Position $position): void
+    {
+        $a = $this->a;
+        $this->read($index, 1);
+        if ($position !== null) {
+            $a->memory('ldr', 2, 0, 8);
+            $a->cmp(1, 2);
+            if ($position->isLibrary && $position->file !== null) {
+                $a->b($this->stop('There is no such place in this list.', $position), 'hs');
+            } else {
+                $a->b($ok = $a->unique(), 'lo');
+                $a->text(0, self::string($this->where($position)));
+                $this->used['bounds'] = true;
+                $a->b('bounds');
+                $a->label($ok);
+            }
+        }
+        $a->word(0x8b010c00); // add x0,x0,x1,lsl #3
+        $a->add(0, 0, 16);
+    }
+
     private function raw(Ir\Call $s): void
     {
         $a = $this->a;
         switch ($s->function) {
+            case '@load':
+            case '@load_byte':
+            case '@store':
+            case '@store_byte':
+                $load = str_starts_with($s->function, '@load');
+                $offset = $s->arguments[Runtime::WITH_OFFSET[$s->function]] ?? null;
+                $kind = ($load ? 'ldr' : 'str') . (str_ends_with($s->function, 'byte') ? 'b' : '');
+                $a->memory($kind, $load ? 0 : 1, 0, $offset === null ? 0 : $this->constants[$offset]);
+                return;
+            case '@item':
+            case '@set_item':
+                $a->word(0x8b010c00);
+                $s->function === '@item' ? $a->memory('ldr', 0, 0, 16) : $a->memory('str', 2, 0, 16);
+                return;
+            case '@scratch':
+                $this->scratch();
+                return;
+            case '@no_memory':
+                $a->b($this->stop('There is not enough memory.'));
+                return;
+            case '@and':
+            case '@or':
+            case '@xor':
+            case '@shift_right':
+            case '@double':
+                $a->op(['@and' => '&', '@or' => '|', '@xor' => '^', '@shift_right' => 'lsr', '@double' => '<<'][$s->function], 0, 0, 1);
+                return;
+            case '@log2':
+                $a->word(0xdac01000); // clz x0,x0
+                $a->number(1, 63);
+                $a->op('-', 0, 1, 0);
+                return;
+            case '@fold':
+                $a->op('*', 2, 0, 1);
+                $a->op('umulh', 0, 0, 1);
+                $a->op('^', 0, 0, 2);
+                return;
+            case '@high':
+                $a->op('umulh', 0, 0, 1);
+                return;
+            case '@syscall':
+                $this->used['@syscall'] = true;
+                $a->call('@syscall');
+                return;
+            case '@leave':
+                $a->b('fail');
+                return;
+            case '@stop':
+                $a->b('@stop');
+                return;
+            case '@flush':
+            case '@divide':
+            case '@copy':
+            case '@fill':
+            case '@equal':
+            case '@find_byte':
+            case '@find_escape':
+            case '@find_control':
+                $this->used[$s->function] = true;
+                $a->call($s->function);
+                return;
             case '@get':
             case '@set':
                 $a->word(0x8b000f82); // add x2,x28,x0,lsl #3
@@ -381,7 +549,7 @@ final class Generator
     private function stop(string $message, ?Position $p = null): string
     {
         $label = $this->a->unique();
-        $this->stops[$label] = ($p ? $this->where($p) : "$this->file  ") . "$message\n";
+        $this->stops[$label] = $p?->isLibrary && $p->file !== null ? [$this->where($p), $message] : ($p ? $this->where($p) : "$this->file  ") . "$message\n";
         return $label;
     }
 }
