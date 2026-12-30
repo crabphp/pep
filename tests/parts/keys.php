@@ -6,6 +6,22 @@ declare(strict_types=1);
 
 require __DIR__ . '/../support.php';
 
+/** Small hexadecimal arithmetic keeps this vector test independent of PHP's GMP extension. */
+function hexNorm(string $hex): string { $hex = ltrim(strtolower($hex), '0'); return $hex === '' ? '0' : $hex; }
+function hexAdd(string $a, string $b): string {
+    $a = strrev(hexNorm($a)); $b = strrev(hexNorm($b)); $carry = 0; $out = '';
+    for ($i = 0, $n = max(strlen($a), strlen($b)); $i < $n; $i++) { $v = hexdec($a[$i] ?? '0') + hexdec($b[$i] ?? '0') + $carry; $out .= dechex($v & 15); $carry = $v >> 4; }
+    if ($carry) $out .= dechex($carry); return strrev($out);
+}
+function hexSub(string $a, string $b): string {
+    $a = strrev(hexNorm($a)); $b = strrev(hexNorm($b)); $borrow = 0; $out = '';
+    for ($i = 0; $i < strlen($a); $i++) { $v = hexdec($a[$i]) - hexdec($b[$i] ?? '0') - $borrow; if ($v < 0) { $v += 16; $borrow = 1; } else $borrow = 0; $out .= dechex($v); }
+    return hexNorm(strrev($out));
+}
+function hexEven(string $hex): string { $hex = hexNorm($hex); return strlen($hex) % 2 ? '0' . $hex : $hex; }
+function hexLE(string $hex, int $bytes): string { $hex = str_pad(hexNorm($hex), $bytes * 2, '0', STR_PAD_LEFT); return strrev(hex2bin($hex)); }
+
+
 $questions = $answers = $names = [];
 $ask = static function (string $name, string $answer, string|int ...$words) use (&$questions, &$answers, &$names): void {
     $questions[] = strtolower(implode(' ', array_map(static fn(string|int $word): string => $word === '' ? '-' : (string) $word, $words)));
@@ -21,14 +37,14 @@ $ask('X25519, once', '422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311
 $ask('X25519, a thousand times', '684cf59ba83309552800ef566f2f4d3c1c3887c49360e3875f2eb94d99532c51', 'again', 1000);
 $ask('X25519, a public key', '8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a', 'x25519', '77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a', '09' . str_repeat('0', 62));
 $ask('X25519, what both share', '4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742', 'x25519', '77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a', 'de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f');
-$prime = gmp_sub(gmp_pow(2, 255), 19);
-$points = ['zero' => 0, 'one' => 1, 'the prime' => $prime, 'the prime and 1' => gmp_add($prime, 1), 'less than the prime' => gmp_sub($prime, 1), 'the largest' => gmp_sub(gmp_pow(2, 256), 1)];
+$prime = '7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed';
+$points = ['zero' => 0, 'one' => 1, 'the prime' => $prime, 'the prime and 1' => hexAdd($prime, '1'), 'less than the prime' => hexSub($prime, '1'), 'the largest' => 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'];
 for ($i = 0; $i < 100; $i++) {
     $points["random {$i}"] = null;
 }
 foreach ($points as $name => $point) {
     $secret = random_bytes(32);
-    $point = $point === null ? random_bytes(32) : str_pad(gmp_export($point, 1, GMP_LSW_FIRST | GMP_LITTLE_ENDIAN), 32, "\0");
+    $point = $point === null ? random_bytes(32) : hexLE(is_int($point) ? dechex($point) : $point, 32);
     try {
         $shared = sodium_crypto_scalarmult($secret, $point);
     } catch (SodiumException) {
@@ -51,8 +67,8 @@ foreach ($orders as $size => $order) {
     // The edges: nothing, once, and once less than all the way around, which is the start upside down.
     $ask("{$size}: zero times", 'none', 'start', $size, str_repeat('0', $size * 2));
     $ask("{$size}: all the way around", 'none', 'start', $size, $order);
-    foreach ([gmp_init(1), gmp_init(2), gmp_sub(gmp_init($order, 16), 1)] as $times) {
-        $times = str_pad(gmp_strval($times, 16), $size * 2, '0', STR_PAD_LEFT);
+    foreach (['1', '2', hexSub($order, '1')] as $times) {
+        $times = str_pad(hexNorm($times), $size * 2, '0', STR_PAD_LEFT);
         $ask("{$size}: {$times} times", 'as openssl', 'compare', $size, $times);
     }
     for ($i = 0; $i < 10; $i++) {
@@ -101,7 +117,7 @@ foreach ($curves as $size => $curve) {
         $with = ['ecdsa', $size, $point($key, $size), hash($kind, $text)];
         $ask("{$curve} with {$kind} {$i}", 'yes', ...[...$with, $r, $s]);
         // The same with s upside down is right as well; that is how ECDSA is.
-        $ask("{$curve} with the other s {$i}", 'yes', ...[...$with, $r, bin2hex(gmp_export(gmp_sub(gmp_init($orders[$size], 16), gmp_init($s, 16))))]);
+        $ask("{$curve} with the other s {$i}", 'yes', ...[...$with, $r, hexEven(hexSub($orders[$size], $s))]);
         $change = static function (string $hex): string {
             $at = mt_rand(2, strlen($hex) - 1);
             $hex[$at] = dechex(hexdec($hex[$at]) ^ (1 << mt_rand(0, 3)));
@@ -112,8 +128,8 @@ foreach ($curves as $size => $curve) {
         $ask("{$curve} with a wrong s {$i}", 'no', ...[...$with, $r, $change($s)]);
         $ask("{$curve} with a wrong hash {$i}", 'no', 'ecdsa', $size, $with[2], $change(substr($with[3], 0, $size * 2)), $r, $s);
     }
-    $order = gmp_init($orders[$size], 16);
-    $more = static fn(string $hex): string => bin2hex(gmp_export(gmp_add(gmp_init($hex, 16), $order)));
+    $order = $orders[$size];
+    $more = static fn(string $hex): string => hexAdd($hex, $order);
     foreach (['r is 0' => ['00', $s], 's is 0' => [$r, '00'], 'both are 0' => ['00', '00'], 'r is the order' => [$orders[$size], $s], 's is the order' => [$r, $orders[$size]], 'r is more than the order' => [$more($r), $s], 's is more than the order' => [$r, $more($s)], 'r is empty' => ['', $s], 'both are 1' => ['01', '01'], 'r is long' => [str_repeat('ff', 200), $s]] as $name => [$wrongR, $wrongS]) {
         $ask("{$curve}: {$name}", 'no', ...[...$with, $wrongR, $wrongS]);
     }
@@ -149,7 +165,7 @@ foreach ([2048, 2049, 2055, 3072, 4096, 8192] as $bits) {
         $ask("RSA {$bits}, another hash with PSS", 'no', 'pss', ...[...$public, hash($kind, 'other'), bin2hex($pss)]);
         $ask("RSA {$bits}, too short", 'no', 'plain', ...[...$public, $hash, substr(bin2hex($signature), 2)]);
         // The same number modulo the key.
-        $ask("RSA {$bits}, larger than the key", 'no', 'plain', ...[...$public, $hash, str_pad(substr(gmp_strval(gmp_add(gmp_init(bin2hex($signature), 16), gmp_init($public[0], 16)), 16), -2 * strlen($rsa['n'])), 2 * strlen($rsa['n']), '0', STR_PAD_LEFT)]);
+        $ask("RSA {$bits}, larger than the key", 'no', 'plain', ...[...$public, $hash, str_pad(substr(hexAdd(bin2hex($signature), $public[0]), -2 * strlen($rsa['n'])), 2 * strlen($rsa['n']), '0', STR_PAD_LEFT)]);
         foreach ([['plain', $signature], ['pss', $pss]] as [$way, $right]) {
             $at = mt_rand(0, strlen($right) - 1);
             $right[$at] = chr(ord($right[$at]) ^ (1 << mt_rand(0, 7)));

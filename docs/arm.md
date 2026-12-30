@@ -88,12 +88,10 @@ hashes.
 
 ## Ampere verification update
 
-The isolated Ampere runner reports Linux 7.0.0 on AArch64 with 4 KiB pages.
-Its unit has two seccomp filters. `openat2` therefore returns `ENOSYS` even
-though the kernel supports it. This makes every `http.static` request become
-the intended Linux-version error in the unit. The fault injector also cannot
-complete guest ptrace register injection there. These are runner limits, not
-observations from an unrestricted host.
+An earlier isolated Ampere unit reported Linux 7.0.0 on AArch64 with 4 KiB
+pages and two seccomp filters. `openat2` returned `ENOSYS` and the fault
+injector could not complete guest ptrace register injection there. Those were
+runner limits. The unrestricted runner described below is the current result.
 
 The ARM benchmark run on two constrained cores measured Pep versus PHP in
 milliseconds. Pep and PHP were `fib` 59/849, `loop` 190/955, `sieve`
@@ -111,7 +109,17 @@ unconstrained machine.
 | random-more | 21909 46, 21910 45, 21911 32 passed |
 | random-changes | 21909 204, 21910 180, 21911 192 passed |
 | messages | 437 checks passed for all three seeds |
-| modes | one failure in the repeated replacement case on all three seeds |
-| faults | blocked at the unit's seccomp or ptrace boundary |
-| keys, numbers, tls | unavailable because the ARM unit lacks GMP or uses incompatible OpenSSL CLI options |
-| HTTP | static-file failures are caused by seccomp-filtered `openat2` |
+| modes | 21909, 21910, 21911, all green on the unrestricted runner |
+| faults | all positions correct on the unrestricted runner. Python's fork warning is silenced narrowly in the test. |
+| keys | 21909, 21910, 21911, 718 checks each passed without GMP |
+| numbers | 21909, 21910, 21911, 185 checks each passed without GMP |
+| tls | 21909, 21910, 21911, 1,542 checks each passed with OpenSSL 3-compatible certificate creation |
+| library | all checks green on the unrestricted runner |
+| HTTP | 1,889 of 1,890 checks passed. The one miss sampled open files 50 ms into a request. Three repeats passed 3 of 3, with the correct final state, so this is timing on the slow host rather than an ARM result. |
+
+The unrestricted Ampere runner has Linux 7.0.0, 4 KiB pages and no seccomp
+filter. Its HTTP run included all 20 worker-kill checks. The earlier filtered
+unit's `openat2` and ptrace failures do not apply to this result. The complete
+main suite was also attempted locally with seed 21909, but its random-memory
+workers exceeded the 580 second limit under the overloaded host. The targeted
+ARM-portable parts above completed independently.

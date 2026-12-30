@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import warnings
 
 HERE = Path(__file__).resolve().parent
 PEP = HERE.parent / 'bin/pep'
@@ -30,6 +31,13 @@ ARM = os.uname().machine == "aarch64"
 EMULATOR = os.environ.get('PEP_EMULATOR') if not ARM and os.environ.get('PEP_TARGET') == 'arm64' else None
 RESULT, NUMBER = (0, 8) if ARM else (10, 15)
 Registers = C.c_ulonglong * (34 if ARM else 27)
+
+def fork():
+    # Python 3.12 warns about fork after a client thread is started. This test
+    # deliberately traces the forked process, so silence only that advisory.
+    with warnings.catch_warnings():
+        warnings.filterwarnings('ignore', category=DeprecationWarning, message='.*fork.*thread.*')
+        return os.fork()
 
 # Keep the test cases in terms of the raw-call interface. On ARM both
 # stat and lstat are newfstatat. The last argument distinguishes them.
@@ -84,7 +92,7 @@ def run(exe, *args, calls=CALLS, fail=-1, error=errno.EIO, persistent=False):
     events = []
     regs = Registers()
     with tempfile.TemporaryFile(dir='.') as out:
-        pid = os.fork()
+        pid = fork()
         if not pid:
             os.dup2(out.fileno(), 1)
             os.dup2(out.fileno(), 2)
@@ -234,7 +242,7 @@ def served(exe, fail):
         free.bind(('127.0.0.1', 0))
         port = free.getsockname()[1]
     regs = Registers()
-    root = os.fork()
+    root = fork()
     if not root:
         null = os.open('/dev/null', os.O_WRONLY)
         os.dup2(null, 1)
