@@ -113,6 +113,10 @@ milliseconds. Pep and PHP were `fib` 59/849, `loop` 190/955, `sieve`
 Pep is slower for requests and words, which need further profiling on an
 unconstrained machine.
 
+A repeat on the current merged branch measured `requests` at 487 ms for Pep
+and 332 ms for PHP, and `words` at 304 ms for Pep and 171 ms for PHP. The
+answers agreed. These runs confirm the two hot cases remain slower on ARM.
+
 | Part | Seeds and result |
 | --- | --- |
 | shared | 21909, 21910, 21911, 44 checks each passed |
