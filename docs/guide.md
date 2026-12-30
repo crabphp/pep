@@ -2917,7 +2917,7 @@ test "a request and its answer go through" {
 }
 ```
 
-- `http.passOn(headers)` leaves out what is about one connection only: `Connection` and all that it names, `Keep-Alive`, `Proxy-Connection`, `Proxy-Authenticate`, `Proxy-Authorization`, `TE`, `Trailer`, `Transfer-Encoding` and `Upgrade`. Also `Host`, `Content-Length` and `Expect`, which Pep writes itself. All others stay in their order, also those that are there twice. The `headers` of an answer have been through it already.
+- `http.passOn(headers)` leaves out what is about one connection only: `Connection` and all that it names, `Keep-Alive`, `Proxy-Connection`, `Proxy-Authenticate`, `Proxy-Authorization`, `TE`, `Trailer`, `Transfer-Encoding` and `Upgrade`. Also `Host`, `Content-Length` and `Expect`, which Pep writes itself. All others stay in their order, also those that are there twice. The `headers` of an answer have been through it already. One header stays in an answer to a call with the method `HEAD`: its `Content-Length`, which says how long the body would be (`http.headerOf(answer, "Content-Length")`), as that is what such a call asks. A handler that gives this answer on sends its headers through `http.passOn` first.
 - What was a `Content-Length` stays one, and anything else goes on in chunks. When the other server breaks off in the middle, the client sees that too, and the log says so.
 - When the client leaves, the call is closed at once, also when it waits. A client that closes only its own side and still listens counts as one that has left.
 - After the head, `seconds` is how long the other server may be silent. For [events](#events-for-a-browser) give it more, such as 3600.

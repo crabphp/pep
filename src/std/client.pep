@@ -171,7 +171,15 @@ fn @client_follow(call: http.Call, tries: int): http.Response fails http.Failed 
         if @load(c + 24) != 0 { fail http.Failed { reason: @client_reason(@load(c + 32)), problem: @value(@client_said(c, call)) } }
         let status = @load(c + 40)
         let to = if call.follow && (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) { @client_location(c) } else { 0 }
-        if to == 0 { return http.Response { status: status, type: @value(@client_type(c)), body: @value(@client_body(c)), headers: @client_headers(c), tries: tries } }
+        if to == 0 {
+            let mut headers = @client_headers(c)
+            // An answer to HEAD has no body, and how long that would be is what was asked: the one case where this header says something.
+            if method == "HEAD" {
+                let size = @client_value(c, "content-length")
+                if size != 0 { headers.push(http.Header { name: "Content-Length", value: @value(@client_clean(size)) }) }
+            }
+            return http.Response { status: status, type: @value(@client_type(c)), body: @value(@client_body(c)), headers: headers, tries: tries }
+        }
         count += 1
         if count > 5 { fail http.Failed { reason: http.Reason.Answer, problem: "The server sent the call to another address more than 5 times." } }
         let joined = @client_joined(place, to)

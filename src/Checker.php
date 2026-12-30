@@ -3439,6 +3439,15 @@ class Checker
 
             return $this->value($value);
         }, array_slice($node->arguments, 1), array_keys(array_slice($node->arguments, 1)));
+        if (!$isWhole) {
+            // Rows are put into a statement that the compiler sees: one made while the program runs would get a `?` that MySQL does not know.
+            foreach ($types as $index => $type) {
+                $item = $type->item;
+                if ($item !== null && ($item->item !== null || ($item->isStruct && !$this->isSqlValue($item)))) {
+                    throw new Problem($node->arguments[$index + 1]->position, "Rows for `values ?` need a statement that is written here as one text, and this one is made while the program runs. Write the statement here, or give one `?` for each value.", 'mysql.run("insert into ... (...) values ?", rows)');
+                }
+            }
+        }
         // Each of these lists has as many values as it happens to have while running.
         $lists = count(array_filter($types, fn(Type $type, int $index): bool => $index !== $rows && $this->isSqlValue($type->item), ARRAY_FILTER_USE_BOTH));
         $count = count($types) - $lists;

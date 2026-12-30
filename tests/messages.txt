@@ -3564,6 +3564,14 @@ Write: [one]
 18:1 `mysql.run` can fail with `mysql.Duplicate`. Pass that on with `?`, or handle it with `catch`.
 Write: mysql.run(...)?
 ====
+# Rows for a statement that is made while the program runs: MySQL would get the `?` itself (found by Drop on CrabPep).
+let head: mysql.Sql = "insert into sample (n) values"
+let rows: list<list<mysql.Value>> = [[1], [2]]
+mysql.run(head + " ?", rows)?
+----
+3:24 Rows for `values ?` need a statement that is written here as one text, and this one is made while the program runs. Write the statement here, or give one `?` for each value.
+Write: mysql.run("insert into ... (...) values ?", rows)
+====
 # Rows one by one.
 struct Row { id: int, name: string }
 error Gone { id: int }

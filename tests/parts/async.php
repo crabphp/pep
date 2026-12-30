@@ -391,6 +391,15 @@ $folder = files(['a.pep' => <<<'PEP'
         let a = async.start(fn() { file.read("/there/is/none")? })
         assert true
     }
+    test "an answer to HEAD says how long the body would be" {
+        let server = http.start(fn(request) { http.text("abc") })
+        let head = http.send(http.Call { method: "HEAD", url: server.address })?
+        assert http.headerOf(head, "Content-Length") == "3"
+        assert head.body == ""
+        let whole = http.send(http.Call { url: server.address })?
+        assert http.headerOf(whole, "Content-Length") == none
+        assert http.passOn(head.headers).filter(fn(h) { h.name == "Content-Length" }).len == 0
+    }
     test "one that is waited for when there is a server" {
         let a = async.start(fn() { file.read("/there/is/none")? })
         let server = http.start(fn(request) { http.text("up") })
@@ -413,7 +422,7 @@ $folder = files(['a.pep' => <<<'PEP'
     print("{program.args()[0]} and {async.map([1, 2], double).sum()}")
     PEP]);
 [$output, $errors, $status] = execute([PHP_BINARY, __DIR__ . '/../../bin/pep', 'test', "{$folder}/a.pep"]);
-same('in tests', ["ok      at once\nFAILED  a mistake\nFAILED  a failure that nobody hears of\nok      one that is waited for when there is a server\nok      beside a server\nok      the script\n4 of 6 tests passed\n", true, true, 1], [$output, str_contains($errors, 'a.pep:8:7  Division by zero.'), str_contains($errors, 'a.pep:12:13  This work has failed, and nobody has waited for it: file.Problem { path: /there/is/none'), $status]);
+same('in tests', ["ok      at once\nFAILED  a mistake\nFAILED  a failure that nobody hears of\nok      an answer to HEAD says how long the body would be\nok      one that is waited for when there is a server\nok      beside a server\nok      the script\n5 of 7 tests passed\n", true, true, 1], [$output, str_contains($errors, 'a.pep:8:7  Division by zero.'), str_contains($errors, 'a.pep:12:13  This work has failed, and nobody has waited for it: file.Problem { path: /there/is/none'), $status]);
 
 // Other programs, files and standard input.
 same('other programs at the same time', ["true\nabc\n", '', 0], program(<<<'PEP'

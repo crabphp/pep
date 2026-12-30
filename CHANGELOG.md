@@ -2,6 +2,16 @@
 
 Versions are tags of this repository. To use one: `git clone --branch v0.2.3 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
+## v0.2.4, not yet released
+
+### What a program has to change
+
+- **Rows for `values ?` with a statement made while the program runs are refused** by the compiler: MySQL got the `?` itself and answered with a syntax error. Write the statement as one text, or one `?` for each value.
+
+### New
+
+- **An answer to a call with the method `HEAD` keeps its `Content-Length`** in `headers`, so the size of a file in an object store can be read without fetching it.
+
 ## v0.2.3, 2026-12-31
 
 ### New
