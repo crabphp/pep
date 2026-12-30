@@ -173,16 +173,20 @@ final class Linux
         $a->ret();
 
         $a->label('linux.2');
-        // openat. Swap the two pairs DIRECT/LARGEFILE and DIRECTORY/NOFOLLOW.
-        $a->number(6, 0x3c000);
-        $a->op('&', 7, 1, 6);
-        $a->op('^', 1, 1, 7);
-        foreach ([0xc000 => '<<', 0x30000 => 'lsr'] as $mask => $shift) {
-            $a->number(6, $mask);
-            $a->op('&', 6, 7, 6);
-            $a->number(5, 2);
-            $a->op($shift, 6, 6, 5);
-            $a->op('|', 1, 1, 6);
+        // Translate x86 open flags. ARM has a different DIRECT bit, no
+        // LARGEFILE bit, and lower DIRECTORY and NOFOLLOW bits.
+        foreach ([0x4000 => [0x40000, '<<', 4], 0x8000 => [0, '', 0],
+                  0x10000 => [0x4000, 'lsr', 2], 0x20000 => [0x8000, 'lsr', 2]] as $from => [$to, $shift, $places]) {
+            $a->number(6, $from);
+            $a->op('&', 7, 1, 6);
+            $a->op('^', 1, 1, 7);
+            if ($to !== 0) {
+                $a->number(5, $places);
+                $a->op($shift, 7, 7, 5);
+                $a->number(6, $to);
+                $a->op('&', 7, 7, 6);
+                $a->op('|', 1, 1, 7);
+            }
         }
         $a->b('openat');
         foreach ([2 => 56, 21 => 48, 83 => 34, 84 => 35, 87 => 35, 89 => 78, 90 => 53] as $from => $to) {
