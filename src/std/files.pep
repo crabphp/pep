@@ -49,7 +49,14 @@ fn http.static(request: http.Request, folder: string): http.Response? {
     if file < 0 { return none }
     // fstat: what it is at 24, its size at 48 and when it changed at 88.
     let about = @scratch(144)
-    if @call(5, file, about, 0) < 0 || @and(@load(about + 24), 61440) != 32768 {
+    let mut known = -4
+    while known == -4 { known = @call(5, file, about, 0) }
+    if known < 0 {
+        // It is there, and Linux does not say what it is: that is not "no such file".
+        @call(3, file, 0, 0)
+        @stop(@place(@word("")), @word("http.static cannot read a file: Linux error {-known}."))
+    }
+    if @and(@load(about + 24), 61440) != 32768 {
         @call(3, file, 0, 0)
         return none
     }

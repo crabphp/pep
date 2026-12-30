@@ -62,3 +62,7 @@ Pep is a language, not a web framework. Routes, validation and sessions belong i
 - [Memory](docs/memory.md): how it works without a GC
 - [Architecture](docs/architecture.md): the compiler and the runtime
 - [Plan](docs/plan.md): what gets built, in which order
+
+## Licence
+
+[MIT](LICENSE).

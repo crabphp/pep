@@ -963,13 +963,17 @@ final class Generics
                 return false;
             }
         }
+        // What comes back says an `E` before the failures of the function itself do.
+        if ($wanted->result->isOpen() && !self::match($wanted->result, $actual->result, $types)) {
+            return false;
+        }
         $open = array_values(array_filter($wanted->fails, static fn(Type $one): bool => $one->isParameter));
         $last = $open === [] ? null : spl_object_id($open[count($open) - 1]);
         if ($last !== null && !isset($types[$last]) && !isset($types[-$last])) {
             self::matchFailures($wanted->fails, $actual->fails, $types, false);
         }
 
-        return $wanted->result->isOpen() ? self::match($wanted->result, $actual->result, $types) : true;
+        return true;
     }
 
     /**

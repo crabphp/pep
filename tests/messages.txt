@@ -3422,7 +3422,6 @@ print("after")
 3:7 `usage` does not come back, so this never gets a value. Write the call on a line of its own.
 5:9 `f` does not come back, so this never gets a value. Write the call on a line of its own.
 6:21 `async.start` needs a `fn(): T fails E`, and this is a `fn(): never`.
-Write: fn usage(): T fails E {
 7:21 A piece of work has to give something, as that is what is waited for, and this one can end without. Give `true` at its end when it only does something.
 9:1 This is never reached.
 ====

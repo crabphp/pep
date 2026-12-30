@@ -579,7 +579,8 @@ fn @float_rounded(value: float, digits: int): int {
         return @word(value)
     }
     if (whole + 1.0) / ten == value { whole += 1.0 }
-    if !(whole < 1e16) { return @word(value) }
+    // From 2^52 on a float has no half, and `whole + 0.5` would be `whole` again.
+    if !(whole < 4503599627370496.0) { return @word(value) }
     if value >= (whole + 0.5) / ten { whole += 1.0 }
     let number = whole.toInt()
     @set(32, number)

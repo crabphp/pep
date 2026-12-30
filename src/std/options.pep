@@ -60,7 +60,7 @@ fn @options_read<T>(args: list<string>, use: string, about: string): program.Opt
         let i = names.indexOf(if isNot { (if name.len == 6 { "-" } else { "--" }) + name.slice(5) } else { name }) ?? -1
         if i < 0 || (isNot && !fields[i][1].startsWith("b")) {
             if name == "--help" || name == "-h" {
-                help = true
+                if equals == none { help = true } else { problems.push("{name} takes no value.") }
                 continue
             }
             problems.push("There is no {name}." + @option_near(name, names))
