@@ -47,11 +47,20 @@ enum Target: string
             : ['PROGRAM' => 17592186044416, 'PROGRAM_END' => 17660905521152, 'SCRATCH' => 35184372088832, 'SCRATCH_END' => 35253091565568, 'ARENA_SIZE' => 68719476736];
     }
 
+    /** The image of the SQLite package for this target, in its folder. Refused here already when this compiler does not know it. */
+    public function sqlite(string $folder): string
+    {
+        [$path, $elf] = $this === self::Arm64 ? ["{$folder}/sqlite-arm64.bin", Arm64\Elf::class] : ["{$folder}/sqlite.bin", X86\Elf::class];
+        $elf::image($path);
+
+        return $path;
+    }
+
     /** @param list<Ir\Routine> $routines */
     public function image(array $routines, string $file, ?string $place = null, bool $checking = false, ?string $sqlite = null): string
     {
         return match ($this) {
-            self::Arm64 => Arm64\Elf::build((new Arm64\Generator($file, $place, $checking))->generate($routines)),
+            self::Arm64 => Arm64\Elf::build((new Arm64\Generator($file, $place, $checking))->generate($routines), $sqlite),
             self::X86 => X86\Elf::build((new X86\Generator($file, $place, $checking))->generate($routines), $sqlite),
         };
     }

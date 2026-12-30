@@ -50,7 +50,7 @@ final class Compiler
     /** Reads what the program is made of, so that this and other programs of this process and its copies need not. */
     public function prepare(): void
     {
-        Library::load(new Program($this->source, $this->file)->tokens(), $this->tests, $this->isBeside, false, $this->target ?? Target::chosen());
+        Library::load(new Program($this->source, $this->file, $this->target ?? Target::chosen())->tokens(), $this->tests, $this->isBeside, false, $this->target ?? Target::chosen());
     }
 
     /** The same program under other rules for memory or optimization, without reading it again. */
@@ -95,9 +95,6 @@ final class Compiler
         if ($optimize) {
             Optimize::all($routines);
         }
-        if ($sqlite !== null && $target === Target::Arm64) {
-            throw new \RuntimeException('The SQLite package works only on x86-64 so far, and this program is for ARM.');
-        }
 
         return $target->image($routines, $this->file, $place, $this->checking !== 0, $sqlite);
     }
@@ -136,7 +133,7 @@ final class Compiler
                 return $read;
             }
         }
-        $this->program = new Program($this->source, $this->file);
+        $this->program = new Program($this->source, $this->file, $this->target ?? Target::chosen());
         $script = $this->program->script();
 
         return $script === null ? [null, $this->program->problems] : $this->checked($script, $this->program->tokens());

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Pep\X86;
 
 use Pep\Layout;
+use Pep\NativeImage;
 
 /**
  * A program file for Linux: code that cannot be written, data that can only be
@@ -28,11 +29,9 @@ final class Elf
      */
     public static function image(string $sqlite): array
     {
-        // Only a plain file: a pipe in its place would be waited for.
-        $image = is_file($sqlite) ? @file_get_contents($sqlite, length: 1048576) : false;
         // The images this compiler knows, each with where what it writes begins: the VMA of `.rw` that native/build.sh
         // prints, less 0x20000000. An older one stays while projects have it; all speak ABI 2.
-        $known = [
+        return NativeImage::read($sqlite, [
             '07131f9ef35bb7e706d1d665b2094e03a2fe75a7dbd7af64c91902e62e2a1007' => 0x8c000, // package 0.3.0
             'a9a16e085a58ae3c0dd359f036dffea3486469eeabf15c241d5cf22d2c568fc0' => 0x8d000, // package 0.4.0
             'af4b799864792875bba7a8134741801cb728bea235bff0ce19b5199330ca64b1' => 0x8d000, // package 0.5.0
@@ -51,15 +50,7 @@ final class Elf
             'a1209525396b8937934f9e9a3b9c3893b0539cc181b5caa49dffecf96d8d5751' => 0x8e000, // package 0.19.0
             '7f9bfcdcebbf45a29e205db8fb66d842b5293c199f1b26f70dea6effd13f942b' => 0x8e000, // package 0.20.0
             '0950e61c39c5f1a693684a72bf66aa06e891c442a91ea8642d5cc5989f6f6ccc' => 0x8e000, // package 0.21.0
-        ];
-        $rw = $image === false ? null : $known[hash('sha256', $image)] ?? null;
-        if ($rw === null) {
-            throw new \RuntimeException($image === false
-                ? 'The package `sqlite` has no `native/sqlite.bin`. Install it again: pep install'
-                : 'This compiler does not know the `native/sqlite.bin` of the package `sqlite`: its SHA-256 is none of those it was built with, so the file is damaged or of a version made after this Pep. Install the package again, or use a newer Pep.');
-        }
-
-        return [$image, $rw];
+        ]);
     }
 
     public static function build(Assembler $assembler, ?string $sqlite = null): string

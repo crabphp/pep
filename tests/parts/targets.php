@@ -38,6 +38,22 @@ $file = files(['a.pep' => "let one = program.run(\"true\")?\nlet two = program.s
 [$output, $errors, $status] = execute([$pep, 'build', '--target', 'arm64', $file]);
 same('program.start for ARM', ['', "{$file}:2:11  `program.start` works only on x86-64 so far, and this program is for ARM. `program.run`, which waits for the other program, works on both.\n", 1], [$output, $errors, $status]);
 
+// The SQLite package has an image for each target. Its own tests/arm.py builds and runs a program with it.
+$folder = files(['other' => '']);
+$image = static function (Target $target) use ($folder): string {
+    try {
+        return $target->sqlite($folder);
+    } catch (RuntimeException $problem) {
+        return $problem->getMessage();
+    }
+};
+same('no image at all', 'The package `sqlite` has no `native/sqlite-arm64.bin`. Install it again: pep install', $image(Target::Arm64));
+file_put_contents("{$folder}/sqlite.bin", 'x86');
+same('a version from before ARM', 'This program is for ARM, and this version of the package `sqlite` works only on x86-64: it has no `native/sqlite-arm64.bin`. Take one from v0.22.0 on with `pep add`.', $image(Target::Arm64));
+file_put_contents("{$folder}/sqlite-arm64.bin", 'arm');
+same('another image for x86-64', true, str_starts_with($image(Target::X86), 'This compiler does not know the `native/sqlite.bin`'));
+same('another image for arm64', true, str_starts_with($image(Target::Arm64), 'This compiler does not know the `native/sqlite-arm64.bin`'));
+
 // Both conditional branches just out of range, with a function value and
 // embedded address after them. All three fixups must include the added bytes.
 $a = new Assembler();
