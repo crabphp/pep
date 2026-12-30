@@ -136,3 +136,30 @@ unit's `openat2` and ptrace failures do not apply to this result. The complete
 main suite was also attempted locally with seed 21909, but its random-memory
 workers exceeded the 580 second limit under the overloaded host. The targeted
 ARM-portable parts above completed independently.
+
+## Review guide
+
+Review the IR-to-target boundary in `src/Target.php`, then the AArch64
+assembler, register file, generator, ELF writer and Linux adapters under
+`src/Arm64`. Check stack alignment at every call and task switch, checked
+division and shifts, float conversion edge cases, literal and branch ranges,
+and the acquire/release paths in `src/Arm64/Routines.php`. The highest risks
+are syscall argument and structure translations, signal frames, weak memory
+ordering, and optional crypto instructions. Compare x86 images with
+`tests/x86.sh main files` before accepting any shared-runtime change.
+
+The ARM branch is merged with current `main` at `34e24fc`. The x86 comparison
+still reports 31 identical images. The full local main suite hit the 580-second
+limit in random-memory on this overloaded host, so its final all-parts status
+needs a quieter machine.
+
+Burrow built for AArch64 and its `check`, `data`, `people`, `running` and
+`sound` suites ran on Ampere. The `beyond` suite passed history, search, bin,
+counting, webhooks, agents and killed-server checks. Its `own` subtest could
+not create a commit because the temporary Git repository contained no files.
+
+The v0.20.0 SQLite package's complete check reached `findings2` and failed at
+the permission-recovery write with `attempt to write a readonly database`.
+Its dedicated 50-SIGKILL WAL test passed on Ampere, retaining every committed
+acknowledgment and leaving an intact database. This read-only reopening case
+still needs a native ARM fix before the package can be called complete.
