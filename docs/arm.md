@@ -166,11 +166,11 @@ therefore keeps working when `openat2` is unavailable. A source check in
 whose number has no ARM translation, with its file and line. The compiler also
 rejects a known unsupported literal call while generating an ARM image.
 
-Pep still reserves 64 GiB at each of `2^44` and `2^45`. That needs a Linux
-address space with at least 47 address bits. A 39-bit or 42-bit ARM kernel
-currently stops at startup with `There is not enough memory.`. Moving these
-regions lower and shrinking the per-task address ranges needs a layout change
-that is left for the next ARM branch.
+ARM builds now place the two 64 GiB runtime arenas at `2^36` and `2^37`, so a
+39-bit kernel has room for them. A local `qemu-aarch64-static -R 0x8000000000`
+run of `examples/fib.pep` completed with the expected output. The 4 KiB ARM
+machine run also built and ran the same program. x86 keeps its original
+addresses and bytes.
 
 Burrow built for AArch64 and its `check`, `data`, `people`, `running` and
 `sound` suites ran on Ampere. The `beyond` suite passed history, search, bin,
@@ -188,3 +188,11 @@ server, a unit with `RestrictSUIDSGID=yes` ran `tests/faults.py` to completion,
 including all 26 `walked` cases with `openat2` refused. The static walker found
 the same files through the openat/readlinkat fallback, and no fault position
 failed. The local x86 comparison remains 31 identical images.
+
+Ordinary loads and stores no longer carry ARM barriers. Shared-memory paths
+use separate IR operations with acquire and release barriers, while x86 maps
+those operations to its existing instructions. On Ampere, three-run medians
+for the benchmark were `requests` Pep 179 ms versus PHP 322 ms and `words`
+Pep 213 ms versus PHP 165 ms. The previous ARM `requests` result was about
+487 ms, so this removes most of the barrier overhead. The shared part passed
+44 checks on seed 21908 on the same machine.
