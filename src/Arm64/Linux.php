@@ -244,7 +244,7 @@ final class Linux
         $a->memory('strw', 2, 6, 56);
         $a->memory('ldr', 1, 6, 56);
         $a->memory('str', 1, 6, 64);
-        foreach ([64, 72, 80, 88, 96, 104] as $offset) {
+        foreach ([104, 96, 88, 80, 72, 64] as $offset) {
             $a->memory('ldr', 1, 6, $offset);
             $a->memory('str', 1, 6, $offset + 8);
         }
