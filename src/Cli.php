@@ -11,7 +11,7 @@ final class Cli
         pep test <file>              run its tests
         pep test [folder]            run the tests of every file below it
         pep test --side-by-side      the same with files at the same time
-        pep build <file> [-o <out>]  write a program Linux can run without Pep
+        pep build [--target arm64|x86-64] <file> [-o <out>]  write a program Linux can run without Pep
         pep check <file> [--json]    look for mistakes only
         pep guide                    the whole language, on one page
         pep guide <word>             what is about that, such as mysql, http.text or defer
@@ -105,6 +105,11 @@ final class Cli
     /** @param list<string> $arguments */
     private function build(array $arguments): int
     {
+        $target = null;
+        if (($arguments[0] ?? null) === '--target') {
+            $target = Target::chosen($arguments[1] ?? '');
+            $arguments = array_slice($arguments, 2);
+        }
         $file = $arguments[0] ?? null;
         $given = count($arguments) === 3 && $arguments[1] === '-o' && $arguments[2] !== '' ? $arguments[2] : null;
         if ($file === null || (count($arguments) !== 1 && $given === null)) {
@@ -120,7 +125,7 @@ final class Cli
         if (is_dir($output)) {
             throw new \RuntimeException("{$output} is a directory. Name a file with -o.");
         }
-        $compiler = Compiler::ofFile($file);
+        $compiler = Compiler::ofFile($file, target: $target);
         $program = $compiler->compile();
         if (is_array($program)) {
             return $this->report($file, $program);

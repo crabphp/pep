@@ -1,0 +1,387 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Pep\Arm64;
+
+use Pep\Ir;
+use Pep\Layout;
+use Pep\Position;
+use Pep\Runtime;
+use Pep\Type;
+
+/** x0..x8 are free between steps. x28 points to the runtime words even inside signal handlers. */
+final class Generator
+{
+    private Assembler $a;
+    private Ir\Routine $routine;
+    private array $registers;
+    private array $constants;
+    private array $places;
+    private array $saved;
+    private int $size;
+    private int $outgoing;
+    private array $stops = [];
+    private array $used = [];
+
+    public function __construct(private string $file, private ?string $place, private bool $checking) {}
+
+    public function generate(array $routines): Assembler
+    {
+        $a = $this->a = new Assembler();
+        $names = array_column($routines, 'name');
+        $a->number(28, Layout::WORDS);
+        $a->add(0, 31, 0);
+        $a->memory('str', 0, 28, 72);
+        if ($this->place !== null) {
+            $a->number(0, -100);
+            $a->text(1, $this->place . "\0");
+            $a->number(2, 0);
+            $a->syscall(35); // unlinkat
+            $a->number(0, 2);
+            $a->text(1, pack('P', 0));
+            $a->number(2, 0);
+            $a->number(3, 8);
+            $a->syscall(135); // rt_sigprocmask
+        }
+        $a->number(0, Layout::STACK_TOP);
+        $a->add(31, 0, 0);
+        $a->number(0, Layout::STACK_LIMIT);
+        $a->memory('str', 0, 28, 47 * 8);
+        if (in_array('@start', $names, true)) {
+            $a->call('fn @start');
+        }
+        $a->call('fn ' . $routines[0]->name);
+        $a->call('@flush');
+        if (in_array('@report', $names, true)) {
+            $a->call('fn @report');
+        }
+        $a->number(0, 0);
+        $a->b('exit');
+        foreach ($routines as $routine) {
+            $this->routine($routine);
+        }
+        foreach ($this->stops as $label => $text) {
+            $a->label($label);
+            $a->text(1, $text);
+            $a->number(2, strlen($text));
+            $a->b('stop');
+        }
+        Routines::write($a, $this->used, $names);
+        return $a;
+    }
+
+    private function routine(Ir\Routine $routine): void
+    {
+        $this->routine = $routine;
+        $a = $this->a;
+        $this->constants = $written = [];
+        $this->outgoing = 0;
+        foreach ($routine->blocks as $block) {
+            foreach ($block->steps as $step) {
+                if ($step instanceof Ir\Call || $step instanceof Ir\CallValue) {
+                    $this->outgoing = max($this->outgoing, count($step->arguments) - 8);
+                }
+                if (($id = $step->writes()) !== null) {
+                    if ($step instanceof Ir\Constant && !isset($written[$id])) {
+                        $this->constants[$id] = $step->value;
+                    } else {
+                        unset($this->constants[$id]);
+                    }
+                    $written[$id] = true;
+                }
+            }
+        }
+        [$this->registers, , $this->places, $count] = Registers::assign($routine, $this->constants,
+            static fn(Ir\Step $s): bool => $s instanceof Ir\Call || $s instanceof Ir\CallValue
+                || $s instanceof Ir\PrintValue || $s instanceof Ir\Release || $s instanceof Ir\BuildOwned || $s instanceof Ir\Duplicate);
+        $this->saved = [...array_intersect(Registers::KEPT, $this->registers), 30];
+        $this->size = ($this->outgoing + $count + count($this->saved) + 1 & ~1) * 8;
+        $a->label("fn $routine->name");
+        $a->add(29, 31, -$this->size);
+        $runtime = $this->runtime();
+        if (!$runtime || Runtime::goesDeep($routine->name) || $this->size > 8192) {
+            $a->memory('ldr', 25, 28, 47 * 8);
+            if ($runtime) {
+                $a->add(25, 25, -49152);
+            }
+            $a->cmp(29, 25);
+            $a->b($this->stop($runtime ? 'A value is nested too deeply.' : 'Too many calls inside each other.', $runtime ? null : $routine->position), 'lo');
+        }
+        $a->add(31, 29, 0);
+        foreach ($this->saved as $i => $r) {
+            $a->memory('str', $r, 31, $this->size - 8 * ($i + 1));
+        }
+        for ($i = 0; $i < $routine->parameters; $i++) {
+            if ($i >= 8) {
+                $a->memory('ldr', 0, 31, $this->size + 8 * ($i - 8));
+            }
+            $this->save($i, $i < 8 ? $i : 0);
+        }
+        if ($routine->itself !== null) {
+            $this->save($routine->itself, 8);
+        }
+        foreach ($routine->blocks as $i => $block) {
+            $a->label($this->block($block));
+            foreach ($block->steps as $step) {
+                $this->step($step);
+            }
+            $this->ending($block->ending, $routine->blocks[$i + 1] ?? null);
+        }
+    }
+
+    private function block(Ir\Block $block): string
+    {
+        return "{$this->routine->name} $block->number";
+    }
+
+    private function at(int $id): int
+    {
+        return ($this->outgoing + $this->places[$id]) * 8;
+    }
+
+    private function read(int $id, int $r = 0): void
+    {
+        if (isset($this->constants[$id])) {
+            $this->a->number($r, $this->constants[$id]);
+        } elseif (isset($this->registers[$id])) {
+            $this->a->mov($r, $this->registers[$id]);
+        } else {
+            $this->a->memory('ldr', $r, 31, $this->at($id));
+        }
+    }
+
+    private function save(int $id, int $r = 0): void
+    {
+        if (isset($this->registers[$id])) {
+            $this->a->mov($this->registers[$id], $r);
+        } else {
+            $this->a->memory('str', $r, 31, $this->at($id));
+        }
+    }
+
+    private function ending(Ir\Ending $s, ?Ir\Block $next): void
+    {
+        $a = $this->a;
+        if ($s instanceof Ir\ReturnValue) {
+            if ($s->value !== null) {
+                $this->read($s->value);
+            }
+            foreach ($this->saved as $i => $r) {
+                $a->memory('ldr', $r, 31, $this->size - 8 * ($i + 1));
+            }
+            $a->add(31, 31, $this->size);
+            $a->ret();
+            return;
+        }
+        if ($s instanceof Ir\Over) {
+            return;
+        }
+        if ($s instanceof Ir\Stop) {
+            $this->read($s->text, 1);
+            $a->text(0, self::string($this->where($s->position)));
+            $a->b('@stop');
+            return;
+        }
+        if ($s instanceof Ir\Jump) {
+            $target = $s->target;
+        } else {
+            if ($s instanceof Ir\Branch) {
+                $this->read($s->condition);
+                $a->cmp(0);
+                $cc = 'ne';
+            } else {
+                $cc = $this->compare($s);
+            }
+            $a->b($this->block($s->then), $cc);
+            $target = $s->else;
+        }
+        if ($target !== $next) {
+            $a->b($this->block($target));
+        }
+    }
+
+    private function step(Ir\Step $s): void
+    {
+        $a = $this->a;
+        if ($s instanceof Ir\Constant) {
+            if (isset($this->constants[$s->result])) {
+                return;
+            }
+            $a->number(0, $s->value);
+        } elseif ($s instanceof Ir\Copy) {
+            $this->read($s->value);
+        } elseif ($s instanceof Ir\Calculate) {
+            $this->calculate($s);
+        } elseif ($s instanceof Ir\Compare) {
+            $a->set(0, $this->compare($s));
+        } elseif ($s instanceof Ir\ToInt) {
+            $this->read($s->value);
+            $a->word(0x9e670000); // fmov d0,x0
+            foreach ([0xc3e0 => 'lt', 0x43e0 => 'ge'] as $bits => $cc) {
+                $a->number(1, $bits << 48);
+                $a->word(0x9e670021);
+                $a->word(0x1e612000); // fcmp d0,d1. Unordered sets V and thus satisfies lt.
+                $a->b($this->stop('This float does not fit in an int.', $s->position), $cc);
+            }
+            $a->word(0x9e780000); // fcvtzs
+        } elseif ($s instanceof Ir\PrintValue) {
+            $this->read($s->value);
+            $this->used[$label = 'print.' . $s->type->name] = true;
+            $a->call($label);
+        } elseif ($s instanceof Ir\Call || $s instanceof Ir\CallValue) {
+            foreach ($s->arguments as $i => $id) {
+                $this->read($id, min(8, $i));
+                if ($i >= 8) {
+                    $a->memory('str', 8, 31, ($i - 8) * 8);
+                }
+            }
+            if ($s instanceof Ir\CallValue) {
+                $this->read($s->function, 8);
+                if ($s->isWord) {
+                    $a->memory('ldr', 16, 8);
+                }
+                $a->word(0xd63f0000 | ($s->isWord ? 16 : 8) << 5);
+            } elseif (isset(Runtime::RAW[$s->function])) {
+                $this->raw($s);
+            } else {
+                $a->call("fn $s->function");
+            }
+        } elseif ($s instanceof Ir\StaticText) {
+            $a->text(0, self::string($s->text));
+        } elseif ($s instanceof Ir\FunctionAddress) {
+            $a->function(0, "fn $s->function", $s->isWord);
+        } else {
+            throw new \LogicException($s::class);
+        }
+        if ($s->writes() !== null) {
+            $this->save($s->writes());
+        }
+    }
+
+    private function runtime(): bool
+    {
+        return str_starts_with($this->routine->name, '@');
+    }
+
+    private function compare(Ir\Compare|Ir\BranchCompare $s): string
+    {
+        $this->read($s->left);
+        $this->read($s->right, 1);
+        $float = $this->routine->types[$s->left] === Type::float();
+        if ($float) {
+            $this->floatPair();
+            $this->a->word(0x1e612000);
+        } else {
+            $this->a->cmp(0, 1);
+        }
+        return match ($s->comparison->value) {
+            '==' => 'eq', '!=' => 'ne', '>' => 'gt', '>=' => 'ge',
+            '<' => $float ? 'mi' : 'lt', '<=' => $float ? 'ls' : 'le',
+        };
+    }
+
+    private function floatPair(): void
+    {
+        $this->a->word(0x9e670000); // fmov d0,x0
+        $this->a->word(0x9e670021); // fmov d1,x1
+    }
+
+    private function calculate(Ir\Calculate $s): void
+    {
+        $this->read($s->left);
+        $this->read($s->right, 1);
+        $op = $s->operator->value;
+        $a = $this->a;
+        $overflow = 'This result does not fit in an int.';
+        if ($this->routine->types[$s->result] === Type::float()) {
+            if ($op === '/') {
+                $a->op('adds', 31, 1, 1);
+                $a->b($this->stop('Division by zero.', $s->position), 'eq');
+            }
+            $this->floatPair();
+            $a->op("f$op", 0, 0, 1);
+            $a->word(0x9e660000);
+            return;
+        }
+        $checked = !$s->unchecked && !$this->runtime();
+        if ($op === '/' || $op === '%') {
+            $a->cmp(1);
+            $a->b($this->stop('Division by zero.', $s->position), 'eq');
+            if ($op === '/') {
+                $a->test(1, -1);
+                $a->word(0xfa4003e0); // ccmp xzr,x0,#0,eq (subtract from zero)
+                $a->b($this->stop($overflow, $s->position), 'vs');
+                $a->op('/', 0, 0, 1);
+            } else {
+                $a->op('/', 2, 0, 1);
+                $a->word(0x9b018040); // msub x0,x2,x1,x0
+            }
+        } elseif ($checked && ($op === '+' || $op === '-')) {
+            $a->op($op === '+' ? 'adds' : 'subs', 0, 0, 1);
+            $a->b($this->stop($overflow, $s->position), 'vs');
+        } elseif ($checked && $op === '*') {
+            $a->op('smulh', 2, 0, 1);
+            $a->op('*', 0, 0, 1);
+            $a->word(0xeb80fc5f); // cmp x2,x0,asr #63
+            $a->b($this->stop($overflow, $s->position), 'ne');
+        } else {
+            if ($checked && ($op === '<<' || $op === '>>')) {
+                $a->test(1, 63);
+                $a->b($this->stop('A shift goes from 0 to 63 places.', $s->position), 'hi');
+            }
+            $a->op($op, 0, 0, 1);
+        }
+    }
+
+    private function raw(Ir\Call $s): void
+    {
+        $a = $this->a;
+        switch ($s->function) {
+            case '@get':
+            case '@set':
+                $a->word(0x8b000f82); // add x2,x28,x0,lsl #3
+                $s->function === '@get' ? $a->memory('ldr', 0, 2) : $a->memory('str', 1, 2);
+                return;
+            case '@float_of':
+                $a->word(0x9e620000); // scvtf d0,x0
+                break;
+            case '@float_abs':
+            case '@float_negate':
+            case '@float_sqrt':
+            case '@float_round':
+            case '@float_floor':
+            case '@float_ceil':
+                $a->word(0x9e670000);
+                $a->word(match ($s->function) {
+                    '@float_abs' => 0x1e60c000, '@float_negate' => 0x1e614000, '@float_sqrt' => 0x1e61c000,
+                    '@float_round' => 0x1e664000, '@float_floor' => 0x1e654000, '@float_ceil' => 0x1e64c000,
+                });
+                break;
+            default:
+                throw new \LogicException($s->function);
+        }
+        $a->word(0x9e660000);
+    }
+
+    private static function string(string $text): string
+    {
+        return pack('PP', 0, strlen($text)) . $text;
+    }
+
+    private function where(Position $p): string
+    {
+        if ($p->file !== null && $p->isLibrary) {
+            return "$p->file:$p->line  ";
+        }
+        $file = $p->file ?? $this->file;
+        return $this->runtime() ? "runtime.pep:$p->line  " : "$file:$p->line:$p->column  ";
+    }
+
+    private function stop(string $message, ?Position $p = null): string
+    {
+        $label = $this->a->unique();
+        $this->stops[$label] = ($p ? $this->where($p) : "$this->file  ") . "$message\n";
+        return $label;
+    }
+}

@@ -1,0 +1,47 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Pep\Arm64;
+
+use Pep\Layout;
+
+/**
+ * A program file for Linux: code that cannot be written, data that can only be
+ * read, and memory that cannot be run.
+ */
+final class Elf
+{
+    private const int BASE = 0x400000;
+    private const int PAGE = 65536;
+    private const int HEADERS = 64 + 4 * 56;
+
+    private const int EXECUTE = 1;
+    private const int WRITE = 2;
+    private const int READ = 4;
+
+    public static function build(Assembler $assembler): string
+    {
+        [$code, $data] = $assembler->link(self::BASE + self::HEADERS, self::PAGE);
+        $codeEnd = self::HEADERS + strlen($code);
+        // Linux loads whole pages, so the data is in the file right after the code but in the next page in memory.
+        $dataAddress = self::BASE + $codeEnd + self::PAGE;
+        if ($dataAddress + strlen($data) > Layout::MEMORY) {
+            throw new \RuntimeException('This program is too large for this version of Pep.');
+        }
+
+        $header = "\x7FELF" . pack('C5x7', 2, 1, 1, 0, 0)
+            . pack('vvVPPPVvvvvvv', 2, 183, 1, self::BASE + self::HEADERS, 64, 0, 0, 64, 56, 4, 0, 0, 0);
+        $segments = self::segment(1, self::READ | self::EXECUTE, 0, self::BASE, $codeEnd, $codeEnd)
+            . self::segment($data === '' ? 0 : 1, self::READ, $codeEnd, $dataAddress, strlen($data), strlen($data))
+            . self::segment(1, self::READ | self::WRITE, 0, Layout::MEMORY, 0, Layout::SIZE)
+            . self::segment(0x6474E551, self::READ | self::WRITE, 0, 0, 0, 0); // the stack cannot be run either
+
+        return $header . $segments . $code . $data;
+    }
+
+    private static function segment(int $type, int $flags, int $offset, int $address, int $fileSize, int $memorySize): string
+    {
+        return pack('VVPPPPPP', $type, $flags, $offset, $address, $address, $fileSize, $memorySize, self::PAGE);
+    }
+}
