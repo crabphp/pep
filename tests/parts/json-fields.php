@@ -351,3 +351,18 @@ modes('fields that can be left out', $source, <<<'TEXT'
     [null,null]
 
     TEXT);
+
+// The bytes below a space, each as json_encode of PHP writes it: the short form where JSON has one.
+$all = '';
+for ($byte = 1; $byte < 32; $byte++) {
+    $all .= chr($byte);
+}
+same('the short forms of JSON', [json_encode($all, JSON_THROW_ON_ERROR) . "\ntrue\n", '', 0], program(<<<'PEP'
+    let mut bytes: list<int> = []
+    for byte in 1..32 { bytes.push(byte) }
+    let text = bytes.fromBytes()
+    let written = json.write(text)
+    print(written)
+    let back: string = json.read(written)?
+    print(back == text)
+    PEP));
