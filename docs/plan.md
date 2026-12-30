@@ -22,6 +22,36 @@ v0.1 is done when:
 
 An agent that had only `pep guide` solved ten such tasks on 2026-12-25, with 78 lines of messages on the way, and wrote down where it stumbled. What it stumbled over is gone or has a better message, and its first attempts are among the [tests](../tests/messages.txt). To be repeated with an agent that has not seen them.
 
+## v0.2: a language a real service can run on
+
+Decided by the owner on 2026-12-30. Licence: [MIT](../LICENSE).
+
+**What is in it**
+
+1. `let mut` (done).
+2. The reliability work: review rounds on the compiler, the memory, the files and the server, each fix with a test.
+3. The SQLite package, with its door in the compiler. It goes into `main` when a review round on it is clean and the owner says so.
+4. Linux on ARM (aarch64), if it is ready in time. Else it is v0.3.
+5. Three features, each small and in the style of the library: guide first, then code, each with tests and a review of its own.
+   - **A program beside this one:** start it, read its output while it runs, send it a signal, wait with a limit, and no child left behind.
+   - **A time limit for a piece of work:** `async.wait` with seconds, and a way to end the piece so that everything it holds is given back. If ending a piece is not safe with Pep's memory, only the limit for waiting comes, and the guide says why.
+   - **Time zones** from the zone files of the system: the offset of a zone at a moment and the moment of a local time, with the doubled and the missing hour told clearly.
+
+After these three, no new features: only fixes.
+
+**What a release needs**
+
+- `pep --version`, and the version in the built reference
+- `CHANGELOG.md` from v0.1 to v0.2, with what a program has to change
+- a tag, and a way to install a certain version from GitHub
+
+**v0.2 is done when all four hold**
+
+- two review rounds in a row without a serious finding on `main`;
+- a clean round for SQLite, with its kill tests;
+- the whole suite on a real ARM machine, if ARM is in;
+- Burrow and the CrabPep shop have run on it for a week without a crash or lost data.
+
 ## The goal: the fastest language for the web
 
 Simple code, written by a normal developer or an agent, answers requests faster than the same simple code in other languages. To know early whether that can work, a web server, JSON, tasks that wait and MySQL came before the rest of v0.1. **The [comparison](../bench/web/README.md) says it can**, also with a query in each request.
@@ -33,8 +63,8 @@ The language has caught up with its server. Two applications with their tests, [
 Decided by the owner on 2026-12-29. Whoever works on Pep, a person or an AI, goes by this.
 
 - **Order:** first correctness and stability, then a real service in production as a trial, then v1.0.
-- **Platform:** Linux servers only, as web apps run there. macOS maybe, after Pep is stable. Windows: no.
-- **Databases:** MySQL now. SQLite or PostgreSQL maybe later.
+- **Platform:** Linux servers only, as web apps run there: x86-64, and ARM with v0.2 or v0.3. macOS maybe, after Pep is stable. Windows: no.
+- **Databases:** MySQL now. SQLite as a package with v0.2. PostgreSQL maybe later.
 - **HTTPS in the server: not planned**, and neither are HTTP/2 and compression. A reverse proxy such as Caddy always stands in front. Calls to other services over HTTPS stay as they are.
 - **Tools for developers** (a formatter, an installer, editor support): not now, since AI writes the code. What helps an AI counts instead: clear messages with what to write, a complete guide and reference, `check --json`.
 - **The compiler rewritten in Pep:** wanted, but only once the language is stable.
@@ -42,7 +72,7 @@ Decided by the owner on 2026-12-29. Whoever works on Pep, a person or an AI, goe
 ## Later
 
 1. The compiler rewritten in Pep, once the language is stable
-2. macOS, SQLite or PostgreSQL, maybe
+2. macOS or PostgreSQL, maybe
 
 The web framework is a separate project.
 
