@@ -189,7 +189,13 @@ fn file.rename(from: string, to: string) fails file.Problem {
     }
 }
 
-fn file.exists(path: string): bool { @file_call(21, path, 0, 0) == 0 }
+fn file.exists(path: string): bool {
+    // The path with its 0 goes back: a function that gives no value in memory has no mark of its own.
+    let mark = @get(0)
+    let isThere = @file_call(21, path, 0, 0) == 0
+    @set(0, mark)
+    isThere
+}
 
 // Whether there is a folder, or a link to one.
 fn file.isFolder(path: string): bool { @file_kind(4, path) == 4 }
@@ -235,8 +241,11 @@ fn @file_mode(mode: string): int {
 
 // What Linux says it is, with stat (4) or, for a link itself, lstat (6): 4 is a folder, 8 a file and 10 a link. 0 when nothing is there.
 fn @file_kind(call: int, path: string): int {
+    let mark = @get(0)
     let about = @scratch(144)
-    if @file_call(call, path, about, 0) == 0 { @load_byte(about + 25) / 16 } else { 0 }
+    let kind = if @file_call(call, path, about, 0) == 0 { @load_byte(about + 25) / 16 } else { 0 }
+    @set(0, mark)
+    kind
 }
 
 // The names in a directory, in order.
