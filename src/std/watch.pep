@@ -73,7 +73,7 @@ fn @http_watch(listener: int, handle: int, settings: http.Settings, first: int) 
     }
     // What the script does after http.serve is up to the version that serves last.
     if @load(memory + 544) == 1 {
-        @flush() // JOIN: @shared_part_with()
+        @flush() // PROCESSES: @processes_end() // JOIN: @shared_part_with()
         @call(231, @load(memory + 552), 0, 0)
     }
 }
@@ -148,7 +148,7 @@ fn @http_after_end(listener: int, handle: int, settings: http.Settings, memory: 
     }
 }
 
-// The new version serves, so the old one can go.
+// The new version serves, so the old one can go, with what its script has started: the new script has its own, and what stands behind http.serve never runs here.
 fn @http_change_over(memory: int, limit: int) {
     let old = @load(memory + 512)
     @store(memory + 512, @load(memory + 520))
@@ -157,7 +157,7 @@ fn @http_change_over(memory: int, limit: int) {
     if @load(memory + 528) == 1 { return }
     if @load(memory + 544) == 1 { @call(62, old, 10, 0) } else {
         @http_tell_workers(memory, 10)
-        @store(memory + 536, @http_seconds(memory) + limit + 3)
+        @store(memory + 536, @http_seconds(memory) + limit + 3) // PROCESSES: @processes_end()
     }
     @store(memory + 544, 1)
 }

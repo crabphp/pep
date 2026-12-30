@@ -32,6 +32,12 @@ fn @run_name(command: string): string {
     command
 }
 
+// And what a test gives to every script.
+fn @run_env(command: string, env: map<string, string>): map<string, string> {
+    // TEST: if command == "/proc/self/exe" { return @test_env(env) }
+    env
+}
+
 // Why these arguments, or this environment, cannot be given to a program, or "".
 fn @run_refused(places: int, given: int, around: int): string {
     if given == 0 || @load(places) == 0 { return "there is a byte 0 in its name or an argument, where Linux would end it" }
@@ -239,7 +245,7 @@ fn @memory_file(from: int, length: int): int {
 fn @run(files: list<string>, name: string, arguments: list<string>, input: string, env: map<string, string>, limit: int, seconds: int): program.Result fails program.Problem {
     let places = @run_places(files)
     let given = @run_arguments([@run_name(name)] + arguments)
-    let around = @run_environment(env)
+    let around = @run_environment(@run_env(name, env))
     let refused = @run_refused(places, given, around)
     if refused != "" { fail program.Problem { command: name, problem: refused } }
     // From here on files, a process and memory are open that only the end of this function gives back, so nothing in between may run out of memory.
@@ -303,6 +309,10 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
 // Gives its number once it runs, or below 0 why it does not. Whoever calls it has asked for the memory before: see @room.
 fn @run_spawn(places: int, count: int, given: int, around: int, input: int, output: int, errors: int): int {
     let files = @scratch(32)
+    // rt_sigaction for CHLD. Whoever started this program may have ignored it, and that is handed on: then Linux forgets the status of each that ends, and gives its number
+    // to the next one, which would get the signals that are meant for this.
+    @fill(files, 0, 32)
+    @syscall(13, 17, files, 0, 8, 0, 0)
     @store(files, input)
     @store(files + 8, output)
     @store(files + 16, errors)

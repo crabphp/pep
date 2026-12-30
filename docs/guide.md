@@ -30,7 +30,7 @@ print(2 > 1)         // -> true
 - [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.asText`, `csv.Invalid`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.code`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
-- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.processId`, `program.input`, `program.line`, `program.warn`, `program.exit`; [stopping](#a-script-that-runs-until-it-is-told-to-stop): `program.stopping`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`; [that run beside this one](#a-program-that-runs-beside-this-one): `program.start`, `program.lineOf`, `program.output`, `program.errors`, `program.signal`, `program.wait`, `program.stop`, `program.kill`, `program.Process`
+- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.processId`, `program.input`, `program.line`, `program.warn`, `program.exit`; [stopping](#a-script-that-runs-until-it-is-told-to-stop): `program.stopping`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`; [that run beside this one](#a-program-that-runs-beside-this-one): `program.start`, `program.nextLine`, `program.output`, `program.errors`, `program.signal`, `program.wait`, `program.stop`, `program.kill`, `program.Process`
 - [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`; [strict](#names-that-nobody-knows): `json.Mode`; [parts as they are](#parts-that-stay-as-they-are): `json.Raw`, `json.rawOf`
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.headers`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
@@ -1744,12 +1744,12 @@ let missing = program.run("no-such-program") catch {
 
 ### A program that runs beside this one
 
-`program.start(command, arguments, env, input)` starts another program and goes on, while [`program.run`](#other-programs) waits for its end. `program.lineOf` waits for its next line, and `program.wait` for its end:
+`program.start(command, arguments, env, input)` starts another program and goes on, while [`program.run`](#other-programs) waits for its end. `program.nextLine` waits for its next line, and `program.wait` for its end:
 
 ```pep
 let build = program.start("sh", ["-c", "echo compiling; sleep 0.1; echo a warning >&2; sleep 0.1; echo done; exit 3"])?
 while true {
-    let line = program.lineOf(build)? ?? break
+    let line = program.nextLine(build)? ?? break
     print("build: {line}")                        // -> build: compiling build: a warning build: done
 }
 print(program.wait(build)?.status)                // -> 3
@@ -1759,21 +1759,21 @@ One that has no end of its own is told to stop:
 
 ```pep
 let worker = program.start("sh", ["-c", "echo ready; exec sleep 100"])?
-print(program.lineOf(worker, 10)? ?? "nothing")   // -> ready
+print(program.nextLine(worker, 10)? ?? "nothing") // -> ready
 let result = program.wait(worker, 1) catch { _ -> program.stop(worker) }
 print(result.status)                              // -> 143
 ```
 
 - `program.start` gives a `program.Process`, whose `id` is its number in Linux and whose `command` is what was started. It fails with `program.Problem` when the program cannot be started. There is no shell, and a name is looked for in `PATH`, as for `program.run`.
-- `program.lineOf(process)` waits for the next whole line of its output or of its errors, whichever comes first, and gives it without its end. After the last one it gives `none`. Lines of both that come at the same moment may change places.
-- `program.output(process)` gives what is there of its output, without waiting: `""` when nothing is, and also a part of a line. `program.errors(process)` is the same for what it wrote to standard error. Each piece is given once, by one of these three.
+- `program.nextLine(process)` waits for the next whole line of its output or of its errors, whichever comes first, and gives it without its end. After the last one it gives `none`. Lines of both that come at the same moment may change places.
+- `program.output(process)` gives what is there of its output, without waiting: `""` when nothing is, and also a part of a line. `program.errors(process)` is the same for what it wrote to standard error. Each piece is given once, by one of these three. So it is only what is new, and not all so far as [`test.output`](#testing-a-command) gives it.
 - `program.wait(process)` waits until it is over and gives its [`program.Result`](#other-programs), with the `output` and the `errors` that nobody has read before.
-- **A limit in seconds** is the second value of `program.lineOf` and `program.wait`. After it they fail with `program.Problem`, and the program runs on. With 0 they only look: `program.wait(worker, 0) catch { _ -> continue }`. In a server and between pieces of work a limit can come up to two seconds late.
+- **A limit in seconds** is the second value of `program.nextLine` and `program.wait`. After it they fail with `program.Problem`, and the program runs on. With 0 they only look: `program.wait(worker, 0) catch { _ -> continue }`. In a server and between pieces of work a limit can come up to two seconds late.
 - `program.stop(process)` sends a TERM signal, and a KILL signal when it still runs after 10 seconds, or as many as the second value says. `program.kill(process)` sends KILL at once, which ends it in the middle of whatever it does. Both wait for the end and give the `program.Result`. The status is 143 after TERM and 137 after KILL, unless the program has caught TERM and ended by itself.
-- `program.wait`, `program.stop` and `program.kill` give the same result again when they are called again. This holds for the last 1000 programs that are over, and for 100 MB of what they wrote, so one that starts others for years does not grow.
+- `program.wait`, `program.stop` and `program.kill` give the same result again when they are called again. Of the programs that are over at least the last 1000 are kept, and of what they wrote and nobody had read 100 MB, so one that starts others for years does not grow. What goes first is the oldest whose result was given, then the oldest of all, and never the last one. Asking for one that is gone is a [mistake](#mistakes-while-running).
 - `program.signal(process, "HUP")` sends another signal: `HUP`, `INT`, `QUIT`, `KILL`, `USR1`, `USR2`, `ALRM`, `TERM`, `CONT`, `STOP`, `TSTP` or `WINCH`. When the program is over already nothing happens.
 
-**What nobody reads** waits in Linux, which keeps 64 KB of the output and as much of the errors. A program that writes more waits at that place, until you ask for its output, its lines or its end. So read what it writes, or let it write to where yours does: with `true` as the fifth value, `shown`, its output goes where that of your program goes, and there is nothing to read. That is the right way for a worker with a log:
+**What nobody reads** waits in Linux, which keeps 64 KB of the output and as much of the errors. A program that writes more waits at that place, until you ask for its output, its errors, its lines or its end. Each of these reads both, and keeps up to 60 MB of the output and of the errors for whoever asks later. Nothing is ever dropped: with more than that the program waits again. So read what it writes, or let it write to where yours does: with `true` as the fifth value, `shown`, its output goes where that of your program goes, and there is nothing to read. That is the right way for a worker with a log:
 
 ```pep server
 fn begin(): program.Process fails program.Problem {
@@ -1794,9 +1794,11 @@ while !program.stopping() {
 program.stop(worker)
 ```
 
-- While `program.wait`, `program.stop` or `program.kill` waits, all is read. Of more than 60 MB of output, or of errors, only the end is kept, at least the last 50 MB.
-- `/proc/self/exe` is a name that Linux has for the program itself, also when its file was replaced meanwhile. In a [test](#testing-a-command) it is the script of the file, as with `program.run`.
-- **A program does not outlive what started it.** At the end of the script, of the request, or after a mistake in the [`async.attempt`](#work-that-may-make-a-mistake), it gets a TERM signal, and a KILL signal when it still runs two seconds later. An answer goes out after that. It is so as well when your script ends with a mistake, with `program.exit` or by a signal, also by KILL. After an `async.attempt` without a mistake it runs on and belongs to what is around that, like a [file that is open](#line-by-line). In a test it gets a KILL signal at once.
+- **More than 60 MB that nobody has read** lets `program.wait` fail with `program.Problem`, as the program would wait for you and you for it. With a limit in seconds that comes at its end. The program still runs: take `program.output` and `program.errors` and wait again, or stop it. `program.nextLine` fails in the same way at a line of more than 60 MB, which `program.output` or `program.errors` gives in pieces.
+- `/proc/self/exe` is a name that Linux has for the program itself, also when its file was replaced meanwhile. In a [test](#testing-a-command) it is the script of the file, with the time and the [`shared.join`](#what-all-workers-share) of the test, as `test.run` starts it. So it is with `program.run`.
+- **A program does not outlive what started it.** At the end of the script, of the function that answers the request, or after a mistake in the [`async.attempt`](#work-that-may-make-a-mistake), it gets a TERM signal, and a KILL signal when it still runs two seconds later. An answer goes out after that. It is so as well when your script ends with a mistake, with `program.exit` or by a signal, also by KILL. For that your program has a small process beside it from the first `program.start` on, which `ps` shows with its name in `[ ]`. Should somebody end that one, a program that does not listen to TERM can live on after a KILL, until the next `program.start` makes another. After an `async.attempt` without a mistake it runs on and belongs to what is around that, like a [file that is open](#line-by-line). In a test it gets a KILL signal at once.
+- **When a client leaves**, its request goes on to its end, as always, and so does the program. Only a [stream](#answers-piece-by-piece) ends at its next `send`. Give what may take long a limit.
+- **Before `http.serve`** a program belongs to the script, and runs beside the server until that stops. When a [new version](#running-it-for-real) serves, the one of the old version is ended, and the new script has started its own by then. So for a moment both run.
 - A [piece of work](#work-that-runs-at-once) can start one and give it back. It belongs to the request or the script.
 - **What the program has started itself** gets no signal from you, and may go on after it: `sh -c "sleep 100; echo done"` starts `sleep`, and only `sh` is ended. Start such a program without a shell, or write `exec` before it, as above. `program.wait` does not wait for it, and what it writes after the end of the program nobody reads.
 - Ctrl+C goes to all programs of the terminal, so also to these.
@@ -2620,6 +2622,7 @@ kill -USR2 $(cat shop.pid)     # with systemd: systemctl reload shop
 The server starts the program once more, and hands it the socket on which it listens. When the new version serves, the old one finishes its requests and goes. No connection is refused, and none is lost. The number of the process stays the same: the one that was started first watches over the others.
 
 - Use `mv`, or `install`: Linux does not let `cp` write into a program that runs. `pep run` has no file, so it cannot do this.
+- What the script of the old version has started with [`program.start`](#a-program-that-runs-beside-this-one) ends when the new one serves.
 - When the new version ends before it reaches `http.serve`, such as with a mistake in its script, the old one goes on and the log says so. So look there, or ask the server for its version.
 - The new version has the arguments, the environment and the folder of the first one. To change those, or the address, stop the server and start it again. A client that comes in between waits for a second and tries again, or is refused.
 - For a moment both versions answer, so the database has to fit both. Each has a `shared` of its own: the new one starts with nothing in it, so limits count from 0 again, and it cannot see what the old one still puts there. With [`shared.join`](#what-all-workers-share) both have the same.
