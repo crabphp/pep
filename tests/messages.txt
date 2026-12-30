@@ -3869,13 +3869,13 @@ Write: find(1) catch {
 # Names that a part of the library does not have, where only an error or a type can stand.
 fn a(): int fails json.Wrong { 1 }
 fn b(): int fails file.Problem | http.Problem { 1 }
-fn c(): int fails time.Late { 1 }
+fn c(): int fails crypto.Late { 1 }
 fn d(): int fails json.Read { 1 }
 ----
 1:19 There is no error `Wrong` in `json`. It has `Invalid`.
 Write: json.Invalid
 2:34 There is no error `Problem` in `http`. It has `CannotListen` and `Failed`.
-3:19 There is no error `Late` in `time`, which has no errors.
+3:19 There is no error `Late` in `crypto`, which has no errors.
 ====
 type Problems = file.Problem | json.Wrong
 ----
