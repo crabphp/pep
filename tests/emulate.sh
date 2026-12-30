@@ -37,6 +37,11 @@ PHP
 sed -i 's/\bproc_open(/emulated_process(/g' tests/*.php tests/parts/*.php bench/run.php
 sed -i 's/exec("{$directory}\/wrong /exec(escapeshellarg(getenv("PEP_EMULATOR")) . " {$directory}\/wrong /' tests/{folders,uploads}.php
 sed -i 's/shell_exec("{$file} 2/shell_exec(escapeshellarg(getenv("PEP_EMULATOR")) . " {$file} 2/' tests/client-more.php
+python3 - <<'PY2'
+p='tests/client-forms.php'
+s=open(p).read().replace('shell_exec(build(', 'shell_exec(escapeshellarg(getenv("PEP_EMULATOR")) . " " . build(')
+open(p,'w').write(s)
+PY2
 cat >> src/autoload.php <<'PHP'
 
 function emulated_process(array|string $command, array $streams, &$pipes, ...$rest)
