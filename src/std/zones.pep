@@ -12,6 +12,9 @@
 // `problem` says why, such as "there is no such zone in /usr/share/zoneinfo".
 error time.NoZone { zone: string, problem: string }
 
+// A date more than 292 billion years from 1970, near which an int ends.
+error time.NoMoment { date: time.Date }
+
 // When a clock shows some time. Once is the usual. Twice is when clocks went back in between. Never is when they go forward over it, at `moment`, and `shows` is what they show then.
 enum time.Local {
     Once { moment: int }
@@ -23,15 +26,31 @@ enum time.Local {
 fn time.offset(zone: string, moment: int): int fails time.NoZone { @zone_offset(@zone_find(zone)?, moment) }
 
 // When the clocks there show this.
-fn time.local(zone: string, date: time.Date): time.Local fails time.NoZone { @zone_local(@zone_find(zone)?, time.from(date)) }
+fn time.local(zone: string, date: time.Date): time.Local fails time.NoZone, time.NoMoment {
+    let z = @zone_find(zone)?
+    let local = @zone_from(date)
+    if local == int.min { fail time.NoMoment { date: date } }
+    @zone_local(z, local)
+}
 
 // The same for who wants one moment in any case: the first of two, and when there is none the one at which the clocks go forward.
-fn time.fromLocal(zone: string, date: time.Date): int fails time.NoZone {
+fn time.fromLocal(zone: string, date: time.Date): int fails time.NoZone, time.NoMoment {
     match time.local(zone, date)? {
         Once { moment } -> moment
         Twice { first } -> first
         Never { moment } -> moment
     }
+}
+
+// As time.from, for a date that can have come from anybody: int.min when it is too far away, and nothing on the way is too large. Each
+// field gives its whole 400 years, which all have the same seconds, and only the rest of it goes through the calendar.
+fn @zone_from(date: time.Date): int {
+    let eras = date.year / 400 + date.month / 4800 + date.day / 146097 + date.hour / 3506328 + date.minute / 210379680 + date.second / 12622780800
+    if eras > 730000010 || eras < -730000010 { return int.min }
+    let rest = time.from(time.Date { year: date.year % 400, month: date.month % 4800, day: date.day % 146097, hour: date.hour % 3506328, minute: date.minute % 210379680, second: date.second % 12622780800 })
+    let local = eras * 12622780800 + rest
+    // 292 billion years. Every sum with it below stays inside of an int.
+    if local > 9214629984000000000 || local < -9214629984000000000 { int.min } else { local }
 }
 
 // `local` is what the clocks show, as if it was in UTC.
@@ -106,11 +125,15 @@ fn @zone_read(folder: string, zone: string): string {
 
 // The two functions with calls of Linux, whose numbers are those of x86-64. How much was read, or below 0 what went wrong.
 fn @zone_bytes(path: int, to: int): int {
-    // open: to read, and closed when another program starts.
-    let opened = @syscall(2, path, 524288, 0, 0, 0, 0)
+    // open: to read, not waiting for a pipe, and closed when another program starts.
+    let opened = @syscall(2, path, 526336, 0, 0, 0, 0)
     if opened < 0 { return opened }
-    let mut size = 0
-    while size < 65536 {
+    // fstat, whose word at 24 has the kind of the file. Only a usual one is read: of any other nothing is, but a folder is no zone.
+    let problem = @syscall(5, opened, to, 0, 0, 0, 0)
+    let kind = @and(@load(to + 24), 61440)
+    let isFile = problem == 0 && kind == 32768
+    let mut size = if problem < 0 { problem } else if kind == 16384 { -21 } else { 0 }
+    while isFile && size < 65536 {
         // read
         let count = @syscall(0, opened, to + size, 65536 - size, 0, 0, 0)
         if count == -4 { continue }
@@ -358,11 +381,12 @@ fn @zone_by_rule(z: int, moment: int): int {
     let usual = @load(z + 32)
     if @load(z + 24) == 0 { return usual }
     let other = @load(z + 40)
-    // The latest change that is not after it. At the same moment a beginning counts: so it is written when the other offset never ends.
+    // The latest change that is not after it. One can be up to 8 days outside of its year, so those of the last year may all be still to
+    // come. At the same moment a beginning counts: so it is written when the other offset never ends.
     let year = time.date(moment).year
     let mut last = int.min
     let mut offset = usual
-    for y in year - 1..year + 2 {
+    for y in year - 2..year + 2 {
         let ends = @zone_begin(z + 88, y) - other
         if ends <= moment && ends >= last {
             last = ends
@@ -392,7 +416,8 @@ fn @zone_next(z: int, moment: int): int {
     let near = @zone_near(moment)
     let year = time.date(near).year
     let mut next = int.max
-    for y in year - 1..year + 2 {
+    // Those of the next year may all be over already, for the same reason, and those of the year after it never are.
+    for y in year - 1..year + 3 {
         let begins = @zone_begin(z + 48, y) - @load(z + 32)
         if begins > near { next = next.min(begins) }
         let ends = @zone_begin(z + 88, y) - @load(z + 40)
