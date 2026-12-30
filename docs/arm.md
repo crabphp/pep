@@ -86,6 +86,19 @@ adapters, and a 64 KiB-safe linker layout. Its build script must still
 reject unresolved symbols and verify the resulting `.rx` and `.rw` image
 hashes.
 
+An ARM SQLite package prototype was built in the private copy of the
+`pep-work/sqlite` branch `arm64-sqlite` with Zig 0.17.0. Its linker puts `.rx`
+at `0x20000000`, aligns `.rw` at `0x20100000`, and reports a 4 KiB runtime page
+size. The image is 1,061,112 bytes with SHA-256
+`904299d8189dc176b1f7a12a627c719edef1b0ba17954d8824fff190ad75f931`. The
+build rejects unresolved symbols and uses AArch64 `openat` and `newfstatat`
+adapters. Under `qemu-aarch64-static`, the package example wrote and read its
+first row and printed `{"id":1,"name":"lime"}`. Reproduce it from that copy
+with `ZIG=$HOME/.local/opt/zig/zig sh native/build.sh`, then build with
+`PEP_TARGET=arm64 php bin/pep build example.pep -o /tmp/sqlite-example-arm`
+and run it with
+`qemu-aarch64-static /tmp/sqlite-example-arm`.
+
 ## Ampere verification update
 
 An earlier isolated Ampere unit reported Linux 7.0.0 on AArch64 with 4 KiB
