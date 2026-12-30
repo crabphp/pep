@@ -166,6 +166,10 @@ An entry of a ring is `[size][when it ends][length of the key][length of the tex
 
 The order of the stores is what makes it safe to be killed. Everything new is written where nothing points to it, and one store makes it true: the end of its time for a number, and the row of the index for a text. Adding to a number is one store by itself. So after a `kill -9` there is what was before, what comes after, or, when it was about to be replaced, nothing.
 
+## What a process keeps
+
+The texts of [`program.keep`](guide.md#what-the-whole-program-needs) are in neither of the two kinds: they have 1 MB of addresses of their own, of which Linux gives what was used. `keep` copies a text in and `kept` copies it out into the scratch memory of the call. It could not lend its text: a request that waits may still have it when another one keeps a new text under the same name. No address into it leaves `src/std/program.pep`.
+
 ## Growing a value
 
 `s += "x"`, `s = s + "x"` and `xs.push(x)` add to the `let mut` in place, and so do `xs += more` and `xs = xs + more`: the items that are added are owned first, all of them, so a list can be added to itself. Its space at least doubles when it is full, so adding a million times does not copy everything a million times.

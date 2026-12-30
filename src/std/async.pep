@@ -11,7 +11,8 @@
 // one task runs at a time.
 //
 // What follows ASYNC in a comment of a library file is a line of its own in a program with this file, and a comment
-// with ASYNC MYSQL only when it has the database as well: see Library.php.
+// with ASYNC MYSQL only when it has the database as well: see Library.php. What follows ASYNC CAUSE is for one whose mistakes
+// can have a cause: with the database, or with program.mistake.
 //
 // What follows ALONE is for a program with async.attempt or mysql.transaction, ATTEMPT for one with the first of them, and MOMENT for one
 // with that or with a server that may have files open: see @http_held_over.
@@ -138,7 +139,7 @@ fn async.passOn<T>(outcome: async.Outcome<T>): never {
     match outcome {
         Done -> @async_stop(@word("`async.passOn` is for a `Mistake`, and this is `Done`. Call it in the arm of the `match` for that."))
         Mistake { message, file, line, column, cause } -> {
-            // ASYNC MYSQL: if cause == async.Cause.Unavailable { @store(@get(46) + 160, 1) }
+            // ASYNC CAUSE: if cause == async.Cause.Unavailable { @store(@get(46) + 160, 1) }
             // ATTEMPT: if cause == async.Cause.TimeOver { @limit_told() }
             let place = file + (if line > 0 { ":{line}" } else { "" }) + if column > 0 { ":{column}" } else { "" }
             @stop(@word(if place == "" { "" } else { place + "  " }), @word(message))
@@ -196,7 +197,7 @@ fn @async_begin(place: int, work: int, given: int, group: int): bool {
     // ATTEMPT: @store(task + 352, if place == group + 48 && @load(group + 16) == 1 { group } else { @load(starter + 352) })
     // ATTEMPT: @store(task + 1056, if place == group + 48 && @load(group + 16) == 1 { @limit_first(@load(group + 4216)) } else { @load(starter + 1056) })
     // MOMENT: @store(task + 360, 0)
-    // ASYNC MYSQL: @store(task + 160, 0)
+    // ASYNC CAUSE: @store(task + 160, 0)
     // STOPPING: @store(task + 368, 0) // STREAM: @store(task + 448, 0) // OPEN: @store(task + 472, 0)
     @store(starter + 264, @load(starter + 264) + 1)
     @store(root + 304, @load(root + 304) + 1)
@@ -245,7 +246,7 @@ fn @async_piece(place: int) {
     @set(1, task + 512)
     // MOMENT: if @load(place + 8) == 1 { @async_drop_open(task) }
     // ATTEMPT: if @load(place + 8) == 1 { @async_mistake(task) }
-    // ASYNC MYSQL: if @load(place + 8) == 1 && @load(task + 160) == 0 { @store(task + 160, 2) }
+    // ASYNC CAUSE: if @load(place + 8) == 1 && @load(task + 160) == 0 { @store(task + 160, 2) }
     // Its connection to the database first, as its own pieces may wait for one.
     if @load(task + 112) != 0 || @get(39) != 0 { @task_settle() }
     let isWhole = @async_settle(@load(place + 8) == 2)
@@ -261,11 +262,11 @@ fn @async_piece(place: int) {
     @store(root + 304, @load(root + 304) - 1)
     @set(20, @get(20) - 1)
     if group != 0 { @store(group, @load(group) - 1) }
-    // ASYNC MYSQL: let wasAway = @load(starter + 160)
+    // ASYNC CAUSE: let wasAway = @load(starter + 160)
     // The first mistake says what the starter ends with.
-    // ASYNC MYSQL: if !isRight && @load(starter + 280) == 0 && @load(starter + 160) == 0 { @store(starter + 160, @load(task + 160)) }
+    // ASYNC CAUSE: if !isRight && @load(starter + 280) == 0 && @load(starter + 160) == 0 { @store(starter + 160, @load(task + 160)) }
     if !isRight { @store(starter + 280, 1) } // ALONE: if !isRight && place == group + 48 && (@load(group + 16) == 1 || @load(group + 24) == 1) { @store(starter + 280, wasWrong) }
-    // ASYNC MYSQL: if !isRight && @load(starter + 280) == 0 { @store(starter + 160, wasAway) }
+    // ASYNC CAUSE: if !isRight && @load(starter + 280) == 0 { @store(starter + 160, wasAway) }
     // async.map starts no more.
     if group != 0 && @load(place + 8) > 3 { @store(group + 8, 1) }
     if @load(starter + 272) == 1 {
@@ -531,7 +532,7 @@ fn @limit_tell() {
 
 // The mistake that comes now is one of these, for the attempt that hears of it. The first one that it hears of counts.
 fn @limit_told() {
-    // ASYNC MYSQL: @store(@get(46) + 160, 2)
+    // ASYNC CAUSE: @store(@get(46) + 160, 2)
     let attempt = @load(@get(46) + 352)
     if attempt != 0 && @load(attempt + 80) == 0 { @store(attempt + 4208, 2) }
 }
@@ -586,7 +587,7 @@ fn @async_mistake(task: int) {
     // One of its own pieces has told it already.
     if @load(attempt + 80) == 0 {
         @said_keep(attempt + 72)
-        // ASYNC MYSQL: if @load(task + 160) == 1 { @store(attempt + 4208, 1) }
+        // ASYNC CAUSE: if @load(task + 160) == 1 { @store(attempt + 4208, 1) }
     }
 }
 

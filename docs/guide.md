@@ -30,7 +30,7 @@ print(2 > 1)         // -> true
 - [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.asText`, `csv.Invalid`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`; [time zones](#time-zones): `time.offset`, `time.local`, `time.Local`, `time.fromLocal`, `time.NoZone`, `time.NoMoment`
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.code`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
-- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.processId`, `program.input`, `program.line`, `program.warn`, `program.exit`; [stopping](#a-script-that-runs-until-it-is-told-to-stop): `program.stopping`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`; [that run beside this one](#a-program-that-runs-beside-this-one): `program.start`, `program.nextLine`, `program.output`, `program.errors`, `program.signal`, `program.wait`, `program.stop`, `program.kill`, `program.Process`
+- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.processId`, `program.input`, `program.line`, `program.warn`, `program.exit`; [what the whole program needs](#what-the-whole-program-needs): `program.keep`, `program.kept`; [stopping](#a-script-that-runs-until-it-is-told-to-stop): `program.stopping`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`; [that run beside this one](#a-program-that-runs-beside-this-one): `program.start`, `program.nextLine`, `program.output`, `program.errors`, `program.signal`, `program.wait`, `program.stop`, `program.kill`, `program.Process`
 - [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`; [strict](#names-that-nobody-knows): `json.Mode`; [parts as they are](#parts-that-stay-as-they-are): `json.Raw`, `json.rawOf`
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.headers`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
@@ -42,7 +42,7 @@ print(2 > 1)         // -> true
 - [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
 - [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`; [when a mistake must not end the rest](#work-that-may-make-a-mistake): `async.attempt`, `async.passOn`, `async.Outcome`, `async.Cause`; [a time limit](#a-time-limit-for-work): `async.Cause.TimeOver`
 - [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [a database that is not there](#a-database-that-is-not-there), [how many connections](#connections): `mysql.connections`, `mysql.Connections`, [many rows](#many-rows): `values ?`, [large results](#large-results): `mysql.each`, [transactions](#transactions): `mysql.transaction`, `mysql.inTransaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
-- [Processes](#processes), [mistakes while running](#mistakes-while-running), and what [Pep does not have](#pep-does-not-have)
+- [Processes](#processes), [mistakes while running](#mistakes-while-running) and [your own](#mistakes-of-your-own): `program.mistake`, and what [Pep does not have](#pep-does-not-have)
 
 ## Types
 
@@ -112,7 +112,7 @@ print("{greeting}, {rate}")          // -> At most 100 users, 0.21
 print(match 100 { maxUsers -> "full", _ -> "free" }) // -> full
 ```
 
-It stands at the top level of a file, before or after what uses it, and is an `int`, a `float`, a `bool` or a `string`. Its value can have numbers, texts, `true`, `false`, operators and other constants in it. The compiler works it out and puts it in where the name stands, so it costs nothing while running. Nothing can be called in it, and no variable can have its name. For a list, a map, a struct, or anything that is calculated by a function, write a function: `fn kinds(): list<string> { ["png", "jpg"] }`.
+It stands at the top level of a file, before or after what uses it, and is an `int`, a `float`, a `bool` or a `string`. Its value can have numbers, texts, `true`, `false`, operators and other constants in it. The compiler works it out and puts it in where the name stands, so it costs nothing while running. Nothing can be called in it, and no variable can have its name. What is only known when the program runs, such as an address from the environment, goes into [`program.keep`](#what-the-whole-program-needs). For a list, a map, a struct, or anything that is calculated by a function, write a function: `fn kinds(): list<string> { ["png", "jpg"] }`.
 
 Other files see it with a `pub` before it: see [more than one file](#more-than-one-file).
 
@@ -994,6 +994,8 @@ It stands only after `fails`, also in the type of a function, in another such `t
 
 An arm names the fields it uses, `TooFew { left }`, and can give one another name, `TooFew { left: rest }`. There are no exceptions, no `try` and no `throw`.
 
+What nobody who calls the function could do anything about, as something is wrong in the program or in how it is set up, is no failure but a [mistake](#mistakes-of-your-own).
+
 ### Passing on the failures of a function
 
 A function that is handed another one can fail with whatever that one fails with. A name in the `< >` that stands after a `fails` is for this:
@@ -1647,6 +1649,28 @@ print((signature.fromHex() ?? "").base64().slice(0, 8)) // -> UVquEztD
 - `program.warn(text)` writes a line to standard error, for messages that are not part of the result. `print` writes to standard output.
 - `program.exit(1)` ends the program with this status. Without it the status is 0, and 1 after a mistake. It counts as leaving, so it can stand in an arm of a `catch`, after a `??` and at the end of a function that gives something. In a request of a [server](#a-web-server) it is a mistake: that request gets the status 500 and the server goes on.
 
+### What the whole program needs
+
+A function sees no variable of the script, and a package none of the program that uses it. `program.keep` says something once, and `program.kept` reads it anywhere in this process:
+
+```pep
+// In a package, or in any other file:
+fn use(currency: string) { program.keep("money.currency", currency) }
+
+fn show(cents: int): string { "{cents / 100} {program.kept("money.currency") ?? "EUR"}" }
+
+print(show(1200))                    // -> 12 EUR
+use("CHF")
+print(show(1200))                    // -> 12 CHF
+```
+
+- `program.keep(name, text)` keeps a text until the process ends, also when what kept it has ended with a mistake. The same name again replaces it, and the memory of the old text is used again. `program.kept(name)` gives a copy of it as a `string?`, `none` when nothing was kept. For a number there is `toInt`, and for a struct [`json.write` and `json.read`](#json).
+- **Keep before `http.serve`.** What the script has kept by then is there in every worker, also in one that is started later in the place of another. **What a request keeps is only in the worker that answered it:** the next request may come to another one, which does not know it. What requests have to tell each other goes into [`shared`](#what-all-workers-share) or a database.
+- A [new version](#running-it-for-real) of a server is another program, whose script runs from its start and keeps its own. So is one that `program.run` starts. Each `test` begins with nothing kept.
+- All pieces of [work that runs at once](#work-that-runs-at-once), and all requests of a worker, see the same, at once. Between `program.kept` and a `program.keep` after it others can only come in where something waits.
+- All names are in one place, so **a package puts its own name and a dot in front**: `money.currency` for the package `money`. A program leaves the dot out of its own names.
+- It is for settings: all names and texts together can have 1 MB, and more is a mistake. A copy is made for each `program.kept`, so read it once before a loop and not in each round.
+
 ### A script that runs until it is told to stop
 
 Ctrl+C, a closed terminal and `systemctl stop` send a signal, which ends a script in the middle of whatever it does. One that asks `program.stopping()` finishes that first:
@@ -2189,7 +2213,7 @@ fn handle(request: http.Request): http.Response { http.text("Hello") }
 http.serve("127.0.0.1:8080", handle, http.Settings { problem: wrong })?
 ```
 
-It gets the status and its name, such as 413 and `Content Too Large`. That is the case after a mistake in the handler (500), for a request that cannot be read or is too large (400, 413, 414, 417, 431, 501, 505, 507), and when a worker has no room for one more or the [database is not there](#a-database-that-is-not-there) (503). The status stays what it was, whatever the response says. A 503 of the server has `Retry-After: 5`, unless the response has a `Retry-After` of its own. `http.client()` works in it, and `http.asked()` gives the request, as far as it is known, for example to look up the `Origin` in its `head`. After a mistake in the handler (500, or 503 for the database) that is all of it. Else `body` is always `""`, and so are `method`, `path` and `query` when the first line was wrong. `head` has the lines that came whole and right, up to the first that did not or that is too much: so also after too many cookies (431) the `Origin` is there when it came before them. In a test all of it is `""`. It may ask a database. After a mistake in it the client gets the plain text that it would have got without it.
+It gets the status and its name, such as 413 and `Content Too Large`. That is the case after a mistake in the handler (500), for a request that cannot be read or is too large (400, 413, 414, 417, 431, 501, 505, 507), and when a worker has no room for one more, the [database is not there](#a-database-that-is-not-there) or a [mistake of your own](#mistakes-of-your-own) says so of something else (503). The status stays what it was, whatever the response says. A 503 of the server has `Retry-After: 5`, unless the response has a `Retry-After` of its own. `http.client()` works in it, and `http.asked()` gives the request, as far as it is known, for example to look up the `Origin` in its `head`. After a mistake in the handler (500, or 503) that is all of it. Else `body` is always `""`, and so are `method`, `path` and `query` when the first line was wrong. `head` has the lines that came whole and right, up to the first that did not or that is too much: so also after too many cookies (431) the `Origin` is there when it came before them. In a test all of it is `""`. It may ask a database. After a mistake in it the client gets the plain text that it would have got without it.
 
 After a mistake in the handler, also one with the database, `http.mistake()` says which one, for a report or an answer while you develop:
 
@@ -3062,7 +3086,7 @@ print(attempted(3, 1))                           // -> there is no job 3
 ```
 
 - It gives an `async.Outcome`: `Done` with the `value`, or `Mistake` with the `message`, the `file`, the `line` and the `column`, the same as in the log. Without a place, as when memory is used up, `line` and `column` are 0. After a wrong statement `message` has the words of MySQL.
-- Its `cause` is an `async.Cause`: `Unavailable` when the [database is not there](#a-database-that-is-not-there), so that trying again later makes sense, `TimeOver` when the [time limit](#a-time-limit-for-work) of the attempt has ended it, and `Wrong` for all else.
+- Its `cause` is an `async.Cause`: `Unavailable` when the [database is not there](#a-database-that-is-not-there), or [a program says that something else is not](#mistakes-of-your-own), so that trying again later makes sense, `TimeOver` when the [time limit](#a-time-limit-for-work) of the attempt has ended it, and `Wrong` for all else.
 - **Who wants only some mistakes passes the others on**: `async.passOn(outcome)` makes the same one again, with its message, file, line, column and `cause`, as if there had been no attempt. So a request gets the status that it would have had, and the log the line where it was. It does not come back, like `program.exit`:
 
 ```pep
@@ -3516,6 +3540,35 @@ These are not failures, and there is no `catch` for them. A result that does not
 
 So does what a function of the library cannot do, such as `crypto.random(6, 1)`. The line is then that of your call.
 
+### Mistakes of your own
+
+`program.mistake` makes one with your own words. It is for what nobody who calls the function could handle: a setting that cannot be right, a table that is not there, a service that every request needs. What a caller may want to answer for, such as a wrong password, is an [`error`](#failures).
+
+```pep
+fn connect(address: string): string {
+    if !address.startsWith("queue://") { program.mistake("`{address}` is no address of a queue. Write it like queue://127.0.0.1:4000") }
+    if address.endsWith(":0") { program.mistake("The queue at {address} does not answer.", async.Cause.Unavailable) }
+    "connected"
+}
+
+for address in ["queue://a:4000", "http://a", "queue://a:0"] {
+    match async.attempt(fn() { connect(address) }) {
+        Done { value } -> print(value)
+        Mistake { message, line, cause } -> print("line {line}, {cause}: {message}")
+    }
+}
+// -> connected
+// -> line 2, Wrong: `http://a` is no address of a queue. Write it like queue://127.0.0.1:4000
+// -> line 3, Unavailable: The queue at queue://a:0 does not answer.
+```
+
+- It does all that any other mistake does: it ends a script with the message on standard error and the status 1, a test, a request, or [the work of an `async.attempt`](#work-that-may-make-a-mistake), and `async.passOn` hands it on. No `defer` runs.
+- It [does not come back](#functions-that-do-not-come-back), so it can stand after a `??`, in an arm of a `match` or a `catch`, and at the end of a function that gives something.
+- **The line is that of the `program.mistake`**, also when that is in a package. So say in the message what helps who reads it: what the function was given, and what to write instead.
+- The second value is the cause, and `async.Cause.Wrong` when it is left out: a request gets the status 500. With **`async.Cause.Unavailable`**, for what is only not there now, it gets the 503 with `Retry-After: 5` that a [database that is not there](#a-database-that-is-not-there) gives. The client never sees the message, which is in the log and in `http.mistake()`.
+- `async.Cause.TimeOver` is refused: it says that the time of an `async.attempt` was over, and only that can know it.
+- `http.mistake()` and `async.attempt` have the first 4 KB of a long message.
+
 ## Pep does not have
 
 What people reach for who know other languages, and what to write instead:
@@ -3525,7 +3578,8 @@ What people reach for who know other languages, and what to write instead:
 - **Names for the values of a call.** Take a struct, whose fields have names and can have defaults.
 - **A pattern for a struct or for what may be missing, or that names the whole value**, such as `n if n > 3 ->`. Use the fields, `if let` or `??`, and `_ if n > 3 ->`.
 - **Two values from one function.** Give a struct, or a list.
-- **`null`, exceptions, `try`, `finally` and `throw`.** See [missing values](#missing-values), [failures](#failures) and [`defer`](#cleaning-up).
+- **Variables that all functions see.** What never changes is a [`const`](#constants), and what the program says once while it runs goes into [`program.keep`](#what-the-whole-program-needs).
+- **`null`, exceptions, `try`, `finally` and `throw`.** See [missing values](#missing-values), [failures](#failures), [mistakes of your own](#mistakes-of-your-own) and [`defer`](#cleaning-up).
 - **`? :`, `++`, `;`, `/* */`, `while let` and `0..=3`.** Write an `if` with a value, `i += 1`, nothing, `//`, `?? break` and `0..4`.
 - **`...` anywhere but in a struct.** Lists are joined with `+` and maps with `merged`. An enum is not made from another one.
 - **`async` and `await` before a function or a call, and threads.** Any function can wait, and other requests go on meanwhile. For two things at once in one request there is [`async.start`](#work-that-runs-at-once). It has no way to stop a piece, to take the first of several or to give one a time limit.

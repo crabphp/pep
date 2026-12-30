@@ -11,7 +11,8 @@
 // A database that is gone or a statement that is wrong is no failure to handle:
 // it ends the request, as a mistake does, and says why to whoever runs it. Which of the two it was is in the task at 160: 1 when the database could
 // not be reached, did not answer in time or was too busy, and 0 for all else. A server answers with 503 then: see @http_answer. When the first
-// mistake was another one, there is a 2, and nothing changes it any more.
+// mistake was another one, there is a 2, and nothing changes it any more. program.mistake sets it in the same way, so all that looks at it stands
+// behind CAUSE in a comment: that is for a program with either of the two.
 
 // What mysql.run did: how many rows it changed, and the number of a new one.
 struct mysql.Done { changed: int, id: int }

@@ -34,6 +34,53 @@ fn program.env(name: string): string? {
 // The number that Linux gave this process. In a request it is that of the worker which answers it.
 fn program.processId(): int { @call(39, 0, 0, 0) }
 
+// What the program says once and any function of any file reads later, in this process: `program.keep("money.currency", "EUR")`.
+//
+// The script's own task has at 1112 where that is, or 0. It is 1 MB from Linux, of which only what was used is real, and stays there for good:
+// first where its end is, and from 8 on what is kept, one behind the other: [length of the name][length of the text][name][text], filled up to 8.
+// What gets another text is taken out, all behind it moves down, and the new one comes last. So nothing is left over, and no address into it
+// may leave this file: `program.kept` gives a copy. Nothing in here waits, so no piece of work ever sees half of a change.
+fn program.keep(name: string, value: string) {
+    if @load(PROGRAM + 1112) == 0 {
+        let new = @map_memory(1048576)
+        @store(new, new + 8)
+        @store(PROGRAM + 1112, new)
+    }
+    let kept = @load(PROGRAM + 1112)
+    let old = @kept_place(name)
+    let oldSize = if old == 0 { 0 } else { @kept_size(@load(old), @load(old + 8)) }
+    let end = @load(kept) - oldSize
+    let size = @kept_size(name.len, value.len)
+    if end + size > kept + 1048576 {
+        @stop(@place(@word("")), @word("`program.keep` has room for 1 MB of names and texts together, and this text of {value.len} bytes does not fit any more. What is large or grows belongs into a file, a database or `shared`."))
+    }
+    if old != 0 { @copy(old, old + oldSize, end - old) }
+    @store(end, name.len)
+    @store(end + 8, value.len)
+    @copy(end + 16, @word(name) + 16, name.len)
+    @copy(end + 16 + name.len, @word(value) + 16, value.len)
+    @store(kept, end + size)
+}
+
+fn program.kept(name: string): string? {
+    let place = @kept_place(name)
+    if place == 0 { none } else { @value(@copied_text(place + 16 + name.len, @load(place + 8))) }
+}
+
+fn @kept_size(name: int, value: int): int { (16 + name + value + 7) / 8 * 8 }
+
+// Where the one with this name is, or 0.
+fn @kept_place(name: string): int {
+    let kept = @load(PROGRAM + 1112)
+    if kept == 0 { return 0 }
+    let mut at = kept + 8
+    while at < @load(kept) {
+        if @load(at) == name.len && @equal(at + 16, @word(name) + 16, name.len) == 1 { return at }
+        at += @kept_size(@load(at), @load(at + 8))
+    }
+    0
+}
+
 // All that comes in on standard input, up to its end, whatever bytes it has.
 fn program.input(): string {
     let text = @scratch(16)

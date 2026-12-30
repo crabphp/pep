@@ -2,6 +2,13 @@
 
 Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
+## v0.2.5, not yet released
+
+### New
+
+- **`program.keep(name, text)` and `program.kept(name)`**: what a program says once and any function of any file reads later, also one of a package. Kept before `http.serve` it is in every worker, kept in a request only in the worker that answered it.
+- **`program.mistake(message, cause)`** makes a mistake with words of one's own, for programs and packages. With `async.Cause.Unavailable` a server answers 503 with `Retry-After: 5`, as it does when the database is not there.
+
 ## v0.2.4, 2026-12-31
 
 ### What a program has to change

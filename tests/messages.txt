@@ -2971,7 +2971,7 @@ Write: fn(string): (fn(int): int fails Lost)
 # Running programs and the script.
 let a = program.exec("ls")
 ----
-1:9 There is no such thing in `program`. It has `args`, `env`, `processId`, `input`, `warn`, `exit`, `wrongUse`, `line`, `Result`, `Problem`, `run`, `Process`, `start`, `nextLine`, `output`, `errors`, `signal`, `wait`, `stop`, `kill`, `Options`, `options`, `readOptions` and `stopping`.
+1:9 There is no such thing in `program`. It has `args`, `env`, `processId`, `keep`, `kept`, `input`, `warn`, `exit`, `wrongUse`, `line`, `Result`, `Problem`, `run`, `Process`, `start`, `nextLine`, `output`, `errors`, `signal`, `wait`, `stop`, `kill`, `Options`, `options`, `readOptions`, `stopping` and `mistake`.
 ====
 let a = program.run("ls")
 print(a.output)
@@ -3979,3 +3979,35 @@ Write: let value: ...? = first(...)
 6:22 This is an `int`, and always there. Remove the `??`.
 7:14 `json.read` can fail with `json.Invalid`. Pass that on with `?`, or handle it with `catch`.
 Write: json.read(...)?
+====
+# program.keep, program.kept and program.mistake.
+program.kept("a")
+----
+1:1 `program.kept` changes nothing, and what it gives is not used.
+Write: let other = program.kept("a")
+====
+let currency: string = program.kept("currency")
+----
+1:24 `currency` is a `string`, but this is a `string?`.
+====
+program.keep("workers", 5)
+----
+1:25 `program.keep` needs a `string`, and this is an `int`.
+Write: "5"
+====
+fn size(name: string): int {
+    if name == "small" { return 200 }
+    panic("There is no size " + name)
+}
+print(size("small"))
+----
+3:5 There is no function `panic`.
+Write: program.mistake(...)
+====
+let size = program.mistake("There is none")
+----
+1:12 `program.mistake` does not come back, so this never gets a value. Write the call on a line of its own.
+====
+program.mistake("The queue is down.", async.Cause.Gone)
+----
+1:39 `async.Cause` has no variant `Gone`, but `Wrong`, `Unavailable` and `TimeOver`.

@@ -1689,9 +1689,9 @@ fn @http_answer(s: int) {
     // MISTAKE: let kept = @scratch(4112)
     // MISTAKE: @fill(kept, 0, 16)
     // MISTAKE: @store(task + 416, kept)
-    // MYSQL: @store(task + 160, 0)
+    // CAUSE: @store(task + 160, 0)
     let mut address = @guarded_value(@load(s + 16), @word(request))
-    // MYSQL: if address == 0 && @load(task + 160) == 0 { @store(task + 160, 2) }
+    // CAUSE: if address == 0 && @load(task + 160) == 0 { @store(task + 160, 2) }
     // MISTAKE: if address == 0 { @said_keep(kept) }
     // What goes wrong from here on is no mistake of the last line that called the library.
     @set(60, 0)
@@ -1699,12 +1699,13 @@ fn @http_answer(s: int) {
     // What the handler still writes to may be for the function of its stream.
     // STREAM WRITING: @store(task + 504, if isStream { 1 } else { 0 }) // STREAM PROCESSES: @store(task + 504, if isStream { 1 } else { 0 })
     @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 } // HOLDS PROCESSES: @processes_over(task) // STREAM PROCESSES: @store(task + 504, 0) // STREAM WRITING: @store(task + 504, 0) // STREAM: if address != 0 && isStream { // STREAM: let sent = @stream_answer(s, @value(address)) // STREAM: if sent >= 0 { // STREAM: if @load(s + 120) != 0 { @stream_log(s, @value(address), request, sent, started) } // ENDED: if @load(task + 248) != 0 { @ended_tell(s, @ended_of(@value(address)), @load(task + 456), @load(@load(task + 248) + 48)) } // STREAM: if @load(s + 2328) != 0 { @stream_ended(s, @value(address)) } // STREAM: return // STREAM: } // STREAM: address = 0 // STREAM: }
-    // What the client gets when something went wrong: 503 when that was only that the database is not there or too busy. See mysql.pep.
+    // What the client gets when something went wrong: 503 when that was only that the database is not there or too busy, see mysql.pep, or when
+    // program.mistake says that something else is.
     let mut status = 500
     if address == 0 || !@http_can_send(s, @value(address)) {
         // MISTAKE: if @load(kept + 8) == 0 { @said_keep(kept) }
         // HOLDS: @http_held_over(task, false)
-        // MYSQL: if address == 0 && @load(task + 160) == 1 { status = 503 }
+        // CAUSE: if address == 0 && @load(task + 160) == 1 { status = 503 }
         address = @http_ask_program(s, status)
         @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 } // HOLDS PROCESSES: @processes_over(task)
     }
