@@ -1,0 +1,37 @@
+# Changes
+
+Versions are tags of this repository. To use one: `git clone --branch v0.2.0 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
+
+## v0.2.0, 2026-12-30
+
+A language a real service can run on. Licence: MIT.
+
+### What a program has to change
+
+- **`var` is `let mut`.** `var` is refused with what to write. `php tools/let-mut.php <folder>` rewrites older programs.
+- **`time.local` and the functions on it can fail with `time.NoMoment`**, which a `fails` or a `catch` beside `time.NoZone` has to name.
+- **A flag with a value is not set.** `--verbose=false` for a `bool` was a problem and set the flag all the same. Now it is a problem, and the flag is what it is when left out.
+- **A line of CSV into `Order?` is refused** by the compiler (it stopped with an error of its own before). Read an `Order` and give `none` in the `catch`.
+- **`float.format` rounds numbers from 2^52 on as they are**, where it gave a wrong last digit before.
+- `http.static` answers a path of 4096 bytes or more with nothing, also where Linux has no `openat2`.
+
+### New
+
+- **Linux on ARM (aarch64):** `pep build --target arm64`. The whole suite passes on a real machine; see [docs/arm.md](docs/arm.md) for what is left.
+- **Time zones** from the zone files of the system: `time.offset`, `time.local`, `time.fromLocal`, with the doubled and the missing hour told as `Twice` and `Never`.
+- **`pep --version`**, and the reference (`pep guide reference`) says which Pep it is of.
+- **`http.static` under the hardening of systemd** (`RestrictSUIDSGID` and filters that know no `openat2`): the path is walked part by part, with the same answers.
+- Packages from git repositories (`pep add`, `install`, `update`, `remove`, `verify`), tests side by side, `shared` memory between workers, `file.lock` and `file.replace`.
+
+### Reliability
+
+23 review rounds on the compiler, the memory rules, files, the server and the MySQL client since v0.1, each fix with a test that fails without it. Among them: wrong answers of the optimizer, a `??` block that changes what its statement reads, memory that library functions kept for each call, connections to the database that had ended, a shared file whose maker was killed, and locks of files after their file was gone.
+
+### Not in it yet
+
+- A program beside this one that runs on (`program.start`) and a time limit for a piece of work: v0.2.1.
+- The SQLite package.
+
+## v0.1
+
+The language, failures, JSON, a web server, tasks that wait, MySQL, and `pep test`. See [docs/plan.md](docs/plan.md).

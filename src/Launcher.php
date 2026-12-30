@@ -32,10 +32,11 @@ final class Launcher
      */
     public static function beside(string $program, string $file, array $arguments, bool $isTogether): array
     {
+        $command = Target::command($file, $arguments);
         pcntl_sigprocmask(SIG_BLOCK, self::ENDING);
         $written = self::write($program, $file);
         $streams = [1 => ['pipe', 'w']] + ($isTogether ? [0 => ['file', '/dev/null', 'r'], 2 => ['redirect', 1]] : []);
-        $process = $written ? @proc_open([$file, ...$arguments], $streams, $pipes) : false;
+        $process = $written ? @proc_open($command, $streams, $pipes) : false;
         pcntl_sigprocmask(SIG_UNBLOCK, self::ENDING);
         if ($process === false) {
             @unlink($file);
@@ -74,10 +75,12 @@ final class Launcher
     {
         // PHP ignores this one, and the program would inherit that.
         pcntl_signal(SIGPIPE, SIG_DFL);
+        $command = Target::command($file, $arguments);
         pcntl_sigprocmask(SIG_BLOCK, self::ENDING);
         $written = self::write($program, $file);
         if ($written) {
-            @pcntl_exec($file, $arguments);
+            $path = array_shift($command);
+            @pcntl_exec($path, $command);
         }
         @unlink($file);
         pcntl_sigprocmask(SIG_UNBLOCK, self::ENDING);

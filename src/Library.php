@@ -12,10 +12,10 @@ use Pep\Ast\Node;
 final class Library
 {
     /** What a part needs from others. Those that are not in Lexer::MODULES are only for them. */
-    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'http' => ['watch', 'said'], 'async' => ['said'], 'rows' => ['values'], 'transaction' => ['async', 'said', 'time'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash', 'time'], 'lines' => ['file'], 'writing' => ['file'], 'files' => ['http', 'file'], 'streams' => ['http'], 'ended' => ['http', 'streams'], 'open' => ['client', 'streams', 'file'], 'bodies' => ['http', 'file'], 'form' => ['http', 'json', 'fields'], 'run' => ['file', 'program', 'test'], 'processes' => ['run'], 'options' => ['program', 'json', 'fields'], 'csv' => ['json', 'fields'], 'clock' => ['time', 'test'], 'waiting' => ['shared'], 'join' => ['waiting', 'shared'], 'events' => ['http']];
+    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'http' => ['watch', 'said'], 'async' => ['said'], 'rows' => ['values'], 'transaction' => ['async', 'said', 'time'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash', 'time'], 'lines' => ['file'], 'writing' => ['file'], 'files' => ['http', 'file'], 'streams' => ['http'], 'ended' => ['http', 'streams'], 'open' => ['client', 'streams', 'file'], 'bodies' => ['http', 'file'], 'form' => ['http', 'json', 'fields'], 'run' => ['file', 'program', 'test'], 'processes' => ['run'], 'options' => ['program', 'json', 'fields'], 'csv' => ['json', 'fields'], 'clock' => ['time', 'test'], 'waiting' => ['shared'], 'join' => ['waiting', 'shared'], 'events' => ['http'], 'zones' => ['time']];
 
     /** Other files of a part, as most programs with a server ask nobody else anything: the names in one bring it along. */
-    private const array MORE = ['file' => ['lines', 'writing'], 'http' => ['files', 'streams', 'ended', 'bodies', 'client', 'open', 'beside', 'form', 'events'], 'json' => ['fields'], 'mysql' => ['values', 'transaction'], 'program' => ['lines', 'run', 'processes', 'options', 'stopping'], 'shared' => ['waiting', 'join'], 'test' => ['run', 'clock']];
+    private const array MORE = ['file' => ['lines', 'writing'], 'http' => ['files', 'streams', 'ended', 'bodies', 'client', 'open', 'beside', 'form', 'events'], 'json' => ['fields'], 'mysql' => ['values', 'transaction'], 'program' => ['lines', 'run', 'processes', 'options', 'stopping'], 'shared' => ['waiting', 'join'], 'test' => ['run', 'clock'], 'time' => ['zones']];
 
     /** What the compiler makes itself: see Checker and Runtime. */
     private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run', 'each', 'Sql']];
@@ -85,6 +85,14 @@ final class Library
 
             return $found[1];
         })();
+    }
+
+    /** @param list<Token> $tokens Where a program first names something that is not there for ARM yet: see Arm64\Linux::MISSING. */
+    public static function firstWithoutArm(array $tokens): ?Token
+    {
+        $names = array_map(static fn(string $name): string => "program.{$name}", self::namesIn('processes', 'program'));
+
+        return array_find($tokens, static fn(Token $token): bool => $token->kind === TokenKind::Name && in_array($token->text, $names, true));
     }
 
     private static function source(string $file): string

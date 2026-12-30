@@ -632,7 +632,7 @@ final class Lowering
         [$variable, $path] = $this->path($node->target, [$node->value]);
         $last = $path[count($path) - 1] ?? null;
         if ($last instanceof Inside && $last->or === null) {
-            $this->put($variable, array_slice($path, 0, -1), $last, $node->value);
+            $this->put($variable, array_slice($path, 0, -1), $last, $node->value, $node->target);
             return;
         }
         $added = $node->operator === null && $type === Type::string() ? $this->addedTo($node) : null;
@@ -652,6 +652,10 @@ final class Lowering
             return;
         }
         $value = $node->operator !== null ? $this->numberAs($type, $node->value) : $this->value($node->value);
+        if ($node->value instanceof Name && !$this->routine->types[$value]->isInMemory()) {
+            // As it is now: a block in the target runs after this.
+            $value = $this->read($value, [$node->target]);
+        }
         if (!$type->isInMemory()) {
             $address = $this->address($variable, $path);
             if ($node->operator !== null) {
@@ -749,12 +753,13 @@ final class Lowering
      *
      * @param list<int|array{int, Position}|Inside> $path The way to the map.
      */
-    private function put(int $variable, array $path, Inside $at, Expression $node): void
+    private function put(int $variable, array $path, Inside $at, Expression $node, Expression $target): void
     {
         $type = $at->type->value ?? throw new \LogicException();
         $set = $at->type->key === Type::string() ? '@map_set_text' : '@map_set_int';
         if (!$type->isInMemory()) {
-            $value = $this->value($node);
+            // As it is now: a block on the way to the map runs after this.
+            $value = $this->operand($node, [$target]);
             $this->add(new Ir\Call($this->allocate(Type::int()), $set, [$this->address($variable, $path), $at->key ?? 0, $value], $variable));
             return;
         }
@@ -778,7 +783,8 @@ final class Lowering
             $value = $this->keep($node->arguments[0]);
             $address = $this->addressFor($value, $variable, $path);
         } else {
-            $value = $this->value($node->arguments[0]);
+            // As it is now: a block in what it is pushed to runs after this.
+            $value = $this->operand($node->arguments[0], [$node->object]);
             $address = $this->address($variable, $path);
         }
         $this->add(new Ir\Call(null, '@push', [$address, $value], $variable));
@@ -860,12 +866,12 @@ final class Lowering
     {
         $type = $this->type($node->arguments[1]);
         [$variable, $path] = $this->path($node->object, $node->arguments);
-        $at = $this->operand($node->arguments[0], [$node->arguments[1]]);
+        $at = $this->operand($node->arguments[0], [$node->arguments[1], $node->object]);
         if ($type->isInMemory()) {
             $value = $this->keep($node->arguments[1]);
             $address = $this->addressFor($value, $variable, $path);
         } else {
-            $value = $this->operand($node->arguments[1], []);
+            $value = $this->operand($node->arguments[1], [$node->object]);
             $address = $this->address($variable, $path);
         }
         $this->add(new Ir\Call(null, '@insert', [$address, $at, $value, $this->placeText($node->position)], $variable));
@@ -888,7 +894,8 @@ final class Lowering
             return [$variable, $path];
         }
         if ($node instanceof OrElse) {
-            [$variable, $path] = $this->path($node->value, $later);
+            // Its block runs later than the index or key is worked out, and may change what that was made of.
+            [$variable, $path] = $this->path($node->value, [$node, ...$later]);
             $last = array_key_last($path);
             $isKey = $last !== null && $path[$last] instanceof Inside && $path[$last]->or === null;
             $path[$isKey ? $last : count($path)] = new Inside(
@@ -903,10 +910,10 @@ final class Lowering
         }
         [$variable, $path] = $this->path($node->list, [$node->index, ...$later]);
         if ($this->type($node->list)->key !== null) {
-            $path[] = new Inside($this->type($node->list), $this->operand($node->index, $later));
+            $path[] = new Inside($this->type($node->list), $this->operand($node->index, [$node->list, ...$later]));
             return [$variable, $path];
         }
-        $path[] = [$this->operand($node->index, $later), $node->position];
+        $path[] = [$this->operand($node->index, [$node->list, ...$later]), $node->position];
 
         return [$variable, $path];
     }
@@ -971,7 +978,12 @@ final class Lowering
         }
         if ($part->key !== null) {
             $set = $isTextKey ? '@map_set_text' : '@map_set_int';
-            $this->add(new Ir\Call($this->allocate(Type::int()), $set, [$place, $part->key, $kept], $variable));
+            $old = $this->allocate(Type::int());
+            $this->add(new Ir\Call($old, $set, [$place, $part->key, $kept], $variable));
+            if ($mayChange && $type->isInMemory()) {
+                // The block has put something there itself: that goes.
+                $this->add(new Ir\Call(null, Runtime::free($type), [$old], $variable));
+            }
             $this->add(new Load($word, $place, 0));
             $this->add(new Ir\Call($found, $find, [$word, $part->key]));
         } elseif ($type->isInMemory()) {
@@ -1669,7 +1681,7 @@ final class Lowering
         $type = $this->type($node->object);
         if ($node->method === 'pop' || $node->method === 'remove') {
             [$variable, $path] = $this->path($node->object, $node->arguments);
-            $values = $this->operands($node->arguments);
+            $values = array_map(fn(Expression $argument): int => $this->operand($argument, [$node->object]), $node->arguments);
             $function = $node->method === 'pop' ? Runtime::pop($type) : Runtime::remove($type);
             $this->add(new Ir\Call($result, $function, [$this->address($variable, $path), ...$values], $variable));
             return;

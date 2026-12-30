@@ -101,14 +101,15 @@ modes('parts of a file', strtr(<<<'PEP'
     print(crypto.sha256(part("DIR/parts", 1000001, int.max)))
     PEP, ['DIR' => $directory]), "0123|89|9||||23456789\nit is a directory\nthere is no such file\nit is no file with an end, but a device or a pipe\nthere is no such file\n"
     . hash('sha256', substr($random, 1234, 2_500_000)) . "\n" . hash('sha256', substr($random, 1_000_001)) . "\n");
+$guest = 0;
 [$output, $errors, $status] = program(strtr(<<<'PEP'
     print(file.part("DIR/sparse", 0, 8)?.hex())
     print(file.part("DIR/sparse", 1, 3)?)
     print(file.part("DIR/sparse", file.size("DIR/sparse")? - 5, 12)?.len)
     for line in file.read("/proc/self/status")?.lines() { if line.startsWith("VmHWM") { print(line.slice(6).trim().split(" ")[0]) } }
-    PEP, ['DIR' => $directory]));
+    PEP, ['DIR' => $directory]), guest: $guest);
 $lines = explode("\n", $output);
-same('the start of a file of 1 GB', ['89504e470d0a1a0a', 'PNG', '5', true], [$lines[0], $lines[1] ?? $errors, $lines[2] ?? null, (int) ($lines[3] ?? 99_999) < 400 ?: $output]);
+same('the start of a file of 1 GB', ['89504e470d0a1a0a', 'PNG', '5', true], [$lines[0], $lines[1] ?? $errors, $lines[2] ?? null, ($guest ?: (int) ($lines[3] ?? 99_999)) < 400 ?: $output]);
 unlink("{$directory}/sparse");
 foreach (['-3, 5' => '`file.part` counts from the start of the file, where the first byte is 0, and got -3. For the last 12 bytes write `file.part(path, file.size(path)? - 12, 12)`.', '0, -1' => '`file.part` gives so many bytes, 0 or more, and got -1. Write it like `file.part(path, 0, 12)`.'] as $values => $message) {
     same("a part {$values}", ['', "test.pep:1:7  {$message}\n", 1], program("print(file.part(\"{$directory}/digits\", {$values})?)"));

@@ -79,7 +79,9 @@ $before = $files();
 $results = together([...array_fill(0, 30, $through($slow)), "http://{$address}/quick"]);
 same('thirty at the same time', array_fill(0, 30, [200, $sixty]), array_map(static fn(array $one): array => array_slice($one, 0, 2), array_slice($results, 0, 30)));
 same('they wait together', true, max(array_column($results, 2)) < 3000 ?: max(array_column($results, 2)));
-same('somebody else need not wait', [true, 'quick'], [$results[30][2] < 300 ?: $results[30][2], $results[30][1]]);
+// Against the quickest of the thirty, and not against a number of milliseconds, which a busy machine does not keep.
+$quickest = min(array_column(array_slice($results, 0, 30), 2));
+same('somebody else need not wait', [true, 'quick'], [$results[30][2] < $quickest ?: [$results[30][2], $quickest], $results[30][1]]);
 $results = together([
     $through("{$url}/echo"), $through("http://127.0.0.1:{$nothing}/"), $through("{$url}/never", '&seconds=1'), $through("https://localhost:{$ports['silent']}/", '&seconds=1'),
     $through("https://localhost:{$ports['chain ended']}/"), $through("{$url}/answer/" . array_search('half a body', $names, true)), $through("{$url}/large/300000"), "http://{$address}/mistake",

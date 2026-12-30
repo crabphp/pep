@@ -32,6 +32,7 @@ fn shared.join(name: string) { // ASYNC: @async_finish()
     @copy(page + 1024, @word(path) + 16, path.len)
     @store_byte(page + 1024 + path.len, 0)
     let about = @scratch(144)
+    let head = @scratch(64)
     let mut opened = 0
     while true {
         // open: read and write, made when it is not there, no link, closed in programs that this one starts, and only for this user.
@@ -47,12 +48,15 @@ fn shared.join(name: string) { // ASYNC: @async_finish()
         while @call(73, opened, 1, 0) == -4 { }
         @call(5, opened, about, 0)
         // Whoever was alone for a moment has taken it away, or has made it anew.
-        if (isTest || @load(about + 16) > 0) && @load(about + 48) > 0 { break }
+        // pread64. Whoever made it may have been killed between giving it its size and writing its first words: then
+        // they are 0, the file is nobody's yet, and the next one who is alone makes it.
+        @fill(head, 0, 64)
+        @syscall(17, opened, head, 64, 0, 0, 0)
+        if (isTest || @load(about + 16) > 0) && @load(about + 48) > 0 && @load(head) != 0 { break }
         @call(3, opened, 0, 0)
+        // sched_yield: others may be at the same point.
+        @call(24, 0, 0, 0)
     }
-    let head = @scratch(64)
-    // pread64
-    @syscall(17, opened, head, 64, 0, 0, 0)
     if @load(head) != @shared_layout() { @stop(@place(@word("")), @word("The programs that have joined `{name}` were built with another version of Pep. Build all of them with the same one, and stop those first.")) }
     // munmap
     @call(11, @load(page + 40), @load(page + 48), 0)
