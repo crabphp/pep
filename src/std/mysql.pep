@@ -322,6 +322,8 @@ fn @mysql_away(c: int, problem: int) {
 // Until when this task may wait for an answer, or 0. The connection of a transaction that goes on after the async.attempt is still needed then,
 // so that is until the time of the one whose transaction it is.
 fn @mysql_limit(): int {
+    // The work of this task is over, and what comes now, such as a `rollback to savepoint`, has to come to its end.
+    if @load(@get(46) + 1056) == 0 { return 0 }
     let mut whose = @get(46) // ATTEMPT AGAIN: whose = @transaction_root(whose)
     @load(whose + 1056)
 }

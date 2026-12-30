@@ -502,7 +502,8 @@ fn @limit_first(end: int): int {
 
 // The next wait of this task ends at this moment. Whoever calls this waits right after it, and nowhere before.
 fn @limit_arm(end: int) {
-    if end == 0 { return }
+    // A script that has no loop yet waits by itself. Nobody would take this away again, and it would end the first wait with a loop.
+    if end == 0 || @get(46) == @get(45) { return }
     @store(@get(46) + 1064, end)
     if @get(2) == 0 || end < @get(2) { @set(2, end) }
 }

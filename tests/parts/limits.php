@@ -680,6 +680,21 @@ foreach ([
             "{told(outcome)} {ask("update two")}"
         }))
         PEP, "over {$at(2)} 1\n", ['start transaction, savepoint pep_1, savepoint pep_2, savepoint pep_3, rollback to savepoint pep_3, rollback to savepoint pep_1, update two, commit, closed'], 0, ['start.*|savepoint.*|rollback.*|commit' => 0.1]],
+    // The inner one has no limit, and that of the outer one is over while MySQL goes back.
+    'a mistake, and a slow way back to a savepoint' => [<<<'PEP'
+        print(told(async.attempt(fn() { mysql.transaction(fn() {
+            let inner = async.attempt(fn() { ask("update one")
+                1 / zero })
+            ask("update after") }) }, 0.3)))
+        print(ask("update last"))
+        PEP, "over {$at(1)}\n1\n", ['start transaction, savepoint pep_1, update one, rollback to savepoint pep_1, rollback, closed', 'update last, closed'], 0, ['rollback to.*' => 0.6]],
+    // The end of a call that the script has made before its first piece of work says nothing about what it waits for later.
+    'a call before the first piece' => [<<<'PEP'
+        let answer = http.send(http.Call { url: "DRIPS/length", seconds: 1 }) catch { http.Failed { problem } -> { print(problem)
+            program.exit(1) } }
+        let slow = async.start(fn() { ask("update one") })
+        print(ask("update two") + async.wait(slow))
+        PEP, "2\n", ['update one, update two, closed'], 0, ['update one' => 1.6]],
     'a slow rollback comes to its end' => [<<<'PEP'
         print(told(async.attempt(fn() { mysql.transaction(fn() { ask("update one")
             time.sleep(5) }) }, 0.05)))
@@ -735,7 +750,7 @@ foreach ([
         print(ask("update two"))
         PEP, "over {$at(1)}\n1\n", ['rows, closed', 'update two, closed']],
 ] as $name => $case) {
-    [$output, $log] = $played($run . $case[0], $case[3] ?? 0, $case[4] ?? []);
+    [$output, $log] = $played(str_replace('DRIPS', $drips, $run . $case[0]), $case[3] ?? 0, $case[4] ?? []);
     sort($log);
     same("{$name}: what the program says", $case[1], $output);
     sort($case[2]);
