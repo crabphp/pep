@@ -187,7 +187,7 @@ final class Linux
         $a->label('linux.257');
         // Translate x86 open flags. ARM has a different DIRECT bit, no
         // LARGEFILE bit, and lower DIRECTORY and NOFOLLOW bits.
-        foreach ([0x4000 => [0x10000, '', 0], 0x8000 => [0, '', 0],
+        foreach ([0x4000 => [0x10000, '<<', 0], 0x8000 => [0, '', 0],
                   0x10000 => [0x4000, 'lsr', 2], 0x20000 => [0x8000, 'lsr', 2]] as $from => [$to, $shift, $places]) {
             $a->number(6, $from);
             $a->op('&', 7, 2, 6);
