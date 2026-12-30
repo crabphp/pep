@@ -37,7 +37,7 @@ fn time.sleep(seconds: float) {
     } else {
         @time_wait(time, nanoseconds)
     }
-    @set(0, mark)
+    @set(0, mark) // ATTEMPT: @limit_look()
 }
 
 // The loop of the server looks at the clock once a second. What is more exact is a file of Linux that can be read
@@ -47,7 +47,7 @@ fn @time_wait(time: int, nanoseconds: int) {
     let timer = @call(283, 1, 526336, 0)
     if timer < 0 || timer > 65535 {
         if timer > 0 { @call(3, timer, 0, 0) }
-        // No files left: then up to two seconds too long.
+        // No files left: then up to two seconds too long. // ATTEMPT: @limit_here()
         @task_wait((nanoseconds + 999999999) / 1000000000)
         return
     }
@@ -56,7 +56,8 @@ fn @time_wait(time: int, nanoseconds: int) {
     @syscall(286, timer, 0, time, 0, 0, 0) // STREAM MYSQL: @stream_lend()
     // Whoever has not asked about stopping is woken too, and sleeps on.
     // STOPPING: @store(@get(46) + 376, 1)
-    while @call(0, timer, time, 8) != 8 { // STOPPING: if @stopping_is_new() { break }
+    while @call(0, timer, time, 8) != 8 { // STOPPING: if @stopping_is_new() { break } // ATTEMPT: if @limit_is_over() { break }
+        // ATTEMPT: @limit_here()
         @wait_for(timer, 0, 86400)
     }
     // STOPPING: @store(@get(46) + 376, 0)

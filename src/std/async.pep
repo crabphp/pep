@@ -17,7 +17,8 @@
 // with that or with a server that may have files open: see @http_held_over.
 //
 // Words of the runtime: 17 the places for results, 18 the first free one, 19 how many were ever used, 20 how many pieces
-// run in this process, 21 whether a script or a test has a loop now, 22 the last number that a place got.
+// run in this process, 21 whether a script or a test has a loop now, 22 the last number that a place got. 2 is when the first time limit of a
+// task that waits is over, or 0: see @limit_arm.
 //
 // A place for a result has 64 bytes: 0 the result, 8 whether the piece runs (1), has given it (2), made a mistake (3) or has
 // failed (3 and the number of the error, whose fields are the result then, as after any call that fails), 16 the first
@@ -31,7 +32,8 @@
 // it at any depth, 312 the next task that waits for the same result, 392 the number of the last piece there was when it heard of a failure, 352 the async.attempt that all of it is in, whose mistakes
 // are not written to standard error, or 0, 360 a file
 // that the library has open for a moment, or 0. And only a piece: 288 its place for the result, 296 its
-// starter, 320 its work, 328 what that gets, 336 where async.map counts those that run, or 0, 344 the request or script it is part of.
+// starter, 320 its work, 328 what that gets, 336 where async.map counts those that run, or 0, 344 the request or script it is part of,
+// 1056 when it has to be over, and 1064 when what it waits for now is: see @limit_arm.
 
 // The piece of an async.attempt has no scratch memory of its own but goes on in that of its starter, which does nothing but wait. So what
 // it gives is where any other function would leave it, and nobody has to copy it. After a mistake the end goes back to where it was.
@@ -41,7 +43,7 @@
 // runs, 8 whether it has failed, as for async.map, 16 which of the two it is (1 or 2), 24 whether a transaction has to begin
 // again, 32 how many files and locks it has that are open, or how many tries are left, 40 the async.attempt around it, or 0, 48 the place for the result, and
 // from 72 on, only for async.attempt, a text with what the mistake said. Behind that, at 4184, is what transaction.pep has to know, and at 4208 whether
-// the database was not available: see mysql.pep.
+// the database was not available (1) or the time was over (2): see mysql.pep. At 4216 is when its own time is over, or 0, and at 4224 how many seconds that were.
 
 // `id` means something only here, and the checker lets nobody else make one.
 struct async.Task<T, fails E> { id: int }
@@ -65,6 +67,14 @@ fn async.start<T, E>(work: fn(): T fails E): async.Task<T, E> {
 // The result, as soon as it is there. Also a second time.
 fn async.wait<T, E>(task: async.Task<T, E>): T fails E {
     // Like a function that can fail it leaves the number of the error behind.
+    let ask: fn(int): T fails E = @value(@word(@async_wait))
+    ask(task.id)?
+}
+
+// What `async.wait(task, seconds)` calls: see GenericChecker::call(). `none` when it is not over by then.
+fn @async_wait_within<T, E>(task: async.Task<T, E>, seconds: float): T? fails E {
+    let end = @limit_after(seconds, @word("async.wait"))
+    if !@async_comes(task.id, end) { return none }
     let ask: fn(int): T fails E = @value(@word(@async_wait))
     ask(task.id)?
 }
@@ -95,23 +105,28 @@ fn async.map<T, R, E>(items: list<T>, work: fn(T): R fails E, limit: int = 10): 
 enum async.Outcome<T> { Done { value: T }, Mistake { message: string, file: string, line: int, column: int, cause: async.Cause = async.Cause.Wrong } }
 
 // Of a mistake: something is wrong in the program, in a statement or in how it is set up, or the database could not be reached, did not answer in
-// time, or all connections stayed busy too long.
-enum async.Cause { Wrong, Unavailable }
+// time, or all connections stayed busy too long. Or the time of the attempt was over.
+enum async.Cause { Wrong, Unavailable, TimeOver }
 
 // Runs `work` as a piece and waits for it. A mistake ends only that, and is a value here, in place of a line on standard error. It
 // fails with what `work` fails with. What `work` gave stays where it is, as this function takes back no scratch memory: see
 // STAYS in Lowering.php. So nothing large may be left there beside it, and what is known about the attempt is in owned memory.
-fn async.attempt<T, E>(work: fn(): T fails E): async.Outcome<T> fails E {
+// After so many `seconds` it makes a mistake where it waits.
+fn async.attempt<T, E>(work: fn(): T fails E, seconds: float? = none): async.Outcome<T> fails E {
     let attempt = @async_attempt(@word(fn(_: int) {
         // Nothing in here may be a value in scratch memory: then the end of this function would take back what the work has made.
         let call: fn(): int = @value(@word(work))
         let value = call()
         @async_left(value, @failure(work))
-    }))
+    }), if let limit = seconds { @limit_after(limit, @word("async.attempt")) } else { 0 }, if let limit = seconds { @word("{limit}") } else { 0 })
     if @load(attempt + 56) == 3 {
         let said = @said_parts(@value(attempt + 72))
-        let cause = if @load(attempt + 4208) == 1 { async.Cause.Unavailable } else { async.Cause.Wrong }
-        @disown(attempt, 4216)
+        let cause = match @load(attempt + 4208) {
+            1 -> async.Cause.Unavailable
+            2 -> async.Cause.TimeOver
+            _ -> async.Cause.Wrong
+        }
+        @disown(attempt, 4232)
         return async.Outcome.Mistake { message: said[3], file: said[0], line: said[1].toInt() ?? 0, column: said[2].toInt() ?? 0, cause }
     }
     let outcome: fn(int): T fails E = @value(@word(@async_attempted))
@@ -124,6 +139,7 @@ fn async.passOn<T>(outcome: async.Outcome<T>): never {
         Done -> @async_stop(@word("`async.passOn` is for a `Mistake`, and this is `Done`. Call it in the arm of the `match` for that."))
         Mistake { message, file, line, column, cause } -> {
             // ASYNC MYSQL: if cause == async.Cause.Unavailable { @store(@get(46) + 160, 1) }
+            // ATTEMPT: if cause == async.Cause.TimeOver { @limit_told() }
             let place = file + (if line > 0 { ":{line}" } else { "" }) + if column > 0 { ":{column}" } else { "" }
             @stop(@word(if place == "" { "" } else { place + "  " }), @word(message))
         }
@@ -178,6 +194,7 @@ fn @async_begin(place: int, work: int, given: int, group: int): bool {
     @store(task + 336, group)
     @store(task + 344, root)
     // ATTEMPT: @store(task + 352, if place == group + 48 && @load(group + 16) == 1 { group } else { @load(starter + 352) })
+    // ATTEMPT: @store(task + 1056, if place == group + 48 && @load(group + 16) == 1 { @limit_first(@load(group + 4216)) } else { @load(starter + 1056) })
     // MOMENT: @store(task + 360, 0)
     // ASYNC MYSQL: @store(task + 160, 0)
     // STOPPING: @store(task + 368, 0) // STREAM: @store(task + 448, 0) // OPEN: @store(task + 472, 0)
@@ -222,6 +239,8 @@ fn @async_piece(place: int) {
     // ATTEMPT: let end = @get(48)
     // ATTEMPT: if isAttempt { @async_share(@load(@load(task + 296) + 8), @load(@load(task + 296) + 40), @load(@load(task + 296) + 48)) }
     @guarded(@code(@async_work), task)
+    // What has to happen at its end takes the time that it needs.
+    // ATTEMPT: @store(task + 1056, 0)
     // After a mistake it may be that of the starter.
     @set(1, task + 512)
     // MOMENT: if @load(place + 8) == 1 { @async_drop_open(task) }
@@ -333,28 +352,58 @@ fn @async_outcome(place: int): int {
 // The same for async.attempt, which needs its place no more.
 fn @async_attempted(attempt: int): int {
     let result = @async_outcome(attempt + 48)
-    @disown(attempt, 4216)
+    @disown(attempt, 4232)
     result
 }
 
 fn @async_wait(id: int): int {
+    @async_comes(id, 0)
+    let place = @get(17) + id % 1048576 * 64
+    @store(place + 56, @or(@load(place + 56), 1))
+    if @load(place + 8) == 3 || @load(@get(46) + 280) == 1 { @leave() }
+    @async_outcome(place)
+}
+
+// Waits until this piece is over, or until this moment, when that is not 0. Then it is false.
+fn @async_comes(id: int, end: int): bool {
     let place = @get(17) + id % 1048576 * 64
     if id < 1 || @get(17) == 0 || @load(place + 24) != id {
         @async_stop(@word("This piece of work was started by one that is over, and its result went with that. Wait for it there, and give back what it gives."))
     }
     let task = @get(46)
-    @store(place + 56, @or(@load(place + 56), 1))
     // Not when its function has given its result, but when it is over: until then it waits for its own pieces and its database,
     // and what it started still has its place here.
     if @and(@load(place + 56), 2) == 0 {
         @async_lend()
-        @store(task + 312, @load(place + 16))
-        @store(place + 16, task)
-        while @load(place + 24) == id && @and(@load(place + 56), 2) == 0 { @task_wait(3600) }
+        let mut isOwn = false
+        while @load(place + 24) == id && @and(@load(place + 56), 2) == 0 {
+            @store(task + 312, @load(place + 16))
+            @store(place + 16, task)
+            @limit_arm(if isOwn { end } else { @limit_first(end) })
+            if @task_wait(3600) == 1 { continue }
+            // Nobody has woken it, so it is still in the row.
+            let mut before = place + 16
+            while @load(before) != 0 && @load(before) != task { before = @load(before) + 312 }
+            if @load(before) == task { @store(before, @load(task + 312)) }
+            @store(task + 312, 0)
+            // One that this task has started has the same limit, and says itself where it waited.
+            // ATTEMPT: if !isOwn && @limit_is_over() { isOwn = @async_is_own(task, place) }
+            // ATTEMPT: if !isOwn { @limit_look() }
+            if end != 0 && @limit_clock() >= end {
+                // Another one of its pieces may have made a mistake meanwhile.
+                if @load(task + 280) == 1 { @leave() }
+                return false
+            }
+        }
         if @load(place + 24) != id { @leave() }
     }
-    if @load(place + 8) == 3 || @load(task + 280) == 1 { @leave() }
-    @async_outcome(place)
+    true
+}
+
+fn @async_is_own(task: int, place: int): bool {
+    let mut own = @load(task + 256)
+    while own != 0 && own != place { own = @load(own + 32) }
+    own != 0
 }
 
 // Until one of its own pieces is over.
@@ -378,11 +427,12 @@ fn @async_alone(work: int, group: int) {
     if @load(task + 280) == 1 { @leave() }
 }
 
-fn @async_attempt(work: int): int {
+// `end` is when its time is over, or 0, and `seconds` a text of how long that is.
+fn @async_attempt(work: int, end: int, seconds: int): int {
     // Where the machine code puts what a mistake says, for the whole process.
     if @get(33) == 0 { @set(33, @map_memory(4096)) }
     let task = @get(46)
-    let attempt = @own(4216)
+    let attempt = @own(4232)
     @store(attempt, 0)
     @store(attempt + 8, 0)
     @store(attempt + 16, 1)
@@ -395,6 +445,8 @@ fn @async_attempt(work: int): int {
     @store(attempt + 72, 0)
     @store(attempt + 80, 0)
     @store(attempt + 4208, 0)
+    @store(attempt + 4216, end)
+    @store(attempt + 4224, seconds)
     // ATTEMPT AGAIN: @store(attempt + 4184, if @load(task + 384) != 0 || @transaction_lends(task) { 1 } else { 0 })
     // The connection of a script stays its own, with all that belongs to it. Those of others have to do for many.
     if task != 17592186044416 && @load(task + 168) != 0 { @async_lend() }
@@ -403,7 +455,103 @@ fn @async_attempt(work: int): int {
     while @load(attempt) != 0 { @async_rest(task) }
     if @load(task + 280) == 1 { @leave() }
     // ATTEMPT AGAIN: @transaction_goes_on(attempt)
+    // It may have been the time of one around this.
+    if @load(attempt + 56) == 3 { @limit_look() }
     attempt
+}
+
+// Time limits
+//
+// A task that waits is only ever woken by what it waits for, or because its time is over: @task_wait gives 0 then, and whoever called it leaves the row
+// that it stands in, closes what it has open, and says so. All that waits had to be able to do that before there was a limit for work. So that is all
+// a limit does: the wait is over earlier, and once all is cleaned up, @limit_look makes a mistake at that place. Nothing is ever ended from outside.
+//
+// Each task knows at 1056 when its work has to be over, 0 is never: that of the async.attempt it is in, or of one around that, whichever is first. It is 0 again
+// once the work is over, as a `rollback` and the wait for its pieces have to come to their end. What can be ended calls @limit_here right before
+// it waits. All else, such as the wait for its own pieces, which have the same limit, does not, and is not ended.
+//
+// Times are milliseconds of the clock that only goes forward. The loop waits no longer than until the first of them, which is in word 2.
+
+fn @limit_clock(): int {
+    // As in @async_clock, not in scratch memory.
+    let time = @get(46) + 1024
+    @call(228, 1, time, 0)
+    @load(time) * 1000 + @load(time + 8) / 1000000
+}
+
+// So many seconds from now, and never before.
+fn @limit_after(seconds: float, who: int): int {
+    // `nan` is not in between either.
+    if !(seconds >= 0 && seconds <= 86400) { @async_stop(@join(@join(@word("The seconds of `"), who), @word("` can be 0 to 86400, which is a day. This was {seconds}."))) }
+    @limit_clock() + if seconds == 0 { 0 } else { (seconds * 1000).toInt() + 2 }
+}
+
+// This moment or the end of the time for this task, whichever comes first. 0 is never.
+fn @limit_first(end: int): int {
+    let own = @load(@get(46) + 1056)
+    if own == 0 || (end != 0 && end < own) { end } else { own }
+}
+
+// The next wait of this task ends at this moment. Whoever calls this waits right after it, and nowhere before.
+fn @limit_arm(end: int) {
+    if end == 0 { return }
+    @store(@get(46) + 1064, end)
+    if @get(2) == 0 || end < @get(2) { @set(2, end) }
+}
+
+fn @limit_here() { @limit_arm(@load(@get(46) + 1056)) }
+
+fn @limit_is_over(): bool { @load(@get(46) + 1056) != 0 && @limit_clock() >= @load(@get(46) + 1056) }
+
+// Only where all is as it would be after any other mistake.
+fn @limit_look() { if @limit_is_over() { @limit_tell() } }
+
+fn @limit_tell() {
+    // The one whose time it was.
+    let mut attempt = @load(@get(46) + 352)
+    while attempt != 0 && @load(attempt + 4216) != @load(@get(46) + 1056) { attempt = @load(attempt + 40) }
+    let seconds: string = if attempt == 0 { "" } else { @value(@load(attempt + 4224)) }
+    let shown = if seconds.endsWith(".0") { seconds.slice(0, -2) } else { seconds }
+    let problem = "This still waited when the time of its `async.attempt` was over: {shown} " + if shown == "1" { "second." } else { "seconds." }
+    @limit_told()
+    @async_stop(@word(problem))
+}
+
+// The mistake that comes now is one of these, for the attempt that hears of it. The first one that it hears of counts.
+fn @limit_told() {
+    // ASYNC MYSQL: @store(@get(46) + 160, 2)
+    let attempt = @load(@get(46) + 352)
+    if attempt != 0 && @load(attempt + 80) == 0 { @store(attempt + 4208, 2) }
+}
+
+// How many milliseconds a loop can wait, at most this many.
+fn @limit_wait(most: int): int {
+    if @get(2) == 0 { return most }
+    (@get(2) - @limit_clock()).max(0).min(most)
+}
+
+// Whether to look for those whose wait is over, with @limit_next.
+fn @limit_is_due(): bool {
+    if @get(2) == 0 || @limit_clock() < @get(2) { return false }
+    // Those that go on waiting say it again.
+    @set(2, 0)
+    true
+}
+
+fn @limit_ends(task: int, now: int): bool {
+    let end = @load(task + 1064)
+    // What it waited for has come: see @task_ready.
+    if end == 0 || @load(task + 88) != 2 { return false }
+    if end <= now { return true }
+    if @get(2) == 0 || end < @get(2) { @set(2, end) }
+    false
+}
+
+// The first task from this number on whose wait is over, or -1.
+fn @limit_next(from: int): int {
+    let now = @limit_clock()
+    for i in from..@get(43) { if @limit_ends(@load(@get(42) + i * 8), now) { return i } }
+    -1
 }
 
 // What the library had open for a moment when a mistake ended the piece.
@@ -663,7 +811,7 @@ fn @async_loop(loop: int) {
         // What was printed is there while all of them wait.
         if !isReady { @flush() }
         let before = @get(56)
-        let count = @syscall(232, @get(40), room, 256, if isReady { 0 } else { 1000 }, 0, 0)
+        let count = @syscall(232, @get(40), room, 256, if isReady { 0 } else { @limit_wait(1000) }, 0, 0)
         @async_clock()
         for i in 0..count {
             let file = @get(41) + @load(room + i * 12 + 4) * 128 // STOPPING: if @load(room + i * 12 + 4) == @get(24) { @async_wake() } // WAIT: if @shared_is_bell(@load(room + i * 12 + 4)) { @shared_ring() }
@@ -677,7 +825,9 @@ fn @async_loop(loop: int) {
             next = @load(task + 128)
             @async_resume(task, 1)
         }
-        // Once a second, and after what has come: that was there in time.
+        // After what has come, which was there in time.
+        if @limit_is_due() { @async_limits() }
+        // Once a second, and after that for the same reason.
         if @get(56) != before { @async_tick() }
     }
 }
@@ -692,6 +842,15 @@ fn @async_tick() {
         if @load(task + 88) == 0 && @load(task + 56) != 0 && @load(task + 56) + 3 < now { @task_rest(task) }
     }
     if @get(12) != 0 { @guarded(@get(12), now) }
+}
+
+fn @async_limits() {
+    if @limit_ends(17592186044416, @limit_clock()) { @async_resume(17592186044416, 0) }
+    let mut i = @limit_next(0)
+    while i >= 0 {
+        @async_resume(@load(@get(42) + i * 8), 0)
+        i = @limit_next(i + 1)
+    }
 }
 
 fn @async_resume(task: int, reason: int) {

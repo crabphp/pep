@@ -11,7 +11,7 @@
 // known: 0 there is no body, 1 a length, 2 chunks, 3 the end of the connection, 56 how much is still to come, 64 to 120 how far its chunks are, 120
 // and 128 where the piece is and how long, 136 and 144 from where to where in the room there is something that was not looked at, 152 its `Content-Length`, or -1,
 // 160 how many seconds a piece may take, 168 where its scratch memory goes on, 176 the async.attempt that opened it, or 0, 184 whether somebody waits for a piece, 192 the
-// call, 200 the place, 208 the request, 216 whether that is HEAD, 224 whether its connection stays without a look at the certificate. From 1024 on is the connection, at 4096 what
+// call, 200 the place, 208 the request, 216 whether that is HEAD, 224 whether its connection stays without a look at the certificate, 232 whether http.download has a file open for it. From 1024 on is the connection, at 4096 what
 // the server part keeps about a request, at 8192 the room that is read into, and from 262144 on its scratch memory.
 //
 // A request, and the script, has the first of them at 432. A task has a 1 at 472 while it is in http.open, at 480 one more than the number of the file that its call sends as a body, or
@@ -39,6 +39,8 @@ fn http.read(answer: http.Response): string? fails http.Failed {
     if got == 3 {
         let problem: string = @value(@open_said(o))
         let reason = @client_reason(@load(o + 1024 + 32))
+        // It is not closed here then, or who has opened it outside of the async.attempt would take this for its end.
+        // ATTEMPT: if @load(o + 232) == 0 { @limit_look() }
         @open_close(o)
         fail http.Failed { reason, problem, tries: answer.tries }
     }
@@ -76,9 +78,11 @@ fn http.download(call: http.Call, path: string, limit: int = 1073741824): http.R
     // open: to write, new, and closed when another program starts.
     let opened = @file_call(2, part, 524481, 438)
     if opened < 0 { fail file.Problem { path, problem: @file_problem(opened) } }
+    // When the time of an async.attempt is over, the file goes first.
+    if @open_of(answer.stream) != 0 { @store(@open_of(answer.stream) + 232, 1) }
     let size = @open_save(answer, opened, limit, part) catch {
         http.Failed { reason, problem } -> {
-            @open_drop_part(opened, part)
+            @open_drop_part(opened, part) // ATTEMPT: @limit_look()
             fail http.Failed { reason, problem, tries: answer.tries }
         }
         file.Problem { problem } -> {
@@ -234,7 +238,7 @@ fn @open_follow(call: http.Call, tries: int): http.Response fails http.Failed {
         let request = @client_request(call, place, method, hasBody, isSame)
         let o = @map_memory(33554432)
         let c = o + 1024
-        let whole = start + call.seconds * 1000
+        let mut whole = start + call.seconds * 1000 // ATTEMPT: whole = @limit_first(whole)
         @store(c + 16, whole)
         @store(c + 8, whole.min(@client_clock() + call.connectSeconds * 1000))
         @store(o + 24, @get(60))
@@ -249,7 +253,7 @@ fn @open_follow(call: http.Call, tries: int): http.Response fails http.Failed {
         if @load(c + 24) != 0 {
             let problem: string = @value(@copy_plain(@client_said(c, call)))
             let reason = @client_reason(@load(c + 32))
-            @open_end(o)
+            @open_end(o) // ATTEMPT: @limit_look()
             fail http.Failed { reason, problem }
         }
         let status = @load(c + 40)
@@ -374,7 +378,7 @@ fn @open_next(o: int): int {
     if @load(o + 184) == 1 { @stop(@place(@word("")), @word("Another piece of work is reading this answer. Only one can do that at a time.")) }
     if @load(o + 32) > 1 { return @load(o + 32) }
     let c = o + 1024
-    let until = @client_clock() + @load(o + 160) * 1000
+    let mut until = @client_clock() + @load(o + 160) * 1000 // ATTEMPT: until = @limit_first(until)
     @store(c + 8, until)
     @store(c + 16, until)
     @store(o + 184, 1)

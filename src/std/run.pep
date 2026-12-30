@@ -224,6 +224,7 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
     let around = @run_environment(env)
     if given == 0 || (files.len > 0 && @load(places) == 0) { fail program.Problem { command: name, problem: "there is a byte 0 in its name or an argument, where Linux would end it" } }
     if around == 0 { fail program.Problem { command: name, problem: "a variable of `env` has a byte 0 in it, or a name that is empty or has a `=`" } }
+    // ATTEMPT: @limit_look()
     // From here on files, a process and memory are open that only the end of this function gives back, so nothing in between may run out of memory.
     @room(16384)
     // Two numbers for each: to read and to write. The last one says why the program could not start, and closes when it did.
@@ -256,7 +257,7 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
     let output = @map_memory(room)
     let errors = @map_memory(room)
     let lengths = @scratch(16)
-    let end = if seconds == 0 { 0 } else { @run_clock() + seconds * 1000 }
+    let mut end = if seconds == 0 { 0 } else { @run_clock() + seconds * 1000 } // ATTEMPT: end = @limit_first(end)
     let isAll = @run_talk(@run_file(pipes, 1), @run_file(pipes, 2), @run_file(pipes, 4), input, output, errors, lengths, limit, end)
     // kill
     if !isAll { @call(62, id, 9, 0) }
@@ -276,6 +277,7 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
         @call(11, output, room, 0)
         @call(11, errors, room, 0)
         if !isAll { fail program.Problem { command: name, problem: "it printed more than {limit} bytes, and was stopped" } }
+        // ATTEMPT: @limit_look()
         fail program.Problem { command: name, problem: "it still ran after {seconds} " + (if seconds == 1 { "second" } else { "seconds" }) + ", and was stopped" }
     }
     // A mistake ends this here, and in a server only this request: then these two would stay for ever.
@@ -372,6 +374,7 @@ fn @run_talk(to: int, from: int, other: int, input: string, output: int, errors:
             // Nothing came, or a signal in between, and that says nothing about them.
             if @call(7, asked, 3, left) <= 0 { continue }
         } else if @call(7, asked, 3, 0) == 0 {
+            // ASYNC: @limit_arm(end)
             @run_wait(files, (left + 999) / 1000)
             continue
         }
@@ -438,7 +441,9 @@ fn @run_status(id: int, end: int): int {
                 @store(place, ended + 4294967296)
                 @call(7, place, 1, left)
                 @store(place, 0)
-            } else { @wait_for(ended, 0, (left + 999) / 1000) }
+            } else { // ASYNC: @limit_arm(end)
+                @wait_for(ended, 0, (left + 999) / 1000)
+            }
         }
         @unwatch(ended)
         @call(3, ended, 0, 0)

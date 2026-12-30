@@ -162,10 +162,12 @@ fn @client_follow(call: http.Call, tries: int): http.Response fails http.Failed 
         @fill(c, 0, 256)
         @store(c + 8, start + call.seconds * 1000)
         @store(c + 16, start + call.seconds * 1000)
+        // ATTEMPT: @store(c + 8, @limit_first(@load(c + 8)))
+        // ATTEMPT: @store(c + 16, @load(c + 8))
         let request = @client_request(call, place, method, hasBody, isSame)
         // Everything between these two is raw, so that nothing leaves in between.
         @client_talk(c, call, place, request, method == "HEAD")
-        @client_close(c)
+        @client_close(c) // ATTEMPT: if @load(c + 24) != 0 { @limit_look() }
         if @load(c + 24) != 0 { fail http.Failed { reason: @client_reason(@load(c + 32)), problem: @value(@client_said(c, call)) } }
         let status = @load(c + 40)
         let to = if call.follow && (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) { @client_location(c) } else { 0 }
@@ -259,8 +261,8 @@ fn @client_clock(): int {
 
 fn @client_pause(seconds: int) {
     if seconds == 0 { return }
-    if @get(46) != @get(45) {
-        @task_wait(seconds)
+    if @get(46) != @get(45) { // ATTEMPT: @limit_here()
+        @task_wait(seconds) // ATTEMPT: @limit_look()
         return
     }
     let time = @scratch(16)
@@ -513,6 +515,7 @@ fn @client_said(c: int, call: http.Call): int {
 // Waits until there is something to read, or room to write.
 fn @link_wait(c: int, writing: int): bool {
     let left = @load(c + 8) - @client_clock()
+    // ATTEMPT: if left > 0 { @limit_here() }
     if left > 0 { @wait_for(@load(c) - 1, writing, (left + 999) / 1000) }
     // It can also be nothing at all, and then whoever asked tries again.
     !@link_is_late(c)

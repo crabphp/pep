@@ -2816,12 +2816,14 @@ fn @task_wait(seconds: int): int {
     let place = @get(60)
     @switch(@get(45))
     @set(60, place)
+    // LIMITS: @store(task + 1064, 0)
     @load(task + 104)
 }
 
 // The loop goes on with it, soon.
 fn @task_ready(task: int) {
     // It has what it waited for, so its time cannot run out any more.
+    // LIMITS: @store(task + 1064, 0)
     @store(task + 96, @get(56) + 86400)
     @store(task + 128, @get(57))
     @set(57, task)

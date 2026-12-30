@@ -683,7 +683,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
         @flush()
         if @load(s + 128) != 0 { @http_write_log(s) }
         // At most a second, and not at all when a task only let others go first.
-        let time = if @get(57) != 0 || @load(s + 184) != 0 { 0 } else if @load(s + 168) != 0 { 1 } else if @load(s + 96) == 1 { if @load(s + 488) != 0 { 5 } else { 100 } } else { 1000 }
+        let mut time = if @get(57) != 0 || @load(s + 184) != 0 { 0 } else if @load(s + 168) != 0 { 1 } else if @load(s + 96) == 1 { if @load(s + 488) != 0 { 5 } else { 100 } } else { 1000 } // ASYNC: time = @limit_wait(time)
         let count = @syscall(232, epoll, @load(s + 24), 256, time, 0, 0)
         @http_tick(s)
         @store(s + 376, 0)
@@ -717,6 +717,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
             next = @load(task + 128)
             @http_resume(s, task, 1)
         }
+        // ASYNC: if @limit_is_due() { @http_limits(s) }
         if @load(s + 184) != 0 { @http_rest_task(s) }
         if @load(s + 96) == 1 && @http_is_over(s) { // BODIES: @bodies_stop(s)
             if @load(s + 128) != 0 { @http_write_log(s) }
@@ -732,6 +733,15 @@ fn @http_events(s: int, what: int, socket: int, events: int) {
     @store(memory, events)
     @store(memory + 4, socket)
     @syscall(233, @load(s), what, socket, memory, 0, 0)
+}
+
+// Tasks whose wait is over: see @limit_arm.
+fn @http_limits(s: int) {
+    // ASYNC: let mut i = @limit_next(0)
+    // ASYNC: while i >= 0 {
+    // ASYNC: @http_resume(s, @load(@get(42) + i * 8), 0)
+    // ASYNC: i = @limit_next(i + 1)
+    // ASYNC: }
 }
 
 fn @http_accepting(s: int, on: int) {

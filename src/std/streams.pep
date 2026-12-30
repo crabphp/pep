@@ -342,6 +342,12 @@ fn @stream_send(text: string) {
 
 fn @stream_send_bytes(r: int, from: int, size: int) {
     if @load(r + 24) == 1 { @stream_leave() }
+    // Here, before anything of it is on its way, a time limit can end it.
+    // ATTEMPT: while @load(@get(46) + 1056) != 0 && (@load(r + 40) == 1 || @load(@http_connection(@load(r + 8), @load(r + 16)) + 24) != 0) {
+    // ATTEMPT: @limit_here()
+    // ATTEMPT: @stream_wait(r)
+    // ATTEMPT: @limit_look()
+    // ATTEMPT: }
     // Another piece of work may be in the middle of a long text.
     while @load(r + 40) == 1 { @stream_wait(r) }
     @store(r + 40, 1)
@@ -372,7 +378,12 @@ fn @stream_give(r: int, from: int, size: int) {
     }
     while at < size && @load(r + 24) == 0 {
         if @load(c + 24) != 0 {
+            // ATTEMPT: @limit_here()
             @stream_wait(r)
+            // ATTEMPT: if @limit_is_over() {
+            // ATTEMPT: @stream_rest(r, from + at, size - at)
+            // ATTEMPT: return
+            // ATTEMPT: }
             continue
         }
         if @load(s + 2304) != r && @load(s + 2304) != 0 { @stream_flush(s) }
@@ -392,6 +403,17 @@ fn @stream_give(r: int, from: int, size: int) {
             @task_turn()
         }
     }
+}
+
+// The time of an async.attempt is over in the middle of a text, and the client has to get all of it: the connection keeps the rest, in one chunk.
+fn @stream_rest(r: int, from: int, size: int) {
+    let s = @load(r + 8)
+    if @load(s + 2304) == r { @stream_flush(s) }
+    let room = @map_memory(size + 64)
+    @copy(room + 32, from, size)
+    let start = @stream_frame(r, room + 32, size)
+    @stream_out(r, start, @load(r + 104))
+    @call(11, room, size + 64, 0)
 }
 
 // Sends the head, with the first piece behind it, and all that the connection still has to answer before it.

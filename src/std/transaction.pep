@@ -179,6 +179,8 @@ fn @transaction_put_back(isRight: int) {
 fn @transaction_goes_on(attempt: int) {
     if @load(attempt + 4184) == 4 { @leave() }
     if @load(attempt + 4184) != 3 { return }
+    // When the time of one around this is over too, that is why.
+    // ATTEMPT: @limit_look()
     let why = "MySQL has ended the transaction around this `async.attempt`, or its connection is gone, so nothing after it could be a part of it"
     let said = if @load(attempt + 80) == 0 { "" } else { @said_parts(@value(attempt + 72))[3] }
     if @load(attempt + 4208) == 1 { @mysql_unavailable() }
@@ -247,6 +249,12 @@ fn @transaction_end(isRight: bool) {
     if @load(task + 280) == 1 { @leave() }
     let lost = if isRight { @async_lost(task) } else { 0 }
     if lost != 0 { @async_tell(lost) }
+    // From here on it is not ended: nobody would know whether the `commit` was done.
+    // ATTEMPT: if isRight && @limit_is_over() {
+    // ATTEMPT: @set(60, @word("At the end of a transaction: "))
+    // ATTEMPT: @limit_tell()
+    // ATTEMPT: }
+    // ATTEMPT: @store(task + 1056, 0)
     @store(task + 192, @word("At the end of a transaction: "))
     let c = @load(task + 168)
     if isRight {

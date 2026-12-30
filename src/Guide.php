@@ -15,8 +15,9 @@ final class Guide
 
         TEXT;
 
-    /** What the compiler makes itself and no file of the library has. */
+    /** What the compiler makes itself and no file of the library has, or not in this form. */
     private const array MADE = [
+        'async' => ['async.wait<T, E>(task: async.Task<T, E>, seconds: float): T? fails E'],
         'json' => ['json.read(text: string, mode: json.Mode = json.Mode.Loose): T fails json.Invalid', 'json.write(value: T): string'],
         'math' => ['math.pi: float', 'math.e: float'],
         'mysql' => [

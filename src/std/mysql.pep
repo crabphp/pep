@@ -162,6 +162,7 @@ fn @mysql_number(from: int, length: int): int {
 
 fn @mysql_connection(): int {
     @mysql_called()
+    // ATTEMPT: @limit_look()
     let task = @get(46)
     let own = @load(task + 168) // EACH: if own != 0 { @mysql_refuse_busy(own) }
     if own != 0 { return own }
@@ -210,10 +211,12 @@ fn @mysql_wait_for_one(d: int, task: int): int {
     while @load(last) != 0 { last = @load(last) + 176 }
     @store(task + 176, 0)
     @store(last, task)
+    // ATTEMPT: @limit_here()
     if @task_wait(10) == 1 { return @load(task + 184) }
     let mut before = d + 48
     while @load(before) != 0 && @load(before) != task { before = @load(before) + 176 }
     if @load(before) == task { @store(before, @load(task + 176)) }
+    // ATTEMPT: @limit_look()
     @mysql_unavailable()
     let most = @load(d + 64)
     let busy = if most == 1 { "The only one of this worker is busy." } else { "All {most} of this worker are busy." }
@@ -305,8 +308,28 @@ fn @mysql_lost(c: int, problem: int) {
 
 // The same, when it is not there or too busy.
 fn @mysql_away(c: int, problem: int) {
+    // ATTEMPT: @mysql_look(c)
     @mysql_unavailable()
     @mysql_lost(c, problem)
+}
+
+// Before it waits for the database: that ends with the time of the async.attempt around it, and @mysql_look says so.
+fn @mysql_here() {
+    // ATTEMPT: if @mysql_can_leave() { @limit_here() }
+}
+
+// Nobody knows what is still on its way, so the connection is closed.
+fn @mysql_look(c: int) {
+    // ATTEMPT: if @limit_is_over() && @mysql_can_leave() {
+    // ATTEMPT: @mysql_close(c)
+    // ATTEMPT: @limit_tell()
+    // ATTEMPT: }
+}
+
+// Not with the connection of a transaction that goes on after the attempt.
+fn @mysql_can_leave(): bool {
+    // ATTEMPT AGAIN: if @load(@transaction_root(@get(46)) + 1056) != @load(@get(46) + 1056) { return false }
+    true
 }
 
 fn @mysql_open(d: int): int {
@@ -343,6 +366,7 @@ fn @mysql_open(d: int): int {
     let started = @call(42, socket, address, 16)
     if started != 0 && started != -115 { @mysql_away(c, @word("The database cannot be reached.")) }
     if started == -115 {
+        @mysql_here()
         if @wait_for(socket, 1, 5) == 0 { @mysql_away(c, @word("The database did not answer within 5 seconds.")) }
         // SO_ERROR: whether it worked.
         @store(address, 0)
@@ -376,6 +400,7 @@ fn @mysql_send(c: int, end: int) {
     while at < size {
         let count = @syscall(44, @load(c), from + at, size - at, 16384, 0, 0)
         if count == -11 {
+            @mysql_here()
             if @wait_for(@load(c), 1, 30) == 0 { @mysql_away(c, @word("The database took nothing for 30 seconds.")) }
         } else if count > 0 {
             at += count
@@ -419,6 +444,7 @@ fn @mysql_wait(c: int, end: int) {
         @store(c + 152, end + 1048576)
     }
     let left = @load(c + 144) - now
+    if left > 0 { @mysql_here() }
     if left > 0 && @wait_for(@load(c), 0, left) == 1 { return }
     @mysql_away(c, if isFirst { @word("The database did not answer within 30 seconds.") } else { @word("The database sends too slowly: a part of its answer came, and the rest not within 30 seconds.") })
 }

@@ -382,10 +382,17 @@ final class GenericChecker extends Checker
             return parent::call($node, $isHandled, $expected);
         }
         $name = $node->function;
+        if ($name === 'async.wait' && count($node->arguments) > 1) {
+            // With seconds it gives a `T?`, so that is a function of its own.
+            if (count($node->arguments) > 2) {
+                throw new Problem($node->position, '`async.wait` takes 1 or 2 values, and got ' . count($node->arguments) . '.');
+            }
+            $name = '@async_wait_within';
+        }
         $this->refuseBroken($name, $node->position);
         $open = $this->with($this->generics->parametersOf($name), fn(): Signature => $this->signatureOf($this->generics->functions()[$name]));
         $this->needCount($open, $node);
-        $given = array_map(static fn(Expression $argument, Type $type): array => [$argument, $type, "`{$name}`"], $node->arguments, array_slice($open->parameters, 0, count($node->arguments)));
+        $given = array_map(static fn(Expression $argument, Type $type): array => [$argument, $type, "`{$node->function}`"], $node->arguments, array_slice($open->parameters, 0, count($node->arguments)));
         if (in_array($name, ['async.start', 'async.map', 'async.attempt', 'mysql.transaction'], true)) {
             $this->pieces[] = $node->arguments[$name === 'async.map' ? 1 : 0];
         }

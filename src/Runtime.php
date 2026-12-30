@@ -471,10 +471,11 @@ final class Runtime
     {
         $tasks = isset($this->given['@stream_send']) ? '32768' : '4096';
         $hasWrites = isset($this->given['@writes_over']);
-        $key = "{$checking}:{$tasks}:" . (int) $hasWrites;
+        $hasLimits = isset($this->given['@limit_next']);
+        $key = "{$checking}:{$tasks}:" . (int) $hasWrites . (int) $hasLimits;
         $base = self::$runtimeFunctions[$key] ??= self::functionsIn(str_replace(
-            ['CHECKING', 'TASKS', ...$hasWrites ? ['// WRITES: '] : []],
-            [(string) $checking, $tasks, "\n"],
+            ['CHECKING', 'TASKS', ...$hasWrites ? ['// WRITES: '] : [], ...$hasLimits ? ['// LIMITS: '] : []],
+            [(string) $checking, $tasks, ...$hasWrites ? ["\n"] : [], ...$hasLimits ? ["\n"] : []],
             (string) file_get_contents(__DIR__ . '/runtime.pep'),
         ));
         $functions = null;
