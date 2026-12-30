@@ -2584,6 +2584,8 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
+The usual settings that close a service in work with a Pep server: `ProtectSystem=strict`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, `RestrictSUIDSGID=yes`, `SystemCallFilter=@system-service`, `MemoryDenyWriteExecute=yes` and `DynamicUser=yes`. With `ProtectSystem=strict` the folders that it writes to stand in `ReadWritePaths=`.
+
 `systemctl enable --now shop` starts it, `systemctl reload shop` puts a new version in its place, and `systemctl restart shop` waits until the old one has stopped. `KillMode=mixed` sends the signal only to the server, and not also to programs that a request has started. `TimeoutStopSec` has to be longer than the `stopLimit`.
 
 **The log.** `print`, and the line for each answer with `log: true`, go to standard output, and mistakes and `program.warn` to standard error. The server writes no files. With systemd both are in `journalctl -u shop`. When whoever reads the log does not read, as a collector that hangs, the pipe gets full and the server waits for it, and answers nothing meanwhile. When the reader has ended, the lines are lost and the server answers on.
