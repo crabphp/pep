@@ -12,8 +12,7 @@ use Pep\Memory;
 use Pep\Optimize;
 use Pep\Parser;
 use Pep\Runtime;
-use Pep\X86\Elf;
-use Pep\X86\Generator;
+use Pep\Target;
 
 // PHP's usual 128 MB is meant for web requests, and too little to compile a large file.
 ini_set('memory_limit', '1G');
@@ -213,7 +212,7 @@ function raw(string $source, array $parts = [], ?string $input = null): array
     if ($optimize) {
         Optimize::all($routines);
     }
-    file_put_contents("{$directory}/program", Elf::build((new Generator('raw.pep'))->generate($routines)));
+    file_put_contents("{$directory}/program", Target::chosen()->image($routines, 'raw.pep'));
     chmod("{$directory}/program", 0o700);
 
     return execute(['timeout', '60', "{$directory}/program"], $input);
