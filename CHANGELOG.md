@@ -2,6 +2,12 @@
 
 Versions are tags of this repository. To use one: `git clone --branch v0.2.0 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
+## v0.2.1, not yet released
+
+### New
+
+- **A program beside this one:** `program.start` starts it, `program.nextLine`, `program.output` and `program.errors` read what it writes while it runs, `program.signal`, `program.stop` and `program.kill` end it, `program.wait` waits with a limit. No child is left behind when the script or the server ends. At most 100 run at once for each script and each worker. On x86-64 only so far: `pep build --target arm64` refuses a program that uses it.
+
 ## v0.2.0, 2026-12-30
 
 A language a real service can run on. Licence: MIT.
