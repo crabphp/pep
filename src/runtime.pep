@@ -1691,7 +1691,7 @@ fn @write_json_text(at: int, text: int): int {
 
 fn @write_escape(at: int, byte: int): int {
     @store_byte(at, 92)
-    let short = if byte == 34 || byte == 92 { byte } else if byte == 10 { 110 } else if byte == 13 { 114 } else if byte == 9 { 116 } else { 0 }
+    let short = if byte == 34 || byte == 92 { byte } else if byte == 10 { 110 } else if byte == 13 { 114 } else if byte == 9 { 116 } else if byte == 8 { 98 } else if byte == 12 { 102 } else { 0 }
     if short != 0 {
         @store_byte(at + 1, short)
         return at + 2
