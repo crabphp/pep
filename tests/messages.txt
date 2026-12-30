@@ -3152,6 +3152,13 @@ Write: let row: ... = csv.read("a,b", ["n", "p"])?
 Write: print(csv.line(...))
 7:1 There is no such thing in `csv`. It has `Invalid`, `fields`, `read`, `line` and `asText`.
 ====
+# A line that may be none is no struct: the compiler stopped with an error of its own.
+struct F { n: int }
+let one: F? = csv.read("1", ["n"]) catch { _ -> none }
+----
+2:15 `csv.read` does not work with `T` as `F?`. A line of CSV becomes a struct, and not `F?`: there is nothing in it that could say `none`. Read `F`, and give `none` where it fails.
+Write: let value: F = ... catch { _ -> return none }
+====
 let link = url.parse("https://a")
 url.text(url.parse("https://a")?)
 parse_url("https://a")
