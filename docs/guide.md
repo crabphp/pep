@@ -3020,15 +3020,21 @@ print(report(3600))                                              // -> too late 
 ```
 
 - It is a mistake like any other, so [all that is said above](#work-that-may-make-a-mistake) holds: all that the work held is given back, no `defer` in it runs, and what it has done elsewhere stays. A statement or a call that was sent just before may still have been done over there.
-- **Work is only ended while it waits**: in `time.sleep`, `async.wait` and `shared.wait`, for another service, for the database or for a connection to it, in `program.run`, and before the next piece of an `http.stream`. Work that only calculates goes on until it waits for one of these, and when it comes to its end before that, it is `Done`, however late. That is also so for all that holds up the others: files, `file.lock` and reading standard input.
-- All pieces that the work has started have the same limit, and each ends where it waits. `async.attempt` comes back when the last one is over.
-- What has to come to an end does, and only then is the time looked at again: the `commit` of a [`mysql.transaction`](#transactions) whose function is done, and a `rollback`. A text for `http.stream` of which a part is sent reaches the client whole. A program from `program.run` gets a TERM and has 2 seconds to finish, as with its own `seconds`.
-- When the database has not answered yet, its connection is closed, and MySQL takes back a transaction that was open there. Only when the transaction began outside of the attempt is the answer waited for, up to 30 seconds, as the transaction goes on after the attempt.
+- **Work is ended at these places, and nowhere else**:
+  - while it waits, in `time.sleep`, `async.wait`, `shared.wait`, a call to another service or its pause before the next try, `http.read` and `http.download`, `program.run`, for the database or for a free connection to it, and in the `send` of an `http.stream` whose client is slow;
+  - before a statement goes to the database, before the `commit` of a [`mysql.transaction`](#transactions) and before `program.run` starts the program. When the time is over by then, nothing is sent or started;
+  - between two rows of `mysql.each`;
+  - behind an `async.attempt` in it that has ended with a mistake.
+- **Everything else goes on**: work that calculates, and all that holds up the others, which is files, `file.lock` and reading standard input. When it comes to its end before one of these places, it is `Done`, however late.
+- All pieces that the work has started have the same limit, and each ends at such a place. `async.attempt` comes back when the last one is over.
+- What has to come to an end does: a `commit` that has begun, and a `rollback`. A text for `http.stream` of which a part is sent reaches the client whole. A program from `program.run` gets a TERM and has 2 seconds to finish, as with its own `seconds`.
+- When the database has not answered yet, its connection is closed, and MySQL takes back a transaction that was open there. Only when the transaction began outside of the attempt is the answer waited for, up to 30 seconds, as the transaction goes on after the attempt. That is also so for what `mysql.transaction` and `async.attempt` ask by themselves, such as a `savepoint`.
+- An answer from [`http.open`](#large-answers-and-files) that was opened before the attempt stays open, and can be read on after it. Nothing of it is lost. One that was opened in the attempt is closed.
 - An attempt in another one has at most the time that is left there. When that of the outer one is over, both end, and the inner one does not come back: its caller is ended too.
-- With `0` the work ends the first time that it waits. Without a second value there is no limit. Both functions take up to 86400 seconds, which is a day.
+- With `0` the work ends at the first of these places. Without a second value there is no limit. Both functions take up to 86400 seconds, which is a day.
 - The time is the real one: `test.forward` and `test.setTime` do not change it.
 
-A call and a program have limits of their own, the [`seconds` of an `http.Call`](#calling-other-services) and those of [`program.run`](#other-programs). When these are over first, it is a failure as always, and no mistake.
+A call and a program have limits of their own, the [`seconds` of an `http.Call`](#calling-other-services) and those of [`program.run`](#other-programs). When these are over first, it is a failure as always, and no mistake. That is also so for a program that is given its 2 seconds then, and for the seconds of `shared.wait` and `async.wait`, which then give what they always give.
 
 ## MySQL
 

@@ -166,7 +166,11 @@ fn @mysql_connection(): int {
     let task = @get(46)
     let own = @load(task + 168) // EACH: if own != 0 { @mysql_refuse_busy(own) }
     if own != 0 { return own }
-    // ATTEMPT AGAIN: if @transaction_lends(task) { return @transaction_take(task) }
+    // ATTEMPT AGAIN: if @transaction_lends(task) {
+    // ATTEMPT AGAIN: let taken = @transaction_take(task)
+    // ATTEMPT AGAIN: @limit_look()
+    // ATTEMPT AGAIN: return taken
+    // ATTEMPT AGAIN: }
     let d = @get(58)
     if d == 0 { @mysql_stop(@word("There is no database yet. Say which one with mysql.use(\"mysql://user:password@127.0.0.1:3306/shop\")")) }
     if @load(d + 56) != @get(59) {
@@ -196,6 +200,8 @@ fn @mysql_connection(): int {
     @store(task + 168, c)
     @store(task + 112, @code(@mysql_end)) // EACH: @store(task + 112, @code(@mysql_over))
     @store(task + 120, c)
+    // Getting it may have taken all the time, and then nothing is sent.
+    // ATTEMPT: @limit_look()
     c
 }
 
@@ -313,23 +319,24 @@ fn @mysql_away(c: int, problem: int) {
     @mysql_lost(c, problem)
 }
 
-// Before it waits for the database: that ends with the time of the async.attempt around it, and @mysql_look says so.
+// Until when this task may wait for an answer, or 0. The connection of a transaction that goes on after the async.attempt is still needed then,
+// so that is until the time of the one whose transaction it is.
+fn @mysql_limit(): int {
+    let mut whose = @get(46) // ATTEMPT AGAIN: whose = @transaction_root(whose)
+    @load(whose + 1056)
+}
+
+// Before it waits for the database: that ends with this time, and @mysql_look says so.
 fn @mysql_here() {
-    // ATTEMPT: if @mysql_can_leave() { @limit_here() }
+    // ATTEMPT: @limit_arm(@mysql_limit())
 }
 
 // Nobody knows what is still on its way, so the connection is closed.
 fn @mysql_look(c: int) {
-    // ATTEMPT: if @limit_is_over() && @mysql_can_leave() {
+    // ATTEMPT: if @mysql_limit() != 0 && @limit_clock() >= @mysql_limit() {
     // ATTEMPT: @mysql_close(c)
     // ATTEMPT: @limit_tell()
     // ATTEMPT: }
-}
-
-// Not with the connection of a transaction that goes on after the attempt.
-fn @mysql_can_leave(): bool {
-    // ATTEMPT AGAIN: if @load(@transaction_root(@get(46)) + 1056) != @load(@get(46) + 1056) { return false }
-    true
 }
 
 fn @mysql_open(d: int): int {

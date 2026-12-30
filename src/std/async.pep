@@ -386,18 +386,23 @@ fn @async_comes(id: int, end: int): bool {
             while @load(before) != 0 && @load(before) != task { before = @load(before) + 312 }
             if @load(before) == task { @store(before, @load(task + 312)) }
             @store(task + 312, 0)
+            // Its own seconds were over first, so the work goes on.
+            let isOver = end != 0 && @limit_clock() >= end
+            if isOver && @limit_first(end) == end { return @async_comes_later(task) }
             // One that this task has started has the same limit, and says itself where it waited.
             // ATTEMPT: if !isOwn && @limit_is_over() { isOwn = @async_is_own(task, place) }
             // ATTEMPT: if !isOwn { @limit_look() }
-            if end != 0 && @limit_clock() >= end {
-                // Another one of its pieces may have made a mistake meanwhile.
-                if @load(task + 280) == 1 { @leave() }
-                return false
-            }
+            if isOver { return @async_comes_later(task) }
         }
         if @load(place + 24) != id { @leave() }
     }
     true
+}
+
+fn @async_comes_later(task: int): bool {
+    // Another one of its pieces may have made a mistake meanwhile.
+    if @load(task + 280) == 1 { @leave() }
+    false
 }
 
 fn @async_is_own(task: int, place: int): bool {
@@ -448,6 +453,9 @@ fn @async_attempt(work: int, end: int, seconds: int): int {
     @store(attempt + 4216, end)
     @store(attempt + 4224, seconds)
     // ATTEMPT AGAIN: @store(attempt + 4184, if @load(task + 384) != 0 || @transaction_lends(task) { 1 } else { 0 })
+    // For when the connection is lost before @transaction_taken has come to these.
+    // ATTEMPT AGAIN: @store(attempt + 4192, 0)
+    // ATTEMPT AGAIN: @store(attempt + 4200, 0)
     // The connection of a script stays its own, with all that belongs to it. Those of others have to do for many.
     if task != 17592186044416 && @load(task + 168) != 0 { @async_lend() }
     // As @async_alone.
@@ -501,6 +509,9 @@ fn @limit_arm(end: int) {
 
 fn @limit_here() { @limit_arm(@load(@get(46) + 1056)) }
 
+// Whether a wait that was to end at this moment has ended because of the limit, and not because its own time was over first.
+fn @limit_was(end: int): bool { end != 0 && end == @load(@get(46) + 1056) }
+
 fn @limit_is_over(): bool { @load(@get(46) + 1056) != 0 && @limit_clock() >= @load(@get(46) + 1056) }
 
 // Only where all is as it would be after any other mistake.
@@ -540,8 +551,8 @@ fn @limit_is_due(): bool {
 
 fn @limit_ends(task: int, now: int): bool {
     let end = @load(task + 1064)
-    // What it waited for has come: see @task_ready.
-    if end == 0 || @load(task + 88) != 2 { return false }
+    // It does not wait, or what it waited for has come: see @task_ready.
+    if end == 0 { return false }
     if end <= now { return true }
     if @get(2) == 0 || end < @get(2) { @set(2, end) }
     false

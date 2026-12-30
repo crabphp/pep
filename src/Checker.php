@@ -1480,6 +1480,9 @@ class Checker
         if ($wanted === Type::string() && $actual === Type::sql()) {
             return '"{' . Habits::text($node) . '}"';
         }
+        if ($wanted->inner === Type::float() && $actual === Type::int()) {
+            $wanted = Type::float();
+        }
         if (!$wanted->isNumber() || !$actual->isNumber() || $wanted === $actual) {
             return null;
         }

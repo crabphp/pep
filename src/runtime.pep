@@ -11,7 +11,7 @@
 // Linux gives them real memory only where they are touched.
 //
 // Words kept for the whole program: 0 end of scratch, 1 where it is written
-// down which owned memory is free, 3 bytes copied, 4 and 5 for @begin_result, 6
+// down which owned memory is free, 2 when the first time limit of a task that waits is over or 0 (see async.pep), 3 bytes copied, 4 and 5 for @begin_result, 6
 // the error that a function failed with or 0. For tasks: 40 the epoll file, 41
 // what each file is for, 42 all tasks and 43 how many, 44 the first free one,
 // 45 the one that is the loop, 46 the one that runs, 47 how far down its stack

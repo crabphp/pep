@@ -116,11 +116,12 @@ fn @transaction_taken(task: int): int {
     let caller = @load(task + 296)
     let isFirst = @transaction_lends(caller)
     @store(attempt + 4184, 2)
+    // Before anything is sent, as from here on it works in the transaction of others: see @mysql_limit.
+    @store(task + 384, 3)
     let c = if isFirst { @transaction_taken(caller) } else { @load(caller + 168) }
     @store(attempt + 4200, if isFirst { 0 } else { @load(caller + 112) })
     @store(caller + 168, 0)
     @store(caller + 112, 0)
-    @store(task + 384, 3)
     // It is with the one that runs from now on, also when something goes wrong with it.
     @store(@get(46) + 168, c)
     let number = @load(c + 120) + 1

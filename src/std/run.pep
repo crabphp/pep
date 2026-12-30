@@ -277,7 +277,7 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
         @call(11, output, room, 0)
         @call(11, errors, room, 0)
         if !isAll { fail program.Problem { command: name, problem: "it printed more than {limit} bytes, and was stopped" } }
-        // ATTEMPT: @limit_look()
+        // ATTEMPT: if @limit_was(end) { @limit_tell() }
         fail program.Problem { command: name, problem: "it still ran after {seconds} " + (if seconds == 1 { "second" } else { "seconds" }) + ", and was stopped" }
     }
     // A mistake ends this here, and in a server only this request: then these two would stay for ever.

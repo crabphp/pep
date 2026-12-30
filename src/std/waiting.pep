@@ -29,7 +29,7 @@ fn shared.wait(key: string, seen: int, seconds: int): int {
     while true {
         let bell = @shared_bell(page)
         let number = @shared_look(page, set, first, second, seen, bell)
-        if number != seen { return number } // ATTEMPT: @limit_look()
+        if number != seen { return number } // ATTEMPT: if @limit_first(end) != end { @limit_look() }
         // STOPPING: if @get(23) != 0 && @load(@get(46) + 368) != 2 {
         // STOPPING: @store(@get(46) + 368, 2)
         // STOPPING: return number
@@ -41,7 +41,9 @@ fn shared.wait(key: string, seen: int, seconds: int): int {
         // Without a socket, as when there are no files left, it looks once a second.
         if bell < 0 { left = left.min(1000) }
         // STREAM MYSQL: @stream_lend()
-        if @get(46) == @get(45) { @shared_poll(page, left) } else { @shared_rest(page, set, bell, (left + 999) / 1000) }
+        if @get(46) == @get(45) { @shared_poll(page, left) } else { // ASYNC: @limit_arm(@limit_first(@shared_clock(page) + left))
+            @shared_rest(page, set, bell, (left + 999) / 1000)
+        }
     }
 }
 
@@ -180,7 +182,6 @@ fn @shared_rest(page: int, set: int, bell: int, seconds: int) {
         @store(task + 1040, count + 1)
     }
     // STOPPING: @store(task + 376, 1)
-    // ATTEMPT: @limit_here()
     @task_wait(seconds)
     // STOPPING: @store(task + 376, 0)
     if @load(task + 1040) != 0 { @shared_leave(page, task) }
