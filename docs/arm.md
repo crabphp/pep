@@ -52,3 +52,36 @@ Compare benchmark answers before timings. Emulation on x86 can hide ordering
 errors and change timers, process accounting and exec behavior. Repeat on
 Ampere with native PHP, especially concurrent shared updates and worker
 shutdown. Record kernel page size, CPU, checks, seeds and timings separately.
+
+## Current verification
+
+The static AArch64 images have been run with Fedora's `qemu-aarch64-static`
+user emulator. The independent oracle assembled 227 regular, fixed and
+crypto instruction forms with Zig and all words agreed. The portable cipher
+checks passed 4,882 cases, key checks 718 cases, and the lying-database
+checks 74 cases. The target ELF checks passed 38 cases. The x86 comparison
+script generated 31 images byte for byte equal to revision `68ae047`.
+
+On this x86 host, the benchmark answers agree under QEMU. Its median times
+are useful only as a translation hint. `fib` took 682 ms, `loop` 756 ms,
+`sieve` 396 ms, `requests` 1,536 ms, `page` 153 ms, `split` 719 ms,
+`share` 155 ms, `words` 427 ms, `float` 1,009 ms, `calls` 322 ms and
+`remember` 1,644 ms. Native x86 Pep in the same run took 55, 93, 150, 112,
+11, 59, 18, 179, 59, 57 and 136 ms respectively.
+
+QEMU user emulation cannot test weak memory ordering, signal frames or guest
+ptrace register injection. A real ARM run is required before this backend is
+called complete. On an Ampere host, install PHP 8.4 and run
+`php tests/run.php 21908`, `taskset -c 0-1 php tests/http.php`, and
+`PEP_TARGET=arm64 php tests/client.php 21916`. Repeat with two other seeds,
+record `uname -a`, `getconf PAGESIZE`, CPU model and wall times, and run the
+shared-worker and stopping parts for at least 10 minutes. Build and run with
+`php bin/pep build --target arm64 examples/fib.pep -o /tmp/fib` and
+`PEP_TARGET=arm64 php bin/pep test examples/shop`.
+
+The SQLite x86 package uses a freestanding GCC and linker script. An ARM
+package needs an AArch64 freestanding compiler and binutils, an AAPCS64
+entry point with x0 and a 16-byte aligned stack, ARM syscall and page-size
+adapters, and a 64 KiB-safe linker layout. Its build script must still
+reject unresolved symbols and verify the resulting `.rx` and `.rw` image
+hashes.

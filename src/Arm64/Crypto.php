@@ -26,10 +26,10 @@ final class Crypto
         } elseif ($mask === self::SHA2) {
             self::sha256($a, $noMemory);
         } else {
-            $a->word(0x9e670000); // fmov d0,x0
-            $a->word(0x9e670021); // fmov d1,x1
-            $a->word(0x0ee1e000); // pmull v0.1q,v0.1d,v1.1d
-            $a->word(0x9e660000); // fmov x0,d0
+            $a->fixed('fmov d0,x0');
+            $a->fixed('fmov d1,x1');
+            $a->fixed('pmull v0.1q,v0.1d,v1.1d');
+            $a->fixed('fmov x0,d0');
         }
         $a->ret();
         $a->label($plain);
@@ -63,19 +63,19 @@ final class Crypto
         $a->memory('ldrq', 4, 0);
         $a->add(0, 0, 64);
         for ($i = 0; $i < 4; $i++) {
-            $a->word(0x4e284880 | $i); // aese vi.16b,v4.16b
+            $a->special('aese', $i);
         }
         $a->add(2, 2, -1);
         $a->cmp(2);
         $a->b('aes.last', 'eq');
         for ($i = 0; $i < 4; $i++) {
-            $a->word(0x4e286800 | $i << 5 | $i); // aesmc
+            $a->special('aesmc', $i, $i);
         }
         $a->b('aes.round');
         $a->label('aes.last');
         $a->memory('ldrq', 4, 0);
         for ($i = 0; $i < 4; $i++) {
-            $a->word(0x6e241c00 | $i << 5 | $i); // eor
+            $a->special('eor', $i, $i);
             $a->memory('strq', $i, 1, 16 * $i);
         }
     }
@@ -128,7 +128,7 @@ final class Crypto
         $a->memory('strb', 4, 7);
         $a->number(4, 3);
         $a->op('<<', 4, 1, 4);
-        $a->word(0xdac00c84); // rev x4,x4
+        $a->fixed('rev x4,x4');
         $a->add(7, 31, 0);
         $a->op('+', 7, 7, 6);
         $a->memory('str', 4, 7, -8);
@@ -137,26 +137,26 @@ final class Crypto
         $a->b('sha.read', 'ne');
         $a->add(0, 31, 0);
         $a->label('sha.read');
-        $a->word(0x4ea01c02); // mov v2.16b,v0.16b
-        $a->word(0x4ea11c23);
+        $a->fixed('mov v2.16b,v0.16b');
+        $a->fixed('mov v3.16b,v1.16b');
         for ($i = 4; $i < 8; $i++) {
             $a->memory('ldrq', $i, 0, ($i - 4) * 16);
-            $a->word(0x6e200800 | $i << 5 | $i); // rev32
+            $a->special('rev32', $i, $i);
         }
         for ($i = 0; $i < 16; $i++) {
             $w = 4 + ($i & 3);
             $a->memory('ldrq', 10, 2, 32 + $i * 16);
-            $a->word(0x4eaa8409 | $w << 5); // add v9.4s,vw.4s,v10.4s
-            $a->word(0x4ea01c08); // preserve abcd for SHA256H2
-            $a->word(0x5e094020);
-            $a->word(0x5e095101);
+            $a->special('add4s', $w);
+            $a->fixed('mov v8.16b,v0.16b'); // Preserve abcd for SHA256H2.
+            $a->fixed('sha256h q0,q1,v9.4s');
+            $a->fixed('sha256h2 q1,q8,v9.4s');
             if ($i < 12) {
-                $a->word(0x5e282800 | (4 + (($i + 1) & 3)) << 5 | $w); // sha256su0
-                $a->word(0x5e006000 | (4 + (($i + 3) & 3)) << 16 | (4 + (($i + 2) & 3)) << 5 | $w); // sha256su1
+                $a->special('sha256su0', $w, 4 + (($i + 1) & 3));
+                $a->special('sha256su1', $w, 4 + (($i + 2) & 3), 4 + (($i + 3) & 3));
             }
         }
-        $a->word(0x4ea28400);
-        $a->word(0x4ea38421);
+        $a->fixed('add v0.4s,v0.4s,v2.4s');
+        $a->fixed('add v1.4s,v1.4s,v3.4s');
         $a->add(0, 0, 64);
         $a->cmp(0, 7);
         $a->b('sha.block', 'ne');
@@ -167,8 +167,8 @@ final class Crypto
         $a->cmp(1, 2);
         $a->b($noMemory, 'hi');
         $a->memory('str', 1, 28);
-        $a->word(0x6e200800);
-        $a->word(0x6e200821);
+        $a->fixed('rev32 v0.16b,v0.16b');
+        $a->fixed('rev32 v1.16b,v1.16b');
         $a->memory('strq', 0, 0);
         $a->memory('strq', 1, 0, 16);
     }

@@ -6,8 +6,33 @@ set -euo pipefail
 export PEP_TARGET=arm64
 work=$(mktemp -d "$PWD/.emulation.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-cp -r bin src examples bench docs tests "$work/"
+cp -r bin src examples bench docs tests tools README.md "$work/"
 cd "$work"
+# Allow for translation overhead in the hang watchdog. Keep all timing assertions.
+sed -i "s/\['timeout', '10',/['timeout', '60',/g" tests/support.php
+# qemu-user does not intercept an execve of the new server. Pass its path
+# as the first argument of the emulator if Linux reports ENOEXEC.
+php <<'PHP'
+<?php
+$watch = 'src/std/watch.pep';
+$call = 'let problem = @call(59, path, @get(9) + 8, around)';
+$replacement = <<<'PEP'
+let mut problem = @call(59, path, @get(9) + 8, around)
+    if problem == -8 {
+        let emulator = @word(EMULATOR)
+        let name = @scratch(@load(emulator + 8) + 1)
+        @copy(name, emulator + 16, @load(emulator + 8))
+        @store_byte(name + @load(emulator + 8), 0)
+        let args = @scratch(@load(@get(9)) * 8 + 16)
+        @store(args, name)
+        @store(args + 8, path)
+        @copy(args + 16, @get(9) + 16, @load(@get(9)) * 8)
+        problem = @call(59, name, args, around)
+    }
+PEP;
+$replacement = str_replace('EMULATOR', "'" . getenv('PEP_EMULATOR') . "'", $replacement);
+file_put_contents($watch, str_replace($call, $replacement, file_get_contents($watch)));
+PHP
 # Limit instrumentation to the test drivers. Pep's own run and test use Launcher.
 sed -i 's/\bproc_open(/emulated_process(/g' tests/*.php tests/parts/*.php bench/run.php
 sed -i 's/exec("{$directory}\/wrong /exec(escapeshellarg(getenv("PEP_EMULATOR")) . " {$directory}\/wrong /' tests/{folders,uploads}.php
@@ -37,6 +62,8 @@ function emulated_process(array|string $command, array $streams, &$pipes, ...$re
                 break;
             }
         }
+    } elseif (str_contains($command, ' && ./out && ')) {
+        $command = str_replace(' && ./out && ', ' && ' . escapeshellarg(getenv('PEP_EMULATOR')) . ' ./out && ', $command);
     } elseif ($arm(explode(' ', $command)[0])) {
         $command = escapeshellarg(getenv('PEP_EMULATOR')) . ' ' . $command;
     }

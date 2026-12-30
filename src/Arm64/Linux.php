@@ -24,7 +24,7 @@ final class Linux
     public static function start(Assembler $a): void
     {
         $a->memory('ldr', 1, 0);
-        $a->word(0x8b010c00); // add x0,x0,x1,lsl #3
+        $a->fixed('add x0,x0,x1,lsl #3');
         $a->add(0, 0, 16);
         $a->label('env');
         $a->memory('ldr', 1, 0);
@@ -67,12 +67,22 @@ final class Linux
         $a->b('self', 'eq');
         $a->test(6, ord('f'));
         $a->b('ordinary', 'ne');
+        foreach (['d', '/'] as $i => $char) {
+            $a->memory('ldrb', 6, 0, 12 + $i);
+            $a->test(6, ord($char));
+            $a->b('ordinary', 'ne');
+        }
         $a->mov(1, 0);
         $a->number(0, -100);
         $a->number(2, 0);
         $a->syscall(56);
         $a->b('opened');
         $a->label('self');
+        foreach (['x', 'e', "\0"] as $i => $char) {
+            $a->memory('ldrb', 6, 0, 12 + $i);
+            $a->test(6, ord($char));
+            $a->b('ordinary', 'ne');
+        }
         $a->mov(0, 25);
         $a->number(1, 0); // F_DUPFD without CLOEXEC
         $a->number(2, 3);
@@ -92,6 +102,10 @@ final class Linux
         }
         // The child is about to exec. Use free scratch for the new argv.
         $a->memory('ldr', 3, 28);
+        $a->memory('ldr', 5, 28, 48 * 8);
+        $a->add(5, 5, -24);
+        $a->cmp(3, 5);
+        $a->b('too.many', 'hs');
         $a->text(0, $emulator . "\0");
         $a->memory('str', 0, 3);
         $a->text(2, "-0\0");
@@ -101,7 +115,6 @@ final class Linux
         $a->memory('str', 1, 3, 24);
         $a->mov(1, 3);
         $a->mov(2, 11);
-        $a->memory('ldr', 5, 28, 48 * 8);
         $a->label('arg');
         $a->add(3, 3, 8);
         $a->add(10, 10, 8);
@@ -143,11 +156,11 @@ final class Linux
         $a->test(8, count($table));
         $a->b('unsupported', 'hs');
         $a->text(6, pack('v*', ...$table));
-        $a->word(0x786878c7); // ldrh w7,[x6,x8,lsl #1]
+        $a->fixed('ldrh w7,[x6,x8,lsl #1]');
         $a->cmp(7);
         $a->b('adapt', 'eq');
         $a->mov(8, 7);
-        $a->word(0xd4000001);
+        $a->fixed('svc #0');
         $a->ret();
 
         $a->label('adapt');

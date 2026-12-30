@@ -57,57 +57,43 @@ $lines[] = 'b .-' . ((count($lines) - 2 * count(Assembler::BINARY) - 27) * 4);
 $a->label('after');
 $a->ret();
 $lines[] = 'ret';
-foreach ([
-    0x8b000f82 => 'add x2,x28,x0,lsl #3', 0x8b010c00 => 'add x0,x0,x1,lsl #3',
-    0x92401c21 => 'and x1,x1,#255', 0x927df021 => 'and x1,x1,#-8',
-    0x786878c7 => 'ldrh w7,[x6,x8,lsl #1]', 0x9b0480a6 => 'msub x6,x5,x4,x0',
-    0x9b018040 => 'msub x0,x2,x1,x0', 0xba000000 => 'adcs x0,x0,x0',
-    0xeb80fc5f => 'cmp x2,x0,asr #63', 0xfa4003e0 => 'ccmp xzr,x0,#0,eq',
-    0xdac01000 => 'clz x0,x0', 0xd4000001 => 'svc #0', 0xd63f0040 => 'blr x2',
-    0xd63f0200 => 'blr x16', 0xd61f0200 => 'br x16', 0xd50339bf => 'dmb ishld',
-    0xd5033bbf => 'dmb ish', 0xd5033f5f => 'clrex', 0xc85ffc03 => 'ldaxr x3,[x0]',
-    0xc804fc02 => 'stlxr w4,x2,[x0]', 0x9e620000 => 'scvtf d0,x0', 0x9e780000 => 'fcvtzs x0,d0',
-    0x9e670000 => 'fmov d0,x0', 0x9e670021 => 'fmov d1,x1', 0x9e660000 => 'fmov x0,d0',
-    0x1e612000 => 'fcmp d0,d1', 0x1e60c000 => 'fabs d0,d0', 0x1e614000 => 'fneg d0,d0',
-    0x1e61c000 => 'fsqrt d0,d0', 0x1e664000 => 'frinta d0,d0', 0x1e654000 => 'frintm d0,d0',
-    0x1e64c000 => 'frintp d0,d0',
-    0x4e284880 => 'aese v0.16b, v4.16b',
-    0x4e286800 => 'aesmc v0.16b,v0.16b',
-    0x6e241c00 => 'eor v0.16b,v0.16b,v4.16b',
-    0x0ee1e000 => 'pmull v0.1q,v0.1d,v1.1d',
-    0xdac00000 => 'rbit x0,x0',
-    0xdac00c84 => 'rev x4,x4',
-    0x5e094020 => 'sha256h q0,q1,v9.4s',
-    0x5e095101 => 'sha256h2 q1,q8,v9.4s',
-    0x5e2828a4 => 'sha256su0 v4.4s,v5.4s',
-    0x5e0760c4 => 'sha256su1 v4.4s,v6.4s,v7.4s',
-    0x4ea01c02 => 'mov v2.16b,v0.16b',
-    0x4ea11c23 => 'mov v3.16b,v1.16b',
-    0x4ea01c08 => 'mov v8.16b,v0.16b',
-    0x6e200884 => 'rev32 v4.16b,v4.16b',
-    0x4eaa8489 => 'add v9.4s,v4.4s,v10.4s',
-    0x4ea28400 => 'add v0.4s,v0.4s,v2.4s',
-    0x4ea38421 => 'add v1.4s,v1.4s,v3.4s',
-    0x4e010c21 => 'dup v1.16b,w1',
-    0x6e218c02 => 'cmeq v2.16b,v0.16b,v1.16b',
-    0x6e30a842 => 'umaxv b2,v2.16b',
-    0x0e013c44 => 'umov w4,v2.b[0]',
-    0x4f01e401 => 'movi v1.16b,#32',
-    0x4f01e443 => 'movi v3.16b,#34',
-    0x4f03e7e3 => 'movi v3.16b,#127',
-    0x4f02e784 => 'movi v4.16b,#92',
-    0x6e203422 => 'cmhi v2.16b,v1.16b,v0.16b',
-    0x6e238c05 => 'cmeq v5.16b,v0.16b,v3.16b',
-    0x6e248c06 => 'cmeq v6.16b,v0.16b,v4.16b',
-    0x4ea51c42 => 'orr v2.16b,v2.16b,v5.16b',
-    0x4ea61c42 => 'orr v2.16b,v2.16b,v6.16b',
-    0x6e218c00 => 'cmeq v0.16b,v0.16b,v1.16b',
-    0x6e31a800 => 'uminv b0,v0.16b',
-    0x0e013c04 => 'umov w4,v0.b[0]',
-] as $word => $instruction) {
-    $a->word($word);
+$forms = [
+    'aese' => 'aese v%d.16b,v4.16b',
+    'aesmc' => 'aesmc v%d.16b,v%d.16b',
+    'eor' => 'eor v%d.16b,v%d.16b,v4.16b',
+    'rev32' => 'rev32 v%d.16b,v%d.16b',
+    'add4s' => 'add v9.4s,v%d.4s,v10.4s',
+    'sha256su0' => 'sha256su0 v%d.4s,v%d.4s',
+    'sha256su1' => 'sha256su1 v%d.4s,v%d.4s,v%d.4s',
+    'left' => 'fmov d0,x%d',
+    'right' => 'fmov d1,x%d',
+    'result' => 'fmov x%d,d0',
+    'ccmp' => 'ccmp xzr,x%d,#0,eq',
+    'msub' => 'msub x%d,x2,x%d,x%d',
+    'sign' => 'cmp x2,x%d,asr #63',
+];
+foreach (Assembler::SPECIAL as $name => $fields) {
+    foreach ([[0, 30, 15], [30, 1, 0]] as $registers) {
+        $arguments = array_slice($registers, 0, count($fields) - 1);
+        $a->special($name, ...$arguments);
+        $lines[] = sprintf($forms[$name], ...$arguments);
+    }
+}
+foreach (Assembler::FIXED as $instruction => $_) {
+    $a->fixed($instruction);
     $lines[] = $instruction;
 }
+foreach ([-4095, 0, 4095] as $n) {
+    $a->add(29, 30, $n, true);
+    $lines[] = ($n < 0 ? 'subs' : 'adds') . ' x29,x30,#' . abs($n);
+}
+$a->memory('ldr', 24, 31, 32768);
+$lines[] = 'movz x16,#32768';
+$lines[] = 'add x17,sp,x16,uxtx';
+$lines[] = 'ldr x24,[x17]';
+$a->memory('strb', 30, 31, -257);
+$lines[] = 'sub x17,sp,#257';
+$lines[] = 'strb w30,[x17]';
 
 $zig = $argv[1] ?? getenv('HOME') . '/.local/opt/zig/zig';
 $dir = __DIR__ . '/.oracle-' . bin2hex(random_bytes(6));

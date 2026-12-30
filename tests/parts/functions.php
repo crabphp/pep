@@ -123,8 +123,9 @@ foreach ([
 // Memory does not grow.
 file_put_contents("{$directory}/steady", (new Compiler("{$start}{$users}let mut kept = users\nlet mut total = 0\nlet change: fn(User): User = fn(u) { User { name: u.name + \"x\", age: u.age, tags: [u.name] } }\nfor i in 0..200000 {\n kept = kept.map(change).sorted(fn(a, b) { a.name < b.name }).filter(fn(u) { u.name.len < 30 })\n if kept.len < 3 { kept = users }\n total += kept.map(fn(u) { u.tags.join(\"\") }).join(\"\").len\n}\nprint(total)\nprint(file.read(\"/proc/self/status\")?.split(\"VmHWM:\")[1].trim().split(\" \")[0].toInt() ?? 0)", 'test.pep'))->compile());
 chmod("{$directory}/steady", 0o700);
-$output = explode("\n", execute(["{$directory}/steady"])[0]);
-same('memory stays flat', true, (int) $output[0] > 0 && (int) $output[1] > 0 && (int) $output[1] < 512);
+$guest = 0;
+$output = explode("\n", execute(["{$directory}/steady"], guest: $guest)[0]);
+same('memory stays flat', true, (int) $output[0] > 0 && (int) $output[1] > 0 && ($guest ?: (int) $output[1]) < 512);
 
 // Each message says what to write.
 $routes = "let r: map<string, fn(int): int> = [\"a\": double]\n";

@@ -93,14 +93,27 @@ final class Generator
         return $a;
     }
 
+    /** Only hand-written helpers that issue a BL or a BLR disturb the link register. */
+    private static function calls(Ir\Step $s): bool
+    {
+        if ($s instanceof Ir\Call && isset(Runtime::RAW[$s->function])) {
+            return in_array($s->function, ['@syscall', '@guarded', '@guarded_value', '@switch', '@flush',
+                '@divide', '@copy', '@fill', '@equal', '@find_byte', '@find_escape', '@find_control'], true);
+        }
+        return $s instanceof Ir\Call || $s instanceof Ir\CallValue || $s instanceof Ir\PrintValue
+            || $s instanceof Ir\Release || $s instanceof Ir\BuildOwned || $s instanceof Ir\Duplicate;
+    }
+
     private function routine(Ir\Routine $routine): void
     {
         $this->routine = $routine;
         $a = $this->a;
         $this->constants = $written = [];
         $this->outgoing = 0;
+        $calls = false;
         foreach ($routine->blocks as $block) {
             foreach ($block->steps as $step) {
+                $calls = $calls || self::calls($step);
                 if ($step instanceof Ir\Call || $step instanceof Ir\CallValue) {
                     $this->outgoing = max($this->outgoing, count($step->arguments) - 8);
                 }
@@ -114,31 +127,34 @@ final class Generator
                 }
             }
         }
-        [$this->registers, , $this->places, $count] = Registers::assign($routine, $this->constants,
-            static fn(Ir\Step $s): bool => $s instanceof Ir\Call || $s instanceof Ir\CallValue
-                || $s instanceof Ir\PrintValue || $s instanceof Ir\Release || $s instanceof Ir\BuildOwned || $s instanceof Ir\Duplicate);
-        $this->saved = [...array_intersect(Registers::KEPT, $this->registers), 30];
+        [$this->registers, , $this->places, $count] = Registers::assign($routine, $this->constants, self::calls(...));
+        $this->saved = array_values(array_intersect(Registers::KEPT, $this->registers));
+        if ($calls) {
+            $this->saved[] = 30;
+        }
         $this->size = ($this->outgoing + $count + count($this->saved) + 1 & ~1) * 8;
         $a->label("fn $routine->name");
         if ($routine->name === '@turned') {
-            $a->word(0xdac00000); // rbit x0,x0
+            $a->fixed('rbit x0,x0');
             $a->ret();
             return;
         }
         if (in_array($routine->name, ['@aes_blocks', '@times_bits', '@quick_sha256'], true)) {
             Crypto::entry($a, $routine->name, $routine->name === '@quick_sha256' ? $this->stop('There is not enough memory.') : '');
         }
-        $a->add(29, 31, -$this->size);
         $runtime = $this->runtime();
-        if (!$runtime || Runtime::goesDeep($routine->name) || $this->size > 8192) {
+        if ((!$runtime && $calls) || Runtime::goesDeep($routine->name) || $this->size > 8192) {
+            $a->add(29, 31, -$this->size);
             $a->memory('ldr', 17, 28, 47 * 8);
             if ($runtime) {
                 $a->add(17, 17, -49152);
             }
             $a->cmp(29, 17);
             $a->b($this->stop($runtime ? 'A value is nested too deeply.' : 'Too many calls inside each other.', $runtime ? null : $routine->position), 'lo');
+            $a->add(31, 29, 0);
+        } elseif ($this->size > 0) {
+            $a->add(31, 31, -$this->size);
         }
-        $a->add(31, 29, 0);
         foreach ($this->saved as $i => $r) {
             $a->memory('str', $r, 31, $this->size - 8 * ($i + 1));
         }
@@ -200,7 +216,9 @@ final class Generator
             foreach ($this->saved as $i => $r) {
                 $a->memory('ldr', $r, 31, $this->size - 8 * ($i + 1));
             }
-            $a->add(31, 31, $this->size);
+            if ($this->size > 0) {
+                $a->add(31, 31, $this->size);
+            }
             $a->ret();
             return;
         }
@@ -223,6 +241,10 @@ final class Generator
             } else {
                 $cc = $this->compare($s);
             }
+            if ($next === $s->then) {
+                $a->b($this->block($s->else), Assembler::CONDITIONS[Assembler::condition($cc) ^ 1]);
+                return;
+            }
             $a->b($this->block($s->then), $cc);
             $target = $s->else;
         }
@@ -234,33 +256,37 @@ final class Generator
     private function step(Ir\Step $s): void
     {
         $a = $this->a;
+        $result = 0;
         if ($s instanceof Ir\Constant) {
             if (isset($this->constants[$s->result])) {
                 return;
             }
             $a->number(0, $s->value);
         } elseif ($s instanceof Ir\Copy) {
-            $this->read($s->value);
+            $result = $this->operand($s->value, $this->registers[$s->result] ?? 0);
         } elseif ($s instanceof Ir\Calculate) {
-            $this->calculate($s);
+            $this->calculate($s, $result = $this->registers[$s->result] ?? 0);
         } elseif ($s instanceof Ir\Compare) {
             $a->set(0, $this->compare($s));
         } elseif ($s instanceof Ir\ToInt) {
             $this->read($s->value);
-            $a->word(0x9e670000); // fmov d0,x0
+            $a->fixed('fmov d0,x0');
             foreach ([0xc3e0 => 'lt', 0x43e0 => 'ge'] as $bits => $cc) {
                 $a->number(1, $bits << 48);
-                $a->word(0x9e670021);
-                $a->word(0x1e612000); // fcmp d0,d1. Unordered sets V and thus satisfies lt.
+                $a->fixed('fmov d1,x1');
+                $a->fixed('fcmp d0,d1'); // Unordered sets V and satisfies lt.
                 $a->b($this->stop('This float does not fit in an int.', $s->position), $cc);
             }
-            $a->word(0x9e780000); // fcvtzs
+            $a->fixed('fcvtzs x0,d0');
         } elseif ($s instanceof Ir\PrintValue) {
             $this->read($s->value);
             $this->used[$label = 'print.' . $s->type->name] = true;
             $a->call($label);
         } elseif ($s instanceof Ir\Call || $s instanceof Ir\CallValue) {
             foreach ($s->arguments as $i => $id) {
+                if ($s instanceof Ir\Call && (Runtime::WITH_OFFSET[$s->function] ?? null) === $i) {
+                    continue;
+                }
                 $this->read($id, min(8, $i));
                 if ($i >= 8) {
                     $a->memory('str', 8, 31, ($i - 8) * 8);
@@ -271,7 +297,7 @@ final class Generator
                 if ($s->isWord) {
                     $a->memory('ldr', 16, 8);
                 }
-                $a->word(0xd63f0000 | ($s->isWord ? 16 : 8) << 5);
+                $a->fixed($s->isWord ? 'blr x16' : 'blr x8');
             } elseif ($s->function === '@aes_slice' && $this->routine->name === '@aes_keys') {
                 Crypto::sliceKey($a);
             } elseif (isset(Runtime::RAW[$s->function])) {
@@ -287,7 +313,7 @@ final class Generator
             $this->memory($s);
         }
         if ($s->writes() !== null) {
-            $this->save($s->writes());
+            $this->save($s->writes(), $result);
         }
     }
 
@@ -296,16 +322,27 @@ final class Generator
         return str_starts_with($this->routine->name, '@');
     }
 
+    /** Read register operands in place. Stack and literal operands use separate temporaries. */
+    private function operand(int $id, int $temporary): int
+    {
+        if (isset($this->registers[$id])) {
+            return $this->registers[$id];
+        }
+        $this->read($id, $temporary);
+        return $temporary;
+    }
+
     private function compare(Ir\Compare|Ir\BranchCompare $s): string
     {
-        $this->read($s->left);
-        $this->read($s->right, 1);
+        $left = $this->operand($s->left, 0);
         $float = $this->routine->types[$s->left] === Type::float();
         if ($float) {
-            $this->floatPair();
-            $this->a->word(0x1e612000);
+            $this->floatPair($left, $this->operand($s->right, 1));
+            $this->a->fixed('fcmp d0,d1');
+        } elseif (isset($this->constants[$s->right])) {
+            $this->a->test($left, $this->constants[$s->right]);
         } else {
-            $this->a->cmp(0, 1);
+            $this->a->cmp($left, $this->operand($s->right, 1));
         }
         return match ($s->comparison->value) {
             '==' => 'eq', '!=' => 'ne', '>' => 'gt', '>=' => 'ge',
@@ -313,56 +350,70 @@ final class Generator
         };
     }
 
-    private function floatPair(): void
+    private function floatPair(int $left, int $right): void
     {
-        $this->a->word(0x9e670000); // fmov d0,x0
-        $this->a->word(0x9e670021); // fmov d1,x1
+        $this->a->special('left', $left);
+        $this->a->special('right', $right);
     }
 
-    private function calculate(Ir\Calculate $s): void
+    private function calculate(Ir\Calculate $s, int $to): void
     {
-        $this->read($s->left);
-        $this->read($s->right, 1);
+        $left = $this->operand($s->left, 0);
+        $by = $this->constants[$s->right] ?? null;
         $op = $s->operator->value;
         $a = $this->a;
         $overflow = 'This result does not fit in an int.';
         if ($this->routine->types[$s->result] === Type::float()) {
-            if ($op === '/') {
-                $a->op('adds', 31, 1, 1);
+            $right = $this->operand($s->right, 1);
+            if ($op === '/' && ($by === null || ($by & PHP_INT_MAX) === 0)) {
+                $a->op('adds', 31, $right, $right);
                 $a->b($this->stop('Division by zero.', $s->position), 'eq');
             }
-            $this->floatPair();
+            $this->floatPair($left, $right);
             $a->op("f$op", 0, 0, 1);
-            $a->word(0x9e660000);
+            $a->special('result', $to);
             return;
         }
         $checked = !$s->unchecked && !$this->runtime();
-        if ($op === '/' || $op === '%') {
-            $a->cmp(1);
-            $a->b($this->stop('Division by zero.', $s->position), 'eq');
-            if ($op === '/') {
-                $a->test(1, -1);
-                $a->word(0xfa4003e0); // ccmp xzr,x0,#0,eq (subtract from zero)
-                $a->b($this->stop($overflow, $s->position), 'vs');
-                $a->op('/', 0, 0, 1);
+        if ($op === '+' || $op === '-') {
+            if ($by !== null && abs($by) <= 4095) {
+                $a->add($to, $left, $op === '+' ? $by : -$by, $checked);
             } else {
-                $a->op('/', 2, 0, 1);
-                $a->word(0x9b018040); // msub x0,x2,x1,x0
+                $a->op($checked ? ($op === '+' ? 'adds' : 'subs') : $op, $to, $left, $this->operand($s->right, 1));
             }
-        } elseif ($checked && ($op === '+' || $op === '-')) {
-            $a->op($op === '+' ? 'adds' : 'subs', 0, 0, 1);
-            $a->b($this->stop($overflow, $s->position), 'vs');
+            if ($checked) {
+                $a->b($this->stop($overflow, $s->position), 'vs');
+            }
+            return;
+        }
+        $right = $this->operand($s->right, 1);
+        if ($op === '/' || $op === '%') {
+            if ($by === null || $by === 0) {
+                $a->cmp($right);
+                $a->b($this->stop('Division by zero.', $s->position), 'eq');
+            }
+            if ($op === '/') {
+                if ($by === null || $by === -1) {
+                    $a->test($right, -1);
+                    $a->special('ccmp', $left);
+                    $a->b($this->stop($overflow, $s->position), 'vs');
+                }
+                $a->op('/', $to, $left, $right);
+            } else {
+                $a->op('/', 2, $left, $right);
+                $a->special('msub', $to, $right, $left);
+            }
         } elseif ($checked && $op === '*') {
-            $a->op('smulh', 2, 0, 1);
-            $a->op('*', 0, 0, 1);
-            $a->word(0xeb80fc5f); // cmp x2,x0,asr #63
+            $a->op('smulh', 2, $left, $right);
+            $a->op('*', $to, $left, $right);
+            $a->special('sign', $to);
             $a->b($this->stop($overflow, $s->position), 'ne');
         } else {
-            if ($checked && ($op === '<<' || $op === '>>')) {
-                $a->test(1, 63);
+            if ($checked && ($op === '<<' || $op === '>>') && ($by === null || $by < 0 || $by > 63)) {
+                $a->test($right, 63);
                 $a->b($this->stop('A shift goes from 0 to 63 places.', $s->position), 'hi');
             }
-            $a->op($op, 0, 0, 1);
+            $a->op($op, $to, $left, $right);
         }
     }
 
@@ -380,7 +431,17 @@ final class Generator
             $a->memory('ldr', 0, 28);
         } elseif ($s instanceof Ir\Release) {
             $this->read($s->mark);
+            // Most releases just restore the mark. The runtime poisons
+            // released memory when checking and discards large regions.
+            $a->memory('ldr', 1, 28);
+            $a->op('-', 1, 1, 0);
+            $a->test(1, $this->checking ? 0 : Layout::QUICK_RELEASE);
+            $a->b($slow = $a->unique(), 'hi');
+            $a->memory('str', 0, 28);
+            $a->b($end = $a->unique());
+            $a->label($slow);
             $a->call('fn @release');
+            $a->label($end);
         } elseif ($s instanceof Ir\Build || $s instanceof Ir\BuildOwned) {
             $count = count($s->values);
             $header = $s->isList ? 16 : 0;
@@ -433,7 +494,7 @@ final class Generator
     {
         $a = $this->a;
         $a->add(1, 0, 7);
-        $a->word(0x927df021); // and x1,x1,#-8
+        $a->fixed('and x1,x1,#-8');
         $a->memory('ldr', 0, 28);
         $a->op('+', 1, 0, 1);
         $a->memory('ldr', 2, 28, 48 * 8);
@@ -459,7 +520,7 @@ final class Generator
                 $a->label($ok);
             }
         }
-        $a->word(0x8b010c00); // add x0,x0,x1,lsl #3
+        $a->fixed('add x0,x0,x1,lsl #3');
         $a->add(0, 0, 16);
     }
 
@@ -468,17 +529,17 @@ final class Generator
         $a = $this->a;
         switch ($s->function) {
             case '@swap_if':
-                $a->word(0xd5033bbf); // dmb ish, publish the pending robust-list entry
+                $a->fixed('dmb ish'); // Publish the pending robust-list entry.
                 $a->label($loop = $a->unique());
-                $a->word(0xc85ffc03); // ldaxr x3,[x0]
+                $a->fixed('ldaxr x3,[x0]');
                 $a->cmp(3, 1);
                 $a->b($done = $a->unique(), 'ne');
-                $a->word(0xc804fc02); // stlxr w4,x2,[x0]
+                $a->fixed('stlxr w4,x2,[x0]');
                 $a->cmp(4);
                 $a->b($loop, 'ne');
                 $a->label($done);
-                $a->word(0xd5033f5f); // clrex
-                $a->word(0xd5033bbf);
+                $a->fixed('clrex');
+                $a->fixed('dmb ish');
                 $a->mov(0, 3);
                 return;
             case '@load':
@@ -491,16 +552,16 @@ final class Generator
                 // Raw words can be unaligned. Barriers also cover fallback unlocks,
                 // worker counters and headers published outside critical sections.
                 if (!$load) {
-                    $a->word(0xd5033bbf); // dmb ish
+                    $a->fixed('dmb ish');
                 }
                 $a->memory($kind, $load ? 0 : 1, 0, $offset === null ? 0 : $this->constants[$offset]);
                 if ($load) {
-                    $a->word(0xd50339bf); // dmb ishld
+                    $a->fixed('dmb ishld');
                 }
                 return;
             case '@item':
             case '@set_item':
-                $a->word(0x8b010c00);
+                $a->fixed('add x0,x0,x1,lsl #3');
                 $s->function === '@item' ? $a->memory('ldr', 0, 0, 16) : $a->memory('str', 2, 0, 16);
                 return;
             case '@scratch':
@@ -517,7 +578,7 @@ final class Generator
                 $a->op(['@and' => '&', '@or' => '|', '@xor' => '^', '@shift_right' => 'lsr', '@double' => '<<'][$s->function], 0, 0, 1);
                 return;
             case '@log2':
-                $a->word(0xdac01000); // clz x0,x0
+                $a->fixed('clz x0,x0');
                 $a->number(1, 63);
                 $a->op('-', 0, 1, 0);
                 return;
@@ -560,11 +621,11 @@ final class Generator
                 return;
             case '@get':
             case '@set':
-                $a->word(0x8b000f82); // add x2,x28,x0,lsl #3
+                $a->fixed('add x2,x28,x0,lsl #3');
                 $s->function === '@get' ? $a->memory('ldr', 0, 2) : $a->memory('str', 1, 2);
                 return;
             case '@float_of':
-                $a->word(0x9e620000); // scvtf d0,x0
+                $a->fixed('scvtf d0,x0');
                 break;
             case '@float_abs':
             case '@float_negate':
@@ -572,16 +633,16 @@ final class Generator
             case '@float_round':
             case '@float_floor':
             case '@float_ceil':
-                $a->word(0x9e670000);
-                $a->word(match ($s->function) {
-                    '@float_abs' => 0x1e60c000, '@float_negate' => 0x1e614000, '@float_sqrt' => 0x1e61c000,
-                    '@float_round' => 0x1e664000, '@float_floor' => 0x1e654000, '@float_ceil' => 0x1e64c000,
+                $a->fixed('fmov d0,x0');
+                $a->fixed(match ($s->function) {
+                    '@float_abs' => 'fabs d0,d0', '@float_negate' => 'fneg d0,d0', '@float_sqrt' => 'fsqrt d0,d0',
+                    '@float_round' => 'frinta d0,d0', '@float_floor' => 'frintm d0,d0', '@float_ceil' => 'frintp d0,d0',
                 });
                 break;
             default:
                 throw new \LogicException($s->function);
         }
-        $a->word(0x9e660000);
+        $a->fixed('fmov x0,d0');
     }
 
     private static function string(string $text): string

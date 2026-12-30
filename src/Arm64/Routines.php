@@ -78,7 +78,7 @@ final class Routines
         $a->op('-', 0, 31, 0);
         $a->label('digit');
         $a->op('udiv', 5, 0, 4);
-        $a->word(0x9b0480a6); // msub x6,x5,x4,x0
+        $a->fixed('msub x6,x5,x4,x0');
         $a->add(6, 6, 48);
         $a->add(1, 1, -1);
         $a->memory('strb', 6, 1);
@@ -115,7 +115,7 @@ final class Routines
         $a->label('done');
         $a->ret();
         self::errors($a, $used, $names);
-        self::bytes($a, $used);
+        self::bytes($a, $used, $names);
         self::tasks($a, $used);
         if (isset($used['@signal_end'])) {
             $a->label('signal.end');
@@ -131,7 +131,7 @@ final class Routines
             $a->number(3, 64);
             $a->label('divide');
             $a->op('adds', 1, 1, 1);
-            $a->word(0xba000000); // adcs x0,x0,x0
+            $a->fixed('adcs x0,x0,x0');
             $a->b('subtract', 'hs');
             $a->cmp(0, 2);
             $a->b('next', 'lo');
@@ -194,7 +194,7 @@ final class Routines
         $a->memory('str', 2, 28, 62 * 8);
         $a->mov(2, 0);
         $a->mov(0, 1);
-        $a->word(0xd63f0040); // blr x2
+        $a->fixed('blr x2');
         $a->label('guard.end');
         $a->memory('ldr', 2, 31, 48);
         $a->memory('str', 2, 28, 62 * 8);
@@ -217,13 +217,82 @@ final class Routines
         $a->b('guard.end');
     }
 
-    private static function bytes(Assembler $a, array $used): void
+    /** No access after the last complete vector, even when the next byte is unmapped.
+     * Searches fall back to the scalar loop on the vector containing the match. */
+    private static function vector(Assembler $a, string $name): void
+    {
+        $find = str_starts_with($name, '@find');
+        $tail = "$name.tail";
+        $a->test(2, 16);
+        $a->b($tail, 'lt');
+        $a->number(4, 2); // HWCAP_ASIMD
+        $a->op('&', 4, 27, 4);
+        $a->cmp(4);
+        $a->b($tail, 'eq');
+        if ($name === '@fill' || $name === '@find_byte') {
+            $a->fixed('dup v1.16b,w1');
+        } elseif ($find) {
+            $a->fixed('movi v1.16b,#32');
+            $a->fixed($name === '@find_escape' ? 'movi v3.16b,#34' : 'movi v3.16b,#127'); // quote or DEL
+            if ($name === '@find_escape') {
+                $a->fixed('movi v4.16b,#92');
+            }
+        }
+        $a->label("$name.vector");
+        if ($find) {
+            $a->memory('ldrq', 0, 3);
+            if ($name === '@find_byte') {
+                $a->fixed('cmeq v2.16b,v0.16b,v1.16b');
+            } else {
+                $a->fixed('cmhi v2.16b,v1.16b,v0.16b');
+                $a->fixed('cmeq v5.16b,v0.16b,v3.16b');
+                $a->fixed('orr v2.16b,v2.16b,v5.16b');
+                if ($name === '@find_escape') {
+                    $a->fixed('cmeq v6.16b,v0.16b,v4.16b');
+                    $a->fixed('orr v2.16b,v2.16b,v6.16b');
+                }
+            }
+            $a->fixed('umaxv b2,v2.16b');
+            $a->fixed('umov w4,v2.b[0]');
+            $a->cmp(4);
+            $a->b($tail, 'ne');
+            $a->add(3, 3, 16);
+            $a->add(0, 0, 16);
+            $a->op('-', 4, 2, 0);
+            $a->test(4, 16);
+        } else {
+            if ($name !== '@fill') {
+                $a->memory('ldrq', 1, 1);
+                $a->add(1, 1, 16);
+            }
+            if ($name === '@equal') {
+                $a->memory('ldrq', 0, 0);
+                $a->fixed('cmeq v0.16b,v0.16b,v1.16b');
+                $a->fixed('uminv b0,v0.16b');
+                $a->fixed('umov w4,v0.b[0]');
+                $a->cmp(4);
+                $a->b('different', 'eq');
+            } else {
+                $a->memory('strq', 1, 0);
+            }
+            $a->add(0, 0, 16);
+            $a->add(2, 2, -16);
+            $a->test(2, 16);
+        }
+        $a->b("$name.vector", 'ge');
+        $a->label($tail);
+    }
+
+    private static function bytes(Assembler $a, array $used, array $names): void
     {
         foreach (['@copy', '@equal', '@fill'] as $name) {
             if (!isset($used[$name])) {
                 continue;
             }
             $a->label($name);
+            if (in_array('@start', $names, true)) {
+                self::vector($a, $name);
+            }
             $a->cmp(2);
             $a->b("$name.end", 'le');
             $a->label("$name.loop");
@@ -259,10 +328,11 @@ final class Routines
             if ($bytes) {
                 $a->mov(2, 1);
             } else {
-                $a->word(0x92401c21); // and x1,x1,#255
+                $a->fixed('and x1,x1,#255');
             }
             $a->mov(3, 0);
             $a->number(0, 0);
+            self::vector($a, $name);
             $a->label("$name.loop");
             $a->cmp(0, 2);
             $a->b('done', 'ge');
