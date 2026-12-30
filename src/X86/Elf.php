@@ -37,6 +37,7 @@ final class Elf
             '92916e21778cab8c54a494f2084e9341902099f793ad7a068e9c0296e4df3c5c' => 0x8d000, // package 0.6.0
             '92764be55f86085c75376bbd0f95a2165453a5e5bc956fc9014f3bf8226421f3' => 0x8d000, // package 0.8.0
             '0f6b9882ad0386c2e03ad0880719834d2bd3d212f8287907c81d06194cfb9676' => 0x8e000, // package 0.9.0
+            '6e873654656b26c802b76913a4146e26b0120a71f2803c4a1b8e9e81bc49bd8c' => 0x8e000, // package 0.10.0
         ];
         $rw = $image === false ? null : $known[hash('sha256', $image)] ?? null;
         if ($rw === null) {
