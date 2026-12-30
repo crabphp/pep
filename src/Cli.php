@@ -6,8 +6,8 @@ namespace Pep;
 
 final class Cli
 {
-    /** The version of this compiler and its library. `-dev` until the tag of that version is made. */
-    public const string VERSION = '0.2.0-dev';
+    /** The version of this compiler and its library. With `-dev` between two tags. */
+    public const string VERSION = '0.2.0';
 
     private const string USAGE = <<<'TEXT'
         pep run <file>               run a program
