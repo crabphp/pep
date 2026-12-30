@@ -1,8 +1,8 @@
 # Changes
 
-Versions are tags of this repository. To use one: `git clone --branch v0.2.0 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
+Versions are tags of this repository. To use one: `git clone --branch v0.2.1 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
-## v0.2.1, not yet released
+## v0.2.1, 2026-12-31
 
 ### What a program has to change
 
@@ -12,6 +12,12 @@ Versions are tags of this repository. To use one: `git clone --branch v0.2.0 --d
 
 - **A time limit for work:** `async.wait(piece, seconds)` goes on without the piece when it is not done by then, and gives `none`. `async.attempt(work, seconds)` ends the work where it waits when the time is over: a `Mistake` whose `cause` is `async.Cause.TimeOver`, and all that the work held is given back.
 - **A program beside this one:** `program.start` starts it, `program.nextLine`, `program.output` and `program.errors` read what it writes while it runs, `program.signal`, `program.stop` and `program.kill` end it, `program.wait` waits with a limit. No child is left behind when the script or the server ends. At most 100 run at once for each script and each worker. On x86-64 only so far: `pep build --target arm64` refuses a program that uses it.
+- **ARM:** kernels with 39 address bits (Raspberry Pi) run Pep programs; memory barriers only where memory is shared, which made the request benchmark on an ARM server about three times as fast.
+
+### Not in it yet
+
+- `program.start` on ARM.
+- The SQLite package.
 
 ## v0.2.0, 2026-12-30
 
@@ -37,11 +43,6 @@ A language a real service can run on. Licence: MIT.
 ### Reliability
 
 23 review rounds on the compiler, the memory rules, files, the server and the MySQL client since v0.1, each fix with a test that fails without it. Among them: wrong answers of the optimizer, a `??` block that changes what its statement reads, memory that library functions kept for each call, connections to the database that had ended, a shared file whose maker was killed, and locks of files after their file was gone.
-
-### Not in it yet
-
-- A program beside this one that runs on (`program.start`) and a time limit for a piece of work: v0.2.1.
-- The SQLite package.
 
 ## v0.1
 
