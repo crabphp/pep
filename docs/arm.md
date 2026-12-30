@@ -198,3 +198,17 @@ Pep 213 ms versus PHP 165 ms. A later three-run Ampere check measured
 `requests` at 170 ms Pep versus 300--310 ms PHP with identical output. The previous ARM `requests` result was about
 487 ms, so this removes most of the barrier overhead. The shared part passed
 44 checks on seed 21908 on the same machine.
+
+### Follow-up verification
+
+ARM arena addresses are named target constants. A user value of
+`17592186044417` or `35184372088833` is unchanged, and a list of 1,000 texts
+runs with `qemu-aarch64-static -R 0x8000000000`. When Linux returns a task
+mapping below the ARM program arena, the runtime unmaps it and reports no
+capacity instead of treating it as program memory. `tests/parts/arm-generator.php`
+runs the address, flag, matrix, branch-range, contract, leaf and IR-fuzz checks
+when `PEP_ARM_GENERATOR=1`, and otherwise reports a skip.
+
+The certificate tests select the local OpenSSL capability. The x86 client suite
+passed 1,155 checks with seed 21916. The same 1,155 checks passed on Ampere
+through `pep-arm-run` with OpenSSL 3.0.
