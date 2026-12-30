@@ -39,7 +39,7 @@ fn program.start(command: string, arguments: list<string> = [], env: map<string,
     let table = @processes_table()
     if table < 0 { fail program.Problem { command, problem: @run_problem(table) } }
     let p = @process_place(table)
-    if p == 0 { fail program.Problem { command, problem: "1000 programs of `program.start` run already" } }
+    if p == 0 { fail program.Problem { command, problem: "100 programs of `program.start` run already" } }
     // Two numbers for each: to read and to write. -1 is none.
     let pipes = @scratch(16)
     @store(pipes, -1)
@@ -189,7 +189,7 @@ fn @processes_table(): int {
     table
 }
 
-// A place for one more, or 0 when 1000 run. What is known of those that are over stays until nothing else is free, or until all of them together
+// A place for one more, or 0 when 100 run. What is known of those that are over stays until nothing else is free, or until all of them together
 // have more than 100 MB.
 fn @process_place(table: int): int {
     let mut free = 0
@@ -212,7 +212,7 @@ fn @process_place(table: int): int {
         @process_forget(first)
         free = first
     }
-    if running >= 1000 { return 0 }
+    if running >= 100 { return 0 }
     if free != 0 { return free }
     let count = @load(table + 24)
     if count < 2000 {

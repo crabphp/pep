@@ -557,8 +557,8 @@ $script = <<<'SH'
 [$output, $errors] = execute(['timeout', '-k', '1', '30', 'unshare', '-Urpf', '--mount-proc', '--kill-child', 'bash', '-c', $script, $program, "{$directory}/" . $word()]);
 same('a stranger with the number of one that is over', ["same number 1, alive\n", ''], [$output, $errors]);
 
-// The limits, with 20 in the place of 1000 programs that run, and 40 in the place of 2000 that are known, in a copy of the compiler: nobody else on this machine has to
-// make room for 1000 processes.
+// The limits, with 20 in the place of 100 programs that run, and 40 in the place of 2000 that are known, in a copy of the compiler: nobody else on this machine has to
+// make room for 100 processes.
 $small = "{$directory}/small";
 foreach (['bin', 'src', 'src/Ast', 'src/Ir', 'src/X86', 'src/std'] as $part) {
     @mkdir("{$small}/{$part}", 0o700, true);
@@ -568,10 +568,10 @@ foreach (['bin', 'src', 'src/Ast', 'src/Ir', 'src/X86', 'src/std'] as $part) {
 }
 chmod("{$small}/bin/pep", 0o700);
 $library = (string) file_get_contents("{$small}/src/std/processes.pep");
-$library = str_replace(['if running >= 1000 {', 'if count < 2000 {'], ['if running >= 20 {', 'if count < 40 {'], $library, $count);
-same('the two limits', [2, 1], [$count, substr_count($library, '"1000 programs of `program.start` run already"')]);
+$library = str_replace(['if running >= 100 {', 'if count < 2000 {'], ['if running >= 20 {', 'if count < 40 {'], $library, $count);
+same('the two limits', [2, 1], [$count, substr_count($library, '"100 programs of `program.start` run already"')]);
 file_put_contents("{$small}/src/std/processes.pep", $library);
-same('as many as can run, and one more', ["`true`: 1000 programs of `program.start` run already\n0 true\n", '', 0], execute(['timeout', '20', $build(<<<'PEP'
+same('as many as can run, and one more', ["`true`: 100 programs of `program.start` run already\n0 true\n", '', 0], execute(['timeout', '20', $build(<<<'PEP'
     let mut all: list<program.Process> = []
     for i in 0..20 { all.push(program.start("sleep", ["15"], [], "", true)?) }
     program.start("true") catch { program.Problem { command, problem } -> print("`{command}`: {problem}") }

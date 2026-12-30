@@ -1803,7 +1803,7 @@ program.stop(worker)
 - **What the program has started itself** gets no signal from you, and may go on after it: `sh -c "sleep 100; echo done"` starts `sleep`, and only `sh` is ended. Start such a program without a shell, or write `exec` before it, as above. `program.wait` does not wait for it, and what it writes after the end of the program nobody reads.
 - Ctrl+C goes to all programs of the terminal, so also to these.
 - In a server and between pieces of work, others go on while one waits. Two may wait for the same program: one reads its lines, and another one stops it.
-- 1000 can run at the same time.
+- 100 can run at the same time, for a script and for each worker of a server. One more fails with `program.Problem`: ``100 programs of `program.start` run already``.
 
 ## JSON
 
