@@ -8,6 +8,7 @@ Usage: python3 tests/faults.py   (tests/parts/faults.php runs it)
 """
 import ctypes as C
 import errno
+import json
 import os
 from pathlib import Path
 import signal
@@ -124,6 +125,19 @@ def others():
     """Programs where one call fails with something else than EIO: never a signal or a hang, and what a run prints when it ends well is what it prints without any failure."""
     Path('state').write_text('old\n')
     count = 'fn open(): int { (file.list("/proc/self/fd") catch { _ -> [] }).len }\n'
+    # A folder for http.static with links of every kind, for the way with openat2 and the one without.
+    os.makedirs('site/deep/er')
+    os.makedirs('beside')
+    for path, text in {'site/a.txt': 'a', 'site/deep/b.txt': 'b', 'site/deep/er/c.txt': 'c', 'beside/secret.txt': 'secret', 'site/deep/index.html': 'index'}.items():
+        Path(path).write_text(text)
+    for link, target in {'site/in': 'deep/b.txt', 'site/folder': 'deep', 'site/deep/up': '../a.txt', 'site/deep/er/far': '../../deep/./er//c.txt', 'site/out': '../beside/secret.txt',
+                         'site/outfolder': '../beside', 'site/root': '/etc/hostname', 'site/deep/back': '../../site/a.txt', 'site/loop': 'loop', 'site/one': 'two', 'site/two': 'one',
+                         'site/chain': 'in', 'site/gone': 'nothing', 'site/deep/twice': 'er/far'}.items():
+        os.symlink(target, link)
+    os.mkfifo('site/pipe')
+    paths = ['/a.txt', '/deep/b.txt', '/deep/er/c.txt', '/deep/', '/deep', '/in', '/folder/b.txt', '/folder/er/c.txt', '/folder/', '/deep/up', '/deep/er/far', '/out', '/outfolder/secret.txt',
+             '/root', '/deep/back', '/loop', '/one', '/chain', '/gone', '/deep/twice', '/pipe', '/a.txt/x', '/none', '/' + 'n' * 255, '/' + 'n' * 256, '/' + 'd/' * 70 + 'x']
+    static = 'for path in ' + json.dumps(paths) + ' {\n    let answer = http.static(http.Request { path: path }, "site")\n    print(if let found = answer { "{found.status} {found.headers.len}" } else { "none" })\n}\nprint((file.list("/proc/self/fd") catch { _ -> [] }).len)'
     for name, (source, number, error, never) in {
         # Linux has no memory, for each time the program asks for some.
         'attempt': ('let done = async.attempt(fn(): int { 1 })\nprint(match done { Done { value } -> value, Mistake -> 0 })', 9, errno.ENOMEM, ''),
@@ -138,6 +152,8 @@ def others():
         'static': ('let answer = http.static(http.Request { path: "/state" }, ".")\nprint(answer != none)', 437, errno.EINTR, ''),
         'asked': ('let answer = http.static(http.Request { path: "/state" }, ".")\nprint(answer != none)', 5, errno.EINTR, ''),
         'unknown': ('let answer = http.static(http.Request { path: "/state" }, ".")\nprint(answer != none)', 5, errno.EIO, 'false'),
+        # A filter that knows no openat2 (systemd's RestrictSUIDSGID, some containers): the same answers by the other way.
+        'walked': (static, 437, errno.ENOSYS, ''),
         'broken': ('let answer = http.static(http.Request { path: "/state" }, ".")\nprint(answer != none)', 437, errno.EIO, 'false'),
     }.items():
         Path('probe.pep').write_text(source+'\n')
