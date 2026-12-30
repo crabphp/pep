@@ -85,3 +85,33 @@ entry point with x0 and a 16-byte aligned stack, ARM syscall and page-size
 adapters, and a 64 KiB-safe linker layout. Its build script must still
 reject unresolved symbols and verify the resulting `.rx` and `.rw` image
 hashes.
+
+## Ampere verification update
+
+The isolated Ampere runner reports Linux 7.0.0 on AArch64 with 4 KiB pages.
+Its unit has two seccomp filters. `openat2` therefore returns `ENOSYS` even
+though the kernel supports it. This makes every `http.static` request become
+the intended Linux-version error in the unit. The fault injector also cannot
+complete guest ptrace register injection there. These are runner limits, not
+observations from an unrestricted host.
+
+The ARM benchmark run on two constrained cores measured Pep versus PHP in
+milliseconds. Pep and PHP were `fib` 59/849, `loop` 190/955, `sieve`
+188/782, `requests` 486/323, `page` 38/78, `split` 136/180, `share` 28/31,
+`words` 290/165, `float` 184/1372, `calls` 92/657 and `remember` 273/2027.
+Pep is slower for requests and words, which need further profiling on an
+unconstrained machine.
+
+| Part | Seeds and result |
+| --- | --- |
+| shared | 21909, 21910, 21911, 44 checks each passed |
+| stopping | 21909, 21910, 21911, 18 checks each passed |
+| async | 21909, 21910, 21911, 109 checks each passed |
+| streams | 21909, 21910, 21911, 27 checks each passed |
+| random-more | 21909 46, 21910 45, 21911 32 passed |
+| random-changes | 21909 204, 21910 180, 21911 192 passed |
+| messages | 437 checks passed for all three seeds |
+| modes | one failure in the repeated replacement case on all three seeds |
+| faults | blocked at the unit's seccomp or ptrace boundary |
+| keys, numbers, tls | unavailable because the ARM unit lacks GMP or uses incompatible OpenSSL CLI options |
+| HTTP | static-file failures are caused by seccomp-filtered `openat2` |
