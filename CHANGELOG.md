@@ -2,6 +2,12 @@
 
 Versions are tags of this repository. To use one: `git clone --branch v0.2.1 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
+## v0.2.2, not yet released
+
+### New
+
+- **The door for the SQLite package** is in the compiler: a program that uses the package `sqlite` gets SQLite inside its one file, with no library to install. On x86-64 only so far; a build for ARM says so.
+
 ## v0.2.1, 2026-12-31
 
 ### What a program has to change
@@ -17,7 +23,7 @@ Versions are tags of this repository. To use one: `git clone --branch v0.2.1 --d
 ### Not in it yet
 
 - `program.start` on ARM.
-- The SQLite package.
+- The SQLite package (its door comes with v0.2.2).
 
 ## v0.2.0, 2026-12-30
 
