@@ -30,7 +30,7 @@ fn shared.wait(key: string, seen: int, seconds: int): int {
         let bell = @shared_bell(page)
         let number = @shared_look(page, set, first, second, seen, bell)
         if number != seen { return number }
-        // STOPPING: if @get(23) != 0 && @load_shared(@get(46) + 368) != 2 {
+        // STOPPING: if @get(23) != 0 && @load(@get(46) + 368) != 2 {
         // STOPPING: @store_shared(@get(46) + 368, 2)
         // STOPPING: return number
         // STOPPING: }
@@ -182,14 +182,14 @@ fn @shared_rest(page: int, set: int, bell: int, seconds: int) {
     // STOPPING: @store_shared(task + 376, 1)
     @task_wait(seconds)
     // STOPPING: @store_shared(task + 376, 0)
-    if @load_shared(task + 1040) != 0 { @shared_leave(page, task) }
+    if @load(task + 1040) != 0 { @shared_leave(page, task) }
 }
 
 // The last one takes its place.
 fn @shared_leave(page: int, task: int) {
-    let place = @load_shared(page + 208) + (@load_shared(task + 1040) - 1) * 32
+    let place = @load_shared(page + 208) + (@load(task + 1040) - 1) * 32
     let last = @load_shared(page + 208) + (@load_shared(page + 216) - 1) * 32
-    @store_shared(@load_shared(last) + 1040, @load_shared(task + 1040))
+    @store_shared(@load_shared(last) + 1040, @load(task + 1040))
     @copy(place, last, 24)
     @store_shared(page + 216, @load_shared(page + 216) - 1)
     @store_shared(task + 1040, 0)
@@ -202,7 +202,7 @@ fn @shared_poll(page: int, time: int) {
     let mut count = 1
     @store_shared(page + 400, @load_shared(page + 184) - 1 + 4294967296)
     // STOPPING: @store_shared(page + 408, @get(24) + 4294967296)
-    // STOPPING: if @load_shared(@get(46) + 368) != 2 { count = 2 }
+    // STOPPING: if @load(@get(46) + 368) != 2 { count = 2 }
     // poll. It may come back for a signal, and then whoever asked looks again.
     @call(7, page + 400, count, time)
     while @load_shared(page + 184) != 0 && @syscall(45, @load_shared(page + 184) - 1, page + 392, 8, 64, 0, 0) >= 0 { }

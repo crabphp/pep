@@ -30,12 +30,14 @@ final class RuntimeIr
 
     private Position $pos;
 
+    private int $program;
+
     /**
      * Builds a `@keep/@copy/@save/@free` routine directly if supported, returning [Routine, calledNames].
      *
      * @return ?array{Routine, list<string>}
      */
-    public static function build(string $name, Type $type, int $checking): ?array
+    public static function build(string $name, Type $type, int $checking, Target $target): ?array
     {
         if ($type === Type::string() || !$type->isInMemory() || $type->function !== null) {
             return null;
@@ -48,7 +50,7 @@ final class RuntimeIr
             return null;
         }
 
-        $builder = new self($name, 1);
+        $builder = new self($name, 1, $target->runtimeConstants()['PROGRAM']);
         if ($type->inner !== null) {
             $builder->maybe($kind, $type->inner);
         } elseif ($type->item !== null) {
@@ -68,16 +70,17 @@ final class RuntimeIr
      * @param array<string, Type> $remembered
      * @return array{Routine, list<string>}
      */
-    public static function buildCare(string $name, array $remembered, int $checking, bool $compares): array
+    public static function buildCare(string $name, array $remembered, int $checking, bool $compares, Target $target): array
     {
-        $builder = new self($name, 3);
+        $builder = new self($name, 3, $target->runtimeConstants()['PROGRAM']);
         $builder->care(array_values($remembered), $checking, $compares);
 
         return [$builder->routine, $builder->calls];
     }
 
-    private function __construct(string $name, int $parameters)
+    private function __construct(string $name, int $parameters, int $program)
     {
+        $this->program = $program;
         $this->pos = new Position(1, 1, null, true);
         $this->routine = new Routine($name, $this->pos);
         $this->routine->parameters = $parameters;
@@ -323,10 +326,10 @@ final class RuntimeIr
 
     private function enum(string $kind, Type $type, int $checking): void
     {
-        // Static unit variants live below 17592186044416 (0x1000_0000_0000) and are never copied or freed.
+        // Static unit variants live below PROGRAM (0x1000_0000_0000) and are never copied or freed.
         $isStatic = $this->newBlock();
         $cont = $this->newBlock();
-        $this->block->ending = new BranchCompare(Comparison::Less, 0, $this->const(17592186044416), $isStatic, $cont);
+        $this->block->ending = new BranchCompare(Comparison::Less, 0, $this->const($this->program), $isStatic, $cont);
         $this->start($isStatic);
         $this->block->ending = new ReturnValue($kind === '@free' ? null : 0);
         $this->start($cont);

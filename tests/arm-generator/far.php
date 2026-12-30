@@ -20,4 +20,4 @@ for($r=0;$r<120;$r++){ $plan=[]; $L=mt_rand(2,12); $labels=range(0,$L-1); $items
 echo "1 MiB: bad $bad ",json_encode($all),"\n";
 $plan=[['b','end','eq'],['b','end','link'],['b','end',''],['label','start',0],['pad',33554432+100,0],['label','end',0],['b','start','ne'],['b','start','link'],['b','start','']];
 [$a,$w]=build($plan); echo "128 MiB: ",json_encode(check($a,$w,0x400120)),' peak ',memory_get_peak_usage()>>20,"\n";
-unset($a); gc_collect_cycles(); $p2=[]; foreach([-3,-2,-1,0,1,2,3] as $d) { [$a,$w]=build([['b','e',''],['b','e','lt'],['pad',33554432+$d-4,0],['label','e',0]]); echo $d,json_encode(check($a,$w,0x400120)),' '; unset($a);} echo "\n";
+unset($a); gc_collect_cycles(); $p2=[]; foreach([-3,-2,-1,0,1,2,3] as $d) { [$a,$w]=build([['b','e',''],['b','e','lt'],['pad',33554432+$d-4,0],['label','e',0]]); echo $d,json_encode(check($a,$w,0x400120)),' '; unset($a);} echo "\n"; exit($bad === 0 ? 0 : 1);

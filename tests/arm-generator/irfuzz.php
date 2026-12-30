@@ -4,7 +4,8 @@ require __DIR__ . '/../../src/autoload.php';
 use Pep\Ir; use Pep\Type; use Pep\Operator; use Pep\Comparison; use Pep\Position; use Pep\Target; use Pep\Layout;
 set_error_handler(function($n,$m,$f,$l){ throw new ErrorException("$m $f:$l"); });
 ini_set('memory_limit','600M');
-const QEMU='/home/daudau/.local/opt/qemu/aarch64/usr/bin/qemu-aarch64-static';
+define('QEMU', getenv('PEP_EMULATOR') ?: (getenv('HOME') . '/.local/opt/qemu/aarch64/usr/bin/qemu-aarch64-static'));
+if (!is_executable(QEMU)) { fwrite(STDOUT, "ARM generator checks skipped: set PEP_EMULATOR\n"); return; }
 const HEAP = Layout::STACK_START + 1048576;
 const INTS=[0,1,-1,2,3,7,8,10,31,32,63,64,65,127,128,255,256,4094,4095,4096,4097,-4095,-4096,-4097,8191,65535,65536,0xfff000,0x1000000,0x7fffffff,0x80000000,-0x80000000,-0x80000001,0xffffffff,0x100000000,PHP_INT_MAX,PHP_INT_MIN,PHP_INT_MAX-1,PHP_INT_MIN+1,0x5555555555555555,-256,-257,1000,10000000000,3037000500,-3037000500,4611686018427387904,-4611686018427387904];
 const FLOATS=[0.0,-0.0,1.0,-1.0,0.5,-0.5,0.49999999999999994,1.5,2.5,-2.5,1e300,-1e300,1e-300,5e-324,INF,-INF,NAN,9223372036854775807.0,-9223372036854775808.0,9223372036854774784.0,-9223372036854777856.0,4503599627370497.5,4503599627370495.5,4503599627370497.0,9007199254740993.0,0.1,3.14159,-2147483648.5,1e18];
@@ -172,4 +173,5 @@ for($s=$from;$s<$from+$n;$s++){
   if($o!==$q){ echo "seed $s DIFF status $o[2] $q[2]\n"; $l=explode("\n",$o[0].$o[1]); $m=explode("\n",$q[0].$q[1]); foreach($l as $i=>$t) if($t!==($m[$i]??null)){ echo "  line $i/",count($l),": x86 ",substr($t,0,120)," arm ",substr($m[$i]??'-',0,120),"\n"; break; } if(++$bad>8) break; }
 }
 ksort($steps); echo "done $n bad $bad statuses ",json_encode($stat),"\n",json_encode($steps),"\n";
+exit($bad === 0 ? 0 : 1);
 }

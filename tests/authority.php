@@ -24,32 +24,37 @@ final class Authority
     {
         $file = $this->folder . '/' . ++$this->count;
         $key ??= $this->key($kind);
-        file_put_contents("{$file}.rules", "[extensions]\n" . implode("\n", $rules) . "\n[company]\nO=Pep\n");
         self::run(['openssl', 'req', '-new', '-key', $key, '-subj', $name, '-out', "{$file}.csr"]);
-
-        // `openssl x509 -req` only gained the underscored date options in a
-        // newer OpenSSL.  `ca` has accepted the portable `-startdate` and
-        // `-enddate` options throughout OpenSSL 3, and also signs a CSR with
-        // the same key choices.  Keep a private database for each test
-        // certificate so the test folder remains independent and disposable.
-        $database = "{$file}.index";
-        $serial = "{$file}.serial";
-        $new = "{$file}.newcerts";
-        file_put_contents($database, '');
-        $serialNumber = dechex($this->count + 1000);
-        file_put_contents($serial, str_pad($serialNumber, strlen($serialNumber) + strlen($serialNumber) % 2, '0', STR_PAD_LEFT) . "\n");
-        mkdir($new);
-        file_put_contents("{$file}.cnf", "[ ca ]\ndefault_ca = CA_default\n[ CA_default ]\ndatabase = {$database}\nserial = {$serial}\nnew_certs_dir = {$new}\ncertificate = {$file}.pem\nprivate_key = {$key}\ndefault_md = sha256\ndefault_days = 3650\npolicy = policy_any\n[ policy_any ]\ncommonName = supplied\ncountryName = optional\nstateOrProvinceName = optional\nlocalityName = optional\norganizationName = optional\norganizationalUnitName = optional\nemailAddress = optional\n");
-        $caMore = [];
-        foreach ($more as $argument) {
-            $caMore[] = str_starts_with($argument, '-sha') ? '-md' : $argument;
-            if (str_starts_with($argument, '-sha')) $caMore[] = substr($argument, 1);
+        $supportsUnderscoredDates = str_contains((string) shell_exec('openssl x509 -help 2>&1'), '-not_before');
+        if ($supportsUnderscoredDates) {
+            file_put_contents("{$file}.rules", implode("\n", $rules) . "\n[company]\nO=Pep\n");
+            self::run([
+                'openssl', 'x509', '-req', '-in', "{$file}.csr", '-out', "{$file}.pem", '-not_before', $from, '-not_after', $until,
+                ...($by === null ? ['-key', $key] : ['-CA', $by[0], '-CAkey', $by[1]]), '-set_serial', (string) ($this->count + 1000),
+                ...($rules === [] ? [] : ['-extfile', "{$file}.rules"]), ...$more,
+            ]);
+        } else {
+            // OpenSSL versions without the x509 date options use the portable ca command.
+            file_put_contents("{$file}.rules", "[extensions]\n" . implode("\n", $rules) . "\n[company]\nO=Pep\n");
+            $database = "{$file}.index";
+            $serial = "{$file}.serial";
+            $new = "{$file}.newcerts";
+            file_put_contents($database, '');
+            $serialNumber = dechex($this->count + 1000);
+            file_put_contents($serial, str_pad($serialNumber, strlen($serialNumber) + strlen($serialNumber) % 2, '0', STR_PAD_LEFT) . "\n");
+            mkdir($new);
+            file_put_contents("{$file}.cnf", "[ ca ]\ndefault_ca = CA_default\n[ CA_default ]\ndatabase = {$database}\nserial = {$serial}\nnew_certs_dir = {$new}\ncertificate = {$file}.pem\nprivate_key = {$key}\ndefault_md = sha256\ndefault_days = 3650\npolicy = policy_any\n[ policy_any ]\ncommonName = optional\ncountryName = optional\nstateOrProvinceName = optional\nlocality = optional\norganizationName = optional\norganizationalUnitName = optional\nemailAddress = optional\n");
+            $caMore = [];
+            foreach ($more as $argument) {
+                $caMore[] = str_starts_with($argument, '-sha') ? '-md' : $argument;
+                if (str_starts_with($argument, '-sha')) $caMore[] = substr($argument, 1);
+            }
+            self::run([
+                'openssl', 'ca', '-batch', '-config', "{$file}.cnf", '-in', "{$file}.csr", '-out', "{$file}.pem", '-startdate', $from, '-enddate', $until,
+                ...($by === null ? ['-selfsign', '-keyfile', $key] : ['-cert', $by[0], '-keyfile', $by[1]]),
+                ...($rules === [] ? [] : ['-extfile', "{$file}.rules", '-extensions', 'extensions']), ...$caMore,
+            ]);
         }
-        self::run([
-            'openssl', 'ca', '-batch', '-config', "{$file}.cnf", '-in', "{$file}.csr", '-out', "{$file}.pem", '-startdate', $from, '-enddate', $until,
-            ...($by === null ? ['-selfsign', '-keyfile', $key] : ['-cert', $by[0], '-keyfile', $by[1]]),
-            ...($rules === [] ? [] : ['-extfile', "{$file}.rules", '-extensions', 'extensions']), ...$caMore,
-        ]);
 
         return ["{$file}.pem", $key];
     }
@@ -59,7 +64,8 @@ final class Authority
     {
         $file = $this->folder . '/' . ++$this->count . '.pem';
         $key = $this->key('rsa2048');
-        self::run(['openssl', 'req', '-x509', '-x509v1', '-key', $key, '-subj', $name, '-days', '1000', '-out', $file]);
+        $command = ['openssl', 'req', '-x509'];
+        self::run([...$command, '-key', $key, '-subj', $name, '-days', '1000', '-out', $file]);
 
         return [$file, $key];
     }

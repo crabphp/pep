@@ -28,21 +28,21 @@
 // 2 to fill it and use it again at once.
 
 fn @start() {
-    @reserve(17592186044416)
-    @reserve(35184372088832)
-    @task_memory(17592186044416, 17660905521152, 35184372088832, 35253091565568)
-    let loop = 17592186044416
+    @reserve(PROGRAM)
+    @reserve(SCRATCH)
+    @task_memory(PROGRAM, PROGRAM_END, SCRATCH, SCRATCH_END)
+    let loop = PROGRAM
     @set(45, loop)
     @set(46, loop)
     @set(1, loop + 512)
-    @set(0, 35184372088832)
-    @set(48, 35253091500032)
-    @set(49, 35184372088832)
+    @set(0, SCRATCH)
+    @set(48, SCRATCH_END - 65536)
+    @set(49, SCRATCH)
 }
 
 fn @reserve(at: int) {
     // mmap: read and write; private, without a file, not counted, exactly here.
-    if @syscall(9, at, 68719476736, 3, 1064994, -1, 0) != at { @no_memory() }
+    if @syscall(9, at, ARENA_SIZE, 3, 1064994, -1, 0) != at { @no_memory() }
 }
 
 // Scratch memory. @scratch(size) moves its end up and gives where it was.
@@ -79,7 +79,7 @@ fn @end_result(mark: int, start: int) {
 
 // Whether a value can stay where it is: part of the program, or the caller's.
 fn @stays(value: int): bool {
-    value < 17592186044416 || (value >= @get(49) && value < @get(4))
+    value < PROGRAM || (value >= @get(49) && value < @get(4))
 }
 
 // Owned memory: blocks of 32 bytes and its doubles.
@@ -184,7 +184,7 @@ fn @copy_bytes(to: int, from: int, size: int) {
 
 // A text that is written in the program is there forever and never changes, so it is never copied or freed.
 fn @keep_text(text: int): int {
-    if text < 17592186044416 { return text }
+    if text < PROGRAM { return text }
     let length = @load(text + 8)
     if CHECKING == 0 && length <= 16 {
         let heap = @get(1)
@@ -212,7 +212,7 @@ fn @keep_text(text: int): int {
 
 // A variable whose value has moved elsewhere holds 0, which is below that too.
 fn @free_text(text: int) {
-    if text < 17592186044416 { return }
+    if text < PROGRAM { return }
     let size = @load(text)
     if CHECKING == 0 && size == 32 {
         let heap = @get(1)
@@ -224,7 +224,7 @@ fn @free_text(text: int) {
 }
 
 fn @copy_text(text: int): int {
-    if text < 17592186044416 { return text }
+    if text < PROGRAM { return text }
     let length = @load(text + 8)
     if CHECKING == 0 && length <= 16 {
         let new = @scratch(16 + length)
@@ -249,18 +249,18 @@ fn @save_text(text: int): int {
 // with that of its code. For one that remembers nothing the word is part of the program, as a fixed text is.
 // Else it is the start of a block: [code][a function for the block, see Runtime::care()][what it remembers].
 
-fn @keep_function(value: int): int { if value < 17592186044416 { value } else { @invoke_code(@load(value + 8), 0, value, 0) } }
+fn @keep_function(value: int): int { if value < PROGRAM { value } else { @invoke_code(@load(value + 8), 0, value, 0) } }
 
-fn @copy_function(value: int): int { if value < 17592186044416 { value } else { @invoke_code(@load(value + 8), 1, value, 0) } }
+fn @copy_function(value: int): int { if value < PROGRAM { value } else { @invoke_code(@load(value + 8), 1, value, 0) } }
 
 fn @save_function(value: int): int { if @stays(value) { value } else { @invoke_code(@load(value + 8), 2, value, 0) } }
 
-fn @free_function(value: int) { if value >= 17592186044416 { @invoke_code(@load(value + 8), 3, value, 0) } }
+fn @free_function(value: int) { if value >= PROGRAM { @invoke_code(@load(value + 8), 3, value, 0) } }
 
 // The same code, and the same values remembered.
 fn @same_function(a: int, b: int): int {
     if @load(a) != @load(b) { return 0 }
-    if a < 17592186044416 { 1 } else { @invoke_code(@load(a + 8), 4, a, b) }
+    if a < PROGRAM { 1 } else { @invoke_code(@load(a + 8), 4, a, b) }
 }
 
 fn @join(a: int, b: int): int {
@@ -613,7 +613,7 @@ fn @from_bytes(list: int, where: int): int {
 fn @repeat(text: int, count: int, where: int): int {
     if count < 0 { @stop(where, @join(@word("A string cannot be repeated "), @join(@int_text(count), @word(" times.")))) }
     let length = @load(text + 8)
-    if length != 0 && count > 68719476736 / length { @no_memory() }
+    if length != 0 && count > ARENA_SIZE / length { @no_memory() }
     let size = length * count
     let new = @new_text(size)
     // The first one, and then all there is so far, again and again.
@@ -1663,7 +1663,7 @@ fn @write_json_bool(at: int, value: int): int {
 
 fn @write_json_text(at: int, text: int): int {
     let length = @load(text + 8)
-    if text >= 17592186044416 {
+    if text >= PROGRAM {
         // JSON is text, and only what is written in the program always is. Most have no byte above 127, which is
         // quick to see: the last 8 bytes, without those before a short text, and then all others.
         let mut bytes = if length >= 8 { @load(text + 8 + length) } else if length == 0 { 0 } else { @shift_right(@load(text + 8 + length), 64 - length * 8) }
@@ -2730,6 +2730,10 @@ fn @task_take(): int {
     if count == TASKS { return 0 }
     let base = @syscall(9, 0, 536870912, 3, 16418, -1, 0)
     if base < 0 { return 0 }
+    if base < PROGRAM {
+        @syscall(11, base, 536870912, 0, 0, 0, 0)
+        return 0
+    }
     let task = base + 1048576
     @task_memory(task, base + 268435456, base + 268435456, base + 536870912)
     @store(task + 32, base + 65536)

@@ -29,15 +29,18 @@ final class Linux
         return isset(self::DIRECT[$number]) || in_array($number, self::ADAPTED, true);
     }
 
-    /** Translate the four x86 open flags that differ on AArch64. */
+    /** Translate x86 open flags to their AArch64 values. */
     public static function translateOpenFlags(int $flags): int
     {
-        $result = $flags & ~0x34000;
-        foreach ([0x4000 => 0x10000, 0x10000 => 0x4000, 0x20000 => 0x8000] as $from => $to) {
+        $result = $flags & ~0x3c000;
+        foreach (self::OPEN_FLAGS as [$from, $to]) {
             if (($flags & $from) !== 0) $result |= $to;
         }
         return $result;
     }
+
+    /** @var list<array{int, int}> Source and AArch64 values, including x86 O_LARGEFILE -> 0. */
+    private const array OPEN_FLAGS = [[0x4000, 0x10000], [0x8000, 0], [0x10000, 0x4000], [0x20000, 0x8000]];
 
     /** Keep the kernel page size in x26 and capabilities in x27 across all calls. */
     public static function start(Assembler $a): void
@@ -203,21 +206,21 @@ final class Linux
         // so translating in one pass would erase a bit mapped by an earlier
         // step when both flags are present.
         $a->mov(7, 2);
-        foreach ([0x4000, 0x10000, 0x20000] as $from) {
+        foreach ([0x4000, 0x8000, 0x10000, 0x20000] as $from) {
             $a->number(6, $from);
             $a->op('&', 4, 2, 6);
             $a->op('^', 7, 7, 4);
         }
-        foreach ([0x4000 => [0x10000, '<<', 0], 0x10000 => [0x4000, 'lsr', 2], 0x20000 => [0x8000, 'lsr', 2]] as $from => [$to, $shift, $places]) {
+        foreach (self::OPEN_FLAGS as [$from, $to]) {
+            if ($to === 0) continue;
             $a->number(6, $from);
             $a->op('&', 4, 2, 6);
-            if ($to !== 0) {
-                $a->number(5, $places);
-                $a->op($shift, 4, 4, 5);
-                $a->number(6, $to);
-                $a->op('&', 4, 4, 6);
-                $a->op('|', 7, 7, 4);
-            }
+            $places = (int) round(log($to / $from, 2));
+            $a->number(5, abs($places));
+            $a->op($places > 0 ? '<<' : 'lsr', 4, 4, 5);
+            $a->number(6, $to);
+            $a->op('&', 4, 4, 6);
+            $a->op('|', 7, 7, 4);
         }
         $a->mov(2, 7);
         $a->syscall(56);

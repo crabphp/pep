@@ -30,7 +30,7 @@ if ($missing !== []) {
 for ($combination = 0; $combination < 16; $combination++) {
     $flags = (($combination & 1) ? 0x4000 : 0) | (($combination & 2) ? 0x8000 : 0)
         | (($combination & 4) ? 0x10000 : 0) | (($combination & 8) ? 0x20000 : 0);
-    $expected = $flags & ~0x34000;
+    $expected = $flags & ~0x3c000;
     if ($flags & 0x4000) $expected |= 0x10000;
     if ($flags & 0x10000) $expected |= 0x4000;
     if ($flags & 0x20000) $expected |= 0x8000;

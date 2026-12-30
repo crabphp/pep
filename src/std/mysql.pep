@@ -796,7 +796,7 @@ fn @mysql_statement(c: int, sql: int): int {
         if @load(known + 8) == length && @equal(@load(known), sql + 16, length) == 1 { return known }
     }
     if @mysql_leaves(sql) { @store(c + 216, 1) }
-    let isOfProgram = sql < 17592186044416
+    let isOfProgram = sql < PROGRAM
     if count == 256 || (!isOfProgram && @load(c + 72) + length > 983040) { @mysql_forget_statements(c) }
     @mysql_command(c, 22, sql)
     let packet = @mysql_packet(c)

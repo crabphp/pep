@@ -397,7 +397,7 @@ fn @async_attempt(work: int): int {
     @store(attempt + 4208, 0)
     // ATTEMPT AGAIN: @store(attempt + 4184, if @load(task + 384) != 0 || @transaction_lends(task) { 1 } else { 0 })
     // The connection of a script stays its own, with all that belongs to it. Those of others have to do for many.
-    if task != 17592186044416 && @load(task + 168) != 0 { @async_lend() }
+    if task != PROGRAM && @load(task + 168) != 0 { @async_lend() }
     // As @async_alone.
     if !@async_begin(attempt + 48, work, 0, attempt) { @async_too_many() }
     while @load(attempt) != 0 { @async_rest(task) }
@@ -547,7 +547,7 @@ fn @async_settle(isRight: bool): bool {
 // The end of the script or a test, or of what the script does before it is a server for good.
 fn @async_end() {
     @async_finish()
-    let lost = @async_lost(17592186044416)
+    let lost = @async_lost(PROGRAM)
     if lost != 0 { @async_tell(lost) }
 }
 
@@ -555,7 +555,7 @@ fn @async_end() {
 // results stay, as a handler can remember a piece.
 fn @async_finish() {
     let task = @get(46)
-    if task != 17592186044416 { return }
+    if task != PROGRAM { return }
     if @load(task + 264) != 0 { @async_lend() }
     while @load(task + 264) != 0 { @async_rest(task) }
     if @load(task + 280) == 1 { @leave() }
@@ -577,7 +577,7 @@ fn @async_goes_on(task: int): bool {
 // program.exit, of the script, which has a loop now, or of a piece of it. In a server what follows says why not.
 fn @async_exit(status: int) {
     let task = @get(46)
-    if task == 17592186044416 && @get(21) == 1 {
+    if task == PROGRAM && @get(21) == 1 {
         @flush() // WRITES: @writes_end() // JOIN: @shared_part_with()
         @call(231, status, 0, 0)
     }
@@ -638,7 +638,7 @@ fn @async_close() {
     @set(42, 0)
     @set(43, 0)
     @set(44, 0)
-    @set(45, 17592186044416)
+    @set(45, PROGRAM)
     @set(21, 0)
 }
 
@@ -657,7 +657,7 @@ fn @async_clock() {
 
 fn @async_loop(loop: int) {
     let room = @scratch(3072)
-    @async_late(17592186044416)
+    @async_late(PROGRAM)
     while true {
         let isReady = @get(57) != 0
         // What was printed is there while all of them wait.
@@ -684,7 +684,7 @@ fn @async_loop(loop: int) {
 
 fn @async_tick() {
     let now = @get(56)
-    if @load(17592186044416 + 96) < now { @async_resume(17592186044416, 0) }
+    if @load(PROGRAM + 96) < now { @async_resume(PROGRAM, 0) }
     for i in 0..@get(43) {
         let task = @load(@get(42) + i * 8)
         if @load(task + 88) == 2 && @load(task + 96) < now { @async_resume(task, 0) }
@@ -709,7 +709,7 @@ fn @async_late(task: int) {
 
 // In a program with program.stopping, once: goes on with all who sleep.
 fn @async_wake() {
-    if @load(17592186044416 + 376) == 1 { @async_resume(17592186044416, 1) }
+    if @load(PROGRAM + 376) == 1 { @async_resume(PROGRAM, 1) }
     for i in 0..@get(43) {
         let task = @load(@get(42) + i * 8)
         if @load(task + 376) == 1 { @async_resume(task, 1) }

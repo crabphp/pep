@@ -25,4 +25,4 @@ foreach(array_chunk($cases,1500) as $ci=>$chunk){
   $sum[0]+=substr_count($o[0][0],"\n"); $sum[1]+=substr_count($o[0][1],"\n");
   if($o[0]!==$o[1]){ $bad++; echo "chunk $ci DIFF\n"; foreach([0,1] as $j){ $l=explode("\n",$o[0][$j]); $n=explode("\n",$o[1][$j]); foreach($l as $q=>$t) if($t!==($n[$q]??null)){ echo " $j line $q x86 $t arm ",$n[$q]??'-',"\n"; break; } } }
 }
-echo "bad chunks $bad, lines out $sum[0], stops $sum[1]\n";
+echo "bad chunks $bad, lines out $sum[0], stops $sum[1]\n"; exit($bad === 0 ? 0 : 1);

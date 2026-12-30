@@ -153,7 +153,7 @@ ordering, and optional crypto instructions. Compare x86 images with
 `tests/x86.sh main files` before accepting any shared-runtime change.
 
 The ARM branch is merged with current `main` at `299dec3`. The x86 comparison
-still reports 31 identical images. The full local main suite hit the 580-second
+still reports 32 identical images, including the shared-memory case. The full local main suite hit the 580-second
 limit in random-memory on this overloaded host, so its final all-parts status
 needs a quieter machine.
 
@@ -166,10 +166,11 @@ therefore keeps working when `openat2` is unavailable. A source check in
 whose number has no ARM translation, with its file and line. The compiler also
 rejects a known unsupported literal call while generating an ARM image.
 
-ARM builds now place the two 64 GiB runtime arenas at `2^36` and `2^37`, so a
-39-bit kernel has room for them. A local `qemu-aarch64-static -R 0x8000000000`
-run of `examples/fib.pep` completed with the expected output. The 4 KiB ARM
-machine run also built and ran the same program. x86 keeps its original
+ARM builds use two 32 GiB arenas at `2^35` and `2^36`, below the 39-bit
+stack range. The list-of-1,000-texts check in
+`tests/arm-generator/addresses.php` passes under
+`qemu-aarch64-static -R 0x8000000000` and on the 4 KiB Raspberry Pi berry.
+The user's constants near 2^44 and 2^45 remain unchanged. x86 keeps its original
 addresses and bytes.
 
 Burrow built for AArch64 and its `check`, `data`, `people`, `running` and
@@ -187,12 +188,13 @@ The Linux review fixes are in commits `2b09221` and `3e9eb94`. On the ARM
 server, a unit with `RestrictSUIDSGID=yes` ran `tests/faults.py` to completion,
 including all 26 `walked` cases with `openat2` refused. The static walker found
 the same files through the openat/readlinkat fallback, and no fault position
-failed. The local x86 comparison remains 31 identical images.
+failed. The local x86 comparison reports 32 identical images.
 
 Ordinary loads and stores no longer carry ARM barriers. Shared-memory paths
 use separate IR operations with acquire and release barriers, while x86 maps
 those operations to its existing instructions. On Ampere, three-run medians
 for the benchmark were `requests` Pep 179 ms versus PHP 322 ms and `words`
-Pep 213 ms versus PHP 165 ms. The previous ARM `requests` result was about
+Pep 213 ms versus PHP 165 ms. A later three-run Ampere check measured
+`requests` at 170 ms Pep versus 300--310 ms PHP with identical output. The previous ARM `requests` result was about
 487 ms, so this removes most of the barrier overhead. The shared part passed
 44 checks on seed 21908 on the same machine.

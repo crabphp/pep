@@ -166,13 +166,13 @@ fn @shared_end(now: int, seconds: int): int { now + if seconds > 3153600000 { 31
 fn @shared_hash(key: int, secrets: int): int {
     let first = @load_shared(secrets)
     let second = @load_shared(secrets + 8)
-    let length = @load_shared(key + 8)
+    let length = @load(key + 8)
     let end = key + 16 + length
     let mut hash = @xor(second, length)
     if length >= 8 {
         let mut at = key + 16
         while at + 8 < end {
-            hash = @fold(@xor(@load_shared(at), first), @xor(hash, second))
+            hash = @fold(@xor(@load(at), first), @xor(hash, second))
             at += 8
         }
         hash = @fold(@xor(@load_shared(end - 8), first), @xor(hash, second))
@@ -300,7 +300,7 @@ fn @shared_entry(page: int, part: int, position: int): int { part + @load_shared
 fn @shared_row(page: int, part: int, hash: int, key: int): int {
     let rows = @shared_rows(page, part, hash)
     let start = @load_shared(part + 16)
-    let length = @load_shared(key + 8)
+    let length = @load(key + 8)
     let mut row = rows
     while row < rows + 128 {
         if @load_shared(row) == hash && @load_shared(row + 8) > start {
@@ -326,7 +326,7 @@ fn @shared_put(key: int, text: int, seconds: int): int {
     let hash = @shared_hash(key, page + 64)
     let part = @shared_part(page, hash)
     let end = @shared_end(@shared_now(page), seconds)
-    let keyLength = @load_shared(key + 8)
+    let keyLength = @load(key + 8)
     let textLength = @load_shared(text + 8)
     let toText = 32 + (keyLength + 7) / 8 * 8
     let size = (toText + textLength + 15) / 16 * 16

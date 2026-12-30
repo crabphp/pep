@@ -63,7 +63,7 @@ fn @mysql_each_try(sql: int, kinds: int, values: int, fields: int, convert: int,
             @store(task + 120, c)
         }
         if problem != 0 {
-            @mysql_leave_rows(c, isOpen || task == 17592186044416)
+            @mysql_leave_rows(c, isOpen || task == PROGRAM)
             @set(6, problem)
             return given
         }
