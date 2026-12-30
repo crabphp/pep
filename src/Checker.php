@@ -3624,6 +3624,10 @@ class Checker
         }
         $isLine = $position->file === 'csv.pep';
         $this->refuseTask($type, $position);
+        if ($type->inner !== null && $type->inner->isStruct && $position->file !== 'options.pep') {
+            $what = $isLine ? 'A line of CSV' : 'A row';
+            throw new Problem($position, "{$what} becomes a struct, and not {$type->described()}: there is nothing in it that could say `none`. Read {$type->inner->described()}, and give `none` where it fails.", "let value: {$type->inner->name} = ... catch { _ -> return none }");
+        }
         if (!$type->isStruct || $type->fields === [] || $type->name === 'json.Raw') {
             throw $isLine
                 ? new Problem($position, "A line of CSV becomes a struct with a field for each column that you need, and not {$type->described()}. `csv.fields` gives all of them as texts.", 'struct Order { product: string, price: float }')
@@ -3651,6 +3655,7 @@ class Checker
         'async.Task' => ['id'],
         'json.Raw' => ['text'],
         'test.Process' => ['id', 'files'],
+        'program.Process' => ['id', 'command', 'number'],
     ];
 
     /** A struct of the library that only the library makes, also under another name: `type Mine = async.Task<int>`. */
@@ -3668,6 +3673,9 @@ class Checker
         }
         if ($kind === 'test.Process' && $node->from === null) {
             throw new Problem($node->position, 'Only `test.start` makes a `test.Process`.', 'test.start("script.pep")');
+        }
+        if ($kind === 'program.Process' && $node->from === null) {
+            throw new Problem($node->position, 'Only `program.start` makes a `program.Process`.', 'program.start("sort", ["-r"])?');
         }
         foreach ($node->fields as [$position, $name]) {
             if (in_array($name, self::KEPT[$kind] ?? [], true)) {
@@ -3861,6 +3869,10 @@ class Checker
             }
             if ($node->function === '@http_read_values') {
                 $this->needForm($result->arguments[0], $node->position);
+            }
+            if ($node->function === '@read_texts') {
+                // `@fields_of` saw the struct inside of a `T?`. What is made is the `T` itself, which may be an `Order?`.
+                $this->needTexts($result->arguments[0], $node->position);
             }
             if ($isStatement) {
                 $this->needRow($node, $result);

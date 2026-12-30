@@ -28,9 +28,9 @@ print(2 > 1)         // -> true
 - [Packages](#packages), files of other projects: `pep add`, `pep install`, `pep update`, `pep remove`, `pep verify`, `pep guide @money`, `pep.json`, `pep.lock`; [making one](#making-a-package)
 - [Files](#reading-and-writing-files): `file.read`, `file.part`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; [piece by piece](#piece-by-piece): `file.create`, `file.put`, `file.finish`, `file.Writer`; `file.lock`, `file.unlock`
 - [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.asText`, `csv.Invalid`
-- [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`
+- [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`; [time zones](#time-zones): `time.offset`, `time.local`, `time.Local`, `time.fromLocal`, `time.NoZone`, `time.NoMoment`
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.code`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
-- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.processId`, `program.input`, `program.line`, `program.warn`, `program.exit`; [stopping](#a-script-that-runs-until-it-is-told-to-stop): `program.stopping`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`
+- [The program itself](#the-program-itself): `program.args`, `program.env`, `program.processId`, `program.input`, `program.line`, `program.warn`, `program.exit`; [stopping](#a-script-that-runs-until-it-is-told-to-stop): `program.stopping`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`; [that run beside this one](#a-program-that-runs-beside-this-one): `program.start`, `program.nextLine`, `program.output`, `program.errors`, `program.signal`, `program.wait`, `program.stop`, `program.kill`, `program.Process`
 - [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`; [strict](#names-that-nobody-knows): `json.Mode`; [parts as they are](#parts-that-stay-as-they-are): `json.Raw`, `json.rawOf`
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.headers`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
@@ -1551,7 +1551,61 @@ print(time.text(next))                            // -> 2027-01-01 00:00:00
 - `time.sleep(0.2)` goes on after so many seconds, 0 to 86400, and never too early, but when the program [is told to stop](#a-script-that-runs-until-it-is-told-to-stop) and asks for that. What was printed before is shown first. A request of a server sleeps alone: others go on meanwhile. If it has asked MySQL before, it keeps its connection until it is over, or waits for [pieces of work](#work-that-runs-at-once), and a worker has [10](#connections). For an `int` write `time.sleep(pause.toFloat())`.
 - `time.read` takes what `time.text` and `time.iso` give, also without a time of day or with a zone, and gives an `int?`.
 - `weekday` is 1 for Monday to 7 for Sunday.
-- To show the time of a zone, add its seconds: `time.text(time.now() + 7 * 3600)`.
+- What clocks show somewhere is the next section. Adding a fixed number of hours is wrong for half of the year in most of Europe and America.
+
+### Time zones
+
+`time.offset(zone, moment)` is how many seconds the clocks of a place are ahead of UTC at that moment. Added to the moment it gives what they show, for `time.text` and `time.date`:
+
+```pep
+let zone = "Europe/Amsterdam"
+let winter = time.read("2026-01-15 12:00:00") ?? 0
+let summer = time.read("2026-07-15 12:00:00") ?? 0
+print(time.offset(zone, winter)?)                               // -> 3600
+print(time.text(summer + time.offset(zone, summer)?))           // -> 2026-07-15 14:00:00
+
+// Every night at 3: the next one after this moment, today or tomorrow.
+fn nextNight(zone: string, moment: int): int fails time.NoZone, time.NoMoment {
+    let now = time.date(moment + time.offset(zone, moment)?)
+    // By the moment and not by the hour: where clocks go back over 3, that hour comes twice.
+    let today = time.fromLocal(zone, time.Date { ...now, hour: 3, minute: 0, second: 0 })?
+    if today > moment { return today }
+    time.fromLocal(zone, time.Date { ...now, day: now.day + 1, hour: 3, minute: 0, second: 0 })?
+}
+print(time.iso(nextNight(zone, summer)?))                       // -> 2026-07-16T01:00:00Z
+print(time.iso(nextNight(zone, summer + 11 * 3600)?))           // -> 2026-07-16T01:00:00Z
+```
+
+The other way, from what the clocks show to the moment, has no single answer twice a year. `time.local` tells which of the three it is:
+
+```pep
+fn when(day: int, month: int): string fails time.NoZone, time.NoMoment {
+    match time.local("Europe/Amsterdam", time.Date { year: 2026, month, day, hour: 2, minute: 30 })? {
+        Once { moment } -> time.iso(moment)
+        Twice { first, second } -> "{time.iso(first)} and {time.iso(second)}"
+        Never { moment, shows } -> "never: at {time.iso(moment)} the clocks go on to {shows.hour}:00"
+    }
+}
+print(when(15, 1)?)       // -> 2026-01-15T01:30:00Z
+print(when(25, 10)?)      // -> 2026-10-25T00:30:00Z and 2026-10-25T01:30:00Z
+print(when(29, 3)?)       // -> never: at 2026-03-29T01:00:00Z the clocks go on to 3:00
+
+let offset = time.offset("Europe/Amsterdm", 0) catch {
+    time.NoZone { zone, problem } -> {
+        print("{zone}: {problem}")   // -> Europe/Amsterdm: there is no such zone in /usr/share/zoneinfo
+        0
+    }
+}
+```
+
+- `Once` is any usual time. `Twice` is one in the hour that comes again when the clocks go back, with the earlier moment first. `Never` is one in the hour that is left out when they go forward: `moment` is when they do, and `shows` the `time.Date` that they show then.
+- `time.fromLocal(zone, date)` is for who wants one moment in any case: the first of two, and for a time that is never there the moment at which the clocks go forward.
+- In a `time.Date` what is too much goes on in the next, as for `time.from`: the 32nd of a month, or hour 24.
+- A date more than 292 billion years from 1970 has no moment, as an `int` ends there. For such a one `time.local` and `time.fromLocal` fail with `time.NoMoment { date }`, whatever is in its fields, so a date that somebody has sent never stops the program.
+- Zones have the names of the [tz database](https://www.iana.org/time-zones), such as `Asia/Ho_Chi_Minh`, with their capitals. They come from the files of the system in `/usr/share/zoneinfo`, which are the package `tzdata`. A small container may not have it: then only `"UTC"` is there, which needs no file.
+- For any other name, also one that a user has sent, it is a `time.NoZone { zone, problem }`, and `problem` says why. A name cannot lead out of that folder, only a link that the system has put there.
+- To keep something that happens at a place in the future, such as an appointment, keep its local time and its zone. Countries change their rules, and then the moment is another one.
+- The file of a zone is read when it is asked for the first time, and then kept until the program ends, by each worker of a server. So new rules of the system count after a restart, or after [a new version](#running-it-for-real) has taken over.
 
 ## Passwords and tokens
 
@@ -1740,6 +1794,71 @@ let missing = program.run("no-such-program") catch {
 - The sixth value is a limit in time: `program.run("git", ["fetch"], "", [], 104857600, 30)` gives it 30 seconds. After that it gets a TERM signal, and when it still runs two seconds later a KILL signal, and the call fails with `it still ran after 30 seconds, and was stopped`. What that program has started itself may go on.
 - It also waits for what the program has left running with the same output, but not longer than that limit.
 - When your program ends first, the other one gets a TERM signal. In a server the request waits, and others go on.
+- To go on while it runs, or to read its lines as they come, take [`program.start`](#a-program-that-runs-beside-this-one).
+
+### A program that runs beside this one
+
+`program.start(command, arguments, env, input)` starts another program and goes on, while [`program.run`](#other-programs) waits for its end. `program.nextLine` waits for its next line, and `program.wait` for its end:
+
+```pep
+let build = program.start("sh", ["-c", "echo compiling; sleep 0.1; echo a warning >&2; sleep 0.1; echo done; exit 3"])?
+while true {
+    let line = program.nextLine(build)? ?? break
+    print("build: {line}")                        // -> build: compiling build: a warning build: done
+}
+print(program.wait(build)?.status)                // -> 3
+```
+
+One that has no end of its own is told to stop:
+
+```pep
+let worker = program.start("sh", ["-c", "echo ready; exec sleep 100"])?
+print(program.nextLine(worker, 10)? ?? "nothing") // -> ready
+let result = program.wait(worker, 1) catch { _ -> program.stop(worker) }
+print(result.status)                              // -> 143
+```
+
+- `program.start` gives a `program.Process`, whose `id` is its number in Linux and whose `command` is what was started. It fails with `program.Problem` when the program cannot be started. There is no shell, and a name is looked for in `PATH`, as for `program.run`.
+- `program.nextLine(process)` waits for the next whole line of its output or of its errors, whichever comes first, and gives it without its end. After the last one it gives `none`. Lines of both that come at the same moment may change places.
+- `program.output(process)` gives what is there of its output, without waiting: `""` when nothing is, and also a part of a line. `program.errors(process)` is the same for what it wrote to standard error. Each piece is given once, by one of these three. So it is only what is new, and not all so far as [`test.output`](#testing-a-command) gives it.
+- `program.wait(process)` waits until it is over and gives its [`program.Result`](#other-programs), with the `output` and the `errors` that nobody has read before.
+- **A limit in seconds** is the second value of `program.nextLine` and `program.wait`. After it they fail with `program.Problem`, and the program runs on. With 0 they only look: `program.wait(worker, 0) catch { _ -> continue }`. In a server and between pieces of work a limit can come up to two seconds late.
+- `program.stop(process)` sends a TERM signal, and a KILL signal when it still runs after 10 seconds, or as many as the second value says. `program.kill(process)` sends KILL at once, which ends it in the middle of whatever it does. Both wait for the end and give the `program.Result`. The status is 143 after TERM and 137 after KILL, unless the program has caught TERM and ended by itself.
+- `program.wait`, `program.stop` and `program.kill` give the same result again when they are called again. Of the programs that are over at least the last 1000 are kept, and of what they wrote and nobody had read 100 MB, so one that starts others for years does not grow. What goes first is the oldest whose result was given, then the oldest of all, and never the last one. Asking for one that is gone is a [mistake](#mistakes-while-running).
+- `program.signal(process, "HUP")` sends another signal: `HUP`, `INT`, `QUIT`, `KILL`, `USR1`, `USR2`, `ALRM`, `TERM`, `CONT`, `STOP`, `TSTP` or `WINCH`. When the program is over already nothing happens.
+
+**What nobody reads** waits in Linux, which keeps 64 KB of the output and as much of the errors. A program that writes more waits at that place, until you ask for its output, its errors, its lines or its end. Each of these reads both, and keeps up to 60 MB of the output and of the errors for whoever asks later. Nothing is ever dropped: with more than that the program waits again. So read what it writes, or let it write to where yours does: with `true` as the fifth value, `shown`, its output goes where that of your program goes, and there is nothing to read. That is the right way for a worker with a log:
+
+```pep server
+fn begin(): program.Process fails program.Problem {
+    program.start("/proc/self/exe", ["work"], [], "", true)?       // this same program once more
+}
+
+if program.args().first() == "work" {
+    while !program.stopping() { time.sleep(1) }                    // the work
+    program.exit(0)
+}
+let mut worker = begin()?
+while !program.stopping() {
+    let result = program.wait(worker, 1) catch { _ -> continue }   // it still runs
+    program.warn("the worker ended with {result.status}, and another one starts")
+    time.sleep(1)
+    worker = begin()?
+}
+program.stop(worker)
+```
+
+- **More than 60 MB that nobody has read** lets `program.wait` fail with `program.Problem`, as the program would wait for you and you for it. With a limit in seconds that comes at its end. The program still runs: take `program.output` and `program.errors` and wait again, or stop it. `program.nextLine` fails in the same way at a line of more than 60 MB, which `program.output` or `program.errors` gives in pieces.
+- `/proc/self/exe` is a name that Linux has for the program itself, also when its file was replaced meanwhile. In a [test](#testing-a-command) it is the script of the file, with the time and the [`shared.join`](#what-all-workers-share) of the test, as `test.run` starts it. So it is with `program.run`.
+- **A program does not outlive what started it.** At the end of the script, of the function that answers the request, or after a mistake in the [`async.attempt`](#work-that-may-make-a-mistake), it gets a TERM signal, and a KILL signal when it still runs two seconds later. An answer goes out after that. It is so as well when your script ends with a mistake, with `program.exit` or by a signal, also by KILL. For that your program has a small process beside it from the first `program.start` on, which `ps` shows with its name in `[ ]`. Should somebody end that one, a program that does not listen to TERM can live on after a KILL, until the next `program.start` makes another. After an `async.attempt` without a mistake it runs on and belongs to what is around that, like a [file that is open](#line-by-line). In a test it gets a KILL signal at once.
+- **When a client leaves**, its request goes on to its end, as always, and so does the program. Only a [stream](#answers-piece-by-piece) ends at its next `send`. Give what may take long a limit.
+- **Before `http.serve`** a program belongs to the script, and runs beside the server until that stops. When a [new version](#running-it-for-real) serves, the one of the old version is ended, and the new script has started its own by then. So for a moment both run.
+- A [piece of work](#work-that-runs-at-once) can start one and give it back. It belongs to the request or the script.
+- **What the program has started itself** gets no signal from you, and may go on after it: `sh -c "sleep 100; echo done"` starts `sleep`, and only `sh` is ended. Start such a program without a shell, or write `exec` before it, as above. `program.wait` does not wait for it, and what it writes after the end of the program nobody reads.
+- Ctrl+C goes to all programs of the terminal, so also to these.
+- In a server and between pieces of work, others go on while one waits. Two may wait for the same program: one reads its lines, and another one stops it.
+- It works only on x86-64 so far. [For ARM](#running-it-for-real) `pep build` refuses it, and `program.run` works.
+- 100 can run at the same time, for a script and for each worker of a server. One more fails with `program.Problem`: ``100 programs of `program.start` run already``.
 
 ## JSON
 
@@ -2545,6 +2664,8 @@ shared.add("orders", 1, 86400)
 
 Build the program with `pep build shop.pep`, and run the file that comes out. It needs nothing else on the server.
 
+By default `pep build` chooses the CPU running the compiler. Use `pep build --target arm64 shop.pep` for Linux on AArch64 or `pep build --target x86-64 shop.pep` for Linux on x86-64. To run or test a foreign program, set `PEP_TARGET` to the target name and `PEP_EMULATOR` to the full path of the emulator.
+
 **Stopping.** After a TERM signal or Ctrl+C the server takes no new connections. Those that Linux already has for it are still served, and requests that have started are finished: also one that waits in `time.sleep`, for the database or for the rest of its body, and one whose client has left. An idle connection is closed, never in the middle of an answer. This takes from 0.2 to about 0.7 seconds, and as long as the requests need, but no longer than the `stopLimit` of the [settings](#settings), 30 seconds. What is not finished then is broken off. A second signal ends the server at once. Then the script goes on after `http.serve`.
 
 **A new version.** Put the new file in the place of the old one, and send the USR2 signal to the server:
@@ -2558,6 +2679,7 @@ kill -USR2 $(cat shop.pid)     # with systemd: systemctl reload shop
 The server starts the program once more, and hands it the socket on which it listens. When the new version serves, the old one finishes its requests and goes. No connection is refused, and none is lost. The number of the process stays the same: the one that was started first watches over the others.
 
 - Use `mv`, or `install`: Linux does not let `cp` write into a program that runs. `pep run` has no file, so it cannot do this.
+- What the script of the old version has started with [`program.start`](#a-program-that-runs-beside-this-one) ends when the new one serves.
 - When the new version ends before it reaches `http.serve`, such as with a mistake in its script, the old one goes on and the log says so. So look there, or ask the server for its version.
 - The new version has the arguments, the environment and the folder of the first one. To change those, or the address, stop the server and start it again. A client that comes in between waits for a second and tries again, or is refused.
 - For a moment both versions answer, so the database has to fit both. Each has a `shared` of its own: the new one starts with nothing in it, so limits count from 0 again, and it cannot see what the old one still puts there. With [`shared.join`](#what-all-workers-share) both have the same.
@@ -2583,6 +2705,8 @@ Restart=on-failure
 [Install]
 WantedBy=multi-user.target
 ```
+
+The usual settings that close a service in work with a Pep server: `ProtectSystem=strict`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, `RestrictSUIDSGID=yes`, `SystemCallFilter=@system-service`, `MemoryDenyWriteExecute=yes` and `DynamicUser=yes`. With `ProtectSystem=strict` the folders that it writes to stand in `ReadWritePaths=`.
 
 `systemctl enable --now shop` starts it, `systemctl reload shop` puts a new version in its place, and `systemctl restart shop` waits until the old one has stopped. `KillMode=mixed` sends the signal only to the server, and not also to programs that a request has started. `TimeoutStopSec` has to be longer than the `stopLimit`.
 
@@ -2896,7 +3020,7 @@ print(json.write(all))                                            // -> ["/gone"
 ```
 
 - `async.start` runs the function until it waits for the first time, and then the line after it. `async.wait` gives the result, waiting if it is not there yet, and gives the same again when it is asked twice.
-- **Only waiting is shared**: for the database, another service, `time.sleep`, `program.run`. Pieces take turns on one processor, so calculating is not faster in them, and one that calculates for long holds up all others, as do files, `file.lock` and reading standard input.
+- **Only waiting is shared**: for the database, another service, `time.sleep`, another program. Pieces take turns on one processor, so calculating is not faster in them, and one that calculates for long holds up all others, as do files, `file.lock` and reading standard input.
 - **A failure waits for `async.wait`.** That takes a `?` or a `catch` when the piece can fail, and only then, and fails in the same way when it is asked twice.
 - **A failure that nobody waited for is a mistake**, at the end of who started the piece and with the line of its `async.start`: the request has the status 500, a script ends with status 1 and a test fails. So an `async.start` of a piece that can fail may not stand alone in a line. It is no mistake when another failure came out of an `async.wait` or `async.map` after the piece was started: with `async.wait(a)? + async.wait(b)?` the first one leaves, and is the one that is told. Whoever leaves for another reason, with a `return` before the `async.wait`, starts the piece after that, or handles its failures in the piece.
 - When an item of `async.map` fails, it starts no more, waits for those that run, and fails like the first of them in the order of the items. To go on with the others, handle it in the function with `catch`.
@@ -2961,7 +3085,7 @@ print(asked(fn() { 7 }) ?? 0)                    // -> 7
 - The function is a [piece of work](#work-that-runs-at-once) and all that is said there holds: it has copies of its variables, and pieces that it has started are waited for, also after a mistake. When one of those makes a mistake it is one of the whole attempt.
 - **In the function of a [`mysql.transaction`](#transactions) it is a part of that**, on the same connection: it sees what was changed there, and without a mistake its own changes are kept or taken back with all others. After a mistake only what it did itself is taken back, and the transaction goes on. Anywhere else, also after a `start transaction` alone, it has a connection of its own, which is not in the transaction of the caller.
 
-**What is given back after a mistake**, however often that happens: all of its memory; its connection to the database, which is rolled back and closed, so nothing that was set there is left, no temporary table and no `get_lock` (in a `mysql.transaction` it is rolled back to where the attempt began, and closed when the request is over); the files that it has opened with `file.open` and the locks from `file.lock`. What it has done elsewhere stays: rows that were committed, files that were written, [`shared`](#what-all-workers-share), a request that was sent. A [`defer`](#cleaning-up) in it does not run, as after any mistake: it could count on values that were never finished, or need the memory that is not there. So what has to happen after a mistake stands behind the `async.attempt`.
+**What is given back after a mistake**, however often that happens: all of its memory; its connection to the database, which is rolled back and closed, so nothing that was set there is left, no temporary table and no `get_lock` (in a `mysql.transaction` it is rolled back to where the attempt began, and closed when the request is over); the files that it has opened with `file.open`, the locks from `file.lock` and the programs from `program.start`. What it has done elsewhere stays: rows that were committed, files that were written, [`shared`](#what-all-workers-share), a request that was sent. A [`defer`](#cleaning-up) in it does not run, as after any mistake: it could count on values that were never finished, or need the memory that is not there. So what has to happen after a mistake stands behind the `async.attempt`.
 
 When the function comes to its end or fails, nothing is closed for it: a `file.Reader` can be its result, and a file that it has forgotten stays open.
 
@@ -3021,20 +3145,20 @@ print(report(3600))                                              // -> too late 
 
 - It is a mistake like any other, so [all that is said above](#work-that-may-make-a-mistake) holds: all that the work held is given back, no `defer` in it runs, and what it has done elsewhere stays. A statement or a call that was sent just before may still have been done over there.
 - **Work is ended at these places, and nowhere else**:
-  - while it waits, in `time.sleep`, `async.wait`, `shared.wait`, a call to another service or its pause before the next try, `http.read` and `http.download`, `program.run`, for the database or for a free connection to it, and in the `send` of an `http.stream` whose client is slow;
-  - before a statement goes to the database, before the `commit` of a [`mysql.transaction`](#transactions) and before `program.run` starts the program. When the time is over by then, nothing is sent or started;
+  - while it waits, in `time.sleep`, `async.wait`, `shared.wait`, a call to another service or its pause before the next try, `http.read` and `http.download`, `program.run`, `program.nextLine`, `program.wait` and `program.stop`, for the database or for a free connection to it, and in the `send` of an `http.stream` whose client is slow;
+  - before a statement goes to the database, before the `commit` of a [`mysql.transaction`](#transactions) and before `program.run` or `program.start` starts the program. When the time is over by then, nothing is sent or started;
   - between two rows of `mysql.each`;
   - behind an `async.attempt` in it that has ended with a mistake.
 - **Everything else goes on**: work that calculates, and all that holds up the others, which is files, `file.lock` and reading standard input. When it comes to its end before one of these places, it is `Done`, however late.
 - All pieces that the work has started have the same limit, and each ends at such a place. `async.attempt` comes back when the last one is over.
-- What has to come to an end does: a `commit` that has begun, and a `rollback`. A text for `http.stream` of which a part is sent reaches the client whole. A program from `program.run` gets a TERM and has 2 seconds to finish, as with its own `seconds`.
+- What has to come to an end does: a `commit` that has begun, and a `rollback`. A text for `http.stream` of which a part is sent reaches the client whole. A program from `program.run`, and one that `program.start` has started in the attempt, gets a TERM and has 2 seconds to finish. One that was started before the attempt runs on.
 - When the database has not answered yet, its connection is closed, and MySQL takes back a transaction that was open there. Only when the transaction began outside of the attempt is the answer waited for, up to 30 seconds, as the transaction goes on after the attempt. That is also so for what `mysql.transaction` and `async.attempt` ask by themselves, such as a `savepoint`.
 - An answer from [`http.open`](#large-answers-and-files) that was opened before the attempt stays open, and can be read on after it. Nothing of it is lost. One that was opened in the attempt is closed.
 - An attempt in another one has at most the time that is left there. When that of the outer one is over, both end, and the inner one does not come back: its caller is ended too.
 - With `0` the work ends at the first of these places. Without a second value there is no limit. Both functions take up to 86400 seconds, which is a day.
 - The time is the real one: `test.forward` and `test.setTime` do not change it.
 
-A call and a program have limits of their own, the [`seconds` of an `http.Call`](#calling-other-services) and those of [`program.run`](#other-programs). When these are over first, it is a failure as always, and no mistake. That is also so for a program that is given its 2 seconds then, and for the seconds of `shared.wait` and `async.wait`, which then give what they always give.
+A call and a program have limits of their own, the [`seconds` of an `http.Call`](#calling-other-services) and those of [`program.run`](#other-programs), `program.nextLine` and `program.wait`. When these are over first, it is a failure as always, and no mistake. That is also so for a program that is given its 2 seconds then, and for the seconds of `shared.wait` and `async.wait`, which then give what they always give.
 
 ## MySQL
 

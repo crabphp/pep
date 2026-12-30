@@ -60,7 +60,7 @@ fn @options_read<T>(args: list<string>, use: string, about: string): program.Opt
         let i = names.indexOf(if isNot { (if name.len == 6 { "-" } else { "--" }) + name.slice(5) } else { name }) ?? -1
         if i < 0 || (isNot && !fields[i][1].startsWith("b")) {
             if name == "--help" || name == "-h" {
-                help = true
+                if equals == none { help = true } else { problems.push("{name} takes no value.") }
                 continue
             }
             problems.push("There is no {name}." + @option_near(name, names))
@@ -69,8 +69,13 @@ fn @options_read<T>(args: list<string>, use: string, about: string): program.Opt
         }
         let kind = fields[i][1]
         if kind.startsWith("b") {
-            if equals != none { problems.push("{name} takes no value.") }
-            texts[i].push(if isNot { "false" } else { "true" })
+            // With a value it is said wrongly, and is what it is when left out.
+            if equals != none {
+                problems.push("{name} takes no value.")
+                texts[i] = []
+            } else {
+                texts[i].push(if isNot { "false" } else { "true" })
+            }
             continue
         }
         let mut text = ""
@@ -79,6 +84,8 @@ fn @options_read<T>(args: list<string>, use: string, about: string): program.Opt
         } else if at == args.len || args[at].startsWith("--") {
             problems.push("{name} needs a value.")
             known.push(i)
+            // What came before for it does not count either.
+            if !kind.contains("l") { texts[i] = [] }
             continue
         } else {
             text = args[at]
@@ -87,6 +94,7 @@ fn @options_read<T>(args: list<string>, use: string, about: string): program.Opt
         if text == "" && !kind.startsWith("t") {
             problems.push("{name} {@option_needs(fields[i])}, and got \"\".")
             known.push(i)
+            if !kind.contains("l") { texts[i] = [] }
             continue
         }
         texts[i].push(text)

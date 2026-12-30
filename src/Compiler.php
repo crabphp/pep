@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace Pep;
 
-use Pep\X86\Elf;
-use Pep\X86\Generator;
-
 /** Every stage in order. */
 final class Compiler
 {
@@ -33,20 +30,21 @@ final class Compiler
         private readonly bool $isBeside = false,
         private readonly bool $isTested = false,
         private readonly bool $optimize = true,
+        private readonly ?Target $target = null,
     ) {}
 
     /**
      * @param bool $tests As above.
      * @param bool $isBeside Whether the program is to end with the process that starts it.
      */
-    public static function ofFile(string $file, bool $tests = false, bool $isBeside = false): self
+    public static function ofFile(string $file, bool $tests = false, bool $isBeside = false, ?Target $target = null): self
     {
         $source = is_file($file) ? @file_get_contents($file) : false;
         if ($source === false) {
             throw new \RuntimeException("Cannot read {$file}.");
         }
 
-        return new self($source, $file, tests: $tests, isBeside: $isBeside);
+        return new self($source, $file, tests: $tests, isBeside: $isBeside, target: $target);
     }
 
     /** Reads what the program is made of, so that this and other programs of this process and its copies need not. */
@@ -58,7 +56,7 @@ final class Compiler
     /** The same program under other rules for memory or optimization, without reading it again. */
     public function with(int $checking, bool $copyAll, ?bool $optimize = null): self
     {
-        $other = new self($this->source, $this->file, $checking, $copyAll, $this->tests, $this->isBeside, $this->isTested, $optimize ?? $this->optimize);
+        $other = new self($this->source, $this->file, $checking, $copyAll, $this->tests, $this->isBeside, $this->isTested, $optimize ?? $this->optimize, $this->target);
         $other->front = $this->front();
         $other->program = $this->program;
 
@@ -91,9 +89,7 @@ final class Compiler
         if ($optimize) {
             Optimize::all($routines);
         }
-        $assembler = (new Generator($this->file, $place, $this->checking !== 0))->generate($routines);
-
-        return Elf::build($assembler);
+        return ($this->target ?? Target::chosen())->image($routines, $this->file, $place, $this->checking !== 0);
     }
 
     /** @return list<string> The files that the program is made of, the one that is started first. */
@@ -142,6 +138,10 @@ final class Compiler
      */
     private function checked(Ast\Block $script, array $tokens): array
     {
+        $missing = ($this->target ?? Target::chosen()) === Target::Arm64 ? Library::firstWithoutArm($tokens) : null;
+        if ($missing !== null) {
+            return [null, [new Problem($missing->position, "`{$missing->text}` works only on x86-64 so far, and this program is for ARM. `program.run`, which waits for the other program, works on both.")]];
+        }
         $library = Library::load($tokens, $this->tests, $this->isBeside, $this->isTested);
         $isGeneric = array_any([...$script->statements, ...$library], static fn(Ast\Node $node): bool => ($node->types ?? []) !== []);
         $checker = new ($isGeneric ? GenericChecker::class : Checker::class)($library === [] ? [] : Runtime::signatures(), $this->program);
@@ -179,7 +179,7 @@ final class Compiler
             if ($path === null) {
                 $problems[] = new Problem($node->position, "There is no script `{$name}`. It is looked for in the folder of this file and in those above it.");
             } elseif ($this->tests) {
-                $programs[$path] ??= new self((string) @file_get_contents($path), $path, isTested: true)->compile();
+                $programs[$path] ??= new self((string) @file_get_contents($path), $path, isTested: true, target: $this->target)->compile();
                 if (is_string($programs[$path])) {
                     $scripts[$node] = "{$path}\0{$programs[$path]}";
                 } else {

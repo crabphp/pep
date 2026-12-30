@@ -1,0 +1,199 @@
+# Linux on AArch64
+
+Pep has one front end and one IR. The boundary takes the optimized routines
+(script first), source name, optional file to unlink on entry and memory
+checking mode. It returns a static ELF. The PHP process chooses its host
+by default. Cross builds select a target explicitly. Only running a foreign
+program needs an emulator.
+
+## What belongs below the boundary
+
+The two targets share 64-bit little-endian words, object headers, runtime
+word numbers and a reserved stack. Move that layout and the linear scan
+out of X86. Keep instruction selection, calling sequences and hand-written
+routines separate. Keep the existing x86 instruction order, register
+preferences and ELF layout. Compare entire executables against a git
+revision, including programs generated while running tests.
+
+Runtime and library sources contain a second interface. Their raw system
+calls use Linux x86 numbers and argument order, including calls through
+variables. Translate these at the ARM boundary. Handle older calls in
+terms of their newer relatives, convert file flags and stat and epoll
+records, check the signal stack and restorer, and adapt the initial frame
+of a suspended task. Inspect AT_PAGESZ and AT_HWCAP at startup. Segment
+alignment must work up to 64 KiB. Regions given back to Linux must contain
+only whole pages. Check shared file offsets separately.
+
+## Private calling convention
+
+Arguments in x0 through x7, then words on the caller's stack. Return the
+word in x0, including the bits of a float. Pass a closure in x8. Reserve
+x16 and x17 for addressing and long jumps, avoid x18, keep x19 through
+x23 across calls, and keep the runtime word base in x28. Save x30 before
+calling. Keep sp aligned to 16 bytes, including at task switches and
+guarded calls. Use d0 and d1 for scalar arithmetic. Linux takes x8 as
+system call number and x0 through x5 as arguments.
+
+Generate checked integer and floating conversions explicitly. Test both
+signs of zero, unordered comparisons, out-of-range shifts and signed
+division overflow. Use plain unaligned loads for bytes in protocol records.
+Use acquire and release for synchronization, including the paths that
+publish a value without a successful compare and swap. Start with scalar
+byte operations and portable crypto, then measure optimized forms. Only
+use optional instructions after checking capabilities.
+
+## Verification
+
+Compare instruction words and edge immediates with an independent assembler.
+Exercise numbers and control flow first, then object lifetimes, diagnostics,
+Linux and tasks, workers and events, and finally clients. Run the main suite
+with different seeds and HTTP both natively and under qemu-aarch64-static.
+Compare benchmark answers before timings. Emulation on x86 can hide ordering
+errors and change timers, process accounting and exec behavior. Repeat on
+Ampere with native PHP, especially concurrent shared updates and worker
+shutdown. Record kernel page size, CPU, checks, seeds and timings separately.
+
+## Current verification
+
+The static AArch64 images have been run with Fedora's `qemu-aarch64-static`
+user emulator. The independent oracle assembled 227 regular, fixed and
+crypto instruction forms with Zig and all words agreed. The portable cipher
+checks passed 4,882 cases, key checks 718 cases, and the lying-database
+checks 74 cases. The target ELF checks passed 38 cases. The x86 comparison
+script generated 31 images byte for byte equal to revision `68ae047`.
+
+On this x86 host, the benchmark answers agree under QEMU. Its median times
+are useful only as a translation hint. `fib` took 682 ms, `loop` 756 ms,
+`sieve` 396 ms, `requests` 1,536 ms, `page` 153 ms, `split` 719 ms,
+`share` 155 ms, `words` 427 ms, `float` 1,009 ms, `calls` 322 ms and
+`remember` 1,644 ms. Native x86 Pep in the same run took 55, 93, 150, 112,
+11, 59, 18, 179, 59, 57 and 136 ms respectively.
+
+QEMU user emulation cannot test weak memory ordering, signal frames or guest
+ptrace register injection. A real ARM run is required before this backend is
+called complete. On an Ampere host, install PHP 8.4 and run
+`php tests/run.php 21908`, `taskset -c 0-1 php tests/http.php`, and
+`PEP_TARGET=arm64 php tests/client.php 21916`. Repeat with two other seeds,
+record `uname -a`, `getconf PAGESIZE`, CPU model and wall times, and run the
+shared-worker and stopping parts for at least 10 minutes. Build and run with
+`php bin/pep build --target arm64 examples/fib.pep -o /tmp/fib` and
+`PEP_TARGET=arm64 php bin/pep test examples/shop`.
+
+The SQLite x86 package uses a freestanding GCC and linker script. An ARM
+package needs an AArch64 freestanding compiler and binutils, an AAPCS64
+entry point with x0 and a 16-byte aligned stack, ARM syscall and page-size
+adapters, and a 64 KiB-safe linker layout. Its build script must still
+reject unresolved symbols and verify the resulting `.rx` and `.rw` image
+hashes.
+
+An ARM SQLite package prototype was built in the private copy of the
+`pep-work/sqlite` branch `arm64-sqlite` with Zig 0.17.0. Its linker puts `.rx`
+at `0x20000000`, aligns `.rw` at `0x20100000`, and reports a 4 KiB runtime page
+size. The image is 1,061,112 bytes with SHA-256
+`904299d8189dc176b1f7a12a627c719edef1b0ba17954d8824fff190ad75f931`. The
+build rejects unresolved symbols and uses AArch64 `openat` and `newfstatat`
+adapters. Under `qemu-aarch64-static`, the package example wrote and read its
+first row and printed `{"id":1,"name":"lime"}`. Reproduce it from that copy
+with `ZIG=$HOME/.local/opt/zig/zig sh native/build.sh`, then build with
+`PEP_TARGET=arm64 php bin/pep build example.pep -o /tmp/sqlite-example-arm`
+and run it with
+`qemu-aarch64-static /tmp/sqlite-example-arm`.
+
+## Ampere verification update
+
+An earlier isolated Ampere unit reported Linux 7.0.0 on AArch64 with 4 KiB
+pages and two seccomp filters. `openat2` returned `ENOSYS` and the fault
+injector could not complete guest ptrace register injection there. Those were
+runner limits. The unrestricted runner described below is the current result.
+
+The ARM benchmark run on two constrained cores measured Pep versus PHP in
+milliseconds. Pep and PHP were `fib` 59/849, `loop` 190/955, `sieve`
+188/782, `requests` 486/323, `page` 38/78, `split` 136/180, `share` 28/31,
+`words` 290/165, `float` 184/1372, `calls` 92/657 and `remember` 273/2027.
+Pep is slower for requests and words, which need further profiling on an
+unconstrained machine.
+
+A repeat on the current merged branch measured `requests` at 487 ms for Pep
+and 332 ms for PHP, and `words` at 304 ms for Pep and 171 ms for PHP. The
+answers agreed. These runs confirm the two hot cases remain slower on ARM.
+
+| Part | Seeds and result |
+| --- | --- |
+| shared | 21909, 21910, 21911, 44 checks each passed |
+| stopping | 21909, 21910, 21911, 18 checks each passed |
+| async | 21909, 21910, 21911, 109 checks each passed |
+| streams | 21909, 21910, 21911, 27 checks each passed |
+| random-more | 21909 46, 21910 45, 21911 32 passed |
+| random-changes | 21909 204, 21910 180, 21911 192 passed |
+| messages | 437 checks passed for all three seeds |
+| modes | 21909, 21910, 21911, all green on the unrestricted runner |
+| faults | all positions correct on the unrestricted runner. Python's fork warning is silenced narrowly in the test. |
+| keys | 21909, 21910, 21911, 718 checks each passed without GMP |
+| numbers | 21909, 21910, 21911, 185 checks each passed without GMP |
+| tls | 21909, 21910, 21911, 1,542 checks each passed with OpenSSL 3-compatible certificate creation |
+| library | all checks green on the unrestricted runner |
+| HTTP | 1,889 of 1,890 checks passed. The one miss sampled open files 50 ms into a request. Three repeats passed 3 of 3, with the correct final state, so this is timing on the slow host rather than an ARM result. |
+
+The unrestricted Ampere runner has Linux 7.0.0, 4 KiB pages and no seccomp
+filter. Its HTTP run included all 20 worker-kill checks. The earlier filtered
+unit's `openat2` and ptrace failures do not apply to this result. The complete
+main suite was also attempted locally with seed 21909, but its random-memory
+workers exceeded the 580 second limit under the overloaded host. The targeted
+ARM-portable parts above completed independently.
+
+## Not there yet
+
+`program.start` and what belongs to it (`src/std/processes.pep`) is refused for
+ARM with a message. Its calls 128 (`rt_sigtimedwait`), 424
+(`pidfd_send_signal`) and 436 (`close_range`) have no translation, listed in
+`Linux::MISSING`. Translating those is not enough. `@process_guarding` unmaps
+everything that the guard does not need in steps of 4 KiB and up to 2^47, so
+it needs the page size of the kernel and the end of its address space.
+
+## Review guide
+
+Review the IR-to-target boundary in `src/Target.php`, then the AArch64
+assembler, register file, generator, ELF writer and Linux adapters under
+`src/Arm64`. Check stack alignment at every call and task switch, checked
+division and shifts, float conversion edge cases, literal and branch ranges,
+and the acquire/release paths in `src/Arm64/Routines.php`. The highest risks
+are syscall argument and structure translations, signal frames, weak memory
+ordering, and optional crypto instructions. Compare x86 images with
+`tests/x86.sh main files` before accepting any shared-runtime change.
+
+The ARM branch is merged with current `main` at `34e24fc`. The x86 comparison
+still reports 31 identical images. The full local main suite hit the 580-second
+limit in random-memory on this overloaded host, so its final all-parts status
+needs a quieter machine.
+
+### Linux review follow-up
+
+ARM now translates `openat` and `readlinkat`, including the different ARM
+values for `O_DIRECT`, `O_DIRECTORY` and `O_NOFOLLOW`. The static-file walker
+therefore keeps working when `openat2` is unavailable. A source check in
+`tests/arm-linux.php` lists every literal call in `runtime.pep` and `src/std`
+whose number has no ARM translation, with its file and line. The compiler also
+rejects a known unsupported literal call while generating an ARM image.
+
+Pep still reserves 64 GiB at each of `2^44` and `2^45`. That needs a Linux
+address space with at least 47 address bits. A 39-bit or 42-bit ARM kernel
+currently stops at startup with `There is not enough memory.`. Moving these
+regions lower and shrinking the per-task address ranges needs a layout change
+that is left for the next ARM branch.
+
+Burrow built for AArch64 and its `check`, `data`, `people`, `running` and
+`sound` suites ran on Ampere. The `beyond` suite passed history, search, bin,
+counting, webhooks, agents and killed-server checks. Its `own` subtest could
+not create a commit because the temporary Git repository contained no files.
+
+The v0.21.0 SQLite package's complete check reached `findings2` and failed at
+the permission-recovery write with `attempt to write a readonly database`.
+Its dedicated 50-SIGKILL WAL test passed on Ampere, retaining every committed
+acknowledgment and leaving an intact database. This read-only reopening case
+still needs a native ARM fix before the package can be called complete.
+
+The Linux review fixes are in commits `2b09221` and `3e9eb94`. On the ARM
+server, a unit with `RestrictSUIDSGID=yes` ran `tests/faults.py` to completion,
+including all 26 `walked` cases with `openat2` refused. The static walker found
+the same files through the openat/readlinkat fallback, and no fault position
+failed. The local x86 comparison remains 31 identical images.

@@ -507,3 +507,13 @@ modes('a function with an `E` as a value where more may fail', <<<'PEP'
 
 // A type that does not work is no circle when it is written twice.
 same('a type with a `T` that does not work, twice', ['', 'refused: `Bad` does not work with `T` as a `list<int>`. In line 1: A key is a `string` or an `int`, and not a `list<int>`.', -1], program("type Bad<T> = map<T, int>\nlet a: Bad<list<int>> = []\nlet b: Bad<list<int>> = []"));
+
+// An `E` that stands in what comes back as well: that says it, and the function itself may fail with more.
+modes('an `E` in the result of a function taken as a value', <<<'PEP'
+    error E1
+    error E2
+    fn f<T, E>(x: T): (fn(): T fails E) fails E { fn() { x } }
+    let h: fn(int): (fn(): int fails E1) fails E1, E2 = f
+    let inner = h(4) catch { E1 -> fn(): int fails E1 { 2 }, E2 -> fn(): int fails E1 { 3 } }
+    print(inner() catch { E1 -> 1 })
+    PEP, "4\n");

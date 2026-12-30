@@ -94,11 +94,14 @@ modes('copied when it has to be', "{$long}let mut f = fn(): int { all.len }\nall
 // Memory does not grow, whether the functions are called or not, and handlers around handlers can be many.
 file_put_contents("{$directory}/steady", (new Compiler("{$start}let users = [\"a\" + \"a\", \"b\" + \"b\"]\nlet mut kept: list<fn(string): string> = []\nlet mut m: map<int, fn(string): string> = []\nlet mut f = ends(\"\")\nlet mut total = 0\nfor i in 0..300000 {\n let mark = \"m{i}\"\n f = joined(ends(mark), fn(t) { if t.len > i { t } else { users[i % 2] + t } })\n if kept.len > 5 { kept = kept.slice(3) }\n kept.push(f)\n kept.push(fn(t) { mark + users[0] })\n m[i % 10] = kept[kept.len / 2]\n total += users.map(fn(u) { u + mark }).join(\"\").len + f(\"x\").len + kept[0](\"\").len\n}\nprint(total)\nprint(file.read(\"/proc/self/status\")?.split(\"VmHWM:\")[1].trim().split(\" \")[0].toInt() ?? 0)", 'test.pep'))->compile());
 chmod("{$directory}/steady", 0o700);
-$output = explode("\n", execute(['timeout', '20', "{$directory}/steady"])[0]);
-same('memory stays flat', true, (int) $output[0] > 0 && (int) $output[1] > 0 && (int) $output[1] < 512);
+$guest = 0;
+$output = explode("\n", execute(['timeout', '20', "{$directory}/steady"], guest: $guest)[0]);
+same('memory stays flat', true, (int) $output[0] > 0 && (int) $output[1] > 0 && ($guest ?: (int) $output[1]) < 512);
 $around = "let mut f = fn(x: int): int { x }\nfor i in 0..COUNT { f = fn(x) { f(x) + 1 } }\nprint(\"made\")\n";
 modes('a thousand around each other', str_replace('COUNT', '1000', $around) . "let g = f\nf = fn(x) { 0 }\nprint(g(1))", "made\n1001\n");
-same('a million around each other, copied', ["made\n", "test.pep  A value is nested too deeply.\n", 1], program(str_replace('COUNT', '1000000', $around) . "let all = [f, f]\nlet mut other = all"));
+// A compact ARM frame fits a million nested copies on the script stack.
+$depth = Pep\Target::chosen() === Pep\Target::Arm64 ? '2100000' : '1000000';
+same('too deep to copy the captured functions', ["made\n", "test.pep  A value is nested too deeply.\n", 1], program(str_replace('COUNT', $depth, $around) . "let all = [f, f]\nlet mut other = all"));
 same('and called', ["made\n1000001\n", '', 0], program(str_replace('COUNT', '1000000', $around) . 'print(f(1))'));
 
 // Messages.

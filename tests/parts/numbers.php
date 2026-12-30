@@ -9,6 +9,20 @@ use Pep\Compiler;
 
 require __DIR__ . '/../support.php';
 
+
+function integerBase(int $value, int $base): string {
+    $negative = $value < 0;
+    $digits = $negative ? ($value === PHP_INT_MIN ? '9223372036854775808' : (string) -$value) : (string) $value;
+    if ($digits === '0') return '0';
+    $alphabet = '0123456789abcdefghijklmnopqrstuvwxyz'; $out = '';
+    while ($digits !== '0') {
+        $carry = 0; $next = '';
+        for ($i = 0; $i < strlen($digits); $i++) { $number = $carry * 10 + (int) $digits[$i]; $quotient = intdiv($number, $base); $carry = $number % $base; if ($next !== '' || $quotient !== 0) $next .= (string) $quotient; }
+        $out = $alphabet[$carry] . $out; $digits = $next === '' ? '0' : $next;
+    }
+    return ($negative ? '-' : '') . $out;
+}
+
 /** The way Pep writes a value. */
 function shown(mixed $value): string
 {
@@ -30,7 +44,7 @@ foreach ([
     'bits' => ['6 & 3' => '2', '6 | 3' => '7', '6 ^ 3' => '5', '~5' => '-6', '~~5' => '5', '1 << 10' => '1024', '1 << 63' => '-9223372036854775808', '3 << 63' => '-9223372036854775808', '-1 >> 63' => '-1', '1024 >> 3' => '128', '-9 >> 1' => '-5', '5 << 0' => '5', '1 | 2 | 4' => '7', '1 << 2 << 3' => '32', '(6 & 3) == 2' => 'true', '(1 << 3) + 1' => '9', '1 << (3 + 1)' => '16', '~1 & 0xff' => '254', '-1 & 0xff' => '255', '7 & ~2' => '5', '0x7fffffffffffffff & 0x5555555555555555' => '6148914691236517205', '"{6 & 3}{1 | 4}"' => '25', '6.min(3) & 1' => '1'],
     'bool' => ['true.toString()' => 'true', '(1 > 2).toString() + "!"' => 'false!', '!true' => 'false', 'true != false' => 'true', 'true && !false || false' => 'true'],
     'float' => ['1.5.min(2)' => '1.5', '1.5.max(2)' => '2.0', '2.0.pow(10.0)' => '1024.0', '2.0.pow(10)' => '1024.0', '2.0.pow(-1)' => '0.5', '10.0.pow(2)' => '100.0', '10.0.pow(22)' => '1.0e+22', '9.0.pow(0.5)' => '3.0', '1.1.pow(2)' => '1.2100000000000002', '3.0.pow(33)' => '5559060566555523.0', '0.0.exp()' => '1.0', '1.0.exp()' => '2.718281828459045', 'math.e.log()' => '1.0', '1.0.log()' => '0.0', '0.0.log()' => '-inf', '(-1.0).log()' => 'nan', '1000.0.log10()' => '3.0', '1024.0.log2()' => '10.0', '0.125.log2()' => '-3.0', '5e-324.log2()' => '-1074.0', '0.0.sin()' => '0.0', '(-0.0).sin()' => '-0.0', '0.0.cos()' => '1.0', '0.0.tan()' => '0.0', '1.0.atan() * 4 == math.pi' => 'true', '1.0.atan2(1)' => '0.7853981633974483', '0.0.atan2(-1)' => '3.141592653589793', '(-1.0).atan2(0)' => '-1.5707963267948966', '1e22.sin()' => '-0.8522008497671888', '7.5 % 2' => '1.5', '-7.5 % 2' => '-1.5', '7.5 % -2' => '1.5', '7 % 2.5' => '2.0', '0.3 % 0.1' => '0.09999999999999998', '-4.0 % 2' => '-0.0', '1e308 % 3' => '2.0', '1.5.isNan()' => 'false', '(-1.0).sqrt().isNan()' => 'true', '1.5.isFinite()' => 'true', '(1e308 * 10).isFinite()' => 'false', '(-1.0).sqrt().isFinite()' => 'false', '1.7976931348623157e308.isFinite()' => 'true', '1.5.toString()' => '1.5', '1.0.toString() + "!"' => '1.0!', '(1e308 * 10).toString()' => 'inf'],
-    'format and exact cases' => ['(0.0 / 1).format(2)' => '0.00', '1e308.format(0).len' => '309', '(-1e308 * 10).format(2)' => '-inf', '(1e308 * 10).format(2)' => 'inf', '(-1.0).sqrt().format(2)' => 'nan', '(-0.001).format(2)' => '0.00', '19.9.format(2)' => '19.90', '1.005.format(2)' => '1.01', '(-2.5).format(0)' => '-3', '0.5.format(0)' => '1', '0.1.format(20)' => '0.10000000000000000555', '1234567.891.format(1)' => '1234567.9', '9.999.format(2)' => '10.00', '6381956970095103.0.pow(1)' => '6381956970095103.0',
+    'format and exact cases' => ['50000000000000.0.format(2)' => '50000000000000.00', '500000000000000.0.format(1)' => '500000000000000.0', '45035996273704.96.format(2)' => '45035996273704.96', '(0.0 / 1).format(2)' => '0.00', '1e308.format(0).len' => '309', '(-1e308 * 10).format(2)' => '-inf', '(1e308 * 10).format(2)' => 'inf', '(-1.0).sqrt().format(2)' => 'nan', '(-0.001).format(2)' => '0.00', '19.9.format(2)' => '19.90', '1.005.format(2)' => '1.01', '(-2.5).format(0)' => '-3', '0.5.format(0)' => '1', '0.1.format(20)' => '0.10000000000000000555', '1234567.891.format(1)' => '1234567.9', '9.999.format(2)' => '10.00', '6381956970095103.0.pow(1)' => '6381956970095103.0',
         // The float that is the closest of all to a multiple of pi / 2. PHP has 8 in the last place wrong here: with all digits it is -4.68716592425462761e-19.
         '(6381956970095103.0 * 2.0.pow(797)).cos()' => '-4.687165924254628e-19'],
 ] as $name => $lines) {
@@ -273,9 +287,9 @@ for ($i = 0; $i < 30; $i++) {
             $body .= "let n{$j} = {$text}\n";
         } elseif (mt_rand(0, 2) === 0) {
             $body .= "let t{$j} = {$text}.toString({$base})\nprint(t{$j})\nprint(t{$j}.upper().toInt({$base}) ?? 5)\n";
-            $digits = $value === PHP_INT_MIN ? gmp_strval(gmp_init($value), $base) : ($value < 0 ? '-' : '') . base_convert((string) abs($value), 10, $base);
+            $digits = integerBase($value, $base);
             // base_convert calculates with floats from 2^53 on.
-            $expected .= (abs($value) < 1 << 53 || !function_exists('gmp_strval') ? $digits : gmp_strval(gmp_init($value), $base)) . "\n{$value}\n";
+            $expected .= $digits . "\n{$value}\n";
         } else {
             $body .= "print({$text})\n";
             $expected .= "{$value}\n";
@@ -426,7 +440,8 @@ for ($round = 0; $round < $rounds * 2; $round++) {
             5 => mt_rand(-99999, 99999) / 10 ** mt_rand(0, 30),
             6 => fraction(),
         };
-        if (is_finite($value) && (PHP_VERSION_ID < 80428 || abs($value) * 10.0 ** $digits < 1e15)) {
+        // Before that PHP added one to the last digit of numbers that have no half any more: from 2^52 on, where Pep does not.
+        if (is_finite($value) && abs($value) * 10.0 ** $digits < (PHP_VERSION_ID < 80428 ? 2 ** 52 : 1e15)) {
             $given[] = [$value, $digits];
         }
     }

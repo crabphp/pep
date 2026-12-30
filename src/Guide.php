@@ -108,8 +108,9 @@ final class Guide
             return null;
         }
         $text = '';
+        $head = $module === '' ? '# Pep ' . Cli::VERSION . ": every name of the library\n\n" : '';
         foreach ($module === '' ? Lexer::MODULES : [$module] as $one) {
-            $text .= $text === '' ? '' : "\n";
+            $text .= $text === '' ? $head : "\n";
             $text .= isset(self::MADE[$one]) ? "# {$one}, made by the compiler\n" . implode("\n", self::MADE[$one]) . "\n" : '';
             foreach (Library::files($one) as $file) {
                 $lines = self::linesOf($file, $one);

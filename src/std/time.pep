@@ -68,10 +68,14 @@ fn @time_wait(time: int, nanoseconds: int) {
 fn @time_of(clock: int): int { @time_nanoseconds(clock) / 1000000 }
 
 fn @time_nanoseconds(clock: int): int {
+    // Who asks for a number has no mark of its own (Memory::removeMarks), so the place goes back here.
+    let mark = @get(0)
     let place = @scratch(16)
     // clock_gettime
     @syscall(228, clock, place, 0, 0, 0, 0)
-    @load(place) * 1000000000 + @load(place + 8)
+    let now = @load(place) * 1000000000 + @load(place + 8)
+    @set(0, mark)
+    now
 }
 
 fn time.date(seconds: int): time.Date {

@@ -115,6 +115,7 @@ modes('CSV and memory', <<<'PEP'
 
 // Line by line, with little memory however long the file is.
 file_put_contents("{$directory}/orders.csv", "name,price\r\n" . str_repeat("\"Tea, green\",1.5\r\nCup,2\r\n\"broken,3\r\n", 100_000));
+$guest = 0;
 [$output, $errors, $status] = program(<<<PEP
     struct Order { name: string, price: float }
     let orders = file.open("{$directory}/orders.csv")?
@@ -137,7 +138,7 @@ file_put_contents("{$directory}/orders.csv", "name,price\r\n" . str_repeat("\"Te
     }
     print("{record} {bad} {last} {total}")
     print(file.read("/proc/self/status")?.lines().find(fn(line) { line.startsWith("VmHWM") }) ?? "")
-    PEP);
+    PEP, guest: $guest);
 [$first, $memory] = explode("\n", $output) + ['', ''];
 same('a long file', ['300000 100000 300000 350000.0', '', 0], [$first, $errors, $status]);
-same('with little memory', true, (int) filter_var($memory, FILTER_SANITIZE_NUMBER_INT) < 2_000 ?: $memory);
+same('with little memory', true, ($guest ?: (int) filter_var($memory, FILTER_SANITIZE_NUMBER_INT)) < 2_000 ?: $memory);

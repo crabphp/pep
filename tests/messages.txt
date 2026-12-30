@@ -2971,7 +2971,7 @@ Write: fn(string): (fn(int): int fails Lost)
 # Running programs and the script.
 let a = program.exec("ls")
 ----
-1:9 There is no such thing in `program`. It has `args`, `env`, `processId`, `input`, `warn`, `exit`, `wrongUse`, `line`, `Result`, `Problem`, `run`, `Options`, `options`, `readOptions` and `stopping`.
+1:9 There is no such thing in `program`. It has `args`, `env`, `processId`, `input`, `warn`, `exit`, `wrongUse`, `line`, `Result`, `Problem`, `run`, `Process`, `start`, `nextLine`, `output`, `errors`, `signal`, `wait`, `stop`, `kill`, `Options`, `options`, `readOptions` and `stopping`.
 ====
 let a = program.run("ls")
 print(a.output)
@@ -3152,6 +3152,13 @@ Write: let row: ... = csv.read("a,b", ["n", "p"])?
 Write: print(csv.line(...))
 7:1 There is no such thing in `csv`. It has `Invalid`, `fields`, `read`, `line` and `asText`.
 ====
+# A line that may be none is no struct: the compiler stopped with an error of its own.
+struct F { n: int }
+let one: F? = csv.read("1", ["n"]) catch { _ -> none }
+----
+2:15 `csv.read` does not work with `T` as `F?`. A line of CSV becomes a struct, and not `F?`: there is nothing in it that could say `none`. Read `F`, and give `none` where it fails.
+Write: let value: F = ... catch { _ -> return none }
+====
 let link = url.parse("https://a")
 url.text(url.parse("https://a")?)
 parse_url("https://a")
@@ -3197,6 +3204,18 @@ test "a" { test.run([], "", [], "no-such-script.pep") }
 test "a" { test.start(["--queues=mail"]) }
 ----
 1:23 `test.start` needs a `string`, and this is a `list<string>`.
+====
+let a = program.Process { id: 1, command: "sh", number: 4097 }
+let b = program.start("sh")?
+let c = program.Process { ...b, id: 1 }
+print(json.write(b))
+program.wait(b)
+----
+1:9 Only `program.start` makes a `program.Process`.
+Write: program.start("sort", ["-r"])?
+3:33 Only the library sets `id` of `program.Process`, and the running program trusts what is in it.
+5:1 `program.wait` can fail with `program.Problem`. Pass that on with `?`, or handle it with `catch`.
+Write: program.wait(...)?
 ====
 # Who is not told, and wants to be.
 fn wrong(status: int, reason: string, mistake: http.Mistake): http.Response { http.text(reason) }
@@ -3868,13 +3887,13 @@ Write: find(1) catch {
 # Names that a part of the library does not have, where only an error or a type can stand.
 fn a(): int fails json.Wrong { 1 }
 fn b(): int fails file.Problem | http.Problem { 1 }
-fn c(): int fails time.Late { 1 }
+fn c(): int fails crypto.Late { 1 }
 fn d(): int fails json.Read { 1 }
 ----
 1:19 There is no error `Wrong` in `json`. It has `Invalid`.
 Write: json.Invalid
 2:34 There is no error `Problem` in `http`. It has `CannotListen` and `Failed`.
-3:19 There is no error `Late` in `time`, which has no errors.
+3:19 There is no error `Late` in `crypto`, which has no errors.
 ====
 type Problems = file.Problem | json.Wrong
 ----

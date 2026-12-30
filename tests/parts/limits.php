@@ -462,6 +462,32 @@ $place = $built($start . str_replace(['SILENT', 'DRIPS'], ['http://' . stream_so
     PEP));
 same('its own time was over first', ["There was no complete answer within 1 seconds.\nThere was no complete answer within 1 seconds.\nit still ran after 1 second, and was stopped\nNothing more of the answer came for 1 seconds.\nover {$first}\nin time\nonetwoend true, onetwoend true\nonetwoend true, onetwoend true\nover " . $first + 48 . "\n", '', 0], execute(['timeout', '20', $place]));
 
+// A program beside this one. One of the attempt is ended with it, one from outside runs on, and what it writes is not lost. The script uses the table of its programs
+// after each kind of wait with a limit.
+$place = $built($start . <<<'PEP'
+    fn files(): int { (file.list("/proc/self/fd") catch { _ -> program.exit(1) }).len }
+    let outside = program.start("sh", ["-c", "sleep 0.3; echo first; sleep 60"])?
+    let slow = async.start(fn() { time.sleep(0.05)
+        1 })
+    print("{async.wait(slow, 0.01) ?? 0} {async.wait(slow)}")
+    let before = files()
+    print(told(async.attempt(fn() { program.nextLine(outside) catch { _ -> none } }, 0.05)))
+    print(told(async.attempt(fn() { program.wait(outside) catch { _ -> program.Result { status: 1, output: "", errors: "" } } }, 0.05)))
+    print(told(async.attempt(fn() { let own = program.start("sleep", ["60"]) catch { _ -> return 0 }
+        (program.wait(own) catch { _ -> return 0 }).status }, 0.05)))
+    print(told(async.attempt(fn() { let from = time.milliseconds()
+        while time.milliseconds() < from + 8 { }
+        let own = program.start("sleep", ["60"]) catch { _ -> return } }, 0.004)))
+    print(match async.attempt(fn() { program.wait(outside, 0) catch { program.Problem { problem } -> return problem }
+        "never" }, 5) { Done { value } -> value, Mistake -> "mistake" })
+    print(files() - before)
+    print(async.wait(slow) + (async.wait(async.start(fn() { 2 }), 1) ?? 0))
+    print(program.nextLine(outside, 20)? ?? "nothing")
+    print(program.kill(outside).status)
+    PEP);
+$at = static fn(int $line): int => $first + $line;
+same('a program beside this one', ["0 1\nover {$at(6)}\nover {$at(7)}\nover {$at(9)}\nover {$at(12)}\nit still runs after 0 seconds\n0\n3\nfirst\n137\n", '', 0], execute(['timeout', '30', $place]));
+
 // Nothing is started when it is too late. What starts here does not hear the TERM that a program gets which is too late.
 $place = $built($start . str_replace('FOLDER', $folder, <<<'PEP'
     print(told(async.attempt(fn() { let from = time.milliseconds()

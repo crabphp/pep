@@ -17,8 +17,8 @@
 // with that or with a server that may have files open: see @http_held_over.
 //
 // Words of the runtime: 17 the places for results, 18 the first free one, 19 how many were ever used, 20 how many pieces
-// run in this process, 21 whether a script or a test has a loop now, 22 the last number that a place got. 2 is when the first time limit of a
-// task that waits is over, or 0: see @limit_arm.
+// run in this process, 21 whether a script or a test has a loop now, 22 the last number that a place got.
+// The script's own task has at 1104 when the first time limit of a task that waits is over, or 0: see @limit_arm.
 //
 // A place for a result has 64 bytes: 0 the result, 8 whether the piece runs (1), has given it (2), made a mistake (3) or has
 // failed (3 and the number of the error, whose fields are the result then, as after any call that fails), 16 the first
@@ -33,7 +33,7 @@
 // are not written to standard error, or 0, 360 a file
 // that the library has open for a moment, or 0. And only a piece: 288 its place for the result, 296 its
 // starter, 320 its work, 328 what that gets, 336 where async.map counts those that run, or 0, 344 the request or script it is part of,
-// 1056 when it has to be over, and 1064 when what it waits for now is: see @limit_arm.
+// 1056 when it has to be over, and 1096 when what it waits for now is: see @limit_arm.
 
 // The piece of an async.attempt has no scratch memory of its own but goes on in that of its starter, which does nothing but wait. So what
 // it gives is where any other function would leave it, and nobody has to copy it. After a mistake the end goes back to where it was.
@@ -478,7 +478,7 @@ fn @async_attempt(work: int, end: int, seconds: int): int {
 // once the work is over, as a `rollback` and the wait for its pieces have to come to their end. What can be ended calls @limit_here right before
 // it waits. All else, such as the wait for its own pieces, which have the same limit, does not, and is not ended.
 //
-// Times are milliseconds of the clock that only goes forward. The loop waits no longer than until the first of them, which is in word 2.
+// Times are milliseconds of the clock that only goes forward. The loop waits no longer than until the first of them.
 
 fn @limit_clock(): int {
     // As in @async_clock, not in scratch memory.
@@ -504,8 +504,8 @@ fn @limit_first(end: int): int {
 fn @limit_arm(end: int) {
     // A script that has no loop yet waits by itself. Nobody would take this away again, and it would end the first wait with a loop.
     if end == 0 || @get(46) == @get(45) { return }
-    @store(@get(46) + 1064, end)
-    if @get(2) == 0 || end < @get(2) { @set(2, end) }
+    @store(@get(46) + 1096, end)
+    if @load(17592186044416 + 1104) == 0 || end < @load(17592186044416 + 1104) { @store(17592186044416 + 1104, end) }
 }
 
 fn @limit_here() { @limit_arm(@load(@get(46) + 1056)) }
@@ -538,24 +538,24 @@ fn @limit_told() {
 
 // How many milliseconds a loop can wait, at most this many.
 fn @limit_wait(most: int): int {
-    if @get(2) == 0 { return most }
-    (@get(2) - @limit_clock()).max(0).min(most)
+    if @load(17592186044416 + 1104) == 0 { return most }
+    (@load(17592186044416 + 1104) - @limit_clock()).max(0).min(most)
 }
 
 // Whether to look for those whose wait is over, with @limit_next.
 fn @limit_is_due(): bool {
-    if @get(2) == 0 || @limit_clock() < @get(2) { return false }
+    if @load(17592186044416 + 1104) == 0 || @limit_clock() < @load(17592186044416 + 1104) { return false }
     // Those that go on waiting say it again.
-    @set(2, 0)
+    @store(17592186044416 + 1104, 0)
     true
 }
 
 fn @limit_ends(task: int, now: int): bool {
-    let end = @load(task + 1064)
+    let end = @load(task + 1096)
     // It does not wait, or what it waited for has come: see @task_ready.
     if end == 0 { return false }
     if end <= now { return true }
-    if @get(2) == 0 || end < @get(2) { @set(2, end) }
+    if @load(17592186044416 + 1104) == 0 || end < @load(17592186044416 + 1104) { @store(17592186044416 + 1104, end) }
     false
 }
 
@@ -606,7 +606,7 @@ fn @async_let_go(place: int) {
 // At the end of an async.attempt. After a mistake they are closed. Else they are open for whoever goes on, and belong to the one around it.
 fn @async_give_back(attempt: int, isRight: bool) {
     // ATTEMPT FILE: @file_give_back(attempt, isRight)
-    // ATTEMPT LINES: @lines_give_back(attempt, isRight) // ATTEMPT OPEN: @opens_give_back(attempt, isRight)
+    // ATTEMPT LINES: @lines_give_back(attempt, isRight) // ATTEMPT OPEN: @opens_give_back(attempt, isRight) // ATTEMPT PROCESSES: @processes_give_back(attempt, isRight)
 }
 
 // From one async.attempt to the one around it, if there is one.
@@ -738,7 +738,7 @@ fn @async_goes_on(task: int): bool {
 fn @async_exit(status: int) {
     let task = @get(46)
     if task == 17592186044416 && @get(21) == 1 {
-        @flush() // WRITES: @writes_end() // JOIN: @shared_part_with()
+        @flush() // WRITES: @writes_end() // PROCESSES: @processes_end() // JOIN: @shared_part_with()
         @call(231, status, 0, 0)
     }
     if @get(21) == 1 { @async_stop(@word("`program.exit` inside a piece of work would end the others in the middle. Give back what is wrong, and call it in the script.")) }
@@ -772,7 +772,7 @@ fn @async_open() {
     @set(45, loop)
     @set(21, 1)
     // STOPPING: @watch(@get(24))
-    // ASYNC MYSQL: @mysql_watch() // ASYNC OPEN: @opens_watch() // ASYNC WAIT: @shared_watch()
+    // ASYNC MYSQL: @mysql_watch() // ASYNC OPEN: @opens_watch() // ASYNC PROCESSES: @processes_watch() // ASYNC WAIT: @shared_watch()
 }
 
 // The connections to the database that the script has already: see mysql.pep. From now on the loop says when something has come.

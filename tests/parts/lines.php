@@ -113,5 +113,8 @@ for ($i = 0; $i < 300; $i++) {
     fwrite($handle, str_repeat(str_repeat('l', 99) . "\n", 1000));
 }
 fclose($handle);
-$program = $build("let reader = file.open(program.args()[0])?\nlet mut count = 0\nwhile true {\n let line = file.line(reader) ?? break\n count += line.len\n}\nprint(count)\nlet about = file.read(\"/proc/self/status\")?.lines().find(fn(line) { line.startsWith(\"VmHWM:\") }) ?? \"\"\nprint((about.replace(\"VmHWM:\", \"\").replace(\"kB\", \"\").trim().toInt() ?? 1000000) < 3000)");
-same('a large file in little memory', ["29700000\ntrue\n", '', 0], execute([$program, "{$directory}/large"]));
+$program = $build("let reader = file.open(program.args()[0])?\nlet mut count = 0\nwhile true {\n let line = file.line(reader) ?? break\n count += line.len\n}\nprint(count)\nlet about = file.read(\"/proc/self/status\")?.lines().find(fn(line) { line.startsWith(\"VmHWM:\") }) ?? \"\"\nprint((about.replace(\"VmHWM:\", \"\").replace(\"kB\", \"\").trim().toInt() ?? 1000000))");
+$guest = 0;
+[$printed, $errors, $status] = execute([$program, "{$directory}/large"], guest: $guest);
+[$size, $memory] = explode("\n", $printed) + ['', ''];
+same('a large file in little memory', ['29700000', true, '', 0], [$size, ($guest ?: (int) $memory) > 0 && ($guest ?: (int) $memory) < 3000, $errors, $status]);

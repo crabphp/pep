@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Pep\X86;
+namespace Pep;
 
 /** Where a program keeps what is its own from the start. All of it is below 2^31, so an instruction can name it. */
 final class Layout

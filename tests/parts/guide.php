@@ -62,6 +62,12 @@ same('and what there is', true, str_contains($errors, "pep guide forms and uploa
 // The reference: every name of the library, and each as it is to be written.
 [$output, , $status] = execute([$pep, 'guide', 'reference']);
 same('the reference', [$guide->about('reference'), 0], [$output, $status]);
+// Which Pep it is: by the command, and at the head of the whole reference, so that a copy of it says what it is about.
+[$version, , $versionStatus] = execute([$pep, '--version']);
+same('the version', [1, 0], [preg_match('/^pep \d+\.\d+\.\d+(-dev)?\n$/D', $version), $versionStatus]);
+same('the version, as a word', $version, execute([$pep, 'version'])[0]);
+same('the reference says its version', true, str_starts_with($output, '# Pep ' . substr(trim($version), 4) . ": every name of the library\n\n# "));
+same('the reference of one part has no such head', false, str_contains((string) $guide->about('reference mysql'), '# Pep '));
 same('the reference of one part', true, str_contains($output, (string) $guide->about('reference mysql')) && str_starts_with((string) $guide->about('reference mysql'), "# mysql, made by the compiler\nmysql.query("));
 same('what does not come back says so', ["program.exit(status: int): never", "program.wrongUse(problem: string, usage: string): never"], array_values(preg_grep('/^program\.(?:exit|wrongUse)\(/', explode("\n", $output))));
 same('of no part', null, $guide->about('reference nothing'));
