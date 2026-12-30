@@ -2,6 +2,23 @@
 
 Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
+## v0.2.5, not yet released
+
+### What a program has to change
+
+- Nothing in one without the package `sqlite`, and versions of that up to v0.22.0 work as before. With `sqlite` v0.23.0, which needs this version:
+  - `sqlite.transaction(db, ...)` inside of another one, with the handle of the database, is a part of that. It was `Busy`.
+  - A struct with a field that the result has no column for is a `sqlite.Problem` with the code 20, where it was a mistake without a line. So a `catch` that takes every failure takes this one too.
+
+### New
+
+- **Inside of `sqlite.transaction` the handle of the database means the transaction**, for the piece of work that has begun it and for nobody else, as with `mysql.transaction`. So a function that stores something no longer has to be handed `tx`. `sqlite.inTransaction(db)` says whether one is open.
+- **`sqlite.one` and `sqlite.query` read an `int`, a `float`, a `string`, a `bool` and an enum** too, also with a `?`, and lists, maps, structs and `json.Raw` in a row from JSON. What a row cannot become is refused with the line of the call, in words about SQLite.
+
+### Fixed
+
+- **A transaction of SQLite stayed open for good** when the time of an `async.attempt` around it was over while it waited, or when another piece of its caller made a mistake: every later statement of that worker was `Busy`. The end of the piece takes it back now. (With `sqlite` v0.23.0.)
+
 ## v0.2.4, 2026-12-31
 
 ### What a program has to change

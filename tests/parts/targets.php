@@ -49,6 +49,22 @@ file_put_contents("{$folder}/sqlite-arm64.bin", 'arm');
 same('another image for x86-64', true, str_starts_with($image(Target::X86), 'This compiler does not know the `native/sqlite.bin`'));
 same('another image for arm64', true, str_starts_with($image(Target::Arm64), 'This compiler does not know the `native/sqlite-arm64.bin`'));
 
+// And its first line says which functions of std/sqliteBridge.pep it calls. The next thing looked at is the image, which is not one here.
+$said = static function (int $version): string {
+    $folder = files(['pep.json' => '{"name": "app"}', 'packages/sqlite/pep.json' => '{"name": "sqlite"}', 'packages/sqlite/sqlite.pep' => "// Pep SQLite ABI {$version}\npub fn one(): int { 1 }\n"]);
+    try {
+        Compiler::ofFile("{$folder}/packages/sqlite/sqlite.pep")->compile();
+    } catch (RuntimeException $problem) {
+        return $problem->getMessage();
+    }
+
+    return 'compiled';
+};
+foreach ([2, 3] as $version) {
+    same("version {$version} of what the package calls", true, str_contains($said($version), 'native/sqlite'));
+}
+same('a version that this compiler does not have', 'This version of the package `sqlite` needs another version of Pep: it says `Pep SQLite ABI 4`, and this compiler has `Pep SQLite ABI 3`. Take the version of the package that goes with it.', $said(4));
+
 // Both conditional branches just out of range, with a function value and
 // embedded address after them. All three fixups must include the added bytes.
 $a = new Assembler();

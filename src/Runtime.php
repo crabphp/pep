@@ -144,6 +144,9 @@ final class Runtime
     /** Whether it reads options or a line of CSV into one. */
     private bool $readsTexts = false;
 
+    /** Whether it reads rows of SQLite, for which std/sqliteBridge.pep has found the text of each field. */
+    private bool $readsColumns = false;
+
     /**
      * What the standard library can call.
      *
@@ -244,6 +247,39 @@ final class Runtime
         }
 
         return $lines;
+    }
+
+    public static function readColumns(Type $read): string
+    {
+        return self::name('parse_columns', $read);
+    }
+
+    /**
+     * What std/sqliteBridge.pep has to know of a row: a line for each field with its name and `t` for one that takes the text of the
+     * column as it is, which is a `string` or JSON, and `v` for one where an empty text is no value. A row that is one value has one without a name.
+     */
+    public static function columnsAsText(Type $row): string
+    {
+        $lines = '';
+        foreach (self::columnsOf($row) as $name => ['type' => $type]) {
+            $lines .= "{$name}\t" . (self::isSimple($type->inner ?? $type) && ($type->inner ?? $type) !== Type::string() ? 'v' : 't') . "\n";
+        }
+
+        return $lines;
+    }
+
+    /** @return array<string, array{type: Type, default: ?Ast\Expression}> */
+    private static function columnsOf(Type $row): array
+    {
+        $struct = $row->inner?->isStruct === true ? $row->inner : $row;
+
+        return $struct->isStruct ? $struct->fields : ['' => ['type' => $row, 'default' => null]];
+    }
+
+    /** What is in a column as it is, and not as JSON. */
+    private static function isSimple(Type $type): bool
+    {
+        return $type->isPlainEnum() || in_array($type, [Type::int(), Type::float(), Type::string(), Type::bool()], true);
     }
 
     /** Gives what a field is when JSON leaves it out. The lowering makes it, from the source of the program. */
@@ -408,6 +444,7 @@ final class Runtime
         $runtime->isStrict = isset($calls['@json_mode']);
         $runtime->readsForms = array_any(array_keys($calls), static fn(string $name): bool => str_starts_with($name, '@parse_form:'));
         $runtime->readsTexts = array_any(array_keys($calls), static fn(string $name): bool => str_starts_with($name, '@parse_texts:'));
+        $runtime->readsColumns = array_any(array_keys($calls), static fn(string $name): bool => str_starts_with($name, '@parse_columns:'));
         $runtime->compares = array_any(array_keys($calls), static fn(string $name): bool => preg_match('/^@(?:same_function$|(?:same|find_item|show):)/', $name) === 1);
         $runtime->program = $checked->program;
         foreach (preg_grep('/^@show:/', array_keys($calls)) ?: [] as $name) {
@@ -654,8 +691,11 @@ final class Runtime
         if ($this->readsAll) {
             $this->allJson($type);
         }
-        if ($this->readsForms || $this->readsTexts) {
+        if ($this->readsForms || $this->readsTexts || $this->readsColumns) {
             $this->form($type);
+        }
+        if ($this->readsColumns && $type->generic === 'json.Read') {
+            $this->rowOfTexts($type);
         }
         if ($this->usesMysql) {
             $this->columns($type);
@@ -888,7 +928,7 @@ final class Runtime
             $this->source .= '@form_wrong(text, field, index, @word(' . self::written('is none of ' . implode(', ', $type->shownAs())) . "))\n}\n";
         }
         $struct = $type->generic === 'json.Read' ? $type->fields['value']['type'] : null;
-        if ($struct?->isStruct !== true) {
+        if ($struct?->isStruct !== true || !($this->readsForms || $this->readsTexts)) {
             return;
         }
         $variables = $names = $values = $fill = $given = '';
@@ -930,6 +970,40 @@ final class Runtime
         $this->source .= !$this->readsForms ? '' : 'fn ' . self::readForm($type) . "(text: int): int {\n@json_start(text)\n{$variables}let mut at = text + 16\nlet end = at + @load(text + 8)\nwhile at < end {\n"
             . "let from = at\nlet size = @find_byte(at, 38, end - at)\nat += size + 1\nlet part = @find_byte(from, 61, size)\nlet mark = @get(0)\nlet decoded = @url_decoded(from, part, 1)\n"
             . "let name = decoded + 16\nlet length = @load(decoded + 8)\n{$names}@release(mark)\n}\n{$values}";
+    }
+
+    /**
+     * What makes a row of SQLite out of the text of each column, 0 for a NULL. When something is wrong, `value` is not whole and
+     * may not be touched.
+     */
+    private function rowOfTexts(Type $type): void
+    {
+        $row = $type->fields['value']['type'];
+        $values = $fill = '';
+        foreach (self::columnsOf($row) as $name => ['type' => $field, 'default' => $default]) {
+            $number = substr_count($fill, "\n");
+            $inner = $field->inner ?? $field;
+            $values .= "let mut f{$number} = @load(texts + " . 8 * $number . ")\nif f{$number} != 0 {\n";
+            if (!self::isSimple($inner)) {
+                // Reading JSON begins with a list of problems of its own.
+                $values .= "let noted = @get(52)\nlet value = " . self::readJson($inner) . "(f{$number})\nlet problem = if @get(" . self::ERROR . ") != 0 { @column_problem(value) } else { 0 }\n"
+                    . '@set(' . self::ERROR . ", 0)\n@json_start(@word(\"\"))\n@set(52, noted)\n"
+                    . "if problem != 0 { @form_note(@word(\"{$name}\"), @part(problem, 2, @load(problem + 8))) }\nf{$number} = value\n";
+            } elseif ($inner !== Type::string()) {
+                // A text can be any bytes, so it stays as it is.
+                $values .= 'let place = ' . self::name('form', $inner) . "(f{$number}, @word(\"{$name}\"), -1)\nf{$number} = " . ($field->isInMemory() ? 'place' : 'if place == 0 { 0 } else { @load(place) }') . "\n";
+            }
+            $values .= '}' . match (true) {
+                $default !== null => " else { f{$number} = " . self::default($row->inner ?? $row, $name) . '() }',
+                $field->inner === null => " else { @form_note(@word(\"{$name}\"), @word(\"is null\")) }",
+                default => '',
+            } . "\n";
+            $fill .= '@store(new + ' . 8 * $number . ", f{$number})\n";
+        }
+        $isStruct = ($row->inner ?? $row)->isStruct;
+        $this->source .= 'fn ' . self::readColumns($type) . "(texts: int): int {\n@json_start(@word(\"\"))\n{$values}"
+            . ($isStruct ? 'let new = @scratch(' . 8 * substr_count($fill, "\n") . ")\n{$fill}" : "let new = f0\n")
+            . "let read = @scratch(16)\n@store(read, new)\n@store(read + 8, if @get(52) == 0 { @json_no_items() } else { @load(@json_error() + 16) })\nread\n}\n";
     }
 
     /** The function that reads as much of a value as fits. What has no parts either fits or not. */

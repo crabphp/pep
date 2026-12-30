@@ -33,7 +33,7 @@
 // are not written to standard error, or 0, 360 a file
 // that the library has open for a moment, or 0. And only a piece: 288 its place for the result, 296 its
 // starter, 320 its work, 328 what that gets, 336 where async.map counts those that run, or 0, 344 the request or script it is part of,
-// 1056 when it has to be over, and 1096 when what it waits for now is: see @limit_arm.
+// 848 to 920 what it has begun in SQLite: see sqliteBridge.pep, 1056 when it has to be over, and 1096 when what it waits for now is: see @limit_arm.
 
 // The piece of an async.attempt has no scratch memory of its own but goes on in that of its starter, which does nothing but wait. So what
 // it gives is where any other function would leave it, and nobody has to copy it. After a mistake the end goes back to where it was.
@@ -249,6 +249,7 @@ fn @async_piece(place: int) {
     // Its connection to the database first, as its own pieces may wait for one.
     if @load(task + 112) != 0 || @get(39) != 0 { @task_settle() }
     let isWhole = @async_settle(@load(place + 8) == 2)
+    // SQLITE: if @load(task + 848) != 0 { @sqlite_over(task) }
     // AGAIN: if !isWhole && place == group + 48 { @store(group + 24, 0) }
     // ATTEMPT AGAIN: if isAttempt && @load(group + 4184) > 1 { @transaction_return(group, isWhole && @load(place + 8) != 1) }
     let isRight = isWhole && @load(place + 8) != 1 // ATTEMPT WRITES: @writes_give_back(task, @load(task + 352), isRight)

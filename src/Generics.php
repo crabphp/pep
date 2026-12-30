@@ -413,6 +413,12 @@ final class Generics
         if (isset($this->told[$problem]) || $problem->isFollowUp) {
             return $problem;
         }
+        if ($name === 'sqliteRow') {
+            // The package calls it, so nobody knows this name. What is wrong says by itself that it is about a row.
+            $this->told[$alone = new Problem($origin, $problem->getMessage(), $problem->write)] = true;
+
+            return $alone;
+        }
         $chosen = implode(' and ', array_map(static fn(string $name, Type $type): string => "`{$name}` as {$type->described()}", array_keys($types), $types));
         $at = $problem->position;
         $file = $at->file === $origin->file ? '' : ' of ' . ($at->file ?? $this->program?->paths()[0]);

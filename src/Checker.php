@@ -261,6 +261,9 @@ class Checker
             // And program.options and csv.read: what the fields of a struct are, as text, and the struct out of a text for each.
             $this->functions['@fields_of'] = new Signature([Type::anything()], Type::string());
             $this->functions['@read_texts'] = new Signature([Type::int()], Type::anything());
+            // The same two for a row of SQLite, in std/sqliteBridge.pep.
+            $this->functions['@columns_of'] = $this->functions['@fields_of'];
+            $this->functions['@read_columns'] = $this->functions['@read_texts'];
         }
         if (isset($this->structs['mysql.Done'])) {
             // With as many values as the statement has question marks: see mysql().
@@ -3579,26 +3582,40 @@ class Checker
         if ($row === null) {
             throw new Problem($node->position, "`mysql.query` gives a list, and this is to be {$result->described()}.", $this->canBeRow($node, $result) ? "list<{$result->name}>" : null);
         }
+        $this->needColumns($row, $node->position, "A row cannot become {$row->described()}. It can be a struct with a field for each column.");
+    }
+
+    /** The same for a row of the SQLite package, where the struct can also have a `?`: then it is there, as whoever finds no row hears of that. */
+    private function needSqliteRow(Type $row, Position $position): void
+    {
+        $this->refuseTask($row, $position);
+        $this->needColumns($row->inner?->isStruct === true ? $row->inner : $row, $position, "A row of SQLite becomes a struct with a field for each column, or for its first column an `int`, a `float`, a `string`, a `bool` or an enum without data, also with a `?`, and not {$row->described()}."
+            . ($row->item === null ? '' : ' `sqlite.query` gives a list of rows.'));
+    }
+
+    /** @param string $other What is wrong with a type that is none of these. */
+    private function needColumns(Type $row, Position $position, string $other): void
+    {
         $simple = [Type::int(), Type::float(), Type::string(), Type::bool()];
         if (($row->inner ?? $row)->isParameter) {
             // Looked at once it is known.
             return;
         }
         if ($row->name === 'json.Raw') {
-            throw new Problem($node->position, 'A row has a field for each column, so a `json.Raw` is one of them.', 'struct Row { data: json.Raw }');
+            throw new Problem($position, 'A row has a field for each column, so a `json.Raw` is one of them.', 'struct Row { data: json.Raw }');
         }
         if ($row->isStruct && $row->fields !== []) {
             foreach ($row->fields as $name => $field) {
                 if ($this->isSqlValue($field['type'])) {
-                    throw new Problem($node->position, "What is in the column `{$name}` always has the same type, so its field does too, such as `int` or `string`, and no `mysql.Value`.", "{$name}: string");
+                    throw new Problem($position, "What is in the column `{$name}` always has the same type, so its field does too, such as `int` or `string`, and no `mysql.Value`.", "{$name}: string");
                 }
                 if ($field['type']->generic === 'json.Field') {
-                    throw new Problem($node->position, "A column is always there, and `{$name}` is a `{$field['type']->name}`. Let it be null with `?`.", "{$name}: " . Type::maybe($field['type']->arguments[0]->inner ?? $field['type']->arguments[0])->name);
+                    throw new Problem($position, "A column is always there, and `{$name}` is a `{$field['type']->name}`. Let it be null with `?`.", "{$name}: " . Type::maybe($field['type']->arguments[0]->inner ?? $field['type']->arguments[0])->name);
                 }
-                $this->needJson($field['type'], $node->position);
+                $this->needJson($field['type'], $position);
             }
         } elseif (!in_array($row->inner ?? $row, $simple, true) && !($row->inner ?? $row)->isPlainEnum()) {
-            throw new Problem($node->position, "A row cannot become {$row->described()}. It can be a struct with a field for each column.");
+            throw new Problem($position, $other);
         }
     }
 
@@ -3863,6 +3880,8 @@ class Checker
                     $this->needJson($given, $argument->position);
                 } elseif ($node->function === '@fields_of') {
                     $this->needTexts($given->inner ?? $given, $node->position);
+                } elseif ($node->function === '@columns_of') {
+                    $this->needSqliteRow($given->inner ?? $given, $node->position);
                 }
             } elseif ($parameter === Type::functionName()) {
                 $this->types[$argument] = $parameter;
@@ -3882,6 +3901,9 @@ class Checker
             if ($node->function === '@read_texts') {
                 // `@fields_of` saw the struct inside of a `T?`. What is made is the `T` itself, which may be an `Order?`.
                 $this->needTexts($result->arguments[0], $node->position);
+            }
+            if ($node->function === '@read_columns') {
+                $this->needSqliteRow($result->arguments[0], $node->position);
             }
             if ($isStatement) {
                 $this->needRow($node, $result);
