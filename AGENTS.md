@@ -12,7 +12,7 @@
 - After a change to `src/std/http.pep`, `src/std/shared.pep` or to machine code also run `php tests/http.php`, and with `slow` when it is about time limits. When it is about connections or stopping, or `src/std/watch.pep`, also `php tests/restarts.php`.
 - After a change to what reads a request, a form or an answer also run `php tests/fuzz.php 120` and `php tests/fuzz-client.php 60`. They print how to see the bytes of what they find.
 - After a change to `client.pep`, `tls.pep`, `certificate.pep`, `keys.pep` or `cipher.pep` in `src/std` run `php tests/client.php`, and with the internet `php tests/online.php`.
-- After a change to tasks or to `src/std/async.pep` also run `php tests/async.php`, and after one to tasks or to `src/std/mysql.pep` also `tests/mysql.php`, with a database that may be written to. Its first lines say how.
+- After a change to tasks or to `src/std/async.pep` also run `php tests/async.php` and `php tests/limits.php 20000`, and after one to tasks or to `src/std/mysql.pep` also `tests/mysql.php`, with a database that may be written to. Its first lines say how.
 - After a change to what reads the answers of MySQL also run `php tests/fuzz-mysql.php 120`. It is a database that lies, and needs no real one.
 - Between two places where a task may wait, others run. Never leave something half done in memory that tasks share.
 - A new feature of the language also goes into the random programs in `tests/parts/random-memory.php`, in the same commit.
