@@ -1,12 +1,12 @@
 # Changes
 
-Versions are tags of this repository. To use one: `git clone --branch v0.2.3 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
+Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
-## v0.2.4, not yet released
+## v0.2.4, 2026-12-31
 
 ### What a program has to change
 
-- **Rows for `values ?` with a statement made while the program runs are refused** by the compiler: MySQL got the `?` itself and answered with a syntax error. Write the statement as one text, or one `?` for each value.
+- **Rows with `values` and `?` in two different texts are refused** by the compiler (`head + " ?"`): MySQL got the `?` itself and answered with a syntax error. Write `values ?` in one piece, also in a statement that is put together while the program runs.
 
 ### New
 

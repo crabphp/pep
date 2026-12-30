@@ -3439,12 +3439,12 @@ class Checker
 
             return $this->value($value);
         }, array_slice($node->arguments, 1), array_keys(array_slice($node->arguments, 1)));
-        if (!$isWhole) {
-            // Rows are put into a statement that the compiler sees: one made while the program runs would get a `?` that MySQL does not know.
+        if (!$isWhole && !isset($this->functions['@mysql_rows'])) {
+            // The part of the library that puts rows into a statement comes with a text that has `values ?` in it. Without one, MySQL would get the `?` itself.
             foreach ($types as $index => $type) {
                 $item = $type->item;
                 if ($item !== null && ($item->item !== null || ($item->isStruct && !$this->isSqlValue($item)))) {
-                    throw new Problem($node->arguments[$index + 1]->position, "Rows for `values ?` need a statement that is written here as one text, and this one is made while the program runs. Write the statement here, or give one `?` for each value.", 'mysql.run("insert into ... (...) values ?", rows)');
+                    throw new Problem($node->arguments[$index + 1]->position, 'These are rows, and no text of this program has `values ?` in one piece, which is where rows go. Write `values ?` together, also in a statement that is put together while the program runs.', 'let sql: mysql.Sql = "insert into ... (...) values ?"');
                 }
             }
         }
