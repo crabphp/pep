@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Pep\Arm64;
 
+use Pep\Layout;
+
 /** The raw-call ABI used by runtime.pep, including calls whose number is a parameter. */
 final class Linux
 {
@@ -119,7 +121,7 @@ final class Linux
         }
         // The child is about to exec. Use free scratch for the new argv.
         $a->memory('ldr', 3, 28);
-        $a->memory('ldr', 5, 28, 48 * 8);
+        $a->memory('ldr', 5, 28, Layout::SCRATCH_LIMIT - Layout::WORDS);
         $a->add(5, 5, -24);
         $a->cmp(3, 5);
         $a->b('too.many', 'hs');

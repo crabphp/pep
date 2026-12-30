@@ -74,7 +74,7 @@ final class Generator
         $a->number(0, Layout::STACK_TOP);
         $a->add(31, 0, 0);
         $a->number(0, Layout::STACK_LIMIT);
-        $a->memory('str', 0, 28, 47 * 8);
+        $a->memory('str', 0, 28, Layout::STACK_END - Layout::WORDS);
         if (in_array('@start', $names, true)) {
             $a->call('fn @start');
         }
@@ -91,7 +91,7 @@ final class Generator
         foreach ($this->stops as $label => $text) {
             $a->label($label);
             if (is_array($text)) {
-                $a->memory('ldr', 0, 28, 60 * 8);
+                $a->memory('ldr', 0, 28, Layout::CALLER - Layout::WORDS);
                 $a->cmp(0);
                 $a->b($caller = $a->unique(), 'ne');
                 $a->text(0, self::string($text[0]));
@@ -162,7 +162,7 @@ final class Generator
         $runtime = $this->runtime();
         if ((!$runtime && $calls) || Runtime::goesDeep($routine->name) || $this->size > 8192) {
             $a->add(29, 31, -$this->size);
-            $a->memory('ldr', 17, 28, 47 * 8);
+            $a->memory('ldr', 17, 28, Layout::STACK_END - Layout::WORDS);
             if ($runtime) {
                 $a->add(17, 17, -49152);
             }
@@ -520,7 +520,7 @@ final class Generator
         $a->fixed('and x1,x1,#-8');
         $a->memory('ldr', 0, 28);
         $a->op('+', 1, 0, 1);
-        $a->memory('ldr', 2, 28, 48 * 8);
+        $a->memory('ldr', 2, 28, Layout::SCRATCH_LIMIT - Layout::WORDS);
         $a->cmp(1, 2);
         $a->b($this->stop('There is not enough memory.'), 'hi');
         $a->memory('str', 1, 28);

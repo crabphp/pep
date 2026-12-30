@@ -152,7 +152,7 @@ are syscall argument and structure translations, signal frames, weak memory
 ordering, and optional crypto instructions. Compare x86 images with
 `tests/x86.sh main files` before accepting any shared-runtime change.
 
-The ARM branch is merged with current `main` at `34e24fc`. The x86 comparison
+The ARM branch is merged with current `main` at `299dec3`. The x86 comparison
 still reports 31 identical images. The full local main suite hit the 580-second
 limit in random-memory on this overloaded host, so its final all-parts status
 needs a quieter machine.

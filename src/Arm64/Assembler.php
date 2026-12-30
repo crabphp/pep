@@ -29,6 +29,7 @@ final class Assembler
         'adcs x0,x0,x0' => 0xba000000,
         'clz x0,x0' => 0xdac01000,
         'svc #0' => 0xd4000001,
+        'brk #0' => 0xd4200000,
         'blr x2' => 0xd63f0040,
         'blr x16' => 0xd63f0200,
         'br x16' => 0xd61f0200,

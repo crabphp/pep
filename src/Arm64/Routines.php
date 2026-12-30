@@ -32,7 +32,7 @@ final class Routines
         $a->memory('ldr', 2, 0, 8);
         $a->add(1, 0, 16);
         $a->label('line');
-        $a->memory('ldr', 0, 28, 63 * 8);
+        $a->memory('ldr', 0, 28, Layout::BUFFERED - Layout::WORDS);
         $a->op('+', 3, 0, 2);
         $a->test(3, Layout::BUFFER_SIZE - 1);
         $a->b('room', 'ls');
@@ -56,7 +56,7 @@ final class Routines
         $a->op('+', 0, 0, 4);
         $a->op('+', 4, 3, 4);
         $a->add(3, 3, 1);
-        $a->memory('str', 3, 28, 63 * 8);
+        $a->memory('str', 3, 28, Layout::BUFFERED - Layout::WORDS);
         $a->number(3, 10);
         $a->memory('strb', 3, 4);
         $a->b('@copy');
@@ -64,8 +64,8 @@ final class Routines
         $a->label('@flush');
         $a->number(0, 1);
         $a->number(1, Layout::BUFFER);
-        $a->memory('ldr', 2, 28, 63 * 8);
-        $a->memory('str', 31, 28, 63 * 8);
+        $a->memory('ldr', 2, 28, Layout::BUFFERED - Layout::WORDS);
+        $a->memory('str', 31, 28, Layout::BUFFERED - Layout::WORDS);
         $a->b('write');
 
         // Signed x0 into the bytes ending at x1. Return address and count in x1,x2.
@@ -128,6 +128,8 @@ final class Routines
             // Unsigned (x0:x1) / x2 with x0 < x2. Shift the dividend out
             // of x1 one bit at a time and shift the quotient into its place.
             $a->label('@divide');
+            $a->cmp(0, 2);
+            $a->b('divide.bad', 'hs');
             $a->number(3, 64);
             $a->label('divide');
             $a->op('adds', 1, 1, 1);
@@ -144,6 +146,8 @@ final class Routines
             $a->b('divide', 'ne');
             $a->mov(0, 1);
             $a->ret();
+            $a->label('divide.bad');
+            $a->fixed('brk #0');
         }
     }
 
@@ -158,14 +162,14 @@ final class Routines
             foreach ($saved as $i => $r) {
                 $a->memory('str', $r, 31, 16 + $i * 8);
             }
-            $a->memory('ldr', 1, 28, 46 * 8);
+            $a->memory('ldr', 1, 28, Layout::TASK - Layout::WORDS);
             $a->add(2, 31, 8);
             $a->memory('str', 2, 1);
             foreach (Layout::OF_TASK as $place => $word) {
                 $a->memory('ldr', 2, 28, $word - Layout::WORDS);
                 $a->memory('str', 2, 1, 8 * $place);
             }
-            $a->memory('str', 0, 28, 46 * 8);
+            $a->memory('str', 0, 28, Layout::TASK - Layout::WORDS);
             foreach (Layout::OF_TASK as $place => $word) {
                 $a->memory('ldr', 2, 0, 8 * $place);
                 $a->memory('str', 2, 28, $word - Layout::WORDS);
@@ -188,16 +192,16 @@ final class Routines
         foreach ($saved as $i => $r) {
             $a->memory('str', $r, 31, $i * 8);
         }
-        $a->memory('ldr', 2, 28, 62 * 8);
+        $a->memory('ldr', 2, 28, Layout::GUARD - Layout::WORDS);
         $a->memory('str', 2, 31, 48);
         $a->add(2, 31, 0);
-        $a->memory('str', 2, 28, 62 * 8);
+        $a->memory('str', 2, 28, Layout::GUARD - Layout::WORDS);
         $a->mov(2, 0);
         $a->mov(0, 1);
         $a->fixed('blr x2');
         $a->label('guard.end');
         $a->memory('ldr', 2, 31, 48);
-        $a->memory('str', 2, 28, 62 * 8);
+        $a->memory('str', 2, 28, Layout::GUARD - Layout::WORDS);
         foreach ($saved as $i => $r) {
             $a->memory('ldr', $r, 31, $i * 8);
         }
@@ -205,11 +209,11 @@ final class Routines
         $a->ret();
         $a->label('guard.stopped');
         $a->add(31, 0, 0);
-        $a->memory('ldr', 1, 28, 46 * 8);
+        $a->memory('ldr', 1, 28, Layout::TASK - Layout::WORDS);
         $a->number(2, 1);
         $a->memory('str', 2, 1, 80);
         $a->add(1, 31, -128);
-        $a->memory('ldr', 0, 28, 47 * 8);
+        $a->memory('ldr', 0, 28, Layout::STACK_END - Layout::WORDS);
         $a->op('-', 1, 1, 0);
         $a->number(2, 4);
         $a->call('linux.28');
@@ -411,7 +415,7 @@ final class Routines
         $a->add(1, 31, 0);
         $hides = in_array('@async_attempt', $names, true);
         if ($hides) {
-            $a->memory('ldr', 3, 28, 46 * 8);
+            $a->memory('ldr', 3, 28, Layout::TASK - Layout::WORDS);
             $a->cmp(3);
             $a->b('visible', 'eq');
             $a->memory('ldr', 3, 3, 352);
@@ -422,7 +426,7 @@ final class Routines
         $a->syscall(66);
         if ($hides || in_array('http.mistake', $names, true)) {
             $a->label('keep');
-            $a->memory('ldr', 3, 28, 33 * 8);
+            $a->memory('ldr', 3, 28, Layout::MISTAKE - Layout::WORDS);
             $a->cmp(3);
             $a->b('fail', 'eq');
             $a->number(4, 0);
@@ -447,11 +451,11 @@ final class Routines
             $a->cmp(2);
             $a->b('piece', 'ne');
             $a->label('full');
-            $a->memory('str', 4, 28, 34 * 8);
+            $a->memory('str', 4, 28, Layout::MISTAKE_LENGTH - Layout::WORDS);
         }
         $a->label('fail');
         if (isset($used['@guarded']) || isset($used['@guarded_value'])) {
-            $a->memory('ldr', 0, 28, 62 * 8);
+            $a->memory('ldr', 0, 28, Layout::GUARD - Layout::WORDS);
             $a->cmp(0);
             $a->b('guard.stopped', 'ne');
         }
