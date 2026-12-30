@@ -9,16 +9,23 @@ final class Linux
 {
     private const array DIRECT = [
         0 => 63, 1 => 64, 3 => 57, 8 => 62, 11 => 215, 13 => 134, 14 => 135,
-        17 => 67, 18 => 68, 25 => 216, 32 => 23, 35 => 101, 39 => 172, 40 => 71,
+        17 => 67, 18 => 68, 24 => 124, 25 => 216, 32 => 23, 35 => 101, 39 => 172, 40 => 71,
         41 => 198, 42 => 203, 44 => 206, 45 => 207, 48 => 210, 49 => 200,
         50 => 201, 51 => 204, 53 => 199, 54 => 208, 55 => 209, 59 => 221,
         61 => 260, 62 => 129, 72 => 25, 73 => 32, 74 => 82, 77 => 46,
         91 => 52, 93 => 55, 95 => 166, 107 => 175, 110 => 173, 131 => 132,
         137 => 43, 157 => 167, 202 => 98, 204 => 123, 217 => 61, 228 => 113,
-        231 => 94, 247 => 95, 271 => 73, 273 => 99, 283 => 85, 286 => 86,
+        231 => 94, 247 => 95, 267 => 78, 271 => 73, 273 => 99, 283 => 85, 286 => 86,
         288 => 242, 289 => 74, 290 => 19, 291 => 20, 293 => 59, 318 => 278,
         319 => 279, 434 => 434, 437 => 437,
     ];
+
+    private const array ADAPTED = [2, 4, 5, 6, 7, 9, 21, 22, 28, 33, 37, 57, 82, 83, 84, 87, 89, 90, 232, 233, 257];
+
+    public static function known(int $number): bool
+    {
+        return isset(self::DIRECT[$number]) || in_array($number, self::ADAPTED, true);
+    }
 
     /** Keep the kernel page size in x26 and capabilities in x27 across all calls. */
     public static function start(Assembler $a): void
@@ -164,7 +171,7 @@ final class Linux
         $a->ret();
 
         $a->label('adapt');
-        foreach ([2, 4, 5, 6, 7, 9, 21, 22, 28, 33, 37, 57, 82, 83, 84, 87, 89, 90, 232, 233] as $from) {
+        foreach (self::ADAPTED as $from) {
             $a->test(8, $from);
             $a->b("linux.$from", 'eq');
         }
@@ -173,24 +180,30 @@ final class Linux
         $a->ret();
 
         $a->label('linux.2');
+        $a->mov(3, 2);
+        $a->mov(2, 1);
+        $a->mov(1, 0);
+        $a->number(0, -100);
+        $a->label('linux.257');
         // Translate x86 open flags. ARM has a different DIRECT bit, no
         // LARGEFILE bit, and lower DIRECTORY and NOFOLLOW bits.
-        foreach ([0x4000 => [0x40000, '<<', 4], 0x8000 => [0, '', 0],
+        foreach ([0x4000 => [0x10000, '', 0], 0x8000 => [0, '', 0],
                   0x10000 => [0x4000, 'lsr', 2], 0x20000 => [0x8000, 'lsr', 2]] as $from => [$to, $shift, $places]) {
             $a->number(6, $from);
-            $a->op('&', 7, 1, 6);
-            $a->op('^', 1, 1, 7);
+            $a->op('&', 7, 2, 6);
+            $a->op('^', 2, 2, 7);
             if ($to !== 0) {
                 $a->number(5, $places);
                 $a->op($shift, 7, 7, 5);
                 $a->number(6, $to);
                 $a->op('&', 7, 7, 6);
-                $a->op('|', 1, 1, 7);
+                $a->op('|', 2, 2, 7);
             }
         }
-        $a->b('openat');
-        foreach ([2 => 56, 21 => 48, 83 => 34, 84 => 35, 87 => 35, 89 => 78, 90 => 53] as $from => $to) {
-            $a->label($from === 2 ? 'openat' : "linux.$from");
+        $a->syscall(56);
+        $a->ret();
+        foreach ([21 => 48, 83 => 34, 84 => 35, 87 => 35, 89 => 78, 90 => 53] as $from => $to) {
+            $a->label("linux.$from");
             $a->mov(3, 2);
             $a->mov(2, 1);
             $a->mov(1, 0);

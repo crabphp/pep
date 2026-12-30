@@ -157,6 +157,21 @@ still reports 31 identical images. The full local main suite hit the 580-second
 limit in random-memory on this overloaded host, so its final all-parts status
 needs a quieter machine.
 
+### Linux review follow-up
+
+ARM now translates `openat` and `readlinkat`, including the different ARM
+values for `O_DIRECT`, `O_DIRECTORY` and `O_NOFOLLOW`. The static-file walker
+therefore keeps working when `openat2` is unavailable. A source check in
+`tests/arm-linux.php` lists every literal call in `runtime.pep` and `src/std`
+whose number has no ARM translation, with its file and line. The compiler also
+rejects a known unsupported literal call while generating an ARM image.
+
+Pep still reserves 64 GiB at each of `2^44` and `2^45`. That needs a Linux
+address space with at least 47 address bits. A 39-bit or 42-bit ARM kernel
+currently stops at startup with `There is not enough memory.`. Moving these
+regions lower and shrinking the per-task address ranges needs a layout change
+that is left for the next ARM branch.
+
 Burrow built for AArch64 and its `check`, `data`, `people`, `running` and
 `sound` suites ran on Ampere. The `beyond` suite passed history, search, bin,
 counting, webhooks, agents and killed-server checks. Its `own` subtest could

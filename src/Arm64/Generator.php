@@ -24,6 +24,20 @@ final class Generator
     private array $stops = [];
     private array $used = [];
 
+    /** Raw helpers that emit a link and therefore need the call-preserving frame. */
+    private const array RAW_CALLS = [
+        '@copy', '@fill', '@equal', '@find_byte', '@find_escape', '@find_control',
+        '@flush', '@guarded', '@guarded_value', '@switch', '@divide', '@syscall', '@leave', '@signal_end',
+    ];
+
+    /** Raw helpers that stay in the current routine and do not emit a link. */
+    private const array RAW_LEAVES = [
+        '@scratch', '@item', '@set_item', '@load', '@load_byte', '@store', '@store_byte', '@swap_if',
+        '@and', '@or', '@shift_right', '@xor', '@log2', '@fold', '@double', '@get', '@set', '@high',
+        '@float_of', '@float_negate', '@float_abs', '@float_sqrt', '@float_round', '@float_floor', '@float_ceil',
+        '@no_memory', '@stop',
+    ];
+
     public function __construct(private string $file, private ?string $place, private bool $checking) {}
 
     public function generate(array $routines): Assembler
@@ -97,8 +111,10 @@ final class Generator
     private static function calls(Ir\Step $s): bool
     {
         if ($s instanceof Ir\Call && isset(Runtime::RAW[$s->function])) {
-            return in_array($s->function, ['@syscall', '@guarded', '@guarded_value', '@switch', '@flush',
-                '@divide', '@copy', '@fill', '@equal', '@find_byte', '@find_escape', '@find_control'], true);
+            if (!in_array($s->function, [...self::RAW_CALLS, ...self::RAW_LEAVES], true)) {
+                throw new \LogicException("Raw operation {$s->function} has no ARM64 call classification.");
+            }
+            return in_array($s->function, self::RAW_CALLS, true);
         }
         return $s instanceof Ir\Call || $s instanceof Ir\CallValue || $s instanceof Ir\PrintValue
             || $s instanceof Ir\Release || $s instanceof Ir\BuildOwned || $s instanceof Ir\Duplicate;
@@ -283,6 +299,12 @@ final class Generator
             $this->used[$label = 'print.' . $s->type->name] = true;
             $a->call($label);
         } elseif ($s instanceof Ir\Call || $s instanceof Ir\CallValue) {
+            if ($s instanceof Ir\Call && in_array($s->function, ['@syscall', '@call', '@file_call', '@file_kind'], true)) {
+                $number = $s->arguments[0] ?? null;
+                if ($number !== null && isset($this->constants[$number]) && !Linux::known($this->constants[$number])) {
+                    throw new \LogicException("Linux call {$this->constants[$number]} has no ARM64 translation in {$this->routine->name}.");
+                }
+            }
             foreach ($s->arguments as $i => $id) {
                 if ($s instanceof Ir\Call && (Runtime::WITH_OFFSET[$s->function] ?? null) === $i) {
                     continue;
