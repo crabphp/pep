@@ -120,6 +120,14 @@ final class Generator
         $this->saved = [...array_intersect(Registers::KEPT, $this->registers), 30];
         $this->size = ($this->outgoing + $count + count($this->saved) + 1 & ~1) * 8;
         $a->label("fn $routine->name");
+        if ($routine->name === '@turned') {
+            $a->word(0xdac00000); // rbit x0,x0
+            $a->ret();
+            return;
+        }
+        if (in_array($routine->name, ['@aes_blocks', '@times_bits', '@quick_sha256'], true)) {
+            Crypto::entry($a, $routine->name, $routine->name === '@quick_sha256' ? $this->stop('There is not enough memory.') : '');
+        }
         $a->add(29, 31, -$this->size);
         $runtime = $this->runtime();
         if (!$runtime || Runtime::goesDeep($routine->name) || $this->size > 8192) {
@@ -264,6 +272,8 @@ final class Generator
                     $a->memory('ldr', 16, 8);
                 }
                 $a->word(0xd63f0000 | ($s->isWord ? 16 : 8) << 5);
+            } elseif ($s->function === '@aes_slice' && $this->routine->name === '@aes_keys') {
+                Crypto::sliceKey($a);
             } elseif (isset(Runtime::RAW[$s->function])) {
                 $this->raw($s);
             } else {
