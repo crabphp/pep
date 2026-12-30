@@ -302,18 +302,32 @@ fn file.lock(path: string) fails file.Problem {
         @syscall(3, opened, 0, 0, 0, 0, 0)
         fail file.Problem { path: name, problem: @file_problem(problem) }
     }
-    let lock = locks + 8 + count * 40
+    let lock = locks + 8 + count * 48
     @copy(lock, about, 16)
     @store(lock + 16, opened)
+    // For `file.unlock` when the lock file is gone by then, or cannot be asked about.
+    @store(lock + 40, @map_hash_text(@word(name)))
     @store(locks, count + 1)
     // ATTEMPT: @async_holds(lock + 24) // HOLDS: @http_holds(lock + 32)
 }
 
 // Gives the lock back. Nothing happens when this program does not have it.
 fn file.unlock(path: string) {
+    if @get(16) == 0 { return }
+    let name = path + ".lock"
     let about = @scratch(144)
-    if @get(16) == 0 || @file_call(4, path + ".lock", about, 0) != 0 { return }
-    let lock = @file_lock(about)
+    let mut known = -4
+    while known == -4 { known = @file_call(4, name, about, 0) }
+    let mut lock = if known == 0 { @file_lock(about) } else { 0 }
+    if lock == 0 {
+        // Somebody removed the lock file, or Linux does not say which file it is: the lock is still this program's, with
+        // its open file. By the name it was taken with.
+        let hash = @map_hash_text(@word(name))
+        for i in 0..@load(@get(16)) {
+            let one = @get(16) + 8 + i * 48
+            if lock == 0 && @load(one + 40) == hash { lock = one }
+        }
+    }
     if lock == 0 { return }
     // ATTEMPT: @async_let_go(lock + 24)
     @file_unlock(lock)
@@ -327,7 +341,7 @@ fn @file_unlock(lock: int) { // HOLDS: @http_lets_go(lock + 32)
     // The last one takes its place.
     let count = @load(@get(16)) - 1
     @store(@get(16), count)
-    @copy(lock, @get(16) + 8 + count * 40, 40)
+    @copy(lock, @get(16) + 8 + count * 48, 48)
 }
 
 // The locks of an async.attempt that is over: given back after a mistake.
@@ -336,7 +350,7 @@ fn @file_give_back(attempt: int, isRight: bool) {
     let mut i = @load(@get(16)) - 1
     // From the last one on, as that takes the place of one that goes.
     while i >= 0 {
-        let lock = @get(16) + 8 + i * 40
+        let lock = @get(16) + 8 + i * 48
         if @load(lock + 24) == attempt {
             // ATTEMPT: if isRight { @async_hand_on(lock + 24) } else { @async_let_go(lock + 24) }
             if !isRight { @file_unlock(lock) }
@@ -350,7 +364,7 @@ fn @file_held_by(owner: int, next: int) {
     if @get(16) == 0 { return }
     let mut i = @load(@get(16)) - 1
     while i >= 0 {
-        let lock = @get(16) + 8 + i * 40
+        let lock = @get(16) + 8 + i * 48
         if @load(lock + 32) == owner {
             if next == 0 { @file_unlock(lock) } // HOLDS: if next != 0 { @http_hands_on(lock + 32, next) }
         }
@@ -361,7 +375,7 @@ fn @file_held_by(owner: int, next: int) {
 // Where the table has the file that stat tells about, or 0.
 fn @file_lock(about: int): int {
     for i in 0..@load(@get(16)) {
-        let lock = @get(16) + 8 + i * 40
+        let lock = @get(16) + 8 + i * 48
         if @load(lock) == @load(about) && @load(lock + 8) == @load(about + 8) { return lock }
     }
     0

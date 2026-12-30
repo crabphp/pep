@@ -65,4 +65,19 @@ modes('one after the other', strtr(<<<'PEP'
     print("{file.exists("DIR/a")} {file.exists("DIR/a.lock")}")
     file.lock("DIR/no/a") catch { file.Problem { path, problem } -> print(path.slice(-10) + ": " + problem) }
     PEP, ['DIR' => $directory]), "false true\n/no/a.lock: there is no such file\n");
+modes('a lock whose file somebody removed', strtr(<<<'PEP'
+    let before = (file.list("/proc/self/fd")?).len
+    for i in 0..300 {
+        file.lock("DIR/gone")?
+        file.delete("DIR/gone.lock")?
+        file.unlock("DIR/gone")
+    }
+    file.lock("DIR/gone")?
+    file.lock("DIR/other")?
+    file.delete("DIR/gone.lock")?
+    file.unlock("DIR/gone")
+    file.unlock("DIR/other")
+    file.lock("DIR/other")?
+    print((file.list("/proc/self/fd")?).len - before)
+    PEP, ['DIR' => $directory]), "1\n");
 same('twice', ['', "test.pep:2:1  This program has the lock on `{$directory}/./a` already, and would wait for itself. Give it back with `file.unlock` first.\n", 1], program("file.lock(\"{$directory}/a\")?\nfile.lock(\"{$directory}/./a\")?"));
