@@ -63,11 +63,17 @@ fn @mysql_each_try(sql: int, kinds: int, values: int, fields: int, convert: int,
             @store(task + 120, c)
         }
         if problem != 0 {
-            @mysql_leave_rows(c, isOpen || task == 17592186044416)
+            @mysql_leave_rows(c, isOpen || task == PROGRAM)
             @set(6, problem)
             return given
         }
         @release(mark)
+        // As if the function had made the mistake: in a transaction that goes on, @transaction_put_back reads the rest.
+        // ATTEMPT: if @limit_is_over() {
+        // ATTEMPT: @mysql_look(c)
+        // ATTEMPT AGAIN: @store(c + 136, 1)
+        // ATTEMPT: @limit_tell()
+        // ATTEMPT: }
         // Others may be waiting, and the rows of a fast database are always there already.
         if count % 256 == 0 { @task_turn() }
     }

@@ -19,12 +19,13 @@ for user in users {
 }
 ```
 
-**Status: all steps of v0.1 in the [plan](docs/plan.md).** Pep is an experiment. The program above runs, and memory without a GC [works](docs/memory.md#results). Failures, JSON, a web server and MySQL work too, and in [a comparison](bench/web/README.md) with Go, Bun, Rust and PHP it answered the most requests. Three applications with their own tests, [todos](examples/todos.pep), [a login](examples/login.pep) and [pictures](examples/pictures.pep), show how it fits together. The [guide](docs/guide.md) shows all that works today.
+**Status: v0.2.1, see the [changes](CHANGELOG.md) and the [plan](docs/plan.md).** Pep is an experiment. The program above runs, and memory without a GC [works](docs/memory.md#results). Failures, JSON, a web server and MySQL work too, and in [a comparison](bench/web/README.md) with Go, Bun, Rust and PHP it answered the most requests. Three applications with their own tests, [todos](examples/todos.pep), [a login](examples/login.pep) and [pictures](examples/pictures.pep), show how it fits together. The [guide](docs/guide.md) shows all that works today.
 
 ```sh
 bin/pep run examples/users.pep
 bin/pep run examples/server.pep           # a small API on http://127.0.0.1:8080
 bin/pep build examples/fib.pep -o fib     # one small file that needs nothing else
+bin/pep build --target arm64 examples/fib.pep -o fib-arm64
 bin/pep check examples/fib.pep --json
 bin/pep test examples/todos.pep           # run the tests in a file, here with a MySQL database
 bin/pep test examples/shop                # run the tests of all files in a folder
@@ -39,7 +40,11 @@ PEP_TEST_MYSQL='mysql://root:secret@127.0.0.1:3306/test' php tests/mysql.php
 php bench/run.php     # against PHP
 ```
 
-It needs Linux on x86-64 and PHP 8.4 with `pcntl`, and `git` to fetch [packages](docs/guide.md#packages).
+The compiler needs Linux, PHP 8.4 with `pcntl` and `git` to fetch [packages](docs/guide.md#packages).
+Builds default to the host CPU. Choose `--target x86-64` or `--target arm64` before the file to cross-compile.
+The [ARM backend](docs/arm.md) is new in v0.2: its suite passes on a real ARM server.
+A certain version: `git clone --branch v0.2.1 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is.
+To run or test under QEMU, set `PEP_TARGET=arm64` and `PEP_EMULATOR` to the full path of `qemu-aarch64-static`.
 
 ## What it promises
 

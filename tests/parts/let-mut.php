@@ -163,3 +163,62 @@ modes('a `??` block that changes the index, the key or the place', <<<'PEP'
     print("{xs[0] ?? -1} {xs[1] ?? -1} {m.has(1)} {(m[2] ?? []).join(",")} {(l["a"] ?? []).join(",")}")
     print("{(m1["a"] ?? []).map(fn(x) { "{x}" }).join(",")} {(m1["b"] ?? []).map(fn(x) { "{x}" }).join(",")}")
     PEP, "43 -1 true keep! new!,z\n1,10 99,1,2,3\n");
+
+// Round 23: the same for a value that is assigned, put under a key or removed, and for the index behind such a place.
+modes('a ?? block in the target changes what is assigned', <<<'PEP'
+    let mut m1: map<string, int> = []
+    let mut v1 = 10
+    (m1["a"] ?? {
+        v1 = 99
+        1
+    }) += v1
+    let mut m2: map<string, int> = []
+    let mut v2 = 10
+    (m2["a"] ?? {
+        v2 = 99
+        1
+    }) += v2 + 0
+
+    let mut r1m: map<string, map<int, int>> = []
+    let mut k1 = 1
+    let r1 = (r1m["a"] ?? {
+        k1 = 2
+        [1: 10, 2: 20]
+    }).remove(k1)
+    let mut r2m: map<string, map<int, int>> = []
+    let mut k2 = 1
+    let r2 = (r2m["a"] ?? {
+        k2 = 2
+        [1: 10, 2: 20]
+    }).remove(k2 + 0)
+
+    let mut l1m: map<int, list<int>> = []
+    let mut i1 = 0
+    (l1m[1] ?? {
+        i1 = 1
+        [10, 20]
+    })[i1] = 99
+    let mut l2m: map<int, list<int>> = []
+    let mut i2 = 0
+    (l2m[1] ?? {
+        i2 = 1
+        [10, 20]
+    })[i2 + 0] = 99
+
+    print("plus={m1["a"] ?? -1}/{m2["a"] ?? -1} rem={r1 ?? -1}/{r2 ?? -1} idx={(l1m[1] ?? [])[0]},{(l1m[1] ?? [])[1]}/{(l2m[1] ?? [])[0]},{(l2m[1] ?? [])[1]}")
+    PEP, "plus=11/11 rem=10/10 idx=99,20/99,20\n");
+
+// Round 23: a function of the library that only calls `@` ones gives back what those took (16 bytes and more a call).
+modes('library functions that give a number leave no scratch memory', <<<'PEP'
+    fn pages(): int {
+        let status = file.read("/proc/self/statm") catch { _ -> "" }
+        status.split(" ")[1].toInt() ?? 0
+    }
+    let before = pages()
+    let mut n = 0
+    for i in 0..400000 {
+        n += time.milliseconds() % 2 + time.microseconds() % 2 + time.now() % 2
+        if i % 8 == 0 && file.exists("/tmp") && file.isFolder("/tmp") && !file.isLink("/tmp") { n += crypto.random(0, 1) }
+    }
+    print(pages() - before < 300)
+    PEP, "true\n");

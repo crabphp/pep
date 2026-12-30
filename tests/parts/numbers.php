@@ -9,6 +9,20 @@ use Pep\Compiler;
 
 require __DIR__ . '/../support.php';
 
+
+function integerBase(int $value, int $base): string {
+    $negative = $value < 0;
+    $digits = $negative ? ($value === PHP_INT_MIN ? '9223372036854775808' : (string) -$value) : (string) $value;
+    if ($digits === '0') return '0';
+    $alphabet = '0123456789abcdefghijklmnopqrstuvwxyz'; $out = '';
+    while ($digits !== '0') {
+        $carry = 0; $next = '';
+        for ($i = 0; $i < strlen($digits); $i++) { $number = $carry * 10 + (int) $digits[$i]; $quotient = intdiv($number, $base); $carry = $number % $base; if ($next !== '' || $quotient !== 0) $next .= (string) $quotient; }
+        $out = $alphabet[$carry] . $out; $digits = $next === '' ? '0' : $next;
+    }
+    return ($negative ? '-' : '') . $out;
+}
+
 /** The way Pep writes a value. */
 function shown(mixed $value): string
 {
@@ -273,9 +287,9 @@ for ($i = 0; $i < 30; $i++) {
             $body .= "let n{$j} = {$text}\n";
         } elseif (mt_rand(0, 2) === 0) {
             $body .= "let t{$j} = {$text}.toString({$base})\nprint(t{$j})\nprint(t{$j}.upper().toInt({$base}) ?? 5)\n";
-            $digits = $value === PHP_INT_MIN ? gmp_strval(gmp_init($value), $base) : ($value < 0 ? '-' : '') . base_convert((string) abs($value), 10, $base);
+            $digits = integerBase($value, $base);
             // base_convert calculates with floats from 2^53 on.
-            $expected .= (abs($value) < 1 << 53 || !function_exists('gmp_strval') ? $digits : gmp_strval(gmp_init($value), $base)) . "\n{$value}\n";
+            $expected .= $digits . "\n{$value}\n";
         } else {
             $body .= "print({$text})\n";
             $expected .= "{$value}\n";

@@ -162,10 +162,15 @@ fn @mysql_number(from: int, length: int): int {
 
 fn @mysql_connection(): int {
     @mysql_called()
+    // ATTEMPT: @limit_look()
     let task = @get(46)
     let own = @load(task + 168) // EACH: if own != 0 { @mysql_refuse_busy(own) }
     if own != 0 { return own }
-    // ATTEMPT AGAIN: if @transaction_lends(task) { return @transaction_take(task) }
+    // ATTEMPT AGAIN: if @transaction_lends(task) {
+    // ATTEMPT AGAIN: let taken = @transaction_take(task)
+    // ATTEMPT AGAIN: @limit_look()
+    // ATTEMPT AGAIN: return taken
+    // ATTEMPT AGAIN: }
     let d = @get(58)
     if d == 0 { @mysql_stop(@word("There is no database yet. Say which one with mysql.use(\"mysql://user:password@127.0.0.1:3306/shop\")")) }
     if @load(d + 56) != @get(59) {
@@ -195,6 +200,8 @@ fn @mysql_connection(): int {
     @store(task + 168, c)
     @store(task + 112, @code(@mysql_end)) // EACH: @store(task + 112, @code(@mysql_over))
     @store(task + 120, c)
+    // Getting it may have taken all the time, and then nothing is sent.
+    // ATTEMPT: @limit_look()
     c
 }
 
@@ -210,10 +217,12 @@ fn @mysql_wait_for_one(d: int, task: int): int {
     while @load(last) != 0 { last = @load(last) + 176 }
     @store(task + 176, 0)
     @store(last, task)
+    // ATTEMPT: @limit_here()
     if @task_wait(10) == 1 { return @load(task + 184) }
     let mut before = d + 48
     while @load(before) != 0 && @load(before) != task { before = @load(before) + 176 }
     if @load(before) == task { @store(before, @load(task + 176)) }
+    // ATTEMPT: @limit_look()
     @mysql_unavailable()
     let most = @load(d + 64)
     let busy = if most == 1 { "The only one of this worker is busy." } else { "All {most} of this worker are busy." }
@@ -305,8 +314,31 @@ fn @mysql_lost(c: int, problem: int) {
 
 // The same, when it is not there or too busy.
 fn @mysql_away(c: int, problem: int) {
+    // ATTEMPT: @mysql_look(c)
     @mysql_unavailable()
     @mysql_lost(c, problem)
+}
+
+// Until when this task may wait for an answer, or 0. The connection of a transaction that goes on after the async.attempt is still needed then,
+// so that is until the time of the one whose transaction it is.
+fn @mysql_limit(): int {
+    // The work of this task is over, and what comes now, such as a `rollback to savepoint`, has to come to its end.
+    if @load(@get(46) + 1056) == 0 { return 0 }
+    let mut whose = @get(46) // ATTEMPT AGAIN: whose = @transaction_root(whose)
+    @load(whose + 1056)
+}
+
+// Before it waits for the database: that ends with this time, and @mysql_look says so.
+fn @mysql_here() {
+    // ATTEMPT: @limit_arm(@mysql_limit())
+}
+
+// Nobody knows what is still on its way, so the connection is closed.
+fn @mysql_look(c: int) {
+    // ATTEMPT: if @mysql_limit() != 0 && @limit_clock() >= @mysql_limit() {
+    // ATTEMPT: @mysql_close(c)
+    // ATTEMPT: @limit_tell()
+    // ATTEMPT: }
 }
 
 fn @mysql_open(d: int): int {
@@ -343,6 +375,7 @@ fn @mysql_open(d: int): int {
     let started = @call(42, socket, address, 16)
     if started != 0 && started != -115 { @mysql_away(c, @word("The database cannot be reached.")) }
     if started == -115 {
+        @mysql_here()
         if @wait_for(socket, 1, 5) == 0 { @mysql_away(c, @word("The database did not answer within 5 seconds.")) }
         // SO_ERROR: whether it worked.
         @store(address, 0)
@@ -376,6 +409,7 @@ fn @mysql_send(c: int, end: int) {
     while at < size {
         let count = @syscall(44, @load(c), from + at, size - at, 16384, 0, 0)
         if count == -11 {
+            @mysql_here()
             if @wait_for(@load(c), 1, 30) == 0 { @mysql_away(c, @word("The database took nothing for 30 seconds.")) }
         } else if count > 0 {
             at += count
@@ -419,6 +453,7 @@ fn @mysql_wait(c: int, end: int) {
         @store(c + 152, end + 1048576)
     }
     let left = @load(c + 144) - now
+    if left > 0 { @mysql_here() }
     if left > 0 && @wait_for(@load(c), 0, left) == 1 { return }
     @mysql_away(c, if isFirst { @word("The database did not answer within 30 seconds.") } else { @word("The database sends too slowly: a part of its answer came, and the rest not within 30 seconds.") })
 }
@@ -796,7 +831,7 @@ fn @mysql_statement(c: int, sql: int): int {
         if @load(known + 8) == length && @equal(@load(known), sql + 16, length) == 1 { return known }
     }
     if @mysql_leaves(sql) { @store(c + 216, 1) }
-    let isOfProgram = sql < 17592186044416
+    let isOfProgram = sql < PROGRAM
     if count == 256 || (!isOfProgram && @load(c + 72) + length > 983040) { @mysql_forget_statements(c) }
     @mysql_command(c, 22, sql)
     let packet = @mysql_packet(c)

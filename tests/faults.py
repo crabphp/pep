@@ -3,7 +3,7 @@
 For each of ,  through a link,  and  the program runs once to see its
 calls, and then once for each call with that one answered by an error (EIO). After each run: the program ended with 0 or
 1 and not with a signal or a hang, the file has all of the old text or all of the new one, its mode is still 600, a link is
-still a link, and no  file is left. Linux x86-64 and python3 with ptrace; no strace, and the runtime is as it is.
+still a link, and no  file is left. Linux x86-64 or AArch64 and python3 with ptrace; no strace, and the runtime is as it is.
 Usage: python3 tests/faults.py   (tests/parts/faults.php runs it)
 """
 import ctypes as C
@@ -17,6 +17,7 @@ import stat
 import subprocess
 import tempfile
 import time
+import warnings
 
 HERE = Path(__file__).resolve().parent
 PEP = HERE.parent / 'bin/pep'
@@ -26,7 +27,58 @@ CALLS = {0:'read', 1:'write', 2:'open', 3:'close', 4:'stat', 5:'fstat', 6:'lstat
 libc = C.CDLL(None, use_errno=True)
 TRACEME, GETREGS, SETREGS, SYSCALL, SETOPTIONS = 0, 12, 13, 24, 0x4200
 SYSGOOD, EXITKILL = 1, 0x100000
-RAX, ORIG_RAX = 10, 15   # sys/user.h user_regs_struct
+ARM = os.uname().machine == "aarch64"
+EMULATOR = os.environ.get('PEP_EMULATOR') if not ARM and os.environ.get('PEP_TARGET') == 'arm64' else None
+RESULT, NUMBER = (0, 8) if ARM else (10, 15)
+Registers = C.c_ulonglong * (34 if ARM else 27)
+
+def fork():
+    # Python 3.12 warns about fork after a client thread is started. This test
+    # deliberately traces the forked process, so silence only that advisory.
+    with warnings.catch_warnings():
+        warnings.filterwarnings('ignore', category=DeprecationWarning, message='.*fork.*thread.*')
+        return os.fork()
+
+# Keep the test cases in terms of the raw-call interface. On ARM both
+# stat and lstat are newfstatat. The last argument distinguishes them.
+ARM_CALLS = {63: 0, 64: 1, 56: 2, 57: 3, 79: 4, 80: 5, 222: 9, 67: 17, 68: 18,
+             23: 32, 25: 72, 32: 73, 82: 74, 38: 82, 35: 87, 78: 89, 52: 91,
+             55: 93, 278: 318, 437: 437, 206: 44}
+
+def start(exe, *args):
+    if EMULATOR:
+        os.execv(EMULATOR, [EMULATOR, str(exe), *args])
+    os.execv(exe, [str(exe), *args])
+
+def call_number(regs):
+    if EMULATOR:
+        # ptrace sees the x86 Linux calls made by qemu-user. Interpret
+        # the *at variants it uses for the guest file operations.
+        number = regs[NUMBER]
+        if number == 262:
+            return 6 if regs[7] & 256 else 4
+        return {257: 2, 263: 87, 264: 82, 267: 89}.get(number, number)
+    if not ARM:
+        return regs[NUMBER]
+    if regs[NUMBER] == 79 and regs[3] & 256:
+        return 6
+    return ARM_CALLS.get(regs[NUMBER], -1)
+
+class Vector(C.Structure):
+    _fields_ = [('base', C.c_void_p), ('size', C.c_size_t)]
+
+def registers(op, pid, regs):
+    if not ARM:
+        return trace(op, pid, C.byref(regs))
+    # AArch64 uses GETREGSET/SETREGSET. On syscall entry the kernel
+    # has already copied x8 to NT_ARM_SYSTEM_CALL.
+    kind = 1  # NT_PRSTATUS
+    if op == SETREGS and regs[NUMBER] == 2**64 - 1:
+        kind = 0x404
+        regs = C.c_int(-1)
+    data = Vector(C.addressof(regs), C.sizeof(regs))
+    if libc.ptrace(0x4204 if op == GETREGS else 0x4205, pid, kind, C.byref(data)) < 0:
+        raise OSError(C.get_errno(), os.strerror(C.get_errno()))
 
 def trace(op, pid, data=0):
     if libc.ptrace(op, pid, None, data) < 0:
@@ -38,20 +90,21 @@ def timed_out(*args):
 def run(exe, *args, calls=CALLS, fail=-1, error=errno.EIO, persistent=False):
     """Observe entry/exit pairs, counting just selected calls. Stop on exec."""
     events = []
-    regs = (C.c_ulonglong * 27)()
+    regs = Registers()
     with tempfile.TemporaryFile(dir='.') as out:
-        pid = os.fork()
+        pid = fork()
         if not pid:
             os.dup2(out.fileno(), 1)
             os.dup2(out.fileno(), 2)
             trace(TRACEME, 0)
-            os.execv(exe, [str(exe), *args])
+            start(exe, *args)
         previous = signal.signal(signal.SIGALRM, timed_out)
         signal.alarm(2)
         try:
             assert os.waitpid(pid, 0)[1] == (signal.SIGTRAP << 8) | 0x7f
             trace(SETOPTIONS, pid, SYSGOOD | EXITKILL)
             entry = True
+            started = not EMULATOR
             while True:
                 trace(SYSCALL, pid)
                 status = os.waitpid(pid, 0)[1]
@@ -62,20 +115,24 @@ def run(exe, *args, calls=CALLS, fail=-1, error=errno.EIO, persistent=False):
                     break
                 assert os.WSTOPSIG(status) == signal.SIGTRAP | 128, status
                 if entry:
-                    trace(GETREGS, pid, C.byref(regs))
-                    number = regs[ORIG_RAX]
+                    registers(GETREGS, pid, regs)
+                    number = call_number(regs)
                     inject = False
-                    if number in calls:
+                    # Ignore the emulator loading itself and the image up to
+                    # the first 64 GiB reservation of the Pep runtime (rsi).
+                    if not started and number == 9 and regs[13] == 1 << 36:
+                        started = True
+                    if started and number in calls:
                         events.append(CALLS[number])
                         inject = len(events) == fail or (persistent and len(events) > fail > 0)
                         # On Linux even a close reporting EIO releases the descriptor.
                         if inject and number != 3:
-                            regs[ORIG_RAX] = -1
-                            trace(SETREGS, pid, C.byref(regs))
+                            regs[NUMBER] = -1
+                            registers(SETREGS, pid, regs)
                 elif inject:
-                    trace(GETREGS, pid, C.byref(regs))
-                    regs[RAX] = -error
-                    trace(SETREGS, pid, C.byref(regs))
+                    registers(GETREGS, pid, regs)
+                    regs[RESULT] = -error
+                    registers(SETREGS, pid, regs)
                 entry = not entry
         except TimeoutError:
             code = 124
@@ -85,6 +142,7 @@ def run(exe, *args, calls=CALLS, fail=-1, error=errno.EIO, persistent=False):
             if pid:
                 os.kill(pid, signal.SIGKILL)
                 os.waitpid(pid, 0)
+        assert started, "Did not observe the first guest mmap"
         out.seek(0)
         return code, out.read(), events
 
@@ -135,8 +193,21 @@ def others():
                          'site/chain': 'in', 'site/gone': 'nothing', 'site/deep/twice': 'er/far'}.items():
         os.symlink(target, link)
     os.mkfifo('site/pipe')
+    # Round 23: 66 folders deep, which is a usual path for Linux, and a file at byte 8000 of a path, which is too long a
+    # one for it: cut there, the walk found the file and gave it as what the end of the whole path said it was.
+    os.makedirs('site/' + 'x/' * 66)
+    Path('site/' + 'x/' * 66 + 'ok.txt').write_text('ok')
+    long = ('p' * 249 + '/') * 31
+    here = os.getcwd()
+    os.chdir('site')
+    for _ in range(31):
+        os.mkdir('p' * 249)
+        os.chdir('p' * 249)
+    Path('q' * 246 + '.txt').write_text('q')
+    os.chdir(here)
     paths = ['/a.txt', '/deep/b.txt', '/deep/er/c.txt', '/deep/', '/deep', '/in', '/folder/b.txt', '/folder/er/c.txt', '/folder/', '/deep/up', '/deep/er/far', '/out', '/outfolder/secret.txt',
-             '/root', '/deep/back', '/loop', '/one', '/chain', '/gone', '/deep/twice', '/pipe', '/a.txt/x', '/none', '/' + 'n' * 255, '/' + 'n' * 256, '/' + 'd/' * 70 + 'x']
+             '/root', '/deep/back', '/loop', '/one', '/chain', '/gone', '/deep/twice', '/pipe', '/a.txt/x', '/none', '/' + 'n' * 255, '/' + 'n' * 256, '/' + 'd/' * 70 + 'x',
+             '/' + 'x/' * 66 + 'ok.txt', '/' + long + 'q' * 246 + '.txt', '/' + long + 'q' * 246 + '.txt/evil.html', '/' + ('p' * 249 + '/') * 16 + 'none']
     static = 'for path in ' + json.dumps(paths) + ' {\n    let answer = http.static(http.Request { path: path }, "site")\n    print(if let found = answer { "{found.status} {found.headers.len}" } else { "none" })\n}\nprint((file.list("/proc/self/fd") catch { _ -> [] }).len)'
     for name, (source, number, error, never) in {
         # Linux has no memory, for each time the program asks for some.
@@ -198,14 +269,14 @@ def served(exe, fail):
     with socket.socket() as free:
         free.bind(('127.0.0.1', 0))
         port = free.getsockname()[1]
-    regs = (C.c_ulonglong * 27)()
-    root = os.fork()
+    regs = Registers()
+    root = fork()
     if not root:
         null = os.open('/dev/null', os.O_WRONLY)
         os.dup2(null, 1)
         os.dup2(null, 2)
         trace(TRACEME, 0)
-        os.execv(exe, [str(exe), str(port)])
+        start(exe, str(port))
     assert os.waitpid(root, 0)[1] == (signal.SIGTRAP << 8) | 0x7f
     # Also what it forks is traced.
     trace(SETOPTIONS, root, SYSGOOD | EXITKILL | 2 | 4 | 8)
@@ -243,18 +314,18 @@ def served(exe, fail):
                 if stopped == signal.SIGTRAP | 128:
                     inside[child] = not inside.get(child, False)
                     if inside[child]:
-                        trace(GETREGS, child, C.byref(regs))
-                        if regs[ORIG_RAX] == 44:
+                        registers(GETREGS, child, regs)
+                        if call_number(regs) == 44:
                             count += 1
                             if count == fail:
-                                regs[ORIG_RAX] = -1
-                                trace(SETREGS, child, C.byref(regs))
+                                regs[NUMBER] = -1
+                                registers(SETREGS, child, regs)
                                 failing.add(child)
                     elif child in failing:
                         failing.discard(child)
-                        trace(GETREGS, child, C.byref(regs))
-                        regs[RAX] = -errno.EIO
-                        trace(SETREGS, child, C.byref(regs))
+                        registers(GETREGS, child, regs)
+                        regs[RESULT] = -errno.EIO
+                        registers(SETREGS, child, regs)
                 elif status >> 16 == 0 and stopped not in (signal.SIGSTOP, signal.SIGTRAP):
                     passed = stopped
                 trace(SYSCALL, child, passed)

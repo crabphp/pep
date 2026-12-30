@@ -310,6 +310,10 @@ final class Lowering
             $this->called['@writes_end'] = true;
             $this->add(new Ir\Call(null, '@writes_end', []));
         }
+        if (($name === self::SCRIPT || $name === self::TESTED) && isset($this->program->functions['@processes_end'])) {
+            $this->called['@processes_end'] = true;
+            $this->add(new Ir\Call(null, '@processes_end', []));
+        }
         if (($name === self::SCRIPT || $name === self::TESTED) && isset($this->program->functions['@shared_part_with'])) {
             $this->called['@shared_part_with'] = true;
             $this->add(new Ir\Call(null, '@shared_part_with', []));
@@ -628,7 +632,7 @@ final class Lowering
         [$variable, $path] = $this->path($node->target, [$node->value]);
         $last = $path[count($path) - 1] ?? null;
         if ($last instanceof Inside && $last->or === null) {
-            $this->put($variable, array_slice($path, 0, -1), $last, $node->value);
+            $this->put($variable, array_slice($path, 0, -1), $last, $node->value, $node->target);
             return;
         }
         $added = $node->operator === null && $type === Type::string() ? $this->addedTo($node) : null;
@@ -648,6 +652,10 @@ final class Lowering
             return;
         }
         $value = $node->operator !== null ? $this->numberAs($type, $node->value) : $this->value($node->value);
+        if ($node->value instanceof Name && !$this->routine->types[$value]->isInMemory()) {
+            // As it is now: a block in the target runs after this.
+            $value = $this->read($value, [$node->target]);
+        }
         if (!$type->isInMemory()) {
             $address = $this->address($variable, $path);
             if ($node->operator !== null) {
@@ -745,12 +753,13 @@ final class Lowering
      *
      * @param list<int|array{int, Position}|Inside> $path The way to the map.
      */
-    private function put(int $variable, array $path, Inside $at, Expression $node): void
+    private function put(int $variable, array $path, Inside $at, Expression $node, Expression $target): void
     {
         $type = $at->type->value ?? throw new \LogicException();
         $set = $at->type->key === Type::string() ? '@map_set_text' : '@map_set_int';
         if (!$type->isInMemory()) {
-            $value = $this->value($node);
+            // As it is now: a block on the way to the map runs after this.
+            $value = $this->operand($node, [$target]);
             $this->add(new Ir\Call($this->allocate(Type::int()), $set, [$this->address($variable, $path), $at->key ?? 0, $value], $variable));
             return;
         }
@@ -901,10 +910,10 @@ final class Lowering
         }
         [$variable, $path] = $this->path($node->list, [$node->index, ...$later]);
         if ($this->type($node->list)->key !== null) {
-            $path[] = new Inside($this->type($node->list), $this->operand($node->index, $later));
+            $path[] = new Inside($this->type($node->list), $this->operand($node->index, [$node->list, ...$later]));
             return [$variable, $path];
         }
-        $path[] = [$this->operand($node->index, $later), $node->position];
+        $path[] = [$this->operand($node->index, [$node->list, ...$later]), $node->position];
 
         return [$variable, $path];
     }
@@ -1672,7 +1681,7 @@ final class Lowering
         $type = $this->type($node->object);
         if ($node->method === 'pop' || $node->method === 'remove') {
             [$variable, $path] = $this->path($node->object, $node->arguments);
-            $values = $this->operands($node->arguments);
+            $values = array_map(fn(Expression $argument): int => $this->operand($argument, [$node->object]), $node->arguments);
             $function = $node->method === 'pop' ? Runtime::pop($type) : Runtime::remove($type);
             $this->add(new Ir\Call($result, $function, [$this->address($variable, $path), ...$values], $variable));
             return;

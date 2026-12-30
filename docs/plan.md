@@ -33,11 +33,9 @@ Decided by the owner on 2026-12-30. Licence: [MIT](../LICENSE).
 3. The SQLite package, with its door in the compiler. It goes into `main` when a review round on it is clean and the owner says so.
 4. Linux on ARM (aarch64), if it is ready in time. Else it is v0.3.
 5. Three features, each small and in the style of the library: guide first, then code, each with tests and a review of its own.
-   - **A program beside this one:** start it, read its output while it runs, send it a signal, wait with a limit, and no child left behind.
+   - **A program beside this one (done):** start it, read its output while it runs, send it a signal, wait with a limit, and no child left behind.
    - **A time limit for a piece of work:** `async.wait` with seconds, and a way to end the piece so that everything it holds is given back. If ending a piece is not safe with Pep's memory, only the limit for waiting comes, and the guide says why.
    - **Time zones** from the zone files of the system: the offset of a zone at a moment and the moment of a local time, with the doubled and the missing hour told clearly.
-
-After these three, no new features: only fixes.
 
 **What a release needs**
 
@@ -45,12 +43,14 @@ After these three, no new features: only fixes.
 - `CHANGELOG.md` from v0.1 to v0.2, with what a program has to change
 - a tag, and a way to install a certain version from GitHub
 
-**v0.2 is done when all four hold**
+**A release is done when** (owner, 2026-12-30, in place of gates by time or by a number of review rounds)
 
-- two review rounds in a row without a serious finding on `main`;
-- a clean round for SQLite, with its kill tests;
-- the whole suite on a real ARM machine, if ARM is in;
-- Burrow and the CrabPep shop have run on it for a week without a crash or lost data.
+- the merge check is green on the release commit, on x86-64 with the ARM checks;
+- no serious finding that is known is open.
+
+Releases are small and often. Review goes on after a release, one pass on each change before it is merged, and what it finds comes as v0.2.1, v0.2.2 and so on. No test, soak or load run takes longer than 10 minutes, 30 at the very most and with a reason.
+
+**v0.2.0** is what was green on 2026-12-30: `let mut`, the reliability work, Linux on ARM, time zones, MIT. `program.start`, the time limit and the SQLite package (which waits for the owner's word) come in the releases after it.
 
 ## The goal: the fastest language for the web
 

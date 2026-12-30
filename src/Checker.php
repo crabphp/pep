@@ -1480,6 +1480,9 @@ class Checker
         if ($wanted === Type::string() && $actual === Type::sql()) {
             return '"{' . Habits::text($node) . '}"';
         }
+        if ($wanted->inner === Type::float() && $actual === Type::int()) {
+            $wanted = Type::float();
+        }
         if (!$wanted->isNumber() || !$actual->isNumber() || $wanted === $actual) {
             return null;
         }
@@ -3652,6 +3655,7 @@ class Checker
         'async.Task' => ['id'],
         'json.Raw' => ['text'],
         'test.Process' => ['id', 'files'],
+        'program.Process' => ['id', 'command', 'number'],
     ];
 
     /** A struct of the library that only the library makes, also under another name: `type Mine = async.Task<int>`. */
@@ -3669,6 +3673,9 @@ class Checker
         }
         if ($kind === 'test.Process' && $node->from === null) {
             throw new Problem($node->position, 'Only `test.start` makes a `test.Process`.', 'test.start("script.pep")');
+        }
+        if ($kind === 'program.Process' && $node->from === null) {
+            throw new Problem($node->position, 'Only `program.start` makes a `program.Process`.', 'program.start("sort", ["-r"])?');
         }
         foreach ($node->fields as [$position, $name]) {
             if (in_array($name, self::KEPT[$kind] ?? [], true)) {

@@ -74,6 +74,8 @@ same('of no part', null, $guide->about('reference nothing'));
 $lines = array_values(array_filter(explode("\n", $output), static fn(string $line): bool => $line !== '' && $line[0] !== '#'));
 preg_match_all('/^(?:(?:struct|enum|error) )?(\w+\.\w+)/m', implode("\n", $lines), $found);
 $names = array_merge(...array_map(static fn(string $module): array => array_map(static fn(string $name): string => "{$module}.{$name}", Library::names($module)), Lexer::MODULES));
+// With seconds it gives another type, so it has a line for each form.
+$names[] = 'async.wait';
 sort($names);
 sort($found[1]);
 same('every name is in the reference once', $names, $found[1]);

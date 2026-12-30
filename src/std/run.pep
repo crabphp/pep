@@ -16,12 +16,40 @@ fn program.run(command: string, arguments: list<string> = [], input: string = ""
     if limit < 0 || limit > 1073741824 {
         @stop(@place(@word("")), @word("The limit of `program.run` can be 0 to 1073741824 bytes, which is 1 GB. This one is {limit}."))
     }
-    let mut files = [command]
-    if command != "" && !command.contains("/") {
-        // An empty folder in there would mean the one where the program runs, in which anybody may have put something.
-        files = (program.env("PATH") ?? "/usr/local/bin:/usr/bin:/bin").split(":").filter(fn(folder) { folder != "" }).map(fn(folder) { folder + "/" + command })
-    }
-    @run(files, command, arguments, input, env, limit, seconds)?
+    @run(@run_files(command), command, arguments, input, env, limit, seconds)?
+}
+
+// Where the program of this name can be.
+fn @run_files(command: string): list<string> {
+    if command == "" || command.contains("/") { return [command] }
+    // An empty folder in there would mean the one where the program runs, in which anybody may have put something.
+    (program.env("PATH") ?? "/usr/local/bin:/usr/bin:/bin").split(":").filter(fn(folder) { folder != "" }).map(fn(folder) { folder + "/" + command })
+}
+
+// What the program gets as its own name. In a test this program once more is the script of the file and not the tests: see @test_script.
+fn @run_name(command: string): string {
+    // TEST: if command == "/proc/self/exe" { return @script_name() }
+    command
+}
+
+// And what a test gives to every script.
+fn @run_env(command: string, env: map<string, string>): map<string, string> {
+    // TEST: if command == "/proc/self/exe" { return @test_env(env) }
+    env
+}
+
+// Why these arguments, or this environment, cannot be given to a program, or "".
+fn @run_refused(places: int, given: int, around: int): string {
+    if given == 0 || @load(places) == 0 { return "there is a byte 0 in its name or an argument, where Linux would end it" }
+    if around == 0 { "a variable of `env` has a byte 0 in it, or a name that is empty or has a `=`" } else { "" }
+}
+
+fn @run_places(files: list<string>): int {
+    let places = @scratch(files.len * 8 + 8)
+    // Without any folder in PATH there is none, and that is not refused here.
+    @store(places, 1)
+    for i, path in files { @store(places + i * 8, @file_path(path)) }
+    places
 }
 
 // Runs the script of the file that is tested, or another one of the project, as `pep run` would, in a process of its own.
@@ -62,28 +90,11 @@ fn test.start(script: string, arguments: list<string> = [], env: map<string, str
     let places = @scratch(8)
     @store(places, @file_path(@test_place(opened)))
     let from = @memory_file(@word(input) + 16, input.len)
-    // lseek: it reads from the start.
-    @call(8, from, 0, 0)
     let files = [@memory_file(0, 0), @memory_file(0, 0)]
-    // As @run_child wants them: 4 bytes for each number, of which it uses 0, 3, 5 and 7.
-    let pipes = @scratch(32)
-    @store(pipes, from)
-    @store(pipes + 8, files[0] * 4294967296)
-    @store(pipes + 16, files[1] * 4294967296)
-    let mut problem = @call(293, pipes + 24, 524288, 0)
-    if problem < 0 { @stop(@place(@word("")), @word("The script did not run: {@run_problem(problem)}.")) }
-    let parent = @call(39, 0, 0, 0)
-    // Or it would print again what waits here.
-    @flush()
-    // fork
-    let id = @call(57, 0, 0, 0)
-    if id == 0 { @run_child(places, 1, given, around, pipes, parent) }
-    @call(3, @run_file(pipes, 7), 0, 0)
-    @call(3, from, 0, 0)
+    let id = if from < 0 || files[0] < 0 || files[1] < 0 { from.min(files[0]).min(files[1]) } else { @run_spawn(places, 1, given, around, from, files[0], files[1]) }
+    if from >= 0 { @call(3, from, 0, 0) }
     if opened >= 0 { @call(3, opened, 0, 0) }
-    problem = if id < 0 { id } else { @run_said(@run_file(pipes, 6)) }
-    @call(3, @run_file(pipes, 6), 0, 0)
-    if problem < 0 { @stop(@place(@word("")), @word("The script did not run: {@run_problem(problem)}.")) }
+    if id < 0 { @stop(@place(@word("")), @word("The script did not run: {@run_problem(id)}.")) }
     @test_started(files[0], files[1], ([if script == "" { "The script of this file" } else { @test_name(script) }] + arguments).join(" "))
     test.Process { id, files }
 }
@@ -132,12 +143,19 @@ fn @test_patience(seconds: int) {
 
 fn @test_status(process: test.Process): int {
     if process.id <= 1 { @stop(@place(@word("")), @word("There is no such process. A `test.Process` comes from `test.start`, in the same test.")) }
-    let about = @scratch(128)
+    // Leaving it there (16777216).
+    let status = @run_over(process.id, 16777216, @scratch(128))
+    if status == -2 { @stop(@place(@word("")), @word("There is no such process. A `test.Process` comes from `test.start`, in the same test.")) }
+    status
+}
+
+// Whether the program with this number is over: its status, -1 while it runs, or -2 when Linux knows of none. `about` is room for 128 bytes.
+fn @run_over(id: int, how: int, about: int): int {
     @fill(about, 0, 128)
     let mut result = -4
-    // waitid for this number: only when it has ended (4), without waiting (1), and leaving it there (16777216).
-    while result == -4 { result = @syscall(247, 1, process.id, about, 16777221, 0, 0) }
-    if result < 0 { @stop(@place(@word("")), @word("There is no such process. A `test.Process` comes from `test.start`, in the same test.")) }
+    // waitid for this number: only when it has ended (4), and without waiting (1).
+    while result == -4 { result = @syscall(247, 1, id, about, 5 + how, 0, 0) }
+    if result < 0 { return -2 }
     if @and(@load(about + 16), 4294967295) == 0 { return -1 }
     let status = @and(@load(about + 24), 4294967295)
     // It has ended by itself (1), or by a signal.
@@ -193,7 +211,9 @@ fn @test_program(script: string): int {
     let from = @word(script) + 16
     let name = @find_byte(from, 0, script.len)
     if name == script.len { @stop(@place(@word("")), @word("Which script this is was not known when the test was compiled. Write its name in the call of `test.run` or `test.start`.")) }
-    @memory_file(from + name + 1, script.len - name - 1)
+    let opened = @memory_file(from + name + 1, script.len - name - 1)
+    if opened < 0 { @stop(@place(@word("")), @word("The script did not run: {@run_problem(opened)}.")) }
+    opened
 }
 
 // This program once more, with a name that @test_script knows, or the other one.
@@ -201,34 +221,39 @@ fn @test_place(opened: int): string { if opened < 0 { "/proc/self/exe" } else { 
 
 fn @test_name(script: string): string { if script == "" { @script_name() } else { script.slice(0, @find_byte(@word(script) + 16, 0, script.len)) } }
 
-// A file without a name, with these bytes in it. memfd_create: closed when another program starts.
+// A file without a name, with these bytes in it, or below 0 why there is none. memfd_create: closed when another program starts.
 fn @memory_file(from: int, length: int): int {
     let name = @scratch(8)
     @store(name, 0)
     let opened = @call(319, name, 1, 0)
-    if opened < 0 { @stop(@place(@word("")), @word("The script did not run: {@run_problem(opened)}.")) }
+    if opened < 0 { return opened }
     let mut at = 0
     while at < length {
         let count = @call(1, opened, from + at, length - at)
-        if count <= 0 && count != -4 { @no_memory() }
+        if count <= 0 && count != -4 {
+            @call(3, opened, 0, 0)
+            return if count < 0 { count } else { -12 }
+        }
         if count > 0 { at += count }
     }
+    // lseek: whoever gets it reads from the start.
+    @call(8, opened, 0, 0)
     opened
 }
 
 // Starts the first of these files that is there, waits until it is over, and gives all that it printed.
 fn @run(files: list<string>, name: string, arguments: list<string>, input: string, env: map<string, string>, limit: int, seconds: int): program.Result fails program.Problem {
-    let places = @scratch(files.len * 8 + 8)
-    for i, path in files { @store(places + i * 8, @file_path(path)) }
-    let given = @run_arguments([name] + arguments)
-    let around = @run_environment(env)
-    if given == 0 || (files.len > 0 && @load(places) == 0) { fail program.Problem { command: name, problem: "there is a byte 0 in its name or an argument, where Linux would end it" } }
-    if around == 0 { fail program.Problem { command: name, problem: "a variable of `env` has a byte 0 in it, or a name that is empty or has a `=`" } }
+    let places = @run_places(files)
+    let given = @run_arguments([@run_name(name)] + arguments)
+    let around = @run_environment(@run_env(name, env))
+    let refused = @run_refused(places, given, around)
+    if refused != "" { fail program.Problem { command: name, problem: refused } }
+    // ATTEMPT: @limit_look()
     // From here on files, a process and memory are open that only the end of this function gives back, so nothing in between may run out of memory.
     @room(16384)
-    // Two numbers for each: to read and to write. The last one says why the program could not start, and closes when it did.
-    let pipes = @scratch(64)
-    for i in 0..4 {
+    // Two numbers for each: to read and to write.
+    let pipes = @scratch(24)
+    for i in 0..3 {
         // pipe2: closed when another program starts.
         let problem = @call(293, pipes + i * 8, 524288, 0)
         if problem < 0 {
@@ -236,27 +261,18 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
             fail program.Problem { command: name, problem: @run_problem(problem) }
         }
     }
-    let parent = @call(39, 0, 0, 0)
-    // It may take long, and what was printed is there meanwhile.
-    @flush()
-    // fork
-    let id = @call(57, 0, 0, 0)
-    if id == 0 { @run_child(places, files.len, given, around, pipes, parent) }
-    for i in [0, 3, 5, 7] { @call(3, @run_file(pipes, i), 0, 0) }
-    let mut problem = id
-    if id > 0 { problem = @run_said(@run_file(pipes, 6)) }
-    @call(3, @run_file(pipes, 6), 0, 0)
-    if problem < 0 {
+    let id = @run_spawn(places, files.len, given, around, @run_file(pipes, 0), @run_file(pipes, 3), @run_file(pipes, 5))
+    for i in [0, 3, 5] { @call(3, @run_file(pipes, i), 0, 0) }
+    if id < 0 {
         for i in [1, 2, 4] { @call(3, @run_file(pipes, i), 0, 0) }
-        if id > 0 { @run_status(id, 0) }
-        fail program.Problem { command: name, problem: @run_problem(problem) }
+        fail program.Problem { command: name, problem: @run_problem(id) }
     }
     // For each stream where it comes together, and how long it is.
     let room = limit + 65536
     let output = @map_memory(room)
     let errors = @map_memory(room)
     let lengths = @scratch(16)
-    let end = if seconds == 0 { 0 } else { @run_clock() + seconds * 1000 }
+    let mut end = if seconds == 0 { 0 } else { @run_clock() + seconds * 1000 } // ATTEMPT: end = @limit_first(end)
     let isAll = @run_talk(@run_file(pipes, 1), @run_file(pipes, 2), @run_file(pipes, 4), input, output, errors, lengths, limit, end)
     // kill
     if !isAll { @call(62, id, 9, 0) }
@@ -276,6 +292,7 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
         @call(11, output, room, 0)
         @call(11, errors, room, 0)
         if !isAll { fail program.Problem { command: name, problem: "it printed more than {limit} bytes, and was stopped" } }
+        // ATTEMPT: if @limit_was(end) { @limit_tell() }
         fail program.Problem { command: name, problem: "it still ran after {seconds} " + (if seconds == 1 { "second" } else { "seconds" }) + ", and was stopped" }
     }
     // A mistake ends this here, and in a server only this request: then these two would stay for ever.
@@ -290,6 +307,36 @@ fn @run(files: list<string>, name: string, arguments: list<string>, input: strin
     result
 }
 
+// Starts it in a process of its own, with these three files for what it reads, writes and says to standard error, or those of this program for one below 0.
+// Gives its number once it runs, or below 0 why it does not. Whoever calls it has asked for the memory before: see @room.
+fn @run_spawn(places: int, count: int, given: int, around: int, input: int, output: int, errors: int): int {
+    let files = @scratch(32)
+    // rt_sigaction for CHLD. Whoever started this program may have ignored it, and that is handed on: then Linux forgets the status of each that ends, and gives its number
+    // to the next one, which would get the signals that are meant for this.
+    @fill(files, 0, 32)
+    @syscall(13, 17, files, 0, 8, 0, 0)
+    @store(files, input)
+    @store(files + 8, output)
+    @store(files + 16, errors)
+    // pipe2: the last one says why the program could not start, and closes when it did.
+    let problem = @call(293, files + 24, 524288, 0)
+    if problem < 0 { return problem }
+    let said = @run_file(files, 6)
+    @store(files + 24, @run_file(files, 7))
+    let parent = @call(39, 0, 0, 0)
+    // It may take long, and what was printed is there meanwhile. Nor may the new process print it again.
+    @flush()
+    // fork
+    let id = @call(57, 0, 0, 0)
+    if id == 0 { @run_child(places, count, given, around, files, parent) }
+    @call(3, @load(files + 24), 0, 0)
+    let why = if id < 0 { id } else { @run_said(said) }
+    @call(3, said, 0, 0)
+    if why == 0 { return id }
+    if id > 0 { @run_status(id, 0) }
+    why
+}
+
 // Why the new process could not become the program, or 0.
 fn @run_said(from: int): int {
     let said = @scratch(8)
@@ -302,16 +349,16 @@ fn @run_said(from: int): int {
 fn @run_file(pipes: int, index: int): int { @and(@load(pipes + index * 4), 4294967295) }
 
 // The new process. It becomes the program, or says why not.
-fn @run_child(places: int, count: int, given: int, around: int, pipes: int, parent: int) {
+fn @run_child(places: int, count: int, given: int, around: int, files: int, parent: int) {
     // prctl: it ends with the process that started it. TERM lets it clean up, and in a test nothing may be left.
     @call(157, 1, if @get(29) != 0 { 9 } else { 15 }, 0)
     if @call(110, 0, 0, 0) != parent { @call(231, 1, 0, 0) }
     // fcntl: numbers that are not 0 to 2, which these may have when this program was started without them.
-    let input = @call(72, @run_file(pipes, 0), 1030, 10)
-    let output = @call(72, @run_file(pipes, 3), 1030, 10)
-    let errors = @call(72, @run_file(pipes, 5), 1030, 10)
-    let said = @call(72, @run_file(pipes, 7), 1030, 10)
-    // dup2
+    let input = @call(72, @load(files), 1030, 10)
+    let output = @call(72, @load(files + 8), 1030, 10)
+    let errors = @call(72, @load(files + 16), 1030, 10)
+    let said = @call(72, @load(files + 24), 1030, 10)
+    // dup2, which does nothing with a number below 0.
     @call(33, input, 0, 0)
     @call(33, output, 1, 0)
     @call(33, errors, 2, 0)
@@ -372,6 +419,7 @@ fn @run_talk(to: int, from: int, other: int, input: string, output: int, errors:
             // Nothing came, or a signal in between, and that says nothing about them.
             if @call(7, asked, 3, left) <= 0 { continue }
         } else if @call(7, asked, 3, 0) == 0 {
+            // ASYNC: @limit_arm(end)
             @run_wait(files, (left + 999) / 1000)
             continue
         }
@@ -438,7 +486,9 @@ fn @run_status(id: int, end: int): int {
                 @store(place, ended + 4294967296)
                 @call(7, place, 1, left)
                 @store(place, 0)
-            } else { @wait_for(ended, 0, (left + 999) / 1000) }
+            } else { // ASYNC: @limit_arm(end)
+                @wait_for(ended, 0, (left + 999) / 1000)
+            }
         }
         @unwatch(ended)
         @call(3, ended, 0, 0)

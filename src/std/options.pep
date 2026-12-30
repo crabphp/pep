@@ -69,8 +69,13 @@ fn @options_read<T>(args: list<string>, use: string, about: string): program.Opt
         }
         let kind = fields[i][1]
         if kind.startsWith("b") {
-            if equals != none { problems.push("{name} takes no value.") }
-            texts[i].push(if isNot { "false" } else { "true" })
+            // With a value it is said wrongly, and is what it is when left out.
+            if equals != none {
+                problems.push("{name} takes no value.")
+                texts[i] = []
+            } else {
+                texts[i].push(if isNot { "false" } else { "true" })
+            }
             continue
         }
         let mut text = ""

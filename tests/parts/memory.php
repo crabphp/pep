@@ -366,11 +366,15 @@ foreach (['' => $program, ' with lists' => $lists, ' with little of much' => $li
     file_put_contents("{$directory}/steady", $program);
     chmod("{$directory}/steady", 0o700);
     $process = proc_open(["{$directory}/steady"], [1 => ['pipe', 'w']], $pipes);
-    $status = '/proc/' . proc_get_status($process)['pid'] . '/status';
+    $pid = proc_get_status($process)['pid'];
+    $status = "/proc/$pid/status";
+    $guest = measuringGuest();
     $most = 0;
     while (preg_match('/^VmHWM:\s+(\d+)/m', $now = (string) @file_get_contents($status), $found) === 1) {
         // Until Linux has started the program, this is still a copy of PHP.
-        if (str_contains($now, "Name:\tsteady\n")) {
+        if ($guest) {
+            $most = max($most, guestResident($pid));
+        } elseif (str_contains($now, "Name:\tsteady\n")) {
             $most = (int) $found[1];
         }
         usleep(2_000);

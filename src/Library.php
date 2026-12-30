@@ -12,10 +12,10 @@ use Pep\Ast\Node;
 final class Library
 {
     /** What a part needs from others. Those that are not in Lexer::MODULES are only for them. */
-    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'http' => ['watch', 'said'], 'async' => ['said'], 'rows' => ['values'], 'transaction' => ['async', 'said', 'time'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash', 'time'], 'lines' => ['file'], 'writing' => ['file'], 'files' => ['http', 'file'], 'streams' => ['http'], 'ended' => ['http', 'streams'], 'open' => ['client', 'streams', 'file'], 'bodies' => ['http', 'file'], 'form' => ['http', 'json', 'fields'], 'run' => ['file', 'program', 'test'], 'options' => ['program', 'json', 'fields'], 'csv' => ['json', 'fields'], 'clock' => ['time', 'test'], 'waiting' => ['shared'], 'join' => ['waiting', 'shared'], 'events' => ['http'], 'zones' => ['time']];
+    private const array NEEDS = ['mysql' => ['json', 'hash'], 'crypto' => ['hash'], 'http' => ['watch', 'said'], 'async' => ['said'], 'rows' => ['values'], 'transaction' => ['async', 'said', 'time'], 'client' => ['tls', 'certificate', 'keys', 'cipher', 'hash', 'time'], 'lines' => ['file'], 'writing' => ['file'], 'files' => ['http', 'file'], 'streams' => ['http'], 'ended' => ['http', 'streams'], 'open' => ['client', 'streams', 'file'], 'bodies' => ['http', 'file'], 'form' => ['http', 'json', 'fields'], 'run' => ['file', 'program', 'test'], 'processes' => ['run'], 'options' => ['program', 'json', 'fields'], 'csv' => ['json', 'fields'], 'clock' => ['time', 'test'], 'waiting' => ['shared'], 'join' => ['waiting', 'shared'], 'events' => ['http'], 'zones' => ['time']];
 
     /** Other files of a part, as most programs with a server ask nobody else anything: the names in one bring it along. */
-    private const array MORE = ['file' => ['lines', 'writing'], 'http' => ['files', 'streams', 'ended', 'bodies', 'client', 'open', 'beside', 'form', 'events'], 'json' => ['fields'], 'mysql' => ['values', 'transaction'], 'program' => ['lines', 'run', 'options', 'stopping'], 'shared' => ['waiting', 'join'], 'test' => ['run', 'clock'], 'time' => ['zones']];
+    private const array MORE = ['file' => ['lines', 'writing'], 'http' => ['files', 'streams', 'ended', 'bodies', 'client', 'open', 'beside', 'form', 'events'], 'json' => ['fields'], 'mysql' => ['values', 'transaction'], 'program' => ['lines', 'run', 'processes', 'options', 'stopping'], 'shared' => ['waiting', 'join'], 'test' => ['run', 'clock'], 'time' => ['zones']];
 
     /** What the compiler makes itself: see Checker and Runtime. */
     private const array MADE = ['json' => ['read', 'write'], 'math' => ['pi', 'e'], 'mysql' => ['query', 'one', 'run', 'each', 'Sql']];
@@ -85,6 +85,14 @@ final class Library
 
             return $found[1];
         })();
+    }
+
+    /** @param list<Token> $tokens Where a program first names something that is not there for ARM yet: see Arm64\Linux::MISSING. */
+    public static function firstWithoutArm(array $tokens): ?Token
+    {
+        $names = array_map(static fn(string $name): string => "program.{$name}", self::namesIn('processes', 'program'));
+
+        return array_find($tokens, static fn(Token $token): bool => $token->kind === TokenKind::Name && in_array($token->text, $names, true));
     }
 
     private static function source(string $file): string
@@ -167,7 +175,7 @@ final class Library
      * @param bool $sqlite Whether the SQLite package requested the experimental adapter.
      * @return list<Node> The structs, errors and functions of the parts it uses.
      */
-    public static function load(array $tokens, bool $tests, bool $isBeside = false, bool $isTested = false, bool $sqlite = false): array
+    public static function load(array $tokens, bool $tests, bool $isBeside = false, bool $isTested = false, ?Target $target = null, bool $sqlite = false): array
     {
         // Also for a script that a test runs, which may have to know what time that has.
         $modules = $tests || $isTested ? ['test' => true] : [];
@@ -214,9 +222,9 @@ final class Library
         } while (count($modules) > $before);
 
         $marks = [...$tests || $isTested ? ['// TEST: '] : [], ...$tests && $isBeside ? ['// BESIDE: '] : [], ...isset($modules['lines']) ? ['// LINES: '] : [], ...in_array('askedAt', $names['http'] ?? [], true) ? ['// SINCE: '] : [], ...in_array('mistake', $names['http'] ?? [], true) ? ['// MISTAKE: '] : [], ...isset($modules['files']) ? ['// FILES: '] : [],
-            ...isset($modules['async']) ? ['// ASYNC: ', ...isset($modules['mysql']) ? ['// ASYNC MYSQL: '] : []] : [], ...self::marksOfStreams($modules), ...isset($modules['ended']) ? ['// ENDED: '] : [], ...isset($modules['parts']) ? ['// UPLOADS: '] : [], ...isset($modules['bodies']) ? ['// BODIES: ', ...isset($modules['async']) ? ['// BODIES ASYNC: '] : []] : [], ...isset($modules['open']) ? ['// OPEN: ', ...isset($modules['async']) ? ['// ASYNC OPEN: '] : [], ...in_array('attempt', $names['async'] ?? [], true) ? ['// ATTEMPT OPEN: '] : []] : [], ...isset($modules['client']) && (isset($modules['open']) || in_array('passOn', $names['http'] ?? [], true)) ? ['// PASSING: '] : [], ...self::marksOfAttempts($modules, $names), ...self::marksOfHeld($modules, $names), ...isset($modules['stopping']) ? ['// STOPPING: '] : [], ...isset($modules['waiting']) ? ['// WAIT: ', ...isset($modules['async']) ? ['// ASYNC WAIT: '] : []] : [], ...isset($modules['join']) ? ['// JOIN: '] : [], ...isset($modules['mysql']) ? ['// MYSQL: '] : [], ...isset($modules['rows']) ? ['// ROWS: '] : [], ...isset($modules['each']) ? ['// EACH: '] : [], ...isset($modules['writing']) ? ['// WRITES: '] : [], ...in_array('Mode', $names['json'] ?? [], true) ? ['// STRICT: '] : []];
+            ...isset($modules['async']) ? ['// ASYNC: ', ...isset($modules['mysql']) ? ['// ASYNC MYSQL: '] : []] : [], ...self::marksOfStreams($modules), ...isset($modules['ended']) ? ['// ENDED: '] : [], ...isset($modules['parts']) ? ['// UPLOADS: '] : [], ...isset($modules['bodies']) ? ['// BODIES: ', ...isset($modules['async']) ? ['// BODIES ASYNC: '] : []] : [], ...isset($modules['open']) ? ['// OPEN: ', ...isset($modules['async']) ? ['// ASYNC OPEN: '] : [], ...in_array('attempt', $names['async'] ?? [], true) ? ['// ATTEMPT OPEN: '] : []] : [], ...isset($modules['client']) && (isset($modules['open']) || in_array('passOn', $names['http'] ?? [], true)) ? ['// PASSING: '] : [], ...self::marksOfAttempts($modules, $names), ...self::marksOfHeld($modules, $names), ...isset($modules['stopping']) ? ['// STOPPING: '] : [], ...isset($modules['waiting']) ? ['// WAIT: ', ...isset($modules['async']) ? ['// ASYNC WAIT: '] : []] : [], ...isset($modules['join']) ? ['// JOIN: '] : [], ...isset($modules['mysql']) ? ['// MYSQL: '] : [], ...isset($modules['rows']) ? ['// ROWS: '] : [], ...isset($modules['each']) ? ['// EACH: '] : [], ...isset($modules['writing']) ? ['// WRITES: '] : [], ...isset($modules['processes']) ? ['// PROCESSES: ', ...isset($modules['async']) ? ['// ASYNC PROCESSES: '] : []] : [], ...in_array('Mode', $names['json'] ?? [], true) ? ['// STRICT: '] : []];
 
-        return array_merge(...array_map(static fn(string $module): array => self::statements($module, $marks), array_keys($modules)));
+        return array_merge(...array_map(static fn(string $module): array => self::statements($module, $marks, $target), array_keys($modules)));
     }
 
     /**
@@ -257,7 +265,7 @@ final class Library
      */
     private static function marksOfStreams(array $modules): array
     {
-        $parts = array_filter(['async', 'mysql', 'writing'], static fn(string $part): bool => isset($modules[$part]));
+        $parts = array_filter(['async', 'mysql', 'writing', 'processes'], static fn(string $part): bool => isset($modules[$part]));
 
         return isset($modules['streams']) ? ['// STREAM: ', ...array_map(static fn(string $part): string => '// STREAM ' . strtoupper($part) . ': ', array_values($parts))] : [];
     }
@@ -276,7 +284,7 @@ final class Library
             return $isAgain ? ['// ALONE: ', '// AGAIN: '] : [];
         }
 
-        return ['// ALONE: ', '// ATTEMPT: ', ...$isAgain ? ['// AGAIN: ', '// ATTEMPT AGAIN: '] : [], ...isset($modules['file']) ? ['// ATTEMPT FILE: '] : [], ...isset($modules['lines']) ? ['// ATTEMPT LINES: '] : [], ...isset($modules['writing']) ? ['// ATTEMPT WRITES: '] : []];
+        return ['// ALONE: ', '// ATTEMPT: ', ...$isAgain ? ['// AGAIN: ', '// ATTEMPT AGAIN: '] : [], ...isset($modules['file']) ? ['// ATTEMPT FILE: '] : [], ...isset($modules['lines']) ? ['// ATTEMPT LINES: '] : [], ...isset($modules['writing']) ? ['// ATTEMPT WRITES: '] : [], ...isset($modules['processes']) ? ['// ATTEMPT PROCESSES: '] : []];
     }
 
     /**
@@ -290,7 +298,7 @@ final class Library
     {
         $isHeld = isset($modules['http']) && (isset($modules['file']) || isset($modules['client']));
 
-        return [...$isHeld || in_array('attempt', $names['async'] ?? [], true) ? ['// MOMENT: '] : [], ...$isHeld ? ['// HOLDS: ', ...isset($modules['file']) ? ['// HOLDS FILE: '] : [], ...isset($modules['lines']) ? ['// HOLDS LINES: '] : []] : []];
+        return [...$isHeld || in_array('attempt', $names['async'] ?? [], true) ? ['// MOMENT: '] : [], ...$isHeld ? ['// HOLDS: ', ...isset($modules['file']) ? ['// HOLDS FILE: '] : [], ...isset($modules['lines']) ? ['// HOLDS LINES: '] : [], ...isset($modules['processes']) ? ['// HOLDS PROCESSES: '] : []] : []];
     }
 
     /**
@@ -299,11 +307,18 @@ final class Library
      * @param list<string> $marks What follows one of these in a line is only for a program that runs tests, that reads lines, that asks when a request came in or what a mistake was, that answers with files or that has work that runs at once. In any other it is a comment.
      * @return list<Node>
      */
-    private static function statements(string $module, array $marks): array
+    private static function statements(string $module, array $marks, ?Target $target = null): array
     {
-        return self::$statements[$module . implode($marks)] ??= (static function () use ($module, $marks): array {
+        return self::$statements[$module . implode($marks) . ':' . ($target?->value ?? '')] ??= (static function () use ($module, $marks, $target): array {
             $file = "{$module}.pep";
             $source = self::source($module);
+            if ($target !== null) {
+                $source = str_replace(
+                    ['PROGRAM_END', 'SCRATCH_END', 'PROGRAM', 'SCRATCH', 'ARENA_SIZE'],
+                    [(string) $target->runtimeConstants()['PROGRAM_END'], (string) $target->runtimeConstants()['SCRATCH_END'], (string) $target->runtimeConstants()['PROGRAM'], (string) $target->runtimeConstants()['SCRATCH'], (string) $target->runtimeConstants()['ARENA_SIZE']],
+                    $source
+                );
+            }
             $lexer = new Lexer(str_replace($marks, "\n", $source), true, $file);
             $parser = new Parser($lexer->tokens());
             $statements = $parser->script()->statements;

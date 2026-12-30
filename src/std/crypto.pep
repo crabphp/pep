@@ -30,7 +30,7 @@ fn crypto.random(first: int, last: int): int {
     if first <= 0 && last >= first + 9223372036854775807 {
         // More than half of all numbers, which `count` below cannot hold: any 64 bits, until they are one of them.
         while true {
-            let number = @load(@crypto_bytes(8))
+            let number = @crypto_word()
             if number >= first && number <= last { return number }
         }
     }
@@ -38,7 +38,7 @@ fn crypto.random(first: int, last: int): int {
     // Those at the end that do not fill a whole round would make some numbers come more often.
     let limit = 9223372036854775807 / count * count
     while true {
-        let number = @shift_right(@load(@crypto_bytes(8)), 1)
+        let number = @shift_right(@crypto_word(), 1)
         if number < limit { return first + number % count }
     }
 }
@@ -77,6 +77,14 @@ fn crypto.same(a: string, b: string): bool {
     let mut difference = 0
     for i in 0..a.len { difference = @or(difference, @xor(@load_byte(@word(a) + 16 + i), @load_byte(@word(b) + 16 + i))) }
     difference == 0
+}
+
+// 64 bits of them, and their place given back.
+fn @crypto_word(): int {
+    let mark = @get(0)
+    let word = @load(@crypto_bytes(8))
+    @set(0, mark)
+    word
 }
 
 fn @crypto_bytes(count: int): int {

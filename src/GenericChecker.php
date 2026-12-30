@@ -8,9 +8,12 @@ use Pep\Ast\AssertFails;
 use Pep\Ast\Block;
 use Pep\Ast\Call;
 use Pep\Ast\CallValue;
+use Pep\Ast\Decimal;
 use Pep\Ast\EnumDeclaration;
 use Pep\Ast\Expression;
 use Pep\Ast\FunctionDeclaration;
+use Pep\Ast\FunctionOf;
+use Pep\Ast\Integer;
 use Pep\Ast\MethodCall;
 use Pep\Ast\Name;
 use Pep\Ast\Node;
@@ -382,10 +385,21 @@ final class GenericChecker extends Checker
             return parent::call($node, $isHandled, $expected);
         }
         $name = $node->function;
+        $count = count($node->arguments);
+        if ($name === 'async.wait' && $count !== 1) {
+            // With seconds it gives a `T?`, so that is a function of its own.
+            if ($count !== 2) {
+                throw new Problem($node->position, "`async.wait` takes 1 or 2 values, and got {$count}.", 'async.wait(task) or async.wait(task, 5) ?? ...');
+            }
+            $name = '@async_wait_within';
+        }
+        if ($name === 'async.attempt' && $count === 2 && ($node->arguments[1] instanceof FunctionOf || $node->arguments[0] instanceof Integer || $node->arguments[0] instanceof Decimal)) {
+            throw new Problem($node->position, 'The work of `async.attempt` comes first, and then the seconds that it can take.', 'async.attempt(fn() { ... }, ' . Habits::text($node->arguments[0]) . ')');
+        }
         $this->refuseBroken($name, $node->position);
         $open = $this->with($this->generics->parametersOf($name), fn(): Signature => $this->signatureOf($this->generics->functions()[$name]));
         $this->needCount($open, $node);
-        $given = array_map(static fn(Expression $argument, Type $type): array => [$argument, $type, "`{$name}`"], $node->arguments, array_slice($open->parameters, 0, count($node->arguments)));
+        $given = array_map(static fn(Expression $argument, Type $type): array => [$argument, $type, "`{$node->function}`"], $node->arguments, array_slice($open->parameters, 0, count($node->arguments)));
         if (in_array($name, ['async.start', 'async.map', 'async.attempt', 'mysql.transaction'], true)) {
             $this->pieces[] = $node->arguments[$name === 'async.map' ? 1 : 0];
         }

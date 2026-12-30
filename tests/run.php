@@ -33,6 +33,10 @@ foreach ($running as [$part, $output, $process]) {
     proc_close($process);
     rewind($output);
     $text = rtrim((string) stream_get_contents($output));
+    if (str_starts_with($text, 'SKIPPED ')) {
+        echo "{$text}\n";
+        continue;
+    }
     if (preg_match('/(?:^|\n)(\d+) of (\d+)$/', $text, $found) !== 1) {
         // It broke off, so nobody knows what it did not get to.
         echo "{$part} did not get to its end:\n{$text}\n";

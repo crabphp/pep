@@ -640,7 +640,11 @@ fn @tls_later(c: int, from: int): bool {
             if size != 1 || isAsked > 1 || @load(c + 144) != @load(c + 152) { return @tls_stops(c, 50, @tls_rules()) }
             @tls_renew(c, 0)
             if isAsked == 1 {
-                if !@tls_record(c, 22, 771, @from_hex(@word("1800000100")) + 16, 5) { return false }
+                if !@tls_record(c, 22, 771, @from_hex(@word("1800000100")) + 16, 5) {
+                    // Nothing can come after a half of it.
+                    @store(c + 232, -1)
+                    return false
+                }
                 @tls_renew(c, 24)
             }
         } else if kind != 4 {

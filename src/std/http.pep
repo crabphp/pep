@@ -83,7 +83,7 @@ fn http.makeHead(headers: map<string, string>): string {
 }
 
 // Who sent the request that is being answered. Outside of a server, as in a test, it is this machine with the port 0.
-fn http.client(): http.Client { // TEST: if @get(29) != 0 && @load(@get(29)) == 1 { return http.Client { address: @value(@copied_text(@get(29) + 24, @load(@get(29) + 16))), port: @load(@get(29) + 8) } } // ASYNC: if @get(21) == 1 { return http.Client {} }
+fn http.client(): http.Client { // TEST: if @get(29) != 0 && @load_shared(@get(29)) == 1 { return http.Client { address: @value(@copied_text(@get(29) + 24, @load(@get(29) + 16))), port: @load(@get(29) + 8) } } // ASYNC: if @get(21) == 1 { return http.Client {} }
     let mut task = @get(46)
     if task == @get(45) { return http.Client {} } // ASYNC: if @async_is_in_request() { task = @async_request() }
     // When the client has left, its connection may be that of somebody else by now.
@@ -683,7 +683,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
         @flush()
         if @load(s + 128) != 0 { @http_write_log(s) }
         // At most a second, and not at all when a task only let others go first.
-        let time = if @get(57) != 0 || @load(s + 184) != 0 { 0 } else if @load(s + 168) != 0 { 1 } else if @load(s + 96) == 1 { if @load(s + 488) != 0 { 5 } else { 100 } } else { 1000 }
+        let mut time = if @get(57) != 0 || @load(s + 184) != 0 { 0 } else if @load(s + 168) != 0 { 1 } else if @load(s + 96) == 1 { if @load(s + 488) != 0 { 5 } else { 100 } } else { 1000 } // ASYNC: time = @limit_wait(time)
         let count = @syscall(232, epoll, @load(s + 24), 256, time, 0, 0)
         @http_tick(s)
         @store(s + 376, 0)
@@ -717,6 +717,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
             next = @load(task + 128)
             @http_resume(s, task, 1)
         }
+        // ASYNC: if @limit_is_due() { @http_limits(s) }
         if @load(s + 184) != 0 { @http_rest_task(s) }
         if @load(s + 96) == 1 && @http_is_over(s) { // BODIES: @bodies_stop(s)
             if @load(s + 128) != 0 { @http_write_log(s) }
@@ -732,6 +733,15 @@ fn @http_events(s: int, what: int, socket: int, events: int) {
     @store(memory, events)
     @store(memory + 4, socket)
     @syscall(233, @load(s), what, socket, memory, 0, 0)
+}
+
+// Tasks whose wait is over: see @limit_arm.
+fn @http_limits(s: int) {
+    // ASYNC: let mut i = @limit_next(0)
+    // ASYNC: while i >= 0 {
+    // ASYNC: @http_resume(s, @load(@get(42) + i * 8), 0)
+    // ASYNC: i = @limit_next(i + 1)
+    // ASYNC: }
 }
 
 fn @http_accepting(s: int, on: int) {
@@ -1687,8 +1697,8 @@ fn @http_answer(s: int) {
     @set(60, 0)
     // STREAM: let isStream = address != 0 && !isHead && @stream_is_wanted(@value(address))
     // What the handler still writes to may be for the function of its stream.
-    // STREAM WRITING: @store(task + 504, if isStream { 1 } else { 0 })
-    @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 } // STREAM WRITING: @store(task + 504, 0) // STREAM: if address != 0 && isStream { // STREAM: let sent = @stream_answer(s, @value(address)) // STREAM: if sent >= 0 { // STREAM: if @load(s + 120) != 0 { @stream_log(s, @value(address), request, sent, started) } // ENDED: if @load(task + 248) != 0 { @ended_tell(s, @ended_of(@value(address)), @load(task + 456), @load(@load(task + 248) + 48)) } // STREAM: if @load(s + 2328) != 0 { @stream_ended(s, @value(address)) } // STREAM: return // STREAM: } // STREAM: address = 0 // STREAM: }
+    // STREAM WRITING: @store(task + 504, if isStream { 1 } else { 0 }) // STREAM PROCESSES: @store(task + 504, if isStream { 1 } else { 0 })
+    @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 } // HOLDS PROCESSES: @processes_over(task) // STREAM PROCESSES: @store(task + 504, 0) // STREAM WRITING: @store(task + 504, 0) // STREAM: if address != 0 && isStream { // STREAM: let sent = @stream_answer(s, @value(address)) // STREAM: if sent >= 0 { // STREAM: if @load(s + 120) != 0 { @stream_log(s, @value(address), request, sent, started) } // ENDED: if @load(task + 248) != 0 { @ended_tell(s, @ended_of(@value(address)), @load(task + 456), @load(@load(task + 248) + 48)) } // STREAM: if @load(s + 2328) != 0 { @stream_ended(s, @value(address)) } // STREAM: return // STREAM: } // STREAM: address = 0 // STREAM: }
     // What the client gets when something went wrong: 503 when that was only that the database is not there or too busy. See mysql.pep.
     let mut status = 500
     if address == 0 || !@http_can_send(s, @value(address)) {
@@ -1696,7 +1706,7 @@ fn @http_answer(s: int) {
         // HOLDS: @http_held_over(task, false)
         // MYSQL: if address == 0 && @load(task + 160) == 1 { status = 503 }
         address = @http_ask_program(s, status)
-        @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 }
+        @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 } // HOLDS PROCESSES: @processes_over(task)
     }
     // Nothing waits any more. From here on the answer is in a place that all requests share.
     @store(s + 240, @load(task + 144))
@@ -1819,7 +1829,7 @@ fn @http_answer_refused(s: int, status: int, isTask: bool) {
         // MISTAKE: @store(task + 416, 0)
         address = @http_ask_program(s, status)
     }
-    if isTask { @task_settle() } // ASYNC: if isTask && !@async_settle(address != 0) { address = 0 }
+    if isTask { @task_settle() } // ASYNC: if isTask && !@async_settle(address != 0) { address = 0 } // HOLDS PROCESSES: if isTask { @processes_over(task) }
     @store(s + 240, 0)
     @store(s + 256, 1)
     let before = @load(s + 48)

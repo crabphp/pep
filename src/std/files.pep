@@ -150,14 +150,16 @@ fn @http_open(folder: string, path: int): int {
 // link is read and its parts are walked in the same way; `..` goes back to a folder that was opened on the way, and
 // above the start there is none. Linux x86-64: openat is 257 and readlinkat 267.
 fn @http_walk(start: int, path: int): int {
-    // The folders on the way, the start first. Nobody has deeper ones.
-    let folders = @scratch(64 * 8)
+    // The folders on the way, the start first: a path of less than 4096 bytes has at most 2047 of them.
+    let folders = @scratch(2048 * 8)
     let mut depth = 0
     let mut current = start
     // What is still to walk. A link puts its parts in front.
     let mut rest = @scratch(8192)
     let mut other = @scratch(8192)
-    let length = @find_byte(path, 0, 8000)
+    // As Linux does with a path that long (ENAMETOOLONG): none of it is walked.
+    let length = @find_byte(path, 0, 4096)
+    if length == 4096 { return -36 }
     @copy(rest, path, length)
     @store_byte(rest + length, 0)
     let name = @scratch(256)
@@ -218,7 +220,7 @@ fn @http_walk(start: int, path: int): int {
             } else if opened < 0 || (isLast && size == after - at) {
                 file = opened
                 isOver = true
-            } else if depth == 64 {
+            } else if depth == 2047 {
                 @call(3, opened, 0, 0)
                 file = -36
                 isOver = true
