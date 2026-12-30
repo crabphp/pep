@@ -2971,7 +2971,7 @@ Write: fn(string): (fn(int): int fails Lost)
 # Running programs and the script.
 let a = program.exec("ls")
 ----
-1:9 There is no such thing in `program`. It has `args`, `env`, `processId`, `input`, `warn`, `exit`, `wrongUse`, `line`, `Result`, `Problem`, `run`, `Options`, `options`, `readOptions` and `stopping`.
+1:9 There is no such thing in `program`. It has `args`, `env`, `processId`, `input`, `warn`, `exit`, `wrongUse`, `line`, `Result`, `Problem`, `run`, `Process`, `start`, `nextLine`, `output`, `errors`, `signal`, `wait`, `stop`, `kill`, `Options`, `options`, `readOptions` and `stopping`.
 ====
 let a = program.run("ls")
 print(a.output)
@@ -3204,6 +3204,18 @@ test "a" { test.run([], "", [], "no-such-script.pep") }
 test "a" { test.start(["--queues=mail"]) }
 ----
 1:23 `test.start` needs a `string`, and this is a `list<string>`.
+====
+let a = program.Process { id: 1, command: "sh", number: 4097 }
+let b = program.start("sh")?
+let c = program.Process { ...b, id: 1 }
+print(json.write(b))
+program.wait(b)
+----
+1:9 Only `program.start` makes a `program.Process`.
+Write: program.start("sort", ["-r"])?
+3:33 Only the library sets `id` of `program.Process`, and the running program trusts what is in it.
+5:1 `program.wait` can fail with `program.Problem`. Pass that on with `?`, or handle it with `catch`.
+Write: program.wait(...)?
 ====
 # Who is not told, and wants to be.
 fn wrong(status: int, reason: string, mistake: http.Mistake): http.Response { http.text(reason) }

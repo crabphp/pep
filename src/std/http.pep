@@ -1687,8 +1687,8 @@ fn @http_answer(s: int) {
     @set(60, 0)
     // STREAM: let isStream = address != 0 && !isHead && @stream_is_wanted(@value(address))
     // What the handler still writes to may be for the function of its stream.
-    // STREAM WRITING: @store(task + 504, if isStream { 1 } else { 0 })
-    @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 } // STREAM WRITING: @store(task + 504, 0) // STREAM: if address != 0 && isStream { // STREAM: let sent = @stream_answer(s, @value(address)) // STREAM: if sent >= 0 { // STREAM: if @load(s + 120) != 0 { @stream_log(s, @value(address), request, sent, started) } // ENDED: if @load(task + 248) != 0 { @ended_tell(s, @ended_of(@value(address)), @load(task + 456), @load(@load(task + 248) + 48)) } // STREAM: if @load(s + 2328) != 0 { @stream_ended(s, @value(address)) } // STREAM: return // STREAM: } // STREAM: address = 0 // STREAM: }
+    // STREAM WRITING: @store(task + 504, if isStream { 1 } else { 0 }) // STREAM PROCESSES: @store(task + 504, if isStream { 1 } else { 0 })
+    @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 } // HOLDS PROCESSES: @processes_over(task) // STREAM PROCESSES: @store(task + 504, 0) // STREAM WRITING: @store(task + 504, 0) // STREAM: if address != 0 && isStream { // STREAM: let sent = @stream_answer(s, @value(address)) // STREAM: if sent >= 0 { // STREAM: if @load(s + 120) != 0 { @stream_log(s, @value(address), request, sent, started) } // ENDED: if @load(task + 248) != 0 { @ended_tell(s, @ended_of(@value(address)), @load(task + 456), @load(@load(task + 248) + 48)) } // STREAM: if @load(s + 2328) != 0 { @stream_ended(s, @value(address)) } // STREAM: return // STREAM: } // STREAM: address = 0 // STREAM: }
     // What the client gets when something went wrong: 503 when that was only that the database is not there or too busy. See mysql.pep.
     let mut status = 500
     if address == 0 || !@http_can_send(s, @value(address)) {
@@ -1696,7 +1696,7 @@ fn @http_answer(s: int) {
         // HOLDS: @http_held_over(task, false)
         // MYSQL: if address == 0 && @load(task + 160) == 1 { status = 503 }
         address = @http_ask_program(s, status)
-        @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 }
+        @task_settle() // ASYNC: if !@async_settle(address != 0) { address = 0 } // HOLDS PROCESSES: @processes_over(task)
     }
     // Nothing waits any more. From here on the answer is in a place that all requests share.
     @store(s + 240, @load(task + 144))
@@ -1819,7 +1819,7 @@ fn @http_answer_refused(s: int, status: int, isTask: bool) {
         // MISTAKE: @store(task + 416, 0)
         address = @http_ask_program(s, status)
     }
-    if isTask { @task_settle() } // ASYNC: if isTask && !@async_settle(address != 0) { address = 0 }
+    if isTask { @task_settle() } // ASYNC: if isTask && !@async_settle(address != 0) { address = 0 } // HOLDS PROCESSES: if isTask { @processes_over(task) }
     @store(s + 240, 0)
     @store(s + 256, 1)
     let before = @load(s + 48)

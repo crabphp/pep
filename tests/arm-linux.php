@@ -9,6 +9,7 @@ require dirname(__DIR__) . '/src/autoload.php';
 
 $files = [dirname(__DIR__) . '/src/runtime.pep', ...glob(dirname(__DIR__) . '/src/std/*.pep') ?: []];
 $missing = [];
+$expected = [];
 foreach ($files as $file) {
     $lines = file($file, FILE_IGNORE_NEW_LINES) ?: [];
     foreach ($lines as $line => $text) {
@@ -17,7 +18,9 @@ foreach ($files as $file) {
         }
         foreach ($calls as $call) {
             $number = (int) $call[2];
-            if (!Pep\Arm64\Linux::known($number)) {
+            if (in_array($number, Pep\Arm64\Linux::MISSING[basename($file)] ?? [], true)) {
+                $expected[basename($file)][$number] = true;
+            } elseif (!Pep\Arm64\Linux::known($number)) {
                 $missing[] = sprintf('%s:%d @%s(%d)', $file, $line + 1, $call[1], $number);
             }
         }
@@ -39,4 +42,13 @@ if ($missing !== []) {
     fwrite(STDERR, "ARM64 fast-path names missing\n" . implode("\n", $missing) . "\n");
     exit(1);
 }
-echo count($files) . " source files checked, all literal ARM64 Linux calls translated\n";
+foreach (Pep\Arm64\Linux::MISSING as $file => $numbers) {
+    $seen = array_keys($expected[$file] ?? []);
+    sort($seen);
+    if ($seen !== $numbers || array_filter($numbers, Pep\Arm64\Linux::known(...)) !== []) {
+        fwrite(STDERR, "Arm64\\Linux::MISSING is not what {$file} calls: " . implode(', ', $seen) . "\n");
+        exit(1);
+    }
+    echo "{$file} is not for ARM yet, for want of the calls " . implode(', ', $numbers) . "\n";
+}
+echo count($files) . " source files checked, all other literal ARM64 Linux calls translated\n";

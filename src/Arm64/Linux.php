@@ -22,6 +22,9 @@ final class Linux
 
     private const array ADAPTED = [2, 4, 5, 6, 7, 9, 21, 22, 28, 33, 37, 57, 82, 83, 84, 87, 89, 90, 232, 233, 257];
 
+    /** Calls of a file of src/std that have no translation yet. What needs them is refused for ARM: see Compiler. */
+    public const array MISSING = ['processes.pep' => [128, 424, 436]];
+
     public static function known(int $number): bool
     {
         return isset(self::DIRECT[$number]) || in_array($number, self::ADAPTED, true);

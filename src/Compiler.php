@@ -138,6 +138,10 @@ final class Compiler
      */
     private function checked(Ast\Block $script, array $tokens): array
     {
+        $missing = ($this->target ?? Target::chosen()) === Target::Arm64 ? Library::firstWithoutArm($tokens) : null;
+        if ($missing !== null) {
+            return [null, [new Problem($missing->position, "`{$missing->text}` works only on x86-64 so far, and this program is for ARM. `program.run`, which waits for the other program, works on both.")]];
+        }
         $library = Library::load($tokens, $this->tests, $this->isBeside, $this->isTested);
         $isGeneric = array_any([...$script->statements, ...$library], static fn(Ast\Node $node): bool => ($node->types ?? []) !== []);
         $checker = new ($isGeneric ? GenericChecker::class : Checker::class)($library === [] ? [] : Runtime::signatures(), $this->program);

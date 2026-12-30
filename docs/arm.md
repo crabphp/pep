@@ -141,6 +141,15 @@ main suite was also attempted locally with seed 21909, but its random-memory
 workers exceeded the 580 second limit under the overloaded host. The targeted
 ARM-portable parts above completed independently.
 
+## Not there yet
+
+`program.start` and what belongs to it (`src/std/processes.pep`) is refused for
+ARM with a message. Its calls 128 (`rt_sigtimedwait`), 424
+(`pidfd_send_signal`) and 436 (`close_range`) have no translation, listed in
+`Linux::MISSING`. Translating those is not enough. `@process_guarding` unmaps
+everything that the guard does not need in steps of 4 KiB and up to 2^47, so
+it needs the page size of the kernel and the end of its address space.
+
 ## Review guide
 
 Review the IR-to-target boundary in `src/Target.php`, then the AArch64

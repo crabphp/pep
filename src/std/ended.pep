@@ -172,7 +172,7 @@ fn @ended_tell(s: int, id: int, end: int, taken: int) {
         @store(told + 16, one)
         let mut isDone = @guarded(@code(@ended_call), told) == 1
         @set(60, 0)
-        @task_settle() // ASYNC: if !@async_settle(isDone) { isDone = false }
+        @task_settle() // ASYNC: if !@async_settle(isDone) { isDone = false } // HOLDS PROCESSES: @processes_over(task)
         // HOLDS: if !isDone { @http_drop_moment(task) }
         if !isDone { isRight = false }
         @set(0, mark)

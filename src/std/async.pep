@@ -446,7 +446,7 @@ fn @async_let_go(place: int) {
 // At the end of an async.attempt. After a mistake they are closed. Else they are open for whoever goes on, and belong to the one around it.
 fn @async_give_back(attempt: int, isRight: bool) {
     // ATTEMPT FILE: @file_give_back(attempt, isRight)
-    // ATTEMPT LINES: @lines_give_back(attempt, isRight) // ATTEMPT OPEN: @opens_give_back(attempt, isRight)
+    // ATTEMPT LINES: @lines_give_back(attempt, isRight) // ATTEMPT OPEN: @opens_give_back(attempt, isRight) // ATTEMPT PROCESSES: @processes_give_back(attempt, isRight)
 }
 
 // From one async.attempt to the one around it, if there is one.
@@ -578,7 +578,7 @@ fn @async_goes_on(task: int): bool {
 fn @async_exit(status: int) {
     let task = @get(46)
     if task == 17592186044416 && @get(21) == 1 {
-        @flush() // WRITES: @writes_end() // JOIN: @shared_part_with()
+        @flush() // WRITES: @writes_end() // PROCESSES: @processes_end() // JOIN: @shared_part_with()
         @call(231, status, 0, 0)
     }
     if @get(21) == 1 { @async_stop(@word("`program.exit` inside a piece of work would end the others in the middle. Give back what is wrong, and call it in the script.")) }
@@ -612,7 +612,7 @@ fn @async_open() {
     @set(45, loop)
     @set(21, 1)
     // STOPPING: @watch(@get(24))
-    // ASYNC MYSQL: @mysql_watch() // ASYNC OPEN: @opens_watch() // ASYNC WAIT: @shared_watch()
+    // ASYNC MYSQL: @mysql_watch() // ASYNC OPEN: @opens_watch() // ASYNC PROCESSES: @processes_watch() // ASYNC WAIT: @shared_watch()
 }
 
 // The connections to the database that the script has already: see mysql.pep. From now on the loop says when something has come.
