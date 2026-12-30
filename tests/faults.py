@@ -234,7 +234,8 @@ def served(exe, fail):
         signal.signal(signal.SIGALRM, previous)
         for pid in list(pids):
             os.kill(pid, signal.SIGKILL)
-    client.join(10)
+    # To its end, which its own time limits bring: no thread may be left when the next server is forked.
+    client.join()
     return got[0], count
 
 def streams():
