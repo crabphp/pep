@@ -12,8 +12,7 @@ use Pep\Memory;
 use Pep\Optimize;
 use Pep\Parser;
 use Pep\Runtime;
-use Pep\X86\Elf;
-use Pep\X86\Generator;
+use Pep\Target;
 
 // PHP's usual 128 MB is meant for web requests, and too little to compile a large file.
 ini_set('memory_limit', '1G');
@@ -76,8 +75,35 @@ function files(array $files): string
     return $folder;
 }
 
+function measuringGuest(): bool
+{
+    return Target::chosen() === Target::Arm64 && Target::host() !== Target::Arm64;
+}
+
+/** Linux charges the emulator's code, heap and translation cache to VmHWM.
+ * Sample the actual mappings of the guest executable, stack and two arenas
+ * instead. Use this only for the single-task tests with a small RSS budget. */
+function guestResident(int $pid): int
+{
+    $rss = 0;
+    $guest = false;
+    $started = false;
+    foreach (@file("/proc/$pid/smaps") ?: [] as $line) {
+        if (preg_match('/^([0-9a-f]+)-/', $line, $m)) {
+            $address = hexdec($m[1]);
+            $guest = ($address >= 0x400000 && $address < Pep\Layout::STACK_TOP)
+                || ($address >= 1 << 44 && $address < (1 << 44) + (1 << 36))
+                || ($address >= 1 << 45 && $address < (1 << 45) + (1 << 36));
+            $started = $started || $address === 1 << 45;
+        } elseif ($guest && str_starts_with($line, 'Rss:')) {
+            $rss += (int) substr($line, 4);
+        }
+    }
+    return $started ? $rss : 0;
+}
+
 /** @param list<string>|string $command @return array{string, string, int} */
-function execute(array|string $command, ?string $input = null): array
+function execute(array|string $command, ?string $input = null, ?int &$guest = null): array
 {
     global $directory;
     if ($input !== null) {
@@ -86,6 +112,20 @@ function execute(array|string $command, ?string $input = null): array
     // Standard error goes to a file: a program that writes more there than a pipe holds would wait for a reader, who waits for the end of
     // its standard output. A pipe holds 64 KB, but only 4 KB while this user has many of them, as in a full run.
     $process = proc_open($command, ($input === null ? [] : [['file', "{$directory}/input", 'r']]) + [1 => ['pipe', 'w'], 2 => ['file', "{$directory}.errors", 'w']], $pipes);
+    if ($guest !== null && measuringGuest()) {
+        // These programs write only a few lines. Sample until the process exits.
+        $pid = proc_get_status($process)['pid'];
+        while (proc_get_status($process)['running']) {
+            $child = $command[0] === 'timeout' ? (int) @file_get_contents("/proc/$pid/task/$pid/children") : $pid;
+            if ($child > 0) {
+                $guest = max($guest, guestResident($child));
+            }
+            usleep(500);
+        }
+        if ($guest === 0) {
+            throw new RuntimeException('Could not sample the guest mappings in /proc. Run this check on ARM.');
+        }
+    }
     $output = stream_get_contents($pipes[1]);
     $status = proc_close($process);
     $errors = (string) file_get_contents("{$directory}.errors");
@@ -135,7 +175,7 @@ function fromDifference(mixed $a, mixed $b): array
 }
 
 /** @return array{string, string, int} */
-function program(string $source, string $file = 'test.pep'): array
+function program(string $source, string $file = 'test.pep', ?int &$guest = null): array
 {
     global $directory;
     $program = (new Compiler($source, $file))->compile();
@@ -145,7 +185,7 @@ function program(string $source, string $file = 'test.pep'): array
     file_put_contents("{$directory}/program", $program);
     chmod("{$directory}/program", 0o700);
 
-    return execute(['timeout', '10', "{$directory}/program"]);
+    return execute(['timeout', '10', "{$directory}/program"], guest: $guest);
 }
 
 // Memory. Each program runs in every mode, and must print the same: as users get it, with every copy
@@ -213,7 +253,7 @@ function raw(string $source, array $parts = [], ?string $input = null): array
     if ($optimize) {
         Optimize::all($routines);
     }
-    file_put_contents("{$directory}/program", Elf::build((new Generator('raw.pep'))->generate($routines)));
+    file_put_contents("{$directory}/program", Target::chosen()->image($routines, 'raw.pep'));
     chmod("{$directory}/program", 0o700);
 
     return execute(['timeout', '60', "{$directory}/program"], $input);

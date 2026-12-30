@@ -2599,6 +2599,8 @@ shared.add("orders", 1, 86400)
 
 Build the program with `pep build shop.pep`, and run the file that comes out. It needs nothing else on the server.
 
+By default `pep build` chooses the CPU running the compiler. Use `pep build --target arm64 shop.pep` for Linux on AArch64 or `pep build --target x86-64 shop.pep` for Linux on x86-64. To run or test a foreign program, set `PEP_TARGET` to the target name and `PEP_EMULATOR` to the full path of the emulator.
+
 **Stopping.** After a TERM signal or Ctrl+C the server takes no new connections. Those that Linux already has for it are still served, and requests that have started are finished: also one that waits in `time.sleep`, for the database or for the rest of its body, and one whose client has left. An idle connection is closed, never in the middle of an answer. This takes from 0.2 to about 0.7 seconds, and as long as the requests need, but no longer than the `stopLimit` of the [settings](#settings), 30 seconds. What is not finished then is broken off. A second signal ends the server at once. Then the script goes on after `http.serve`.
 
 **A new version.** Put the new file in the place of the old one, and send the USR2 signal to the server:

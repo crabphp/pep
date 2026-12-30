@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Pep\X86;
 
+use Pep\Layout;
+
 use Pep\Comparison;
 use Pep\Ir\AddressOf;
 use Pep\Ir\Block;

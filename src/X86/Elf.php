@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Pep\X86;
 
+use Pep\Layout;
+
 /**
  * A program file for Linux: code that cannot be written, data that can only be
  * read, and memory that cannot be run.
