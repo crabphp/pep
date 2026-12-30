@@ -604,6 +604,43 @@ serve('a flood', static function ($socket): void {
     while (@fwrite($socket, str_repeat("\x14\3\3\0\1\1", 1000)) !== false) {
     }
 });
+// What comes after the handshake goes on in small parts, so each record is cut in the middle: see tests/client-limits.php.
+foreach (['new keys', 'new keys for both', 'filling and nothing'] as $how) {
+    // Up to the end of the connection the head is so short that the keys change in the middle of the body.
+    $target = serve("for parts: {$how}", static fn($socket) => (new TlsServer($socket, $bytes, $key, $how))->run($untilEnd));
+    serve("in parts: {$how}", static function ($socket) use ($target, $how): void {
+        $server = stream_socket_client("tcp://127.0.0.1:{$target}");
+        stream_set_blocking($server, false);
+        stream_set_blocking($socket, false);
+        $asked = 0;
+        $waiting = '';
+        while (true) {
+            $read = [$socket, $server];
+            $write = $except = null;
+            stream_select($read, $write, $except, 0, 2000);
+            foreach ($read as $from) {
+                $text = (string) fread($from, 65536);
+                if ($text === '') {
+                    if ($from === $socket) {
+                        return;
+                    }
+                    continue;
+                }
+                if ($from === $socket) {
+                    $asked++;
+                    fwrite($server, $text);
+                } else {
+                    $waiting .= $text;
+                }
+            }
+            // The first is the hello, the second the end of the handshake, with the request behind it.
+            $part = $asked < 2 ? $waiting : substr($waiting, 0, $how === 'filling and nothing' ? 1999 : 13);
+            $waiting = substr($waiting, strlen($part));
+            @fwrite($socket, $part);
+            $asked < 2 || usleep(4000);
+        }
+    });
+}
 serve('tls slow', static function ($socket) use ($right, $leaf, $tls): void {
     usleep(300_000);
     $tls($right, $leaf[1])($socket);
@@ -844,6 +881,7 @@ same('most damage is noticed', true, $whole < count($damages) / 4 ?: $whole);
 
 require __DIR__ . '/client-forms.php';
 require __DIR__ . '/client-more.php';
+require __DIR__ . '/client-limits.php';
 
 same('what the servers have to say', '', (string) @file_get_contents("{$directory}/problems"));
 echo $failed === 0 ? "{$checks} checks passed" : "{$failed} of {$checks} checks failed", " (seed {$seed})\n";

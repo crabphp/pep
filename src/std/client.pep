@@ -262,7 +262,8 @@ fn @client_clock(): int {
 fn @client_pause(seconds: int) {
     if seconds == 0 { return }
     if @get(46) != @get(45) { // ASYNC: @limit_arm(@limit_first(@limit_clock() + seconds * 1000))
-        @task_wait(seconds) // ATTEMPT: @limit_look()
+        // When that was the end of an async.attempt, the next try finds no time left and says so.
+        @task_wait(seconds)
         return
     }
     let time = @scratch(16)
