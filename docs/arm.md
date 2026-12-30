@@ -177,8 +177,14 @@ Burrow built for AArch64 and its `check`, `data`, `people`, `running` and
 counting, webhooks, agents and killed-server checks. Its `own` subtest could
 not create a commit because the temporary Git repository contained no files.
 
-The v0.20.0 SQLite package's complete check reached `findings2` and failed at
+The v0.21.0 SQLite package's complete check reached `findings2` and failed at
 the permission-recovery write with `attempt to write a readonly database`.
 Its dedicated 50-SIGKILL WAL test passed on Ampere, retaining every committed
 acknowledgment and leaving an intact database. This read-only reopening case
 still needs a native ARM fix before the package can be called complete.
+
+The Linux review fixes are in commits `2b09221` and `3e9eb94`. On the ARM
+server, a unit with `RestrictSUIDSGID=yes` ran `tests/faults.py` to completion,
+including all 26 `walked` cases with `openat2` refused. The static walker found
+the same files through the openat/readlinkat fallback, and no fault position
+failed. The local x86 comparison remains 31 identical images.
