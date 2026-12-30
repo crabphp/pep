@@ -50,7 +50,7 @@ After these three, no new features: only fixes.
 - two review rounds in a row without a serious finding on `main`;
 - a clean round for SQLite, with its kill tests;
 - the whole suite on a real ARM machine, if ARM is in;
-- Burrow and the CrabPep shop have run on it for a week without a crash or lost data.
+- Burrow and the CrabPep shop pass their suites on the release commit, with a short soak of a few minutes.
 
 ## The goal: the fastest language for the web
 

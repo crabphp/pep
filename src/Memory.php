@@ -436,7 +436,8 @@ final class Memory
                 $unused[$mark] = true;
             }
         }
-        if ($this->routine->mark !== null && (!$this->usesScratch($this->routine->blocks) || !$this->isRead($this->routine->mark))) {
+        // A function of the library may call `@` ones that take scratch memory, which no step here shows: its mark stays.
+        if ($this->routine->mark !== null && !$this->routine->isRaw && (!$this->usesScratch($this->routine->blocks) || !$this->isRead($this->routine->mark))) {
             $unused[$this->routine->mark] = true;
         }
         foreach ($this->routine->blocks as $block) {

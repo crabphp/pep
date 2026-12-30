@@ -135,8 +135,21 @@ def others():
                          'site/chain': 'in', 'site/gone': 'nothing', 'site/deep/twice': 'er/far'}.items():
         os.symlink(target, link)
     os.mkfifo('site/pipe')
+    # Round 23: 66 folders deep, which is a usual path for Linux, and a file at byte 8000 of a path, which is too long a
+    # one for it: cut there, the walk found the file and gave it as what the end of the whole path said it was.
+    os.makedirs('site/' + 'x/' * 66)
+    Path('site/' + 'x/' * 66 + 'ok.txt').write_text('ok')
+    long = ('p' * 249 + '/') * 31
+    here = os.getcwd()
+    os.chdir('site')
+    for _ in range(31):
+        os.mkdir('p' * 249)
+        os.chdir('p' * 249)
+    Path('q' * 246 + '.txt').write_text('q')
+    os.chdir(here)
     paths = ['/a.txt', '/deep/b.txt', '/deep/er/c.txt', '/deep/', '/deep', '/in', '/folder/b.txt', '/folder/er/c.txt', '/folder/', '/deep/up', '/deep/er/far', '/out', '/outfolder/secret.txt',
-             '/root', '/deep/back', '/loop', '/one', '/chain', '/gone', '/deep/twice', '/pipe', '/a.txt/x', '/none', '/' + 'n' * 255, '/' + 'n' * 256, '/' + 'd/' * 70 + 'x']
+             '/root', '/deep/back', '/loop', '/one', '/chain', '/gone', '/deep/twice', '/pipe', '/a.txt/x', '/none', '/' + 'n' * 255, '/' + 'n' * 256, '/' + 'd/' * 70 + 'x',
+             '/' + 'x/' * 66 + 'ok.txt', '/' + long + 'q' * 246 + '.txt', '/' + long + 'q' * 246 + '.txt/evil.html', '/' + ('p' * 249 + '/') * 16 + 'none']
     static = 'for path in ' + json.dumps(paths) + ' {\n    let answer = http.static(http.Request { path: path }, "site")\n    print(if let found = answer { "{found.status} {found.headers.len}" } else { "none" })\n}\nprint((file.list("/proc/self/fd") catch { _ -> [] }).len)'
     for name, (source, number, error, never) in {
         # Linux has no memory, for each time the program asks for some.

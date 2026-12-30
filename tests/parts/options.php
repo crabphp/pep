@@ -47,7 +47,8 @@ foreach ([
     ['["--top", "4", "--top", ""]', [], [], false, ['--top needs a whole number, and got "".']],
     ['["--top", "4", "--top"]', [], [], false, ['--top needs a value.']],
     ['["--help=yes"]', [], [], false, ['--help takes no value.']],
-    ['["--done=yes", "--no-top"]', ['done' => true], [], false, ['--done takes no value.', 'There is no --no-top.']],
+    ['["--done", "--done=no"]', [], [], false, ['--done takes no value.']],
+    ['["--done=yes", "--no-top"]', [], [], false, ['--done takes no value.', 'There is no --no-top.']],
     ['["--colour", "--tga", "--dryrun", "--whe", "-t", "--Done", "-n5", "--x", "---"]', [], [], false, [
         'There is no --colour. Did you mean --color?', 'There is no --tga. Did you mean --tag?', 'There is no --dryrun. Did you mean --dry-run?', 'There is no --whe. Did you mean --where?', 'There is no -t. Did you mean --tag?',
         'There is no --Done. Did you mean --done?', 'There is no -n5. Did you mean -n?', 'There is no --x.', 'There is no ---.',
