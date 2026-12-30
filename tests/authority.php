@@ -43,7 +43,7 @@ final class Authority
             $serialNumber = dechex($this->count + 1000);
             file_put_contents($serial, str_pad($serialNumber, strlen($serialNumber) + strlen($serialNumber) % 2, '0', STR_PAD_LEFT) . "\n");
             mkdir($new);
-            file_put_contents("{$file}.cnf", "[ ca ]\ndefault_ca = CA_default\n[ CA_default ]\ndatabase = {$database}\nserial = {$serial}\nnew_certs_dir = {$new}\ncertificate = {$file}.pem\nprivate_key = {$key}\npreserve = yes\ndefault_md = sha256\ndefault_days = 3650\npolicy = policy_any\n[ policy_any ]\ncommonName = optional\ncountryName = optional\nstateOrProvinceName = optional\nlocalityName = optional\norganizationName = optional\norganizationalUnitName = optional\nemailAddress = optional\n");
+            file_put_contents("{$file}.cnf", "[ ca ]\ndefault_ca = CA_default\n[ CA_default ]\ndatabase = {$database}\nserial = {$serial}\nnew_certs_dir = {$new}\ncertificate = {$file}.pem\nprivate_key = {$key}\npreserve = yes\ndefault_md = sha256\ndefault_days = 3650\npolicy = policy_any\n[ policy_any ]\norganizationName = optional\ncommonName = optional\ncountryName = optional\nstateOrProvinceName = optional\nlocalityName = optional\norganizationalUnitName = optional\nemailAddress = optional\n");
             $caMore = [];
             foreach ($more as $argument) {
                 $caMore[] = str_starts_with($argument, '-sha') ? '-md' : $argument;
