@@ -6,6 +6,9 @@ namespace Pep;
 
 final class Cli
 {
+    /** The version of this compiler and its library. `-dev` until the tag of that version is made. */
+    public const string VERSION = '0.2.0-dev';
+
     private const string USAGE = <<<'TEXT'
         pep run <file>               run a program
         pep test <file>              run its tests
@@ -22,6 +25,7 @@ final class Cli
         pep update [package]         take the newest version
         pep remove <package>         take it away
         pep verify                   look whether packages are as pep.lock says
+        pep --version                which Pep this is
 
         TEXT;
 
@@ -39,6 +43,7 @@ final class Cli
                 'check' => $this->check($arguments),
                 'guide' => $this->guide(implode(' ', $arguments)),
                 'add', 'install', 'update', 'remove', 'verify' => $this->packages($command, $arguments),
+                'version', '--version', '-V' => $this->version(),
                 null, 'help', '--help', '-h' => $this->usage(STDOUT, 0),
                 default => $this->usage(STDERR, 2),
             };
@@ -188,6 +193,13 @@ final class Cli
             'remove' => $packages->remove($arguments[0]),
             'verify' => $packages->verify(),
         });
+
+        return 0;
+    }
+
+    private function version(): int
+    {
+        self::say(STDOUT, 'pep ' . self::VERSION . "\n");
 
         return 0;
     }
