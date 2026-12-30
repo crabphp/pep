@@ -33,11 +33,6 @@ foreach ([Target::Arm64, Target::X86] as $target) {
     }
 }
 
-// What is not there for ARM says so, and not only the machine code of it.
-$file = files(['a.pep' => "let one = program.run(\"true\")?\nlet two = program.start(\"true\")?\nprint(program.wait(two)?.status)\n"]) . '/a.pep';
-[$output, $errors, $status] = execute([$pep, 'build', '--target', 'arm64', $file]);
-same('program.start for ARM', ['', "{$file}:2:11  `program.start` works only on x86-64 so far, and this program is for ARM. `program.run`, which waits for the other program, works on both.\n", 1], [$output, $errors, $status]);
-
 // The SQLite package has an image for each target. Its own tests/arm.py builds and runs a program with it.
 $folder = files(['other' => '']);
 $image = static function (Target $target) use ($folder): string {

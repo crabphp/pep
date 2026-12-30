@@ -87,14 +87,6 @@ final class Library
         })();
     }
 
-    /** @param list<Token> $tokens Where a program first names something that is not there for ARM yet: see Arm64\Linux::MISSING. */
-    public static function firstWithoutArm(array $tokens): ?Token
-    {
-        $names = array_map(static fn(string $name): string => "program.{$name}", self::namesIn('processes', 'program'));
-
-        return array_find($tokens, static fn(Token $token): bool => $token->kind === TokenKind::Name && in_array($token->text, $names, true));
-    }
-
     private static function source(string $file): string
     {
         return self::$sources[$file] ??= (string) file_get_contents(__DIR__ . "/std/{$file}.pep");
@@ -221,7 +213,7 @@ final class Library
             }
         } while (count($modules) > $before);
 
-        $marks = [...$tests || $isTested ? ['// TEST: '] : [], ...$tests && $isBeside ? ['// BESIDE: '] : [], ...isset($modules['lines']) ? ['// LINES: '] : [], ...in_array('askedAt', $names['http'] ?? [], true) ? ['// SINCE: '] : [], ...in_array('mistake', $names['http'] ?? [], true) ? ['// MISTAKE: '] : [], ...isset($modules['files']) ? ['// FILES: '] : [],
+        $marks = [...$target === Target::Arm64 ? ['// ARM: '] : [], ...$tests || $isTested ? ['// TEST: '] : [], ...$tests && $isBeside ? ['// BESIDE: '] : [], ...isset($modules['lines']) ? ['// LINES: '] : [], ...in_array('askedAt', $names['http'] ?? [], true) ? ['// SINCE: '] : [], ...in_array('mistake', $names['http'] ?? [], true) ? ['// MISTAKE: '] : [], ...isset($modules['files']) ? ['// FILES: '] : [],
             ...isset($modules['async']) ? ['// ASYNC: ', ...isset($modules['mysql']) ? ['// ASYNC MYSQL: '] : []] : [], ...self::marksOfStreams($modules), ...isset($modules['ended']) ? ['// ENDED: '] : [], ...isset($modules['parts']) ? ['// UPLOADS: '] : [], ...isset($modules['bodies']) ? ['// BODIES: ', ...isset($modules['async']) ? ['// BODIES ASYNC: '] : []] : [], ...isset($modules['open']) ? ['// OPEN: ', ...isset($modules['async']) ? ['// ASYNC OPEN: '] : [], ...in_array('attempt', $names['async'] ?? [], true) ? ['// ATTEMPT OPEN: '] : []] : [], ...isset($modules['client']) && (isset($modules['open']) || in_array('passOn', $names['http'] ?? [], true)) ? ['// PASSING: '] : [], ...self::marksOfAttempts($modules, $names), ...self::marksOfHeld($modules, $names), ...isset($modules['stopping']) ? ['// STOPPING: '] : [], ...isset($modules['waiting']) ? ['// WAIT: ', ...isset($modules['async']) ? ['// ASYNC WAIT: '] : []] : [], ...isset($modules['join']) ? ['// JOIN: '] : [], ...isset($modules['mysql']) ? ['// MYSQL: '] : [], ...isset($modules['rows']) ? ['// ROWS: '] : [], ...isset($modules['each']) ? ['// EACH: '] : [], ...isset($modules['writing']) ? ['// WRITES: '] : [], ...isset($modules['processes']) ? ['// PROCESSES: ', ...isset($modules['async']) ? ['// ASYNC PROCESSES: '] : []] : [], ...in_array('Mode', $names['json'] ?? [], true) ? ['// STRICT: '] : []];
 
         return array_merge(...array_map(static fn(string $module): array => self::statements($module, $marks, $target), array_keys($modules)));
@@ -314,8 +306,8 @@ final class Library
             $source = self::source($module);
             if ($target !== null) {
                 $source = str_replace(
-                    ['PROGRAM_END', 'SCRATCH_END', 'PROGRAM', 'SCRATCH', 'ARENA_SIZE'],
-                    [(string) $target->runtimeConstants()['PROGRAM_END'], (string) $target->runtimeConstants()['SCRATCH_END'], (string) $target->runtimeConstants()['PROGRAM'], (string) $target->runtimeConstants()['SCRATCH'], (string) $target->runtimeConstants()['ARENA_SIZE']],
+                    ['PAGE_SIZE', 'PROGRAM_END', 'SCRATCH_END', 'PROGRAM', 'SCRATCH', 'ARENA_SIZE'],
+                    [$target->pageSize(), (string) $target->runtimeConstants()['PROGRAM_END'], (string) $target->runtimeConstants()['SCRATCH_END'], (string) $target->runtimeConstants()['PROGRAM'], (string) $target->runtimeConstants()['SCRATCH'], (string) $target->runtimeConstants()['ARENA_SIZE']],
                     $source
                 );
             }

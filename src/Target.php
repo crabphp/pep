@@ -26,6 +26,12 @@ enum Target: string
             ?? throw new \RuntimeException('Use --target arm64 or --target x86-64.'));
     }
 
+    /** What stands for PAGE_SIZE in a file of the library: a number, or on ARM, where the kernel says which it is, the function that asks. */
+    public function pageSize(): string
+    {
+        return $this === self::Arm64 ? '@process_page()' : '4096';
+    }
+
     /** @return list<string> */
     public static function command(string $file, array $arguments): array
     {

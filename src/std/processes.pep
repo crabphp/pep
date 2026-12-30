@@ -619,6 +619,23 @@ fn @process_poll(p: int, time: int) {
     @call(7, asked, 3, time)
 }
 
+// PAGE_SIZE on ARM, where the kernel is built with pages of 4, 16 or 64 KB: see Target::pageSize(). It says so behind the environment, in pairs: 6 is the size of a page.
+// Word 9 is where the arguments are, see program.pep.
+fn @process_page(): int {
+    let mut at = @get(9) + 16 + @load(@get(9)) * 8
+    while @load(at) != 0 { at += 8 }
+    at += 8
+    while @load(at) != 0 && @load(at) != 6 { at += 16 }
+    if @load(at) == 6 { @load(at + 8) } else { 65536 }
+}
+
+// Only for ARM: munmap from here to the end of all addresses. How many there are depends on the kernel, 2^48 at most unless a program asks for more, and Linux refuses
+// a range that goes beyond them (-22). So this asks for half as many until it is right.
+fn @process_unmap(from: int) {
+    let mut end = 281474976710656
+    while end > from && @call(11, from, end - from, 0) == -22 { end /= 2 }
+}
+
 // Starts the process that ends what does not end by itself when this one is gone. Its number, or below 0 why there is none.
 fn @process_guard(table: int): int {
     // fork
@@ -632,6 +649,7 @@ fn @process_guard(table: int): int {
 fn @process_guarding(table: int): int {
     let parent = @load(table)
     let memory = table + 64
+    let page = PAGE_SIZE
     // rt_sigprocmask: it holds back all signals, as a Ctrl+C is for all processes of the terminal, and this one is needed after it.
     @store(memory, -1)
     @syscall(14, 2, memory, 0, 8, 0, 0)
@@ -640,11 +658,11 @@ fn @process_guarding(table: int): int {
     // close_range: whoever reads what this program prints would wait for the end of this one too.
     if @call(436, 0, 4294967295, 0) < 0 { for i in 0..65536 { @call(3, i, 0, 0) } }
     // Word 62 is where the stack was when @guarded called this. Below that are 64 KB for all that comes.
-    let low = @get(62) / 4096 * 4096 - 65536
-    let high = low + 73728
+    let low = @get(62) / page * page - 65536
+    let high = low + (65536 + 2 * page)
     // The stack of the script, from the first whole page of it to its end: see Layout.php. madvise, as it belongs to the program: not needed any more (4).
     let first = 268443648
-    let last = 335552512
+    let last = (335548960 + (page - 1)) / page * page
     let isTask = low >= last
     if isTask { @call(28, first, last - first, 4) } else {
         if low > first { @call(28, first, low - first, 4) }
@@ -657,11 +675,12 @@ fn @process_guarding(table: int): int {
         from = high
     }
     @call(11, from, table - from, 0)
-    from = table + 516096
+    from = table + (516096 + (page - 1)) / page * page
     if isTask && low > table {
         @call(11, from, low - from, 0)
         from = high
     }
+    // ARM: @process_unmap(from)
     @call(11, from, 140737488351232 - from, 0)
     // rt_sigtimedwait for that signal, until the process above is another one: getppid.
     @store(memory, 512)

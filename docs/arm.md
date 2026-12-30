@@ -154,14 +154,28 @@ main suite was also attempted locally with seed 21909, but its random-memory
 workers exceeded the 580 second limit under the overloaded host. The targeted
 ARM-portable parts above completed independently.
 
-## Not there yet
+## Programs beside this one
 
-`program.start` and what belongs to it (`src/std/processes.pep`) is refused for
-ARM with a message. Its calls 128 (`rt_sigtimedwait`), 424
-(`pidfd_send_signal`) and 436 (`close_range`) have no translation, listed in
-`Linux::MISSING`. Translating those is not enough. `@process_guarding` unmaps
-everything that the guard does not need in steps of 4 KiB and up to 2^47, so
-it needs the page size of the kernel and the end of its address space.
+`program.start` works on ARM. The calls 128 (`rt_sigtimedwait`, 137 on ARM),
+424 and 436 were the ones without a translation. All others of `run.pep` and
+`processes.pep` were compared with the AArch64 numbers and structs: `sigaction`
+has the same four words, as this kernel has a restorer too, and `siginfo`, the
+signal numbers and the flags of `pipe2`, `memfd_create` and `fcntl` are equal.
+SIGCHLD is set back with a `sigaction` of zeros, so no signal frame is involved,
+and the guard holds back all signals and never gets one.
+
+The guard unmaps everything it does not need. On ARM it takes the page size
+from AT_PAGESZ (`@process_page`), and rounds its own stack, the table and the
+end of the program outwards to that. The end of all addresses depends on the
+kernel (2^39, 2^42, 2^47 or 2^48), which refuses a range that goes beyond, so
+`@process_unmap` halves from 2^48 until it is taken. On x86-64 both are the
+numbers that they were, and the images are the same bytes.
+
+Under `qemu-aarch64-static` give the program addresses of its own, with
+`-R 0x8000000000`. Without that it shares those of the emulator, and the guard
+unmaps the emulator as well: everything works but the end of a program that
+does not listen to TERM. Pages of 64 KiB were only tried with a build that
+believed in them, on 4 KiB pages.
 
 ## Review guide
 
