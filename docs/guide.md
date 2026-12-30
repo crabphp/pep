@@ -40,7 +40,7 @@ print(2 > 1)         // -> true
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.cookiesOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`
 - [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
-- [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`; [when a mistake must not end the rest](#work-that-may-make-a-mistake): `async.attempt`, `async.passOn`, `async.Outcome`, `async.Cause`
+- [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`; [when a mistake must not end the rest](#work-that-may-make-a-mistake): `async.attempt`, `async.passOn`, `async.Outcome`, `async.Cause`; [a time limit](#a-time-limit-for-work): `async.Cause.TimeOver`
 - [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [a database that is not there](#a-database-that-is-not-there), [how many connections](#connections): `mysql.connections`, `mysql.Connections`, [many rows](#many-rows): `values ?`, [large results](#large-results): `mysql.each`, [transactions](#transactions): `mysql.transaction`, `mysql.inTransaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
 - [Processes](#processes), [mistakes while running](#mistakes-while-running), and what [Pep does not have](#pep-does-not-have)
 
@@ -1249,7 +1249,7 @@ test "at the end of the year" {
 ```
 
 - The clock goes on from there. It is that of `time.now()`, of all that [`shared`](#what-all-workers-share) keeps for a time, and of a date in a [`Retry-After`](#calling-other-services). The servers that the test started with `http.start` follow it at once. A script that `test.run` or `test.start` starts has the time that the test has at that moment, and goes on from there by itself.
-- All others stay as they are: `time.milliseconds()`, `time.microseconds()` and `http.askedAt()`, the time limits of a server and of a call, the log and the `Date` of an answer, the dates of certificates, and `file.changed`. A `time.sleep` still sleeps, for the real time.
+- All others stay as they are: `time.milliseconds()`, `time.microseconds()` and `http.askedAt()`, the time limits of a server, of a call and of [work](#a-time-limit-for-work), the log and the `Date` of an answer, the dates of certificates, and `file.changed`. A `time.sleep` still sleeps, for the real time.
 - MySQL has its own clock: `now()` in a statement does not follow. So give it the time as a value: `where ends > ?` with `time.now()`.
 - The next test starts with the real time. Outside of a test both are a mistake.
 
@@ -2909,7 +2909,7 @@ print(json.write(all))                                            // -> ["/gone"
 - A request or a script can have 1000 pieces at once, and all requests of a worker together 3000. More is a mistake. `async.map` with a small number is the way through a long list.
 - What `async.start` gave is kept until its starter is over. A script that runs for days takes `async.map`, which keeps nothing.
 
-Not there: stopping a piece from outside, the first of several to finish, and a time limit for a piece. The [calls to other services](#calling-other-services) have one of their own.
+Not there: stopping a piece from outside, and the first of several to finish. What has to be over in time gets [a time limit](#a-time-limit-for-work).
 
 ### Work that may make a mistake
 
@@ -2939,7 +2939,7 @@ print(attempted(3, 1))                           // -> there is no job 3
 ```
 
 - It gives an `async.Outcome`: `Done` with the `value`, or `Mistake` with the `message`, the `file`, the `line` and the `column`, the same as in the log. Without a place, as when memory is used up, `line` and `column` are 0. After a wrong statement `message` has the words of MySQL.
-- Its `cause` is an `async.Cause`: `Unavailable` when the [database is not there](#a-database-that-is-not-there), so that trying again later makes sense, and `Wrong` for all else.
+- Its `cause` is an `async.Cause`: `Unavailable` when the [database is not there](#a-database-that-is-not-there), so that trying again later makes sense, `TimeOver` when the [time limit](#a-time-limit-for-work) of the attempt has ended it, and `Wrong` for all else.
 - **Who wants only some mistakes passes the others on**: `async.passOn(outcome)` makes the same one again, with its message, file, line, column and `cause`, as if there had been no attempt. So a request gets the status that it would have had, and the log the line where it was. It does not come back, like `program.exit`:
 
 ```pep
@@ -2983,6 +2983,52 @@ shared.forget("job 7")
 ```
 
 It is for the one place around work that others wrote. What you expect to go wrong is an `error`.
+
+### A time limit for work
+
+There are two, and both take seconds as a second value, such as `5` or `0.2`. **`async.wait` with seconds only waits no longer.** It gives `none` when the piece is not done by then. The piece goes on, and a later `async.wait` still gets its value:
+
+```pep
+let report = async.start(fn() {
+    time.sleep(0.1)
+    "12 orders"
+})
+print(async.wait(report, 0.01) ?? "still at work")               // -> still at work
+print(async.wait(report))                                        // -> 12 orders
+```
+
+- With `0` it asks whether the piece is done, and lets the others go on once before it answers.
+- It fails with what the piece fails with, so with a piece that can fail it is `async.wait(piece, 5)? ?? ...`. A failure that comes after the `none` waits for the next `async.wait`, like any other.
+- A piece whose own value may be missing gives `none` for that too, as nothing can be missing twice. Where the difference matters, let the piece give an enum.
+- The piece still belongs to who started it, and that waits for it at its end. So this alone makes no request shorter.
+
+**`async.attempt` with seconds ends the work.** When the time is over, the work makes a mistake at the place where it waits, and the `cause` of that is `async.Cause.TimeOver`:
+
+```pep
+fn report(seconds: float): string {
+    match async.attempt(fn() {
+        time.sleep(seconds)
+        "12 orders"
+    }, 0.05) {
+        Done { value } -> value
+        Mistake { message, line, cause } -> if cause == async.Cause.TimeOver { "too late in line {line}" } else { message }
+    }
+}
+
+print(report(0.001))                                             // -> 12 orders
+print(report(3600))                                              // -> too late in line 3
+```
+
+- It is a mistake like any other, so [all that is said above](#work-that-may-make-a-mistake) holds: all that the work held is given back, no `defer` in it runs, and what it has done elsewhere stays. A statement or a call that was sent just before may still have been done over there.
+- **Work is only ended while it waits**: in `time.sleep`, `async.wait` and `shared.wait`, for another service, for the database or for a connection to it, in `program.run`, and before the next piece of an `http.stream`. Work that only calculates goes on until it waits for one of these, and when it comes to its end before that, it is `Done`, however late. That is also so for all that holds up the others: files, `file.lock` and reading standard input.
+- All pieces that the work has started have the same limit, and each ends where it waits. `async.attempt` comes back when the last one is over.
+- What has to come to an end does, and only then is the time looked at again: the `commit` of a [`mysql.transaction`](#transactions) whose function is done, and a `rollback`. A text for `http.stream` of which a part is sent reaches the client whole. A program from `program.run` gets a TERM and has 2 seconds to finish, as with its own `seconds`.
+- When the database has not answered yet, its connection is closed, and MySQL takes back a transaction that was open there. Only when the transaction began outside of the attempt is the answer waited for, up to 30 seconds, as the transaction goes on after the attempt.
+- An attempt in another one has at most the time that is left there. When that of the outer one is over, both end, and the inner one does not come back: its caller is ended too.
+- With `0` the work ends the first time that it waits. Without a second value there is no limit. Both functions take up to 86400 seconds, which is a day.
+- The time is the real one: `test.forward` and `test.setTime` do not change it.
+
+A call and a program have limits of their own, the [`seconds` of an `http.Call`](#calling-other-services) and those of [`program.run`](#other-programs). When these are over first, it is a failure as always, and no mistake.
 
 ## MySQL
 
