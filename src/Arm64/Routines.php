@@ -90,21 +90,13 @@ final class Routines
         $a->ret();
         self::errors($a, $used, $names);
         self::bytes($a, $used);
+        self::tasks($a, $used);
+        if (isset($used['@signal_end'])) {
+            $a->label('signal.end');
+            $a->syscall(139);
+        }
         if (isset($used['@syscall'])) {
-            $a->label('@syscall');
-            $a->mov(8, 0);
-            for ($i = 0; $i < 6; $i++) {
-                $a->mov($i, $i + 1);
-            }
-            foreach ([1 => 64, 9 => 222, 28 => 233, 318 => 278] as $from => $to) {
-                $a->test(8, $from);
-                $a->b($next = $a->unique(), 'ne');
-                $a->syscall($to);
-                $a->ret();
-                $a->label($next);
-            }
-            $a->number(0, -38);
-            $a->ret();
+            Linux::write($a);
         }
         if (isset($used['@divide'])) {
             // Unsigned (x0:x1) / x2 with x0 < x2. Shift the dividend out
@@ -127,6 +119,76 @@ final class Routines
             $a->mov(0, 1);
             $a->ret();
         }
+    }
+
+    /** The initial task record from @task_begin has a return address at task - 8
+     * and a saved pointer at task - 56. Keep the unused first word off sp. */
+    private static function tasks(Assembler $a, array $used): void
+    {
+        $saved = [...Registers::KEPT, 30];
+        if (isset($used['@switch'])) {
+            $a->label('@switch');
+            $a->add(31, 31, -64);
+            foreach ($saved as $i => $r) {
+                $a->memory('str', $r, 31, 16 + $i * 8);
+            }
+            $a->memory('ldr', 1, 28, 46 * 8);
+            $a->add(2, 31, 8);
+            $a->memory('str', 2, 1);
+            foreach (Layout::OF_TASK as $place => $word) {
+                $a->memory('ldr', 2, 28, $word - Layout::WORDS);
+                $a->memory('str', 2, 1, 8 * $place);
+            }
+            $a->memory('str', 0, 28, 46 * 8);
+            foreach (Layout::OF_TASK as $place => $word) {
+                $a->memory('ldr', 2, 0, 8 * $place);
+                $a->memory('str', 2, 28, $word - Layout::WORDS);
+            }
+            $a->memory('ldr', 1, 0);
+            foreach ($saved as $i => $r) {
+                $a->memory('ldr', $r, 1, 8 + $i * 8);
+            }
+            $a->add(31, 1, 56);
+            $a->ret();
+        }
+        if (!isset($used['@guarded']) && !isset($used['@guarded_value'])) {
+            return;
+        }
+        $a->label('@guarded_value');
+        $a->mov(8, 0);
+        $a->memory('ldr', 0, 8);
+        $a->label('@guarded');
+        $a->add(31, 31, -64);
+        foreach ($saved as $i => $r) {
+            $a->memory('str', $r, 31, $i * 8);
+        }
+        $a->memory('ldr', 2, 28, 62 * 8);
+        $a->memory('str', 2, 31, 48);
+        $a->add(2, 31, 0);
+        $a->memory('str', 2, 28, 62 * 8);
+        $a->mov(2, 0);
+        $a->mov(0, 1);
+        $a->word(0xd63f0040); // blr x2
+        $a->label('guard.end');
+        $a->memory('ldr', 2, 31, 48);
+        $a->memory('str', 2, 28, 62 * 8);
+        foreach ($saved as $i => $r) {
+            $a->memory('ldr', $r, 31, $i * 8);
+        }
+        $a->add(31, 31, 64);
+        $a->ret();
+        $a->label('guard.stopped');
+        $a->add(31, 0, 0);
+        $a->memory('ldr', 1, 28, 46 * 8);
+        $a->number(2, 1);
+        $a->memory('str', 2, 1, 80);
+        $a->add(1, 31, -128);
+        $a->memory('ldr', 0, 28, 47 * 8);
+        $a->op('-', 1, 1, 0);
+        $a->number(2, 4);
+        $a->call('linux.28');
+        $a->number(0, 0);
+        $a->b('guard.end');
     }
 
     private static function bytes(Assembler $a, array $used): void
@@ -248,8 +310,52 @@ final class Routines
         $a->label('tell');
         $a->number(0, 2);
         $a->add(1, 31, 0);
+        $hides = in_array('@async_attempt', $names, true);
+        if ($hides) {
+            $a->memory('ldr', 3, 28, 46 * 8);
+            $a->cmp(3);
+            $a->b('visible', 'eq');
+            $a->memory('ldr', 3, 3, 352);
+            $a->cmp(3);
+            $a->b('keep', 'ne');
+            $a->label('visible');
+        }
         $a->syscall(66);
+        if ($hides || in_array('http.mistake', $names, true)) {
+            $a->label('keep');
+            $a->memory('ldr', 3, 28, 33 * 8);
+            $a->cmp(3);
+            $a->b('fail', 'eq');
+            $a->number(4, 0);
+            $a->label('piece');
+            $a->memory('ldr', 5, 1);
+            $a->memory('ldr', 6, 1, 8);
+            $a->add(1, 1, 16);
+            $a->label('byte');
+            $a->cmp(6);
+            $a->b('piece.end', 'eq');
+            $a->memory('ldrb', 7, 5);
+            $a->memory('strb', 7, 3);
+            $a->add(5, 5, 1);
+            $a->add(3, 3, 1);
+            $a->add(6, 6, -1);
+            $a->add(4, 4, 1);
+            $a->test(4, Layout::MISTAKE_SIZE);
+            $a->b('byte', 'lo');
+            $a->b('full');
+            $a->label('piece.end');
+            $a->add(2, 2, -1);
+            $a->cmp(2);
+            $a->b('piece', 'ne');
+            $a->label('full');
+            $a->memory('str', 4, 28, 34 * 8);
+        }
         $a->label('fail');
+        if (isset($used['@guarded']) || isset($used['@guarded_value'])) {
+            $a->memory('ldr', 0, 28, 62 * 8);
+            $a->cmp(0);
+            $a->b('guard.stopped', 'ne');
+        }
         $a->number(0, 1);
         $a->label('exit');
         $a->syscall(94);

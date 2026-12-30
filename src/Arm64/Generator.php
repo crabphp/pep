@@ -33,6 +33,9 @@ final class Generator
         $a->number(28, Layout::WORDS);
         $a->add(0, 31, 0);
         $a->memory('str', 0, 28, 72);
+        if (in_array('@start', $names, true)) {
+            Linux::start($a);
+        }
         if ($this->place !== null) {
             $a->number(0, -100);
             $a->text(1, $this->place . "\0");
@@ -495,6 +498,13 @@ final class Generator
             case '@stop':
                 $a->b('@stop');
                 return;
+            case '@signal_end':
+                $this->used['@signal_end'] = true;
+                $a->function(0, 'signal.end', false);
+                return;
+            case '@guarded':
+            case '@guarded_value':
+            case '@switch':
             case '@flush':
             case '@divide':
             case '@copy':
