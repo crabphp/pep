@@ -128,3 +128,38 @@ same('runs after', ["4 var 1\n", '', 0], program((string) file_get_contents("{$f
 $marked = files(['marked.md' => "\xEF\xBB\xBF```pep\nvar x = 1\n```\n"]);
 $convert($marked, 'marked.md');
 same('a block right after a byte order mark', "\xEF\xBB\xBF```pep\nlet mut x = 1\n```\n", (string) file_get_contents("{$marked}/marked.md"));
+
+// A block behind `??` that changes what the index or the key was made of, or puts something there itself.
+modes('a `??` block that changes the index, the key or the place', <<<'PEP'
+    let mut xs: list<int?> = [none, none]
+    let mut i = 0
+    (xs[i] ?? {
+        i = 1
+        42
+    }) += 1
+    let mut m: map<int, list<string>> = []
+    m[2] = ["keep" + "!"]
+    let mut k = 1
+    (m[k] ?? {
+        k = 2
+        ["new" + "!"]
+    }).push("z")
+    let mut l: map<string, list<string>> = []
+    (l["a"] ?? {
+        l["a"] = ["gone" + "!"]
+        ["new" + "!"]
+    }).push("z")
+    let mut m1: map<string, list<int>> = []
+    let mut v1 = 10
+    (m1["a"] ?? {
+        v1 = 99
+        [1]
+    }).push(v1)
+    let mut at1 = 0
+    (m1["b"] ?? {
+        at1 = 2
+        [1, 2, 3]
+    }).insert(at1, 99)
+    print("{xs[0] ?? -1} {xs[1] ?? -1} {m.has(1)} {(m[2] ?? []).join(",")} {(l["a"] ?? []).join(",")}")
+    print("{(m1["a"] ?? []).map(fn(x) { "{x}" }).join(",")} {(m1["b"] ?? []).map(fn(x) { "{x}" }).join(",")}")
+    PEP, "43 -1 true keep! new!,z\n1,10 99,1,2,3\n");

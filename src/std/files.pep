@@ -136,10 +136,105 @@ fn @http_open(folder: string, path: int): int {
     @store(how + 16, 10)
     let mut file = -11
     for i in 0..10 { if file == -11 || file == -4 { file = @syscall(437, start, path, how, 24, 0, 0) } }
+    // A filter in front of Linux, as systemd's RestrictSUIDSGID or a container, cannot look into what openat2 gets and says
+    // that there is no such call. So does a Linux before 5.6. Then the path is walked here, with the same rules.
+    if file == -38 { file = @http_walk(start, path) }
     @call(3, start, 0, 0)
-    if file == -38 { @stop(@place(@word("")), @word("http.static needs Linux 5.6 or later.")) }
     // No files left, no memory, or a disk that does not answer: that says nothing about this one.
     if file == -23 || file == -24 || file == -12 || file == -5 || file == -4 { @stop(@place(@word("")), @word("http.static cannot open a file: Linux error {-file}.")) }
+    file
+}
+
+// As openat2 with "nothing above the start" (RESOLVE_BENEATH): one part of the path after the other, each from the
+// folder that was opened for the part before, and never through a link, so nothing that changes meanwhile leads out. A
+// link is read and its parts are walked in the same way; `..` goes back to a folder that was opened on the way, and
+// above the start there is none. Linux x86-64: openat is 257 and readlinkat 267.
+fn @http_walk(start: int, path: int): int {
+    // The folders on the way, the start first. Nobody has deeper ones.
+    let folders = @scratch(64 * 8)
+    let mut depth = 0
+    let mut current = start
+    // What is still to walk. A link puts its parts in front.
+    let mut rest = @scratch(8192)
+    let mut other = @scratch(8192)
+    let length = @find_byte(path, 0, 8000)
+    @copy(rest, path, length)
+    @store_byte(rest + length, 0)
+    let name = @scratch(256)
+    let mut at = 0
+    let mut links = 0
+    let mut file = -2
+    let mut isOver = false
+    while !isOver {
+        while @load_byte(rest + at) == 47 { at += 1 }
+        let size = @find_byte(rest + at, 47, @find_byte(rest + at, 0, 8192))
+        let mut after = at + size
+        while @load_byte(rest + after) == 47 { after += 1 }
+        let isLast = @load_byte(rest + after) == 0
+        if size == 0 {
+            // It ends with a folder, which is no file to send.
+            isOver = true
+        } else if size > 255 {
+            file = -36
+            isOver = true
+        } else if size == 1 && @load_byte(rest + at) == 46 {
+            at = after
+        } else if size == 2 && @load_byte(rest + at) == 46 && @load_byte(rest + at + 1) == 46 {
+            if depth == 0 {
+                file = -18
+                isOver = true
+            } else {
+                @call(3, current, 0, 0)
+                depth -= 1
+                current = @load(folders + depth * 8)
+                at = after
+            }
+        } else {
+            @copy(name, rest + at, size)
+            @store_byte(name + size, 0)
+            // The last one to read, without waiting for a pipe; the others only as a place to go on from (O_PATH), which
+            // must be folders. Never through a link (O_NOFOLLOW), and closed in programs that this one starts.
+            let mut opened = -4
+            while opened == -4 { opened = @syscall(257, current, name, if isLast && size == after - at { 657664 } else { 2818048 }, 0, 0, 0) }
+            let target = if opened == -40 || opened == -20 { @syscall(267, current, name, other, 4096, 0, 0) } else { -1 }
+            if target > 0 {
+                // A link. One that starts at the root leads out, as for openat2.
+                links += 1
+                let left = @find_byte(rest + after, 0, 8192)
+                if links > 40 || target >= 4096 || @load_byte(other) == 47 || target + 1 + left >= 8000 {
+                    file = if links > 40 { -40 } else { -18 }
+                    isOver = true
+                } else {
+                    // A `/` at the end of a path asks for a folder, also behind a link: only between the two.
+                    let between = if left > 0 || after > at + size { 1 } else { 0 }
+                    @store_byte(other + target, 47)
+                    @copy(other + target + between, rest + after, left)
+                    @store_byte(other + target + between + left, 0)
+                    let was = rest
+                    rest = other
+                    other = was
+                    at = 0
+                }
+            } else if opened < 0 || (isLast && size == after - at) {
+                file = opened
+                isOver = true
+            } else if depth == 64 {
+                @call(3, opened, 0, 0)
+                file = -36
+                isOver = true
+            } else {
+                @store(folders + depth * 8, current)
+                depth += 1
+                current = opened
+                at = after
+            }
+        }
+    }
+    while depth > 0 {
+        @call(3, current, 0, 0)
+        depth -= 1
+        current = @load(folders + depth * 8)
+    }
     file
 }
 

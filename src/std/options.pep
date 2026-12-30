@@ -79,6 +79,8 @@ fn @options_read<T>(args: list<string>, use: string, about: string): program.Opt
         } else if at == args.len || args[at].startsWith("--") {
             problems.push("{name} needs a value.")
             known.push(i)
+            // What came before for it does not count either.
+            if !kind.contains("l") { texts[i] = [] }
             continue
         } else {
             text = args[at]
@@ -87,6 +89,7 @@ fn @options_read<T>(args: list<string>, use: string, about: string): program.Opt
         if text == "" && !kind.startsWith("t") {
             problems.push("{name} {@option_needs(fields[i])}, and got \"\".")
             known.push(i)
+            if !kind.contains("l") { texts[i] = [] }
             continue
         }
         texts[i].push(text)

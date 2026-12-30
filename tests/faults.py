@@ -8,6 +8,7 @@ Usage: python3 tests/faults.py   (tests/parts/faults.php runs it)
 """
 import ctypes as C
 import errno
+import json
 import os
 from pathlib import Path
 import signal
@@ -15,7 +16,6 @@ import socket
 import stat
 import subprocess
 import tempfile
-import threading
 import time
 import warnings
 
@@ -183,6 +183,19 @@ def others():
     """Programs where one call fails with something else than EIO: never a signal or a hang, and what a run prints when it ends well is what it prints without any failure."""
     Path('state').write_text('old\n')
     count = 'fn open(): int { (file.list("/proc/self/fd") catch { _ -> [] }).len }\n'
+    # A folder for http.static with links of every kind, for the way with openat2 and the one without.
+    os.makedirs('site/deep/er')
+    os.makedirs('beside')
+    for path, text in {'site/a.txt': 'a', 'site/deep/b.txt': 'b', 'site/deep/er/c.txt': 'c', 'beside/secret.txt': 'secret', 'site/deep/index.html': 'index'}.items():
+        Path(path).write_text(text)
+    for link, target in {'site/in': 'deep/b.txt', 'site/folder': 'deep', 'site/deep/up': '../a.txt', 'site/deep/er/far': '../../deep/./er//c.txt', 'site/out': '../beside/secret.txt',
+                         'site/outfolder': '../beside', 'site/root': '/etc/hostname', 'site/deep/back': '../../site/a.txt', 'site/loop': 'loop', 'site/one': 'two', 'site/two': 'one',
+                         'site/chain': 'in', 'site/gone': 'nothing', 'site/deep/twice': 'er/far'}.items():
+        os.symlink(target, link)
+    os.mkfifo('site/pipe')
+    paths = ['/a.txt', '/deep/b.txt', '/deep/er/c.txt', '/deep/', '/deep', '/in', '/folder/b.txt', '/folder/er/c.txt', '/folder/', '/deep/up', '/deep/er/far', '/out', '/outfolder/secret.txt',
+             '/root', '/deep/back', '/loop', '/one', '/chain', '/gone', '/deep/twice', '/pipe', '/a.txt/x', '/none', '/' + 'n' * 255, '/' + 'n' * 256, '/' + 'd/' * 70 + 'x']
+    static = 'for path in ' + json.dumps(paths) + ' {\n    let answer = http.static(http.Request { path: path }, "site")\n    print(if let found = answer { "{found.status} {found.headers.len}" } else { "none" })\n}\nprint((file.list("/proc/self/fd") catch { _ -> [] }).len)'
     for name, (source, number, error, never) in {
         # Linux has no memory, for each time the program asks for some.
         'attempt': ('let done = async.attempt(fn(): int { 1 })\nprint(match done { Done { value } -> value, Mistake -> 0 })', 9, errno.ENOMEM, ''),
@@ -197,6 +210,8 @@ def others():
         'static': ('let answer = http.static(http.Request { path: "/state" }, ".")\nprint(answer != none)', 437, errno.EINTR, ''),
         'asked': ('let answer = http.static(http.Request { path: "/state" }, ".")\nprint(answer != none)', 5, errno.EINTR, ''),
         'unknown': ('let answer = http.static(http.Request { path: "/state" }, ".")\nprint(answer != none)', 5, errno.EIO, 'false'),
+        # A filter that knows no openat2 (systemd's RestrictSUIDSGID, some containers): the same answers by the other way.
+        'walked': (static, 437, errno.ENOSYS, ''),
         'broken': ('let answer = http.static(http.Request { path: "/state" }, ".")\nprint(answer != none)', 437, errno.EIO, 'false'),
     }.items():
         Path('probe.pep').write_text(source+'\n')
@@ -253,14 +268,30 @@ def served(exe, fail):
     # Also what it forks is traced.
     trace(SETOPTIONS, root, SYSGOOD | EXITKILL | 2 | 4 | 8)
     trace(SYSCALL, root)
-    pids, inside, failing, count, got = {root}, {}, set(), 0, []
-    client = threading.Thread(target=lambda: got.append(asked(port, pids)), daemon=True)
-    client.start()
+    pids, inside, failing, count = {root}, {}, set(), 0
+    # The client is a process of its own, and no thread: this one forks again for the next server.
+    read, write = os.pipe()
+    client = os.fork()
+    if not client:
+        os.close(read)
+        body, reset = asked(port, [])
+        os.write(write, bytes([reset]) + len(body).to_bytes(8, 'little'))
+        os._exit(0)
+    os.close(write)
     previous = signal.signal(signal.SIGALRM, timed_out)
     signal.alarm(30)
     try:
         while pids:
             child, status = os.waitpid(-1, 0x40000000)
+            if child == client:
+                # It has its answer: the server is over.
+                client = 0
+                for pid in list(pids):
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                continue
             if not os.WIFSTOPPED(status):
                 pids.discard(child)
                 continue
@@ -292,21 +323,25 @@ def served(exe, fail):
         signal.signal(signal.SIGALRM, previous)
         for pid in list(pids):
             os.kill(pid, signal.SIGKILL)
-    client.join(10)
-    return got[0], count
+        if client:
+            os.kill(client, signal.SIGKILL)
+            os.waitpid(client, 0)
+    told = os.read(read, 9)
+    os.close(read)
+    return (int.from_bytes(told[1:], 'little'), told[:1] == b'\x01'), count
 
 def streams():
     """A stream to a client with HTTP/1.0, which takes the end of the connection for the end of the answer: when sending fails in the middle, the connection is reset and does not just end."""
     Path('stream.pep').write_text('let port = (program.args().get(0) ?? "").toInt() ?? 0\nhttp.serve("127.0.0.1:{port}", fn(request: http.Request): http.Response {\n    http.stream(["Content-Type": "text/plain"], fn(send) {\n        send("X".repeat(32768))\n        send("Y".repeat(32768))\n        send("Z".repeat(32768))\n    })\n})?\n')
     subprocess.run(['php', '-n', PEP, 'build', 'stream.pep', '-o', 'stream'], check=True, timeout=60)
     (body, reset), count = served('./stream', 0)
-    assert len(body) == 98304 and not reset and count >= 2, (len(body), reset, count)
+    assert body == 98304 and not reset and count >= 2, (body, reset, count)
     cut = 0
     for n in range(1, count + 1):
         (body, reset), _ = served('./stream', n)
-        assert reset or len(body) == 98304, (n, len(body), reset)
+        assert reset or body == 98304, (n, body, reset)
         cut += reset
-        print(f'stream {n:2} sendto: {len(body):6} bytes{", reset" if reset else ""}')
+        print(f'stream {n:2} sendto: {body:6} bytes{", reset" if reset else ""}')
     assert cut >= 2, cut
 
 if __name__=='__main__':
