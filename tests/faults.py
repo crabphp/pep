@@ -137,6 +137,8 @@ def others():
         'sent': ('let answer = http.file("state") catch { file.Problem { problem } -> http.text(problem) }\nprint(answer.body)', 5, errno.EIO, 'device or a pipe'),
         # A file that is there is not "not there" when Linux was interrupted or the disk does not answer.
         'static': ('let answer = http.static(http.Request { path: "/state" }, ".")\nprint(answer != none)', 437, errno.EINTR, ''),
+        'asked': ('let answer = http.static(http.Request { path: "/state" }, ".")\nprint(answer != none)', 5, errno.EINTR, ''),
+        'unknown': ('let answer = http.static(http.Request { path: "/state" }, ".")\nprint(answer != none)', 5, errno.EIO, 'false'),
         'broken': ('let answer = http.static(http.Request { path: "/state" }, ".")\nprint(answer != none)', 437, errno.EIO, 'false'),
     }.items():
         Path('probe.pep').write_text(source+'\n')
