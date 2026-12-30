@@ -231,6 +231,8 @@ final class Program
                 throw new \RuntimeException('This version of the package `sqlite` needs another version of Pep: it says `' . substr((string) strtok($source, "\n"), 3) . '`, and this compiler has `Pep SQLite ABI 2`. Take the version of the package that goes with it.');
             }
             $this->sqlite = $this->project->top($package) . '/native/sqlite.bin';
+            // Said at `pep check` already, not first by the build.
+            \Pep\X86\Elf::image($this->sqlite);
         }
         $number = count($this->files);
         $this->files[] = new SourceFile($number, $path, $tokens, $package);

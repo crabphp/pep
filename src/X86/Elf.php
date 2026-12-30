@@ -18,6 +18,34 @@ final class Elf
     private const int WRITE = 2;
     private const int READ = 4;
 
+    /**
+     * The native image of the SQLite package and where what it writes begins. Read once: the package can choose
+     * neither the digest nor the layout.
+     *
+     * @return array{string, int}
+     */
+    public static function image(string $sqlite): array
+    {
+        // Only a plain file: a pipe in its place would be waited for.
+        $image = is_file($sqlite) ? @file_get_contents($sqlite, length: 1048576) : false;
+        // The images this compiler knows, each with where what it writes begins: the VMA of `.rw` that native/build.sh
+        // prints, less 0x20000000. An older one stays while projects have it; all speak ABI 2.
+        $known = [
+            '07131f9ef35bb7e706d1d665b2094e03a2fe75a7dbd7af64c91902e62e2a1007' => 0x8c000, // package 0.3.0
+            'a9a16e085a58ae3c0dd359f036dffea3486469eeabf15c241d5cf22d2c568fc0' => 0x8d000, // package 0.4.0
+            'af4b799864792875bba7a8134741801cb728bea235bff0ce19b5199330ca64b1' => 0x8d000, // package 0.5.0
+            '92916e21778cab8c54a494f2084e9341902099f793ad7a068e9c0296e4df3c5c' => 0x8d000, // package 0.6.0
+        ];
+        $rw = $image === false ? null : $known[hash('sha256', $image)] ?? null;
+        if ($rw === null) {
+            throw new \RuntimeException($image === false
+                ? 'The package `sqlite` has no `native/sqlite.bin`. Install it again: pep install'
+                : 'This compiler does not know the `native/sqlite.bin` of the package `sqlite`: its SHA-256 is none of those it was built with, so the file is damaged or of a version made after this Pep. Install the package again, or use a newer Pep.');
+        }
+
+        return [$image, $rw];
+    }
+
     public static function build(Assembler $assembler, ?string $sqlite = null): string
     {
         $extra = $sqlite === null ? 0 : 3;
@@ -38,21 +66,7 @@ final class Elf
             . self::segment(0x6474E551, self::READ | self::WRITE, 0, 0, 0, 0); // the stack cannot be run either
 
         if ($sqlite !== null) {
-            // Read once. The package can choose neither the digest nor the layout.
-            // Only a plain file: a pipe in its place would be waited for.
-            $image = is_file($sqlite) ? @file_get_contents($sqlite, length: 1048576) : false;
-            // The images this compiler knows, each with where what it writes begins: the VMA of `.rw` that native/build.sh
-            // prints, less 0x20000000. An older one stays while projects have it; all speak ABI 2.
-            $known = [
-                '07131f9ef35bb7e706d1d665b2094e03a2fe75a7dbd7af64c91902e62e2a1007' => 0x8c000, // package 0.3.0
-                'a9a16e085a58ae3c0dd359f036dffea3486469eeabf15c241d5cf22d2c568fc0' => 0x8d000, // package 0.4.0
-                'af4b799864792875bba7a8134741801cb728bea235bff0ce19b5199330ca64b1' => 0x8d000, // package 0.5.0
-                '92916e21778cab8c54a494f2084e9341902099f793ad7a068e9c0296e4df3c5c' => 0x8d000, // package 0.6.0
-            ];
-            $rw = $image === false ? null : $known[hash('sha256', $image)] ?? null;
-            if ($rw === null) {
-                throw new \RuntimeException('Install the SQLite package matching this compiler. Its native image is missing or has a different SHA-256.');
-            }
+            [$image, $rw] = self::image($sqlite);
             $padding = (-$codeEnd - strlen($data)) & (self::PAGE - 1);
             $offset = $codeEnd + strlen($data) + $padding;
             $segments .= self::segment(1, self::READ | self::EXECUTE, $offset, 0x20000000, $rw, $rw)
