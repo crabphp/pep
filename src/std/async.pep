@@ -35,6 +35,7 @@
 // that the library has open for a moment, or 0. And only a piece: 288 its place for the result, 296 its
 // starter, 320 its work, 328 what that gets, 336 where async.map counts those that run, or 0, 344 the request or script it is part of,
 // 848 to 920 what it has begun in SQLite: see sqliteBridge.pep, 960 and 968 the connections of net.pep, 1056 when it has to be over, and 1096 when what it waits for now is: see @limit_arm.
+// sockets.pep takes none of its own: what a socket has is in the memory of its stream, for which a task has 448. It waits as a stream (456) and as shared.wait (368, 376, 1040) do.
 
 // The piece of an async.attempt has no scratch memory of its own but goes on in that of its starter, which does nothing but wait. So what
 // it gives is where any other function would leave it, and nobody has to copy it. After a mistake the end goes back to where it was.

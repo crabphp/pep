@@ -25,7 +25,7 @@
 // ping was sent since then, or 0, 168 whether a close was sent, 176 until when the client can answer that, 184 whether it is over: 1 when the client has
 // closed it, 2 when this side has given up, 192 with which code, 200 whether the program knows, 208 how much was done since others had a
 // turn, 216 the number that has changed, 224 the mask of the frame, twice, 232 to 247 room for the next one, 248 whether the function has made a mistake, 256
-// a text with the reason, 400 to 543 a small frame to send, and 544 whether the last call gave a message.
+// a text with the reason, 400 to 543 a small frame to send, 544 whether the last call gave a message, and 552 how many bytes the program got and gave since it waited.
 
 // `id` means something only here, and the checker lets nobody else make one.
 struct http.Socket { id: int }
@@ -164,8 +164,8 @@ fn @socket_can_send(s: int, response: http.Response): bool {
 // Before the function runs: this stream is a socket.
 fn @socket_prepare(r: int, response: http.Response) {
     if !@socket_is(response) { return }
-    let k = @scratch(552)
-    @fill(k, 0, 552)
+    let k = @scratch(560)
+    @fill(k, 0, 560)
     @store(k, response.stream)
     // Neither chunks nor a length, and the end of the connection says nothing.
     @store(r + 64, 3)
@@ -240,6 +240,11 @@ fn @socket_wait(r: int, k: int, page: int, set: int, bell: int, left: int) {
     let socket = @load(r + 16)
     let c = @http_connection(s, socket)
     @socket_put_away(k)
+    if @load(k + 552) > 65536 {
+        // What the program made of a large message is in memory that nobody uses now, and it may wait for hours. That goes back to Linux.
+        @store(k + 552, 0)
+        @forget(@get(0), @get(48) - @get(0))
+    }
     if @load(c + 24) != 0 { @http_events(s, 3, socket, 5) } else if @load(c + 72) == 1 {
         @store(c + 72, 0)
         @http_events(s, 3, socket, 1)
@@ -327,6 +332,7 @@ fn @socket_send(id: int, who: string, kind: int, text: int): bool {
     }
     @socket_give(r, head, length)
     @socket_give(r, text + 16, size)
+    @store(k + 552, @load(k + 552) + size)
     // Who never has to wait for its client lets the others have their turn.
     @store(r + 112, @load(r + 112) + size + 100)
     if @load(r + 112) >= 262144 {
@@ -664,6 +670,7 @@ fn @socket_unmask(k: int, to: int, from: int, size: int) {
 fn @socket_taken(k: int): int {
     let text = @copied_text(@load(k + 136), @load(k + 144))
     @store(k + 208, @load(k + 208) + @load(k + 144))
+    @store(k + 552, @load(k + 552) + @load(k + 144))
     @socket_give_message(k)
     text
 }

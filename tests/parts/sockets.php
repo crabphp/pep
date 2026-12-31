@@ -557,6 +557,27 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     same("{$how}: pieces of work", [true, [0x81, 'text hey']], [$got === $all, $one->next()]);
     $one->closed(true);
 
+    // What a large message took does not stay with one that waits. With junk nothing goes back to Linux, so that it can be seen.
+
+    if ($checking === 0 && !measuringGuest()) {
+        $pid = proc_get_status($process)['pid'];
+        $worker = trim((string) file_get_contents("/proc/{$pid}/task/{$pid}/children"));
+        $resident = static fn(): int => (int) preg_replace('/.*VmRSS:\s+(\d+).*/s', '$1', (string) file_get_contents("/proc/{$worker}/status"));
+        $sockets = [];
+        for ($i = 0; $i < 7; $i++) {
+            $sockets[] = $one = $open('/echo');
+            $one->text(str_repeat('a', 1_000_000));
+            $one->next();
+            $i === 0 && $small = $resident();
+        }
+        same("{$how}: memory of large messages", true, $until(static fn(): bool => $resident() - $small < 2_000) ?: $resident() - $small);
+        foreach ($sockets as $one) {
+            $one->send($close(1000));
+            $one->closed();
+        }
+        $notes(7);
+    }
+
     // Nothing is left of them, whether they said goodbye or not.
 
     $sockets = [];

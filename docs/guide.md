@@ -35,7 +35,7 @@ print(2 > 1)         // -> true
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.headers`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
-- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`, `http.part`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.isStream`; [events](#events-for-a-browser): `http.event`, `http.eventRetry`, `http.eventComment`; [when an answer has ended](#when-an-answer-has-ended): `http.ended`, `http.End`
+- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`, `http.part`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.isStream`; [events](#events-for-a-browser): `http.event`, `http.eventRetry`, `http.eventComment`; [WebSockets](#websockets): `http.socket`, `http.receive`, `http.sendText`, `http.sendBytes`, `http.closeSocket`, `http.Socket`, `http.SocketSettings`, `http.Message`; [when an answer has ended](#when-an-answer-has-ended): `http.ended`, `http.End`
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.wait`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`, `shared.join`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.cookiesOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`
@@ -2559,6 +2559,103 @@ test "each visit is told" {
 }
 ```
 
+### WebSockets
+
+`http.socket(request, work, settings)` makes a WebSocket of a request, on which both sides talk whenever they like. `work` is called with the socket once the browser has its answer, and other requests go on while it waits. When only the server has something to tell, [events](#events-for-a-browser) are simpler, and the browser connects again on its own.
+
+```pep server
+struct Message { id: int, text: string }
+
+fn chat(request: http.Request): http.Response {
+    http.socket(request, fn(socket) {
+        // What the page had last, when it connects again.
+        let mut last = (http.values(request.query)["after"] ?? "").toInt() ?? 0
+        // One less, so that it asks the database at once.
+        let mut seen = shared.count("messages") - 1
+        while !program.stopping() {
+            match http.receive(socket, 30, "messages", seen) {
+                Text { text } -> {
+                    mysql.run("insert into messages (text) values (?)", text)?
+                    // Once the row is there for others. Every socket in every worker goes on now.
+                    shared.add("messages", 1, 86400)
+                }
+                Changed { count } -> {
+                    seen = count
+                    let new: list<Message> = mysql.query("select id, text from messages where id > ? order by id", last)
+                    for message in new {
+                        http.sendText(socket, json.write(message))
+                        last = message.id
+                    }
+                }
+                Bytes -> http.closeSocket(socket, 1003, "Only text, please.")
+                Nothing -> {}
+                Closed -> break
+            }
+        }
+    }, http.SocketSettings { most: 10000, origins: ["https://shop.example"] })
+}
+
+mysql.use("mysql://user:password@127.0.0.1:3306/shop")
+http.serve("127.0.0.1:8080", chat)?
+```
+
+```html
+<ul id="list"></ul>
+<input id="text">
+<script>
+let socket, last = 0
+function connect() {
+    socket = new WebSocket(`wss://${location.host}/chat?after=${last}`)
+    socket.onmessage = event => {
+        const message = JSON.parse(event.data)
+        last = message.id
+        const item = document.createElement('li')
+        item.textContent = message.text
+        document.getElementById('list').append(item)
+    }
+    // A browser never does this by itself.
+    socket.onclose = () => setTimeout(connect, 1000 + Math.random() * 2000)
+}
+connect()
+document.getElementById('text').onchange = event => socket.send(event.target.value)
+</script>
+```
+
+`http.receive(socket, seconds)` gives an `http.Message`, as soon as there is one:
+
+- `Text { text }` and `Bytes { bytes }` are what the client has sent, always whole. `text` is right UTF-8, and `bytes` a `string` with any bytes.
+- `Changed { count }` comes only with a `key` and what was `seen`, as in the example: the number of this key in [`shared`](#what-all-workers-share) is another one now, whichever worker changed it. **That is how one reaches many:** there is no list of sockets, and none can be given to another request. Each looks for what is new, in the database or in `shared`. When messages and changes come at the same time, they take turns.
+- `Nothing`: the `seconds` are over, 0 to 86400, or the server has begun to stop. The time can be up to a second longer.
+- `Closed { code, reason }`: the socket is over, and nothing comes after it, so leave the loop. To call `http.receive` once more is a mistake. The code is that of the client, 1005 when it gave none, 1006 when it is gone without a word, or the one with which the server had to close, as below.
+
+`http.sendText(socket, text)` and `http.sendBytes(socket, bytes)` send one message of any length. **They wait while the client has not taken what was sent before**, and 30 seconds in which it takes nothing close the socket. They give `false` once it is closed, and do nothing then. So a function that never calls `http.receive` has to look at that, or it goes on for nobody: `if !http.sendText(socket, text) { break }`. A text that is not UTF-8 is a mistake.
+
+`http.closeSocket(socket, code, reason)` says goodbye, with 1000 and no reason when they are left out. Codes of your own are 3000 to 4999, and a reason has up to 123 bytes. After it nothing more is sent, and `http.receive` gives `Closed` when the client has answered, or after 5 seconds.
+
+- **When the function ends, the socket is closed** with 1000. After a mistake or a failure in it the code is 1011, and the log has the line. When the server stops it is 1001. The client has 2 seconds to answer.
+- **Stopping.** When the server stops or [a new version comes](#running-it-for-real), `http.receive` comes back at once with `Nothing`, and [`program.stopping()`](#a-script-that-runs-until-it-is-told-to-stop) is `true`. A function that goes on all the same still gets what has come already, and then `Closed` with 1001. So sockets do not hold up a new version, but their pages have to connect again, all at once: let them wait for a random time, as above.
+- **The library does the rest of the protocol itself.** It answers pings, puts together what comes in parts, and closes with 1002 when a client breaks the rules, 1007 when a text is not UTF-8, and 1009 when a message has more than `most` bytes. That is 1 MB unless you say so, and up to 100 MB. Take only what you need, as each client can make the server keep so much.
+- After `ping` seconds without anything from the client, 20 unless you say so, the server asks whether it is there, and `ping` seconds later the socket is closed with 1006. Only `http.receive` does this and all other reading, so do not stay away from it for long.
+- **`origins` are the pages that may connect**, such as `https://shop.example`. Browsers let any page of the web open a WebSocket to your server, and can send your cookies with it: without `origins` a stranger's page can talk as the user who looks at it. So give them whenever a cookie says who somebody is. A program that is no browser can send any `Origin`. Who may talk at all is up to the handler: look at the session before you call `http.socket`, and give any other response.
+- A request that is none for a WebSocket gets the status 426 or 400, and one from another origin 403.
+- **[Pieces of work](#work-that-runs-at-once) can send too**, and one message is never mixed with another. Only one of them can be in `http.receive`. The function waits for all of them at its end.
+- **A socket needs one file and about 26 KB**: 16 in the program, measured with 50 that wait, and 10 in Linux, as for an [event stream](#events-for-a-browser). What a large message took goes back while it waits. A worker can have 32,000 of them.
+- Behind Caddy there is nothing to set. nginx needs `proxy_http_version 1.1`, `proxy_set_header Upgrade $http_upgrade` and `proxy_set_header Connection "upgrade"`, and closes what is silent for 60 seconds, which the pings prevent. The page writes `wss://` for HTTPS and `ws://` without.
+- There is no compression. `Sec-WebSocket-Protocol` is not looked at: for a page that asks for a protocol, add this header with the one that you speak to the `headers` of the response, or browsers close the socket.
+- [`ended`](#answers-piece-by-piece) of the settings and [`http.ended`](#when-an-answer-has-ended) hear of its end, with the status 101, and the line in the log comes then too.
+
+In a test that calls the handler, the answer has the status 101 and the function does not run, as nobody is there to talk to:
+
+```pep
+fn chat(request: http.Request): http.Response { http.socket(request, fn(socket) { http.sendText(socket, "hello") }) }
+
+test "only for a WebSocket" {
+    let headers = ["Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="]
+    assert chat(http.Request { head: http.makeHead(headers) }).status == 101
+    assert chat(http.Request {}).status == 426
+}
+```
+
 ### When an answer has ended
 
 `http.ended(response, work)` calls `work` once when this answer is over, with how it ended and how many bytes of its body went out. It gives back the response, which can be of any kind: a file, a part of one, a stream, one of [`http.open`](#large-answers-and-files) that is passed on, or a text. So a download can be written down from its start to its end:
@@ -3639,7 +3736,7 @@ What people reach for who know other languages, and what to write instead:
 - **`...` anywhere but in a struct.** Lists are joined with `+` and maps with `merged`. An enum is not made from another one.
 - **`async` and `await` before a function or a call, and threads.** Any function can wait, and other requests go on meanwhile. For two things at once in one request there is [`async.start`](#work-that-runs-at-once). It has no way to stop a piece, to take the first of several or to give one a time limit.
 - **Timers and work after the answer.** `time.sleep` waits in the middle of a request. What has to happen every minute or later is another program, started by cron or with a [loop](#a-script-that-runs-until-it-is-told-to-stop) and `time.sleep` in it, that finds in the database what there is to do.
-- **WebSockets, HTTP/2 and HTTPS in the server.** What a server has to tell a browser goes through [events](#events-for-a-browser), and a proxy in front speaks the others.
+- **HTTP/2 and HTTPS in the server.** A proxy in front speaks them. [WebSockets](#websockets) are only in the server: a program cannot be the client of one.
 - **A handler that starts before the body of its request is there.** A large one is [in a file](#large-bodies) by then, and what is too much is refused while it comes in.
 - **JSON without a type.** `json.valid` says whether a text is any. To look into it, write a struct with the fields that you need, or a `map`. What is only passed on is a [`json.Raw`](#parts-that-stay-as-they-are).
 - **Pictures**, such as their size. Pep has only their bytes: `byteAt` and `slice`.

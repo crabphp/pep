@@ -2,6 +2,12 @@
 
 Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
+## v0.3.0, not yet released
+
+### New
+
+- **WebSockets in the server**: `http.socket(request, work, settings)` makes one of a request, and in its function `http.receive`, `http.sendText`, `http.sendBytes` and `http.closeSocket` talk to the client. `http.receive` also comes back when a number in `shared` has changed, in any worker, so one message reaches all sockets. Pings, parts, limits, a slow client and the close are done by the library, and a server that stops or gets a new version closes them with 1001.
+
 ## v0.2.8, 2026-12-31
 
 ### Fixed
