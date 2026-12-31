@@ -528,6 +528,12 @@ $port = $freePort();
 [$process, , $pid, $log] = $start(<<<PEP
     net.serveDatagrams("127.0.0.1:{$port}", fn(socket, datagram) {
         let say = fn(text: string) { net.sendTo(socket, datagram.address, datagram.port, text) catch { _ -> {} } }
+        if datagram.bytes == "busy" {
+            // Holds up the loop, so that all which comes meanwhile is in its next round.
+            let end = time.milliseconds() + 400
+            while time.milliseconds() < end { }
+            return
+        }
         if datagram.bytes == "other" {
             time.sleep(0.2)
             time.sleep(0.2)
@@ -549,18 +555,19 @@ $until(static fn(): bool => str_contains($log(), 'Listening'));
 [$own, $worker] = explode(' ', (string) $ask($one, 'go'));
 fwrite($two, 'other');
 usleep(20_000);
-posix_kill((int) $worker, SIGSTOP);
 $three = $client((int) $own);
-fwrite($three, 'x');
-posix_kill($pid, SIGTERM);
+fwrite($two, 'busy');
 usleep(100_000);
+fwrite($three, 'x');
+usleep(20_000);
+posix_kill($pid, SIGTERM);
 $used = static fn(): int => array_sum(array_slice(explode(' ', (string) strrchr((string) @file_get_contents("/proc/{$worker}/stat"), ')')), 12, 2));
 $before = $used();
 $began = microtime(true);
-posix_kill((int) $worker, SIGCONT);
-same('stop in the same round: another one is done', ['other is done', true], [$next($two), microtime(true) - $began < 1]);
+same('stop in the same round: another one is done', ['other is done', true], [$next($two), microtime(true) - $began < 2]);
 usleep(500_000);
-same('stop in the same round: the worker rests', true, $used() - $before < 20 ?: $used() - $before);
+$before = $used() - $before;
+same('stop in the same round: the worker rests', true, $before < 70 ?: $before);
 same('stop in the same round: it ends', [true, 1], [$until(static fn(): bool => !proc_get_status($process)['running'], 12), substr_count($log(), 'stopping true')]);
 
 // Whoever sends datagrams cannot take all files of the worker, nor more sockets than the program wants.

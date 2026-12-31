@@ -6,9 +6,9 @@ Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --d
 
 ### New
 
-- **Datagrams of UDP**: `net.bind`, `net.sendTo` and `net.receive`, with IPv4 and IPv6, up to the largest there can be, waiting as all else does.
+- **Datagrams of UDP**: `net.bind`, `net.sendTo` and `net.receive`, with IPv4 and IPv6, up to the largest there can be, waiting as all else does. An answer leaves from the address of this machine that was asked.
 - **A server for datagrams**: `net.serveDatagrams(address, work)` calls `work` with each, with a socket for each worker, and `net.datagramListener` is the same as one of the listeners of `program.serve`. The guide has a whole STUN server.
-- **Sockets that live as long as the worker**: `net.startDatagrams` opens one whose datagrams go to a function, for a relay such as TURN. It has a time that `net.keepFor` makes longer, and `net.named` finds it again.
+- **Sockets that live as long as the worker**: `net.startDatagrams` opens one whose datagrams go to a function, for a relay such as TURN. It has a time that `net.keepFor` makes longer, and `net.named` finds it again. How many a worker has is limited.
 - **Numbers in protocols**: `text.bigEndianAt(place, width)`, `number.bigEndian(width)` and `text.xor(other)`. `net.addressBytes` and `net.addressText` do the same for addresses.
 
 ### Fixed

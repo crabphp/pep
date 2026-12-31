@@ -2868,6 +2868,7 @@ The server starts the program once more, and hands it the socket on which it lis
 - Use `mv`, or `install`: Linux does not let `cp` write into a program that runs. `pep run` has no file, so it cannot do this.
 - What the script of the old version has started with [`program.start`](#a-program-that-runs-beside-this-one) ends when the new one serves.
 - When the new version ends before it reaches `http.serve`, such as with a mistake in its script, the old one goes on and the log says so. So look there, or ask the server for its version.
+- For [datagrams](#a-server-for-datagrams) it has as many sockets as the first one had workers. When there are more workers now, some get none of them until the server is stopped and started again.
 - The new version has the arguments, the environment and the folder of the first one. To change those, or the address, stop the server and start it again. A client that comes in between waits for a second and tries again, or is refused.
 - For a moment both versions answer, so the database has to fit both. Each has a `shared` of its own: the new one starts with nothing in it, so limits count from 0 again, and it cannot see what the old one still puts there. With [`shared.join`](#what-all-workers-share) both have the same.
 - What stands after `http.serve` runs when the server stops, in the version that is there then. When the first one was replaced before, it ends without that.
@@ -3331,6 +3332,7 @@ if let datagram = net.receive(one, 5)? { print(datagram.bytes) } // -> pong
 
 - `net.bind(address)` opens a `net.Socket` at an address of this machine: `0.0.0.0:0` for a client, `[::]:0` for one that also reaches IPv6. `net.local(socket)` is the address and port that it has, as a `net.Peer`.
 - `net.sendTo(socket, address, port, bytes)` sends one datagram. The address is written as `203.0.113.9` or `2001:db8::1`, and never the name of a host. When Linux has no room it waits, up to 30 seconds. That is rare, and says nothing about the way to the other side.
+- **On a machine with several addresses** an answer has to leave from the one that was asked, or the other side throws it away. A socket at `0.0.0.0` or `[::]` does that by itself for whoever has sent the last datagram that `net.receive` gave, or the one that a [function](#a-server-for-datagrams) works on. For all else Linux chooses, unless `net.sendTo` gets the address of this machine as a last value: `net.sendTo(socket, address, port, bytes, datagram.to)`. `to` of a `net.Datagram` is where it was sent to.
 - `net.receive(socket, seconds)` gives the next `net.Datagram` with the `address` and `port` of who has sent it and its `bytes`, or `none` when the time is over, after 30 seconds unless you say so. `0` only takes what is there. While it waits [others go on](#work-that-runs-at-once). One piece of work can wait for a socket, and any can send meanwhile. In a server that asks [`program.stopping()`](#a-script-that-runs-until-it-is-told-to-stop) somewhere it gives `none` early, once, when that stops.
 - They fail with [`net.Failed`](#a-connection-of-your-own): `Size` for more than 65,507 bytes, `Call` for what is no address or port, and `Connection` when there is no way or the socket is closed. **After a failure the socket works as before.** That nobody listens at the other end is no failure: you just hear nothing.
 - A socket belongs to the request, the connection or the script that opened it, and is closed with it, as [a connection](#a-connection-of-your-own) is. `net.closeSocket(socket)` does it earlier.
@@ -3368,7 +3370,7 @@ net.serveDatagrams("0.0.0.0:3478", fn(socket, datagram) {
 
 - The socket is for answers, also later and to others: everything that is said [above](#datagrams) about `net.sendTo` holds. A function that fails or makes a mistake ends alone, and the log has the line.
 - **Each datagram is on its own**, as a request is, and all of its memory goes back at its end. While one function waits others run, so two datagrams of one client can be answered in another order. `atOnce` of `net.DatagramSettings` is how many a worker works on at the same time, 1,000 unless you say so and at most 3,000. The next ones wait in Linux, which has room for some hundred and throws away the rest.
-- **Each worker has a socket of its own** at the same address, and Linux chooses the worker by the address and port of the sender. So all datagrams of one client come to the same worker, until a [new version](#running-it-for-real) takes over.
+- **Each worker has a socket of its own** at the same address, and Linux chooses the worker by the address and port of the sender. So all datagrams of one client come to the same worker, until a [new version](#running-it-for-real) takes over. That version has the same sockets. When it has more workers than the first one had, as after a change of `CPUAffinity`, the additional ones get no datagrams until the server is stopped and started again.
 - `net.datagramListener(address, work, settings)` is the same as [one of several listeners](#several-listeners), beside `http.listener` and `net.listener`: a TCP and a UDP listener can have the same port. Datagrams and WebSockets of one program reach each other over [`shared.post`](#messages-for-many).
 - **Stopping and a new version** go as for [requests](#running-it-for-real). The sockets go on to the new version with all that waits in them, and each datagram is read by one of the two. Functions that have started come to their end, for up to the `stopLimit`.
 - `ready` and `stopLimit` are as in [`net.Settings`](#a-server-of-your-own).
@@ -3386,9 +3388,11 @@ fn relay(socket: net.Socket, datagram: net.Datagram): string fails net.Failed {
     if words[0] == "open" {
         // It may have asked already, and not got the answer.
         if let there = net.named(client) { return "port {net.local(there).port}" }
+        // Anybody can send this, also under many ports.
+        if shared.add("opened by {datagram.address}", 1, 600) > 10 { return "too many" }
         let opened = net.startDatagrams("0.0.0.0:0", fn(_, peer) {
             if shared.text("{client} lets {peer.address}") == none { return }
-            net.sendTo(socket, datagram.address, datagram.port, peer.bytes) catch { _ -> {} }
+            net.sendTo(socket, datagram.address, datagram.port, peer.bytes, datagram.to) catch { _ -> {} }
         }, client, 600)?
         return "port {net.local(opened).port}"
     }
@@ -3412,6 +3416,7 @@ net.serveDatagrams("0.0.0.0:3478", fn(socket, datagram) {
 - **`seconds` is its time**: when that is over, it is closed. `net.keepFor(socket, seconds)` gives it so many from now, and is `false` when it was closed already. Without `seconds` it lives until `net.closeSocket`, and all are closed when the server stops or a new version comes.
 - **`net.named(name)` finds it again**, in this worker only. As all datagrams of one client come to the same worker, its address and port are a good name. A second socket with a name that is there is a mistake.
 - What has to be known from one datagram to the next, and is a text or a number, goes into [`shared`](#what-all-workers-share) with its own time, as who may send above. Other variables end with the function.
+- **A stranger decides how many there are**, so there are limits. `net.startDatagrams` fails when the worker has 1,000 of them, or as many as its last value says, up to 30,000: `net.startDatagrams(address, work, name, seconds, 5000)`. It also fails when three quarters of the files that the worker may have are open, as with [`connections`](#a-server-of-your-own), so that requests and the database have the rest. Above, `relay(...) catch` says that to the client. Count for each address too, as above, so that one cannot take all, but know that an address on a datagram can be a wrong one.
 - To use a socket that is closed is a failure and no mistake, as its time can be over at any moment.
 - Each needs a file and some 4 KB, and Linux has some 28,000 free ports for one address. For many, raise `LimitNOFILE`.
 
