@@ -236,6 +236,9 @@ function raw(string $source, array $parts = [], ?string $input = null): array
     foreach ($parts as $part) {
         $source .= "\n" . file_get_contents(__DIR__ . "/../src/std/{$part}.pep");
     }
+    // As the library does it for its files: where the memory of this machine is.
+    $places = Target::chosen()->runtimeConstants();
+    $source = str_replace(['PAGE_SIZE', 'PROGRAM_END', 'SCRATCH_END', 'PROGRAM', 'SCRATCH', 'ARENA_SIZE'], [Target::chosen()->pageSize(), (string) $places['PROGRAM_END'], (string) $places['SCRATCH_END'], (string) $places['PROGRAM'], (string) $places['SCRATCH'], (string) $places['ARENA_SIZE']], $source);
     $lexer = new Lexer($source, true);
     $parser = new Parser($lexer->tokens());
     $script = $parser->script();
