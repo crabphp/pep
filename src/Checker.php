@@ -3827,6 +3827,19 @@ class Checker
      * @param bool $isHandled Whether a `?` or a `catch` is there for its failures.
      * @param ?Type $expected What it is to give, which `json.read` and calls like it ask about.
      */
+    /** A file that the program takes along is read now, so its path is known now, and what is wrong with it is said at this line. */
+    private function embedded(Call $node): void
+    {
+        $path = $node->arguments[0] ?? null;
+        if (count($node->arguments) !== 1 || !$path instanceof Text || count($path->parts) > 1 || !is_string($path->parts[0] ?? '')) {
+            throw new Problem($node->position, 'The path of `file.embedded` is one text that is written out, as the file is read when the program is built. `file.read` reads one whose path is known only when the program runs.', 'file.embedded("page.html")');
+        }
+        if ($this->program === null) {
+            throw new Problem($node->position, '`file.embedded` is for the files of a program.');
+        }
+        $this->program->embedded($node->position, $path->parts[0] ?? '');
+    }
+
     protected function call(Call $node, bool $isHandled = false, ?Type $expected = null): Type
     {
         $count = count($node->arguments);
@@ -3843,6 +3856,9 @@ class Checker
         }
         if (!$isKnown) {
             $this->refuseParameter($name, $node->position);
+        }
+        if ($isKnown && $node->function === 'file.embedded') {
+            $this->embedded($node);
         }
         if (!$isKnown && isset($this->unfinished[$name])) {
             throw self::itself($name, $node->position);

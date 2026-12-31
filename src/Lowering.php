@@ -2165,6 +2165,11 @@ final class Lowering
             $this->add(new StaticText($result ?? $this->allocate(Type::string()), $node->function === '@fields_of' ? Runtime::fieldsAsText($type) : Runtime::columnsAsText($type)));
             return;
         }
+        if ($node->function === 'file.embedded' && $this->program->program !== null && $node->arguments[0] instanceof Text) {
+            // The checker has read it already.
+            $this->add(new StaticText($result ?? $this->allocate(Type::string()), $this->program->program->embedded($node->position, $node->arguments[0]->parts[0] ?? '')));
+            return;
+        }
         if ($node->function === 'mysql.run') {
             // The compiler has seen that it cannot fail, or this would be in callThatFails().
             [, $arguments] = $this->statementCall($node);

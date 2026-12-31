@@ -457,3 +457,9 @@ fn @file_problem(number: int): string {
         _ -> "Linux error {-number}"
     }
 }
+
+// What is in a file of the project, read when the program is built: the compiler puts the text in place of the call, and this is never run.
+fn file.embedded(path: string): string {
+    @stop(@place(@word("")), @word("`file.embedded` is called with the path written out, as the file is read when the program is built. It cannot be handed on as a function."))
+    path
+}
