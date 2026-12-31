@@ -21,7 +21,8 @@ $secure = static function ($socket, array $certificate): bool {
 
     return @stream_socket_enable_crypto($socket, true, STREAM_CRYPTO_METHOD_TLSv1_3_SERVER) === true;
 };
-$note = static function (string $line) use ($log): void { file_put_contents($log, "{$line}\n", FILE_APPEND); };
+// A client of the last program may leave when this test has ended and its folder is gone.
+$note = static function (string $line) use ($log): void { @file_put_contents($log, "{$line}\n", FILE_APPEND); };
 /** Answers each line with `got LINE`, until the client has gone. */
 $echo = static function ($socket) use ($note): void {
     while (($line = @fgets($socket)) !== false) {
