@@ -47,9 +47,9 @@ fn net.startDatagrams(address: string, work: fn(net.Socket, net.Datagram), name:
     let u = @datagram_new(file, 0)
     @store(u, @load(state + 24))
     @store(state + 24, u)
-    let own = @relay_memory()
+    @relay_memory()
     @store(u + 88, @keep_function(@word(work)))
-    @relay_memory_back(own)
+    @relay_memory_back()
     @store(u + 96, 1000)
     if seconds != 0 { @store(u + 120, @get(56) + seconds) }
     if name != "" {
@@ -85,17 +85,17 @@ fn @relay_time(seconds: int, who: string) { if seconds < 1 || seconds > 86400 { 
 // Those of a worker
 
 // What is made in owned memory from here to @relay_memory_back is that of the script, which nothing ever gives back as a whole.
-fn @relay_memory(): int {
-    let own = @scratch(16)
-    @store(own, @get(1))
+fn @relay_memory() {
+    let state = @datagrams()
+    // Not in scratch memory: the loop comes here too, and never gives any back.
+    @store(state + 64, @get(1))
     @set(1, PROGRAM + 512)
-    @store(own + 8, @load(PROGRAM + 520))
-    own
+    @store(state + 72, @load(PROGRAM + 520))
 }
 
-fn @relay_memory_back(own: int) {
-    @store(PROGRAM + 520, @load(own + 8))
-    @set(1, @load(own))
+fn @relay_memory_back() {
+    @store(PROGRAM + 520, @load(@datagrams() + 72))
+    @set(1, @load(@datagrams() + 64))
 }
 
 // The place in the table of the names for this one. FNV-1a.
@@ -128,9 +128,9 @@ fn @relay_leave(u: int) {
 // Nobody runs its function any more.
 fn @relay_forget(u: int) {
     if @load(u + 136) == 1 || @load(u + 88) == 0 { return }
-    let own = @relay_memory()
+    @relay_memory()
     @free_function(@load(u + 88))
-    @relay_memory_back(own)
+    @relay_memory_back()
     @store(u + 88, 0)
 }
 

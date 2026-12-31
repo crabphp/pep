@@ -398,6 +398,18 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
         same("{$how}: 30,000 datagrams, and no more memory", [29_970, true], [$right, $resident() - $small < 100 ?: $resident() - $small]);
     }
 
+    // The same for sockets that are opened and closed again, with what their functions remember.
+
+    if (!measuringGuest()) {
+        $right = 0;
+        $open = $ask($one, 'files');
+        for ($i = 0; $i < 3_000; $i++) {
+            $right += (int) $ask($one, 'open 60') > 0 && str_starts_with((string) $ask($one, 'close'), 'false') ? 1 : 0;
+            $i === 500 && $small = $resident();
+        }
+        same("{$how}: 3,000 sockets, and no more memory", [3_000, true, $open], [$right, $resident() - $small < 100 ?: $resident() - $small, $ask($one, 'files')]);
+    }
+
     // USR2: another version takes all sockets, and those that the worker has opened are closed.
 
     if (!measuringGuest()) {

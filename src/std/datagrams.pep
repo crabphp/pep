@@ -5,7 +5,7 @@
 //
 // Of the script's own task, 1136 is where the state of this process is, or 0: 0 a table with the `u` of each file by its number, 8 the place to read into, with 64 bytes for who has sent it behind its 65536, 16
 // how many sockets there ever were, and for relays.pep 24 the first one that belongs to the worker, 32 the table of their names, 40 the second in which it was last looked for those whose time is over, and
-// 48 whether they are closed for good, and 56 how long the datagram in that place is for the function that starts now. A task has at 1144 the first of the sockets that belong to it, and at 1136 the socket whose datagram it works on, or 0.
+// 48 whether they are closed for good, and 56 how long the datagram in that place is for the function that starts now, 64 and 72 what @relay_memory puts back. A task has at 1144 the first of the sockets that belong to it, and at 1136 the socket whose datagram it works on, or 0.
 //
 // Of `u`: 0 the next one of the same owner, 8 its number, 16 the request or script it belongs to, or 0 for the worker, 24 its file, 32 the kind of its address, 2 or 10, 40 the async.attempt that opened it, or 0, 48 the
 // task that waits in net.receive, or 0, 56 the first one that waits for room to send, 64 how many datagrams since others had a turn, 72 whether it was told that the server stops, 80 whether it is closed. For
