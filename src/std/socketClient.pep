@@ -8,7 +8,7 @@
 // can have to send too. A script that has no loop waits with poll.
 //
 // At 248 a connection has the memory of the socket, `r`, 73728 bytes. Those words that a stream has too mean the same: 8 is 0, 16 the connection, 24 whether it is broken, 32 the first task that waits for room, 72 how
-// much was sent, 112 how much since others had a turn, 160 what frames.pep has, which is at 1024 here. Then 40 how many calls work with it, 48 the memory with what is still to be sent, or 0, 56 its size, 64 and 80 from where to where in it that is, 96 when Linux
+// much was sent, 112 how much since others had a turn, 136 whether nothing can be sent any more, while what has come can still be read, 144 whether TLS owes the server new keys, 160 what frames.pep has, which is at 1024 here. Then 40 how many calls work with it, 48 the memory with what is still to be sent, or 0, 56 its size, 64 and 80 from where to where in it that is, 96 when Linux
 // took something last, 104 whether it was the program that closed it, 120 and 128 what TLS gets and gives, 256 to 511 for calls of Linux, and from 2048 on a frame that is made ready.
 //
 // The table of the files has the address of `r` at 32, so the loop knows whom to wake. Of one that is over nothing stays but a row in a table for the last 64, at 1168 of the script: [number][whether the program knows]
@@ -282,9 +282,56 @@ fn @socket_hangs_up(r: int, code: int, reason: string) {
     }
     if @load(k + 200) == 1 { return }
     @socket_uses(r)
-    while @socket_receive(r, k, 86400, 0, 0) != 3 { }
+    @socket_waits_for_close(r, k)
     @store(r + 104, 1)
     @socket_leaves(r)
+}
+
+// Until the close of the server is there, or the time at 176 is over. Messages are thrown away.
+fn @socket_waits_for_close(r: int, k: int) {
+    while true {
+        let kind = @socket_receive(r, k, 86400, 0, 0)
+        if kind == 3 { return }
+        if kind != 0 && @shared_clock(@get(13)) >= @load(k + 176) {
+            // It never stops talking.
+            @socket_ends(r)
+            @socket_is_over(k, 2, 1006, @word("The server did not answer the close."))
+            @store(k + 200, 1)
+            return
+        }
+    }
+}
+
+// Its request is over, and the loop of the server calls this. What was sent goes out, and the server hears that this side goes away and may answer: a task of its own does that, for
+// up to two seconds, as at the end of the function of a server. False when there is none.
+fn @socket_lingers(n: int, owner: int): bool {
+    let task = @task_take()
+    if task == 0 { return false }
+    // It is nobody's request, and has no connection.
+    @store(task + 136, 0)
+    @store(task + 144, 0)
+    @store(task + 200, 0)
+    @store(task + 208, 1)
+    @store(task + 216, 0)
+    @store(task + 1120, @load(owner + 1120))
+    // STREAM: @store(task + 424, 0) // STREAM: @store(task + 448, 0)
+    // STOPPING: @store(task + 368, 0)
+    if @task_begin(task, @code(@socket_says_goodbye), n) != 2 { @task_give(task) }
+    true
+}
+
+fn @socket_says_goodbye(n: int) {
+    let r = @load(n + 248)
+    let k = @load(r + 160)
+    // Whoever was in the middle of it when a mistake came is over.
+    @store(k + 24, 0)
+    @store(k + 40, 0)
+    if @load(k + 184) == 0 {
+        if @load(k + 168) == 0 { @socket_say_close(r, k, 1001, k, 0) }
+        @store(k + 176, @shared_clock(@get(13)) + 2000)
+        @socket_waits_for_close(r, k)
+    }
+    @net_end(n)
 }
 
 // Its request or its script is over, or it is closed. Without a goodbye so far, the server hears that this side goes away.
@@ -309,12 +356,28 @@ fn @socket_over_with(n: int) {
     @call(11, r, 73728, 0)
 }
 
+// Nothing can be sent any more. What the server has said before it left is still there, and http.receive gives that first, and then the end.
 fn @socket_breaks(r: int) {
-    if @load(r + 24) == 1 { return }
-    @store(r + 24, 1)
+    if @load(r + 24) == 1 || @load(r + 136) == 1 { return }
+    @store(r + 136, 1)
+    @socket_drops_queue(r)
     @call(48, @load(@load(r + 16) + 1024) - 1, 2, 0)
     @socket_lets_in(r)
     @socket_wake(r)
+}
+
+// Nothing can come either.
+fn @socket_ends(r: int) {
+    @socket_breaks(r)
+    @store(r + 24, 1)
+}
+
+fn @socket_drops_queue(r: int) {
+    if @load(r + 48) != 0 { @call(11, @load(r + 48), @load(r + 56), 0) }
+    @store(r + 48, 0)
+    @store(r + 56, 0)
+    @store(r + 64, 0)
+    @store(r + 80, 0)
 }
 
 // Waiting
@@ -339,20 +402,22 @@ fn @socket_heard(r: int) {
 // One who sends, for up to 30 seconds in which the server takes nothing.
 fn @socket_waits_out(r: int) {
     let left = (@load(r + 96) + 30000 - @shared_clock(@get(13))).max(0)
-    if @get(46) == @get(45) { @socket_polls(r, -1, left) } else { @socket_wait_for_room(r, (left + 999) / 1000) }
+    if @get(46) == @get(45) { @socket_polls(r, -1, left, true) } else { @socket_wait_for_room(r, (left + 999) / 1000) }
     if @load(r + 24) == 0 && @socket_is_full(r) && @shared_clock(@get(13)) >= @load(r + 96) + 30000 { @socket_breaks(r) }
 }
 
 // A script that has no loop, for so many milliseconds: the server, a number in shared and a signal to stop.
-fn @socket_polls(r: int, bell: int, left: int) {
+fn @socket_polls(r: int, bell: int, left: int, isSending: bool) {
     @flush()
     let mark = @get(0)
     let asked = @scratch(24)
-    @store(asked, @load(@load(r + 16) + 1024) - 1 + if @socket_is_full(r) { 21474836480 } else { 4294967296 })
+    // Only what this looks at when it goes on, or poll would come back for it again and again: 1 is to read, and 4 room to write. See @socket_listens.
+    let isBlocked = isSending || (@socket_is_full(r) && @load(@load(r + 160) + 560) == 1)
+    @store(asked, @load(@load(r + 16) + 1024) - 1 + if isBlocked { 17179869184 } else if @socket_is_full(r) { 21474836480 } else { 4294967296 })
     // -1 is none.
     @store(asked + 8, if bell < 0 { 4294967295 } else { @load_shared(@get(13) + 184) - 1 + 4294967296 })
     @store(asked + 16, 4294967295)
-    // STOPPING: if @load(@get(46) + 368) != 2 { @store(asked + 16, @get(24) + 4294967296) }
+    // STOPPING: if !isSending && @load(@get(46) + 368) != 2 { @store(asked + 16, @get(24) + 4294967296) }
     // poll. It may come back for a signal, and then whoever asked looks again.
     @call(7, asked, 3, left)
     @set(0, mark)
@@ -364,7 +429,7 @@ fn @socket_polls(r: int, bell: int, left: int) {
 
 // A frame with a mask of its own, whole. Every byte of the client goes through this.
 fn @socket_give_masked(r: int, first: int, from: int, size: int) {
-    if @load(r + 24) == 1 { return }
+    if @load(r + 24) == 1 || @load(r + 136) == 1 { return }
     let all = size + 14
     let room = if all <= 65536 { r + 2048 } else { @map_memory(all) }
     @store_byte(room, first)
@@ -420,13 +485,32 @@ fn @socket_inside(n: int, function: int) {
 
 fn @socket_locks(n: int): int {
     let r = @load(n + 248)
+    @socket_pays(n)
     @tls_send(n + 1024, @load(r + 120), @load(r + 128))
+    1
+}
+
+// The server has asked for new keys. While something still waits to be sent, one answer does for all that it asks.
+fn @socket_owes(c: int): bool {
+    let r = @load(c - 776)
+    if !@socket_is_full(r) { return false }
+    @store(r + 144, 1)
+    true
+}
+
+// That answer, before anything else is locked with the old ones.
+fn @socket_pays(n: int): int {
+    let r = @load(n + 248)
+    if @load(r + 144) == 1 {
+        @store(r + 144, 0)
+        @tls_answer(n + 1024)
+    }
     1
 }
 
 // To Linux, or behind what waits already. False when the server is gone. TLS comes here with each record.
 fn @socket_out(r: int, from: int, size: int): bool {
-    if @load(r + 24) == 1 { return false }
+    if @load(r + 24) == 1 || @load(r + 136) == 1 { return false }
     let socket = @load(@load(r + 16) + 1024) - 1
     let mut at = 0
     while at < size && !@socket_is_full(r) {
@@ -474,16 +558,12 @@ fn @socket_flushes(r: int) {
         @store(r + 64, @load(r + 64) + count)
         @store(r + 96, now)
     }
-    @call(11, @load(r + 48), @load(r + 56), 0)
-    @store(r + 48, 0)
-    @store(r + 56, 0)
-    @store(r + 64, 0)
-    @store(r + 80, 0)
+    @socket_drops_queue(r)
+    if @load(r + 144) == 1 { @socket_inside(@load(r + 16), @code(@socket_pays)) }
     // As in @socket_ready: the time to answer counts from here.
     let k = @load(r + 160)
     @store(k + 152, now)
     if @load(k + 160) != 0 { @store(k + 160, now) }
-    if @load(k + 176) != 0 { @store(k + 176, now + 5000) }
     @socket_lets_in(r)
 }
 
@@ -507,7 +587,7 @@ fn @socket_read_open(r: int, k: int): int {
     }
     if count == -11 { return 0 }
     if count < 1 {
-        @socket_breaks(r)
+        @socket_ends(r)
         return -1
     }
     @store(k + 64, rest + count)

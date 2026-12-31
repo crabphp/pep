@@ -7,6 +7,11 @@ Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --d
 ### New
 
 - **A program can open a WebSocket**: `http.openSocket(http.Call { url: "wss://..." })` gives an `http.Socket`, on which `http.sendText`, `http.sendBytes`, `http.receive` and `http.closeSocket` work as in a server. So a test talks to a WebSocket of its own server with `http.start`. It goes over TLS with the same look at the certificate as `http.send`, and belongs to the request or script that opened it.
+
+### Fixed
+
+- **A server that sends messages of TLS without end, and no data**, fails the call after 32 of them in a row, in `http.send`, `http.open` and `net.secure` too. It could keep the worker from all others until the time of the call was over, or until its memory was full.
+
 ## v0.3.5, 2027-01-01
 
 ### New

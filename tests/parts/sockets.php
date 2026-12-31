@@ -298,6 +298,23 @@ $source = <<<'PEP'
                 })
                 http.sendText(socket, "the end")
             })
+            // One receives, while the time of one who sends is over: then nobody else may receive either.
+            "/one" -> http.socket(request, fn(socket) {
+                let piece = "x".repeat(1048576)
+                let first = async.start(fn() { shown(http.receive(socket, 30)) })
+                match async.attempt(fn() {
+                    for _ in 0..64 { http.sendText(socket, piece) }
+                    true
+                }, 0.2) {
+                    Done -> note("sent")
+                    Mistake -> {}
+                }
+                note(match async.attempt(fn() { shown(http.receive(socket, 1)) }) {
+                    Done { value } -> value
+                    Mistake { message } -> message
+                })
+                note(async.wait(first))
+            })
             // Two messages are there at once, and the number changes between them.
             "/turns" -> http.socket(request, fn(socket) {
                 let seen = shared.count("turns")
@@ -676,6 +693,12 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     }
     same("{$how}: which leaves no half message", [[0x81, 'the end'], true, [1048576]], [$got, count($sizes) < 64, array_values(array_unique($sizes))]);
     $one->closed(true);
+    $one = $open('/one', room: 16384);
+    $noted = $notes();
+    $one->send($frame(0x81, 'now'));
+    while (is_array($got = $one->next()) && $got[0] !== 0x88) {
+    }
+    same("{$how}: only one receives", "Another piece of work waits in `http.receive` for this socket already. Only one can.\ntext now\n", $noted . $notes());
     $one = $open('/pieces');
     $got = [];
     for ($i = 0; $i < 12; $i++) {

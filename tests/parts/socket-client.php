@@ -159,6 +159,27 @@ $servers = [
         fwrite($socket, $frame(0x88, $got[1] ?? ''));
         $note(implode(', ', $sizes));
     },
+    // Says something and why it closes, and is gone.
+    'leaves' => static function ($socket) use ($greet, $frame): void {
+        $greet($socket);
+        // Not together with the head, which is read already.
+        usleep(50_000);
+        fwrite($socket, $frame(0x81, 'one') . $frame(0x82, 'two') . $frame(0x88, pack('n', 4001) . 'too late'));
+    },
+    // Greets, and reads nothing for a while.
+    'greets' => static function ($socket) use ($greet, $frame): void {
+        $greet($socket);
+        usleep(50_000);
+        fwrite($socket, $frame(0x81, 'one'));
+        usleep(1_500_000);
+        while (!feof($socket) && fread($socket, 1 << 20) !== false) {
+        }
+    },
+    // Reads nothing at all.
+    'dead' => static function ($socket) use ($greet): void {
+        $greet($socket);
+        sleep(15);
+    },
     'tls' => static function ($socket) use ($secure, $leaf, $greet, $echo, $note): void {
         if (!$secure($socket, $leaf)) {
             $note('no handshake');
@@ -400,6 +421,58 @@ foreach (['a script' => ['', ''], 'a piece of work' => ["let work = async.start(
     same("{$how}: what the servers saw", "ended 88\npings 1\n{$sizes}\n", $notes(3));
 }
 
+// A server that leaves, and one that does not read
+
+[$output, $errors] = program($with(<<<'PEP'
+    let socket = open("ws://127.0.0.1:PORT(leaves)")?
+    time.sleep(0.2)
+    let mut sent = 0
+    while http.sendText(socket, "a") {
+        sent += 1
+        time.sleep(0.05)
+    }
+    print("{sent < 20} {shown(http.receive(socket, 5))}, {shown(http.receive(socket, 5))}, {shown(http.receive(socket, 5))}")
+    PEP));
+same('what a server said before it left', ["true text one, bytes two, closed 4001 too late\n", ''], [$output, $errors]);
+$worked = static fn(): float => ($usage = getrusage(1))['ru_utime.tv_sec'] + $usage['ru_stime.tv_sec'] + ($usage['ru_utime.tv_usec'] + $usage['ru_stime.tv_usec']) / 1e6;
+$before = $worked();
+[$output, $errors] = program($with(<<<'PEP'
+    let socket = open("ws://127.0.0.1:PORT(greets)")?
+    time.sleep(0.2)
+    let since = time.milliseconds()
+    http.sendBytes(socket, "x".repeat(12000000))
+    http.sendText(socket, "b")
+    print("{time.milliseconds() - since > 1000}")
+    PEP));
+same('waiting for room costs nothing', ["true\n", '', true], [$output, $errors, ($took = $worked() - $before) < 0.5 ?: $took]);
+[$output, $errors] = program($with(<<<'PEP'
+    let socket = open("ws://127.0.0.1:PORT(dead)")?
+    let since = time.milliseconds()
+    http.sendBytes(socket, "x".repeat(12000000))
+    let first = async.start(fn() { shown(http.receive(socket, 60)) })
+    time.sleep(0.1)
+    match async.attempt(fn() { http.sendText(socket, "b") }, 0.2) {
+        Done -> print("sent")
+        Mistake { cause } -> print("{cause}")
+    }
+    match async.attempt(fn() { shown(http.receive(socket, 1)) }) {
+        Done { value } -> print(value)
+        Mistake { message } -> print(message)
+    }
+    let other = open("ws://127.0.0.1:PORT(dead)")?
+    http.sendBytes(other, "x".repeat(12000000))
+    let from = time.milliseconds()
+    // Somebody else waits here, who hears it, and nobody there.
+    http.closeSocket(socket)
+    print(time.milliseconds() - from < 1000)
+    http.closeSocket(other)
+    print("{async.wait(first)} {shown(http.receive(other, 1))}")
+    let took = time.milliseconds() - from
+    print(if took > 4900 && took < 7000 { "in time" } else { "{took}" })
+    PEP));
+$end = 'closed 1006 The server did not take what was sent.';
+same('one receives, and five seconds for a close', ["TimeOver\nAnother piece of work waits in `http.receive` for this socket already. Only one can.\ntrue\n{$end} {$end}\nin time\n", ''], [$output, $errors]);
+
 // TLS
 
 $notes(0);
@@ -435,6 +508,59 @@ same('over TLS: all closed', str_repeat("closed\n", 6), $notes(6));
     PEP));
 same('one sends while another receives, over TLS', ["20 1000\n", '', "wrong 0\n"], [$output, $errors, $notes()]);
 
+// A server that sends messages of TLS: some between what it says are right, and without end they are not. PHP cannot send those, but openssl does for each line with a K.
+
+$keys = static function (string $source, array $says) use ($leaf, $with, $directory): array {
+    $listener = stream_socket_server('tcp://127.0.0.1:0');
+    $port = (int) substr((string) strrchr((string) stream_socket_get_name($listener, false), ':'), 1);
+    fclose($listener);
+    $server = proc_open(['openssl', 's_server', '-accept', "127.0.0.1:{$port}", '-cert', $leaf[0], '-key', $leaf[1], '-tls1_3', '-naccept', '1'], [['pipe', 'r'], ['pipe', 'w'], ['file', '/dev/null', 'w']], $pipes);
+    for ($said = ''; !str_contains($said, 'ACCEPT') && ($line = fgets($pipes[1])) !== false;) {
+        $said .= $line;
+    }
+    file_put_contents("{$directory}/keys.pep", $with(str_replace('KEYS', (string) $port, $source)));
+    $client = proc_open([PHP_BINARY, '-n', (string) realpath(__DIR__ . '/../../bin/pep'), 'run', "{$directory}/keys.pep"], [['file', '/dev/null', 'r'], ['pipe', 'w'], ['redirect', 1]], $out);
+    stream_set_blocking($pipes[1], false);
+    for ($end = microtime(true) + 10; !str_contains($said, 'GO') && !preg_match('/Sec-WebSocket-Key: .*\r\n\r\n/s', $said) && microtime(true) < $end; usleep(5_000)) {
+        $said .= stream_get_contents($pipes[1]);
+    }
+    $key = preg_match('/Sec-WebSocket-Key: (\S+)/', $said, $found) === 1 ? $found[1] : '';
+    foreach ([...$key === '' ? [] : ["HTTP/1.1 101 x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " . base64_encode(sha1("{$key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11", true)) . "\r\n\r\n"], ...$says] as $one) {
+        @fwrite($pipes[0], $one);
+        // It looks for a command only at the start of what it reads.
+        usleep(4_000);
+        stream_get_contents($pipes[1]);
+    }
+    $output = (string) stream_get_contents($out[1]);
+    proc_terminate($server);
+    proc_close($client);
+
+    return [$output];
+};
+$many = static fn(int $count): array => array_fill(0, $count, "K\n");
+$source = <<<'PEP'
+    let socket = http.openSocket(http.Call { url: "wss://localhost:KEYS/", trust: "TRUST" })?
+    for _ in 0..3 {
+        let message = shown(http.receive(socket, 3))
+        print(message)
+        if message.startsWith("closed") { break }
+        http.sendText(socket, "got it")
+    }
+    PEP;
+same('new keys now and then', ["text one\ntext two\nclosed 1000 \n"], $keys($source, [...$many(20), $frame(0x81, 'one'), ...$many(20), $frame(0x81, 'two'), "K\n", $frame(0x88, pack('n', 1000))]));
+same('new keys without end', ["text one\nclosed 1006 The server sends messages of TLS without end, and no data.\n"], $keys($source, [$frame(0x81, 'one'), ...$many(50)]));
+same('new keys without end, for net', ["one\nConnection: The server sends messages of TLS without end, and no data.\n"], $keys(<<<'PEP'
+    let server = net.connect("127.0.0.1", KEYS)?
+    net.secure(server, "localhost", true, "TRUST")?
+    net.write(server, "GO\n")?
+    print(net.readLine(server)? ?? "none")
+    net.readLine(server, 1000, 3) catch { net.Failed { reason, problem } -> {
+        print("{reason}: {problem}")
+        program.exit(0)
+    } }
+    print("nothing")
+    PEP, ["one\n", ...$many(50)]));
+
 // Whose it is, and what is given back
 
 $notes(0);
@@ -456,6 +582,12 @@ $notes(0);
             "/changed" -> {
                 let socket = open("ws://127.0.0.1:PORT(echo)") catch { http.Failed { problem } -> return http.text(problem) }
                 http.text(shown(http.receive(socket, 5, "number", 0)))
+            }
+            // What it has sent goes out also when it says nothing more.
+            "/large" -> {
+                let socket = open("ws://127.0.0.1:PORT(slow)") catch { http.Failed { problem } -> return http.text(problem) }
+                http.sendBytes(socket, "0123456789".repeat(900000))
+                http.text("sent")
             }
             // A mistake in the middle, and one that an attempt has opened.
             "/mistake" -> {
@@ -500,10 +632,18 @@ $notes(0);
     print(async.wait(changed))
     print(get("/mistake") == before)
     print(get("/limit"))
-    print(get("/files") == before)
+    let from = time.milliseconds()
+    print("{get("/large")} {time.milliseconds() - from < 350}")
+    let mut now = get("/files")
+    for _ in 0..200 {
+        if now == before { break }
+        time.sleep(0.02)
+        now = get("/files")
+    }
+    print(now == before)
     PEP));
-same('in the requests of a server', ["changed 1\ntext from a request\nhello true\nnothing\nchanged 7\ntrue\nTimeOver text still\ntrue\n", ''], [$output, $errors]);
-same('which say goodbye', str_repeat("closed\n", 6), $notes(6));
+same('in the requests of a server', ["changed 1\ntext from a request\nhello true\nnothing\nchanged 7\ntrue\nTimeOver text still\nsent true\ntrue\n", ''], [$output, $errors]);
+same('which say goodbye', str_repeat("closed\n", 6) . '9000000 ' . md5(str_repeat('0123456789', 900_000)) . "\n", $notes(7));
 
 // In the function of a connection, whose work is a task as a request is.
 

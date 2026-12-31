@@ -400,7 +400,9 @@ fn @nets_over(task: int) {
     @store(task + 960, 0)
     while n != 0 {
         let next = @load(n)
-        @net_end(n)
+        let mut isLater = false
+        // CLIENTS: if @load(n + 248) != 0 { isLater = @socket_lingers(n, task) }
+        if !isLater { @net_end(n) }
         n = next
     }
 }

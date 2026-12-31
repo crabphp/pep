@@ -110,7 +110,7 @@ fn @socket_is_full(r: int): bool {
 // Nothing can come or go any more. Whoever waits for that hears of it.
 fn @socket_lost(r: int) {
     // CLIENTS: if @load(r + 8) == 0 {
-    // CLIENTS: @socket_breaks(r)
+    // CLIENTS: @socket_ends(r)
     // CLIENTS: return
     // CLIENTS: }
     // SOCKETS: @stream_lost(r)
@@ -129,7 +129,7 @@ fn @socket_wait(r: int, k: int, page: int, set: int, bell: int, left: int) {
         @forget(@get(0), @get(48) - @get(0))
     }
     // CLIENTS: if @load(r + 8) == 0 && @get(46) == @get(45) {
-    // CLIENTS: @socket_polls(r, bell, left)
+    // CLIENTS: @socket_polls(r, bell, left, false)
     // CLIENTS: return
     // CLIENTS: }
     // SOCKETS: @socket_listens(r, k)
@@ -168,10 +168,15 @@ fn @socket_send(id: int, who: string, kind: int, text: int): bool {
         @socket_wait_for_room(r, 3600)
         // CLIENTS: }
         // ATTEMPT: if @limit_is_over() {
-        // ATTEMPT: @socket_quits(r)
+        // ATTEMPT: @socket_sends_no_more(r)
         // ATTEMPT: @limit_look()
         // ATTEMPT: }
+        // CLIENTS: if @load(r + 8) == 0 && @load(r + 136) == 1 { break }
     }
+    // CLIENTS: if @load(r + 8) == 0 && @load(r + 136) == 1 {
+    // CLIENTS: @socket_leaves(r)
+    // CLIENTS: return false
+    // CLIENTS: }
     if @load(r + 24) == 1 || @load(k + 168) == 1 || @load(k + 184) != 0 {
         // CLIENTS: @socket_leaves(r)
         return false
@@ -202,7 +207,8 @@ fn @socket_send(id: int, who: string, kind: int, text: int): bool {
         @task_turn()
     }
     // STREAM MYSQL: @stream_lend()
-    let isOpen = @load(r + 24) == 0
+    let mut isOpen = @load(r + 24) == 0
+    // CLIENTS: if @load(r + 8) == 0 && @load(r + 136) == 1 { isOpen = false }
     // CLIENTS: @socket_leaves(r)
     isOpen
 }
@@ -267,6 +273,11 @@ fn @socket_quits(r: int) {
     // CLIENTS: @socket_unused(r)
 }
 
+// The same for one who sends. Somebody else may be in http.receive meanwhile.
+fn @socket_sends_no_more(r: int) {
+    // CLIENTS: @socket_unused(r)
+}
+
 // What the program hears about the other side.
 fn @socket_other(r: int, text: string): int {
     // CLIENTS: if @load(r + 8) == 0 { return @word(text.replace("client", "server")) }
@@ -328,15 +339,17 @@ fn @socket_waited(r: int, k: int, seconds: int, page: int, set: int, first: int,
         if now >= end { return 0 }
         if @load(r + 24) == 0 && @socket_is_full(r) {
             // CLIENTS: if @load(r + 8) == 0 {
-            // CLIENTS: if now >= @load(r + 96) + 30000 {
-            // CLIENTS: @socket_breaks(r)
-            // CLIENTS: return @socket_is_over(k, 2, 1006, @word(""))
+            // CLIENTS: let until = if @load(k + 168) == 1 { @load(k + 176) } else { @load(r + 96) + 30000 }
+            // CLIENTS: if now >= until {
+            // CLIENTS: @socket_ends(r)
+            // CLIENTS: return @socket_is_over(k, 2, 1006, @word("The server did not take what was sent."))
             // CLIENTS: }
-            // CLIENTS: left = left.min(@load(r + 96) + 30000 - now)
+            // CLIENTS: left = left.min(until - now)
             // CLIENTS: }
             // It still takes what was sent before, or has 30 seconds to do so. A ping would come too late, behind all that.
         } else if @load(k + 168) == 1 {
-            if now >= @load(k + 176) && @socket_takes(r, k) { @store(k + 176, now + 5000) }
+            // A client has said for how long it waits.
+            if now >= @load(k + 176) && @load(r + 8) != 0 && @socket_takes(r, k) { @store(k + 176, now + 5000) }
             if now >= @load(k + 176) {
                 @socket_lost(r)
                 return @socket_is_over(k, 2, 1006, @socket_other(r, "The client did not answer the close."))
@@ -441,8 +454,15 @@ fn @socket_next(r: int, k: int): int {
         }
         let count = @socket_read(r, k)
         if count == 0 { return 0 }
-        if count < 0 { return @socket_is_over(k, 2, 1006, @word("")) }
+        if count < 0 { return @socket_is_over(k, 2, 1006, @socket_why(r)) }
     }
+}
+
+// What TLS says about the end, if it does.
+fn @socket_why(r: int): int {
+    let mut why = @word("")
+    // CLIENTS: if @load(r + 8) == 0 && @load(@load(r + 16) + 1024 + 24) != 0 { why = @slice(@load(@load(r + 16) + 1024 + 24), 0, 123) }
+    why
 }
 
 // Reads behind what is there, which is less than one small frame. How much, 0 when nothing has come, -1 at the end.
@@ -451,7 +471,11 @@ fn @socket_read(r: int, k: int): int {
     let mut count = -1
     // CLIENTS: if @load(r + 8) == 0 { count = @socket_read_open(r, k) }
     // SOCKETS: if @load(r + 8) != 0 { count = @socket_read_served(r, k) }
-    if count > 0 { @store(k + 160, 0) }
+    if count > 0 {
+        @store(k + 160, 0)
+        // One that sends byte by byte is no reason for the others to wait.
+        @store(k + 208, @load(k + 208) + 500)
+    }
     count
 }
 

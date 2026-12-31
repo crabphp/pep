@@ -11,7 +11,7 @@
 // 160 the secret for what comes in, 168 that for what goes out, and 176 the one that everything else comes from.
 // 184 bytes from the socket, 192 where the next record starts in them and 200 where they end.
 // 208 room for a record to send, 216 how long the last record was, 224 whether the handshake is over, 232 what the other side is
-// told when something is wrong, 240 whether the server has asked for a certificate.
+// told when something is wrong, 240 whether the server has asked for a certificate, and after the handshake how many records without data have come in a row.
 //
 // Whoever wrote the bytes that come in may want to do harm, so each length is compared with what is really there
 // before it is used.
@@ -610,7 +610,10 @@ fn @tls_receive(c: int, to: int): int {
         if kind == 23 {
             // Not in the middle of a message of another kind.
             if @load(c + 144) != @load(c + 152) { return @tls_wrong(c, 10, @tls_rules()) }
-            if @load(c + 216) > 0 { return @load(c + 216) }
+            if @load(c + 216) > 0 {
+                @store(c + 240, 0)
+                return @load(c + 216)
+            }
         } else if kind == 21 {
             let end = @tls_alert(c, to)
             if end == 1 { return 0 }
@@ -618,6 +621,9 @@ fn @tls_receive(c: int, to: int): int {
         } else if !@tls_later(c, to) {
             return -1
         }
+        // A few of them are usual, such as tickets. One that sends nothing else would keep this process from all others.
+        @store(c + 240, @load(c + 240) + 1)
+        if @load(c + 240) > 32 { return @tls_wrong(c, 10, @word("The server sends messages of TLS without end, and no data.")) }
     }
 }
 
@@ -642,12 +648,8 @@ fn @tls_later(c: int, from: int): bool {
             if size != 1 || isAsked > 1 || @load(c + 144) != @load(c + 152) { return @tls_stops(c, 50, @tls_rules()) }
             @tls_renew(c, 0)
             if isAsked == 1 {
-                if !@tls_record(c, 22, 771, @from_hex(@word("1800000100")) + 16, 5) {
-                    // Nothing can come after a half of it.
-                    @store(c + 232, -1)
-                    return false
-                }
-                @tls_renew(c, 24)
+                // CLIENTS: if @load(c + 248) == 3 && @socket_owes(c) { continue }
+                if !@tls_answer(c) { return false }
             }
         } else if kind != 4 {
             return @tls_stops(c, 10, @tls_rules())
@@ -657,6 +659,20 @@ fn @tls_later(c: int, from: int): bool {
         @store(c + 144, 0)
         @store(c + 152, 0)
     }
+    true
+}
+
+// New keys for what goes out, as the server has asked for.
+fn @tls_answer(c: int): bool {
+    let mark = @get(0)
+    let isSent = @tls_record(c, 22, 771, @from_hex(@word("1800000100")) + 16, 5)
+    @set(0, mark)
+    if !isSent {
+        // Nothing can come after a half of it.
+        @store(c + 232, -1)
+        return false
+    }
+    @tls_renew(c, 24)
     true
 }
 
