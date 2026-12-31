@@ -345,6 +345,12 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     $open = static fn(string $path, array $headers = [], string $behind = '', string $line = 'GET %s HTTP/1.1', int $room = 0): WebSocket => new WebSocket($port, $path, $headers, $behind, $line, $room);
     // All connections before have to be gone: they are counted in the worker itself.
     $files = static fn(): int => (int) (string) @file_get_contents("http://127.0.0.1:{$port}/files");
+    // The first one that waits for a number makes the socket with which a worker is woken, and that stays.
+    $first = $open('/room');
+    $first->next();
+    $first->send($close(1000));
+    $first->closed();
+    unset($first);
     $before = $files();
 
     // The handshake
