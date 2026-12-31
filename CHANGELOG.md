@@ -2,6 +2,12 @@
 
 Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
+## v0.2.7, 2026-12-31
+
+### Fixed
+
+- **A server that ends at TLS 1.2 is told in the same clear words** by `http.send` and `net.secure`, whether it answers with an alert or with a hello of TLS 1.2: "The server only speaks TLS 1.2 or older, which Pep does not: it needs TLS 1.3".
+
 ## v0.2.6, 2026-12-31
 
 ### New

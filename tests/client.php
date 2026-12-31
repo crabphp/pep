@@ -494,8 +494,8 @@ $ways = [
     'a key of zeros' => [$broken], 'another group' => [$broken], 'no key' => [$broken], 'another session' => [$broken], 'compression' => [$broken],
     'a cipher nobody asked for' => [$broken], 'an extension twice' => [$broken], 'an extension nobody asked for' => [$broken], 'TLS 1.4' => [$broken],
     'a hello that lies about its length' => [$broken],
-    'TLS 1.2' => ['Connection: The server only speaks TLS 1.2 or older, and Pep needs TLS 1.3.'],
-    'no version' => ['Connection: The server only speaks TLS 1.2 or older, and Pep needs TLS 1.3.'],
+    'TLS 1.2' => ['Connection: The server only speaks TLS 1.2 or older, which Pep does not: it needs TLS 1.3.'],
+    'no version' => ['Connection: The server only speaks TLS 1.2 or older, which Pep does not: it needs TLS 1.3.'],
     'an alert' => ['Connection: The server ended the connection (TLS alert 80).'],
     'another protocol' => [$broken], 'more than was asked for' => [$broken],
     'no certificate' => [$broken], 'no certificate at all' => [$broken], 'no proof' => [$broken], 'a certificate that lies about its length' => [$broken], 'a certificate of nothing' => [$broken],
@@ -852,7 +852,7 @@ foreach (call($program, array_map(static fn(string $how): array => $secure("way 
 }
 $old = ['1.2', 'ed25519', 'both', 'a long record', 'tls slow'];
 $results = array_combine($old, call($program, array_map(static fn(string $name): array => $secure($name), $old)));
-same('only TLS 1.2', 'Connection: The server does not speak TLS 1.3, which Pep needs (TLS alert 70).', shown($results['1.2']));
+same('only TLS 1.2', 'Connection: The server only speaks TLS 1.2 or older, which Pep does not: it needs TLS 1.3 (TLS alert 70).', shown($results['1.2']));
 same('a key that Pep does not know', 'Connection: The server and Pep know no cipher, key or signature in common, or it does not speak TLS 1.3 (TLS alert 40).', shown($results['ed25519']));
 same('TLS 1.2 and 1.3', '200 ' . str_repeat('0123456789', 6), shown($results['both']));
 same('a slow server', '200 ' . str_repeat('0123456789', 6), shown($results['tls slow']));

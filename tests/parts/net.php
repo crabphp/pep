@@ -123,6 +123,12 @@ $servers = [
         // Without a word of TLS about the end, as somebody on the way could do it.
         posix_kill(getmypid(), SIGKILL);
     },
+    // One that ends at TLS 1.2.
+    'old' => static function ($socket) use ($leaf): void {
+        stream_context_set_option($socket, 'ssl', 'local_cert', $leaf[0]);
+        stream_context_set_option($socket, 'ssl', 'local_pk', $leaf[1]);
+        @stream_socket_enable_crypto($socket, true, STREAM_CRYPTO_METHOD_TLSv1_2_SERVER);
+    },
     'another host' => static fn($socket) => $secure($socket, $other) ? $echo($socket) : null,
     'injected' => static function ($socket) use ($waitsForEnd): void {
         fgets($socket);
@@ -394,6 +400,7 @@ $untrusted = 'Certificate: The certificate of localhost is not trusted: ';
 $output = explode("\n", $output);
 same('net: a certificate that is not right', [true, true, 'fine', 'fine', 'Call: `a%20b` cannot be the name of a host.', 'Call: There is no certificate in the file `/nowhere` that `trust` names.', 'Connection: What answers there does not speak TLS.', '2', 'half', 'Connection: The connection was cut off before the answer was complete.', '', '', 0],
     [str_starts_with($output[0], $untrusted), str_starts_with($output[1], $untrusted) && str_contains($output[1], 'mail.example.com'), ...array_slice($output, 2), $errors, $status]);
+same('net: a server that ends at TLS 1.2', ["Connection: The server only speaks TLS 1.2 or older, which Pep does not: it needs TLS 1.3 (TLS alert 70).\n", '', 0], program($with($helpers . "let old = net.connect(\"localhost\", PORT(old))?\nprint(told(fn() { net.secure(old, \"localhost\", true, \"TRUST\")? }))")));
 same('net: TLS twice', 1, program($with("let s = net.connect(\"localhost\", PORT(tls))?\nnet.secure(s, \"localhost\", false)?\nnet.secure(s, \"localhost\", false)?"))[2]);
 
 // STARTTLS

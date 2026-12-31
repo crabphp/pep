@@ -167,7 +167,7 @@ fn @tls_agree(c: int, host: int, chance: int): bool {
         if hasMore && !@tls_extensions_fit(rest + 3, end) { return @tls_stops(c, 50, @tls_rules()) }
         // The usual words say 1.2, and an extension the truth.
         let version = if hasMore { @tls_extension(rest + 3, end, 43) } else { 0 }
-        if version == 0 { return @tls_stops(c, 70, @word("The server only speaks TLS 1.2 or older, and Pep needs TLS 1.3.")) }
+        if version == 0 { return @tls_stops(c, 70, @word("The server only speaks TLS 1.2 or older, which Pep does not: it needs TLS 1.3.")) }
         if @load_two(version - 2) != 2 || @load_two(version) != 772 || @load_two(message + 4) != 771 { return @tls_stops(c, 50, @tls_rules()) }
         if sessionLength != 32 || !@same_bytes(message + 39, chance + 32, 32) || @load_byte(rest + 2) != 0 { return @tls_stops(c, 50, @tls_rules()) }
         let chosen = @load_two(rest)
@@ -578,7 +578,7 @@ fn @tls_meaning(what: int): string {
     match what {
         0 -> "The server closed the connection in the middle of the TLS handshake."
         40 -> "The server and Pep know no cipher, key or signature in common, or it does not speak TLS 1.3 (TLS alert 40)."
-        70 -> "The server does not speak TLS 1.3, which Pep needs (TLS alert 70)."
+        70 -> "The server only speaks TLS 1.2 or older, which Pep does not: it needs TLS 1.3 (TLS alert 70)."
         112 -> "The server does not know a host with this name (TLS alert 112)."
         116 -> "The server wants a certificate from its clients, and Pep has none (TLS alert 116)."
         _ -> "The server ended the connection (TLS alert {what})."
