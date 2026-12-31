@@ -25,7 +25,8 @@
 // ping was sent since then, or 0, 168 whether a close was sent, 176 until when the client can answer that, 184 whether it is over: 1 when the client has
 // closed it, 2 when this side has given up, 192 with which code, 200 whether the program knows, 208 how much was done since others had a
 // turn, 216 the number that has changed, 224 the mask of the frame, twice, 232 to 247 room for the next one, 248 whether the function has made a mistake, 256
-// a text with the reason, 400 to 543 a small frame to send, 544 whether the last call gave a message, and 552 how many bytes the program got and gave since it waited.
+// a text with the reason, 400 to 543 a small frame to send, 544 whether the last call gave a message, 552 how many bytes the program got and gave since it waited, 560 whether a ping of the client
+// waits until there is room for the answer, 568 how much Linux had brought to the client when this was last looked at, and 576 whether http.receive has said that the server stops.
 
 // `id` means something only here, and the checker lets nobody else make one.
 struct http.Socket { id: int }
@@ -75,6 +76,8 @@ fn http.receive(socket: http.Socket, seconds: int, key: string = "", seen: int =
     let r = @socket_of(socket.id, "http.receive")
     let k = @load(r + 160)
     if @load(k + 40) == 1 { @socket_stop("Another piece of work waits in `http.receive` for this socket already. Only one can.") }
+    // Others get their turn first, as an async.attempt in a loop could come back here for ever.
+    if @load(k + 200) == 1 { @task_turn() }
     if @load(k + 200) == 1 { @socket_stop("`http.receive` has given `Closed` for this socket already, and nothing comes after that. Leave the loop there, with `break`.") }
     match @socket_receive(r, k, seconds, if key == "" { 0 } else { @word(key) }, seen) {
         1 -> http.Message.Text { text: @value(@socket_taken(k)) }
@@ -164,8 +167,8 @@ fn @socket_can_send(s: int, response: http.Response): bool {
 // Before the function runs: this stream is a socket.
 fn @socket_prepare(r: int, response: http.Response) {
     if !@socket_is(response) { return }
-    let k = @scratch(560)
-    @fill(k, 0, 560)
+    let k = @scratch(584)
+    @fill(k, 0, 584)
     @store(k, response.stream)
     // Neither chunks nor a length, and the end of the connection says nothing.
     @store(r + 64, 3)
@@ -245,7 +248,8 @@ fn @socket_wait(r: int, k: int, page: int, set: int, bell: int, left: int) {
         @store(k + 552, 0)
         @forget(@get(0), @get(48) - @get(0))
     }
-    if @load(c + 24) != 0 { @http_events(s, 3, socket, 5) } else if @load(c + 72) == 1 {
+    // Behind a ping that waits for room nothing is read, and Linux would say again and again that there is more.
+    if @load(c + 24) != 0 { @http_events(s, 3, socket, if @load(k + 560) == 1 { 4 } else { 5 }) } else if @load(c + 72) == 1 {
         @store(c + 72, 0)
         @http_events(s, 3, socket, 1)
     }
@@ -283,7 +287,14 @@ fn @socket_ready(s: int, c: int, socket: int, events: int): bool {
     if @load(c + 24) != 0 && @and(events, 28) != 0 {
         @http_send_rest(s, c, socket)
         if @load(c + 64) != task { return true }
-        if @load(c + 24) == 0 { @socket_wake(r) }
+        if @load(c + 24) == 0 {
+            // The time to answer counts from here, as a ping or a close was behind all that.
+            let now = @shared_clock(@get(13))
+            @store(k + 152, now)
+            if @load(k + 160) != 0 { @store(k + 160, now) }
+            if @load(k + 176) != 0 { @store(k + 176, now + 5000) }
+            @socket_wake(r)
+        }
     }
     if @and(events, 1) != 0 && @load(k + 24) != 0 {
         // Also when the client is gone: what it has said before that is still there.
@@ -419,8 +430,10 @@ fn @socket_waited(r: int, k: int, seconds: int, page: int, set: int, first: int,
     let mut end = -1
     while true {
         // Before all else, or a client that never stops talking would keep the server.
-        if @get(23) != 0 && @load(@get(46) + 368) != 2 {
+        // Once for the socket, as each async.attempt is a task of its own.
+        if @get(23) != 0 && @load(k + 576) == 0 && @load(@get(46) + 368) != 2 {
             @store(@get(46) + 368, 2)
+            @store(k + 576, 1)
             return 0
         }
         // One that always has something to say must not hide that the number has changed.
@@ -453,25 +466,43 @@ fn @socket_waited(r: int, k: int, seconds: int, page: int, set: int, first: int,
             if bell < 0 { left = left.min(1000) }
         }
         if now >= end { return 0 }
-        if @load(k + 168) == 1 {
+        if @load(r + 24) == 0 && @load(@http_connection(@load(r + 8), @load(r + 16)) + 24) != 0 {
+            // It still takes what was sent before, or has 30 seconds to do so. A ping would come too late, behind all that.
+        } else if @load(k + 168) == 1 {
+            if now >= @load(k + 176) && @socket_takes(r, k) { @store(k + 176, now + 5000) }
             if now >= @load(k + 176) {
                 @stream_lost(r)
                 return @socket_is_over(k, 2, 1006, @word("The client did not answer the close."))
             }
             left = left.min(@load(k + 176) - now)
         } else if @load(k + 160) != 0 {
+            if now >= @load(k + 160) + @load(k + 16) && @socket_takes(r, k) { @store(k + 160, now) }
             if now >= @load(k + 160) + @load(k + 16) {
                 @stream_lost(r)
                 return @socket_is_over(k, 2, 1006, @word("The client did not answer a ping."))
             }
             left = left.min(@load(k + 160) + @load(k + 16) - now)
         } else if now >= @load(k + 152) + @load(k + 16) {
+            @socket_takes(r, k)
             @socket_control(r, k, 9, k, 0)
             @store(k + 160, now)
             left = left.min(@load(k + 16))
         } else { left = left.min(@load(k + 152) + @load(k + 16) - now) }
         if kind == 0 { @socket_wait(r, k, page, set, bell, left) }
     }
+}
+
+// Whether the client has got some of what was sent since this was last asked, and not all of it yet. Linux alone keeps up to some MB, and a ping is behind that.
+fn @socket_takes(r: int, k: int): bool {
+    // getsockopt: TCP_INFO, with the bytes that the other side has confirmed at 120, the segments that it has not at 24 and the bytes that are not sent yet at 144.
+    let memory = @load(r + 8) + 1024
+    @fill(memory, 0, 168)
+    @store(memory, 152)
+    if @load(r + 24) == 1 || @syscall(55, @load(r + 16), 6, 11, memory + 8, memory, 0) != 0 { return false }
+    let taken = @load(memory + 128)
+    let isMore = taken > @load(k + 568) && (@and(@load(memory + 32), 4294967295) != 0 || @and(@load(memory + 152), 4294967295) != 0)
+    @store(k + 568, taken)
+    isMore
 }
 
 // Whether the number of the key is another one by now. If not, whoever changes it rings from here on.
@@ -499,6 +530,7 @@ fn @socket_refuse(r: int, k: int, code: int, reason: int): int {
 // What there is, without waiting: 0 nothing, 1 a text, 2 bytes, 3 the end, and 6 not yet known, as the others had a turn.
 fn @socket_next(r: int, k: int): int {
     if @load(k + 136) != 0 { @socket_give_message(k) }
+    @store(k + 560, 0)
     while true {
         if @load(k + 184) != 0 { return 3 }
         if @load(k + 208) >= 262144 {
@@ -509,7 +541,10 @@ fn @socket_next(r: int, k: int): int {
         }
         let step = @socket_step(r, k)
         if step == 4 { continue }
-        if step == 5 { return 0 }
+        if step == 5 {
+            @store(k + 560, 1)
+            return 0
+        }
         if step != 0 {
             // Others may read into the same place before this is called again.
             if step != 3 { @socket_put_rest_away(k) }

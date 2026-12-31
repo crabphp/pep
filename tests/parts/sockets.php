@@ -295,6 +295,25 @@ $source = <<<'PEP'
                     _ -> {}
                 } }
             })
+            // Each piece of work hears anew that the server stops.
+            "/attempts" -> http.socket(request, fn(socket) {
+                let mut nothing = 0
+                while true {
+                    let said = match async.attempt(fn() { shown(http.receive(socket, 30)) }) {
+                        Done { value } -> value
+                        Mistake { message } -> message
+                    }
+                    if said == "nothing" { nothing += 1 }
+                    if nothing > 100 || said.startsWith("closed") {
+                        note("attempts {nothing} {said}")
+                        break
+                    }
+                }
+            })
+            "/slow" -> http.socket(request, fn(socket) {
+                http.sendText(socket, "0123456789".repeat(600000))
+                note("slow {shown(http.receive(socket, 30))}")
+            }, http.SocketSettings { ping: 1 })
             "/bad-text" -> http.socket(request, fn(socket) { http.sendText(socket, [255].fromBytes()) })
             _ -> http.Response { status: 404 }
         }
@@ -509,6 +528,32 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
         same("{$how}: a program that waits for the answer to its close", "sent false\nanswer 1006\n", $notes(2));
     }
 
+    // One that asks and never reads: nobody can answer it, and that costs nothing.
+
+    if (!measuringGuest()) {
+        $one = $open('/echo', room: 16384);
+        stream_set_blocking($one->socket, false);
+        $sent = str_repeat($frame(0x81, str_repeat('a', 1_000_000)) . $frame(0x89, 'now?'), 12);
+        for ($at = $still = 0; $at < strlen($sent) && $still < 30; $still = $count > 0 ? 0 : $still + 1) {
+            $at += $count = (int) @fwrite($one->socket, substr($sent, $at, 1 << 20));
+            usleep(10_000);
+        }
+        $pid = proc_get_status($process)['pid'];
+        $worker = trim((string) file_get_contents("/proc/{$pid}/task/{$pid}/children"));
+        // In hundredths of a second.
+        $worked = static function () use ($worker): int {
+            $stat = explode(' ', substr((string) strrchr((string) file_get_contents("/proc/{$worker}/stat"), ')'), 2));
+
+            return (int) $stat[11] + (int) $stat[12];
+        };
+        $first = $worked();
+        usleep(1_500_000);
+        $took = $worked() - $first;
+        same("{$how}: a ping that cannot be answered", [true, true], [$at < strlen($sent), $took < 20 ?: $took]);
+        fclose($one->socket);
+        $notes();
+    }
+
     // The server asks whether somebody is there
 
     $one = $open('/ping');
@@ -517,6 +562,20 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     $asked[] = $one->next();
     same("{$how}: pings", [[0x89, ''], [0x89, '']], $asked);
     same("{$how}: a client that does not answer", ['end', "/ping 1006 The client did not answer a ping.\n"], [$one->next(), $notes()]);
+
+    if ($checking === 0) {
+        // One that reads all the time, but slowly, is there.
+        $one = $open('/slow', room: 16384);
+        $got = '';
+        while (strlen($got) < 6_000_010 && ($piece = (string) fread($one->socket, 65536)) !== '') {
+            $got .= $piece;
+            // More than 1 MB in a second, and much less for the end, which only Linux still has to send.
+            usleep((int) (strlen($piece) * (strlen($got) < 5_600_000 ? 0.6 : 12)));
+        }
+        $size = strlen($got);
+        $one->send($close(1000));
+        same("{$how}: a slow client gets all of a large message", [true, "slow closed 1000\n"], [$size >= 6_000_010 ?: $size, $notes()]);
+    }
 
     // A client that does not read
 
@@ -606,6 +665,7 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
         same("{$how}: the old one has gone", true, $until(static fn(): bool => !in_array($old, explode(' ', $child()), true)));
         $one = $open('/echo');
         $deaf = $open('/deaf');
+        $attempts = $open('/attempts');
         $one->text('new');
         same("{$how}: which has sockets too", [0x81, 'new'], $one->next());
     }
@@ -615,7 +675,11 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     $began = microtime(true);
     posix_kill($pid, SIGTERM);
     same("{$how}: the server stops", 1001, $one->closed()[0]);
-    measuringGuest() || same("{$how}: one that does not listen", [[1001, 'The server stops.', 'end'], "deaf 1 1001 The server stops.\n"], [$deaf->closed(true), str_replace("nothing true\n", '', $notes(2))]);
+    measuringGuest() || same("{$how}: one that does not listen", [[1001, 'The server stops.', 'end'], [1001, 'The server stops.', 'end'], ['attempts 1 closed 1001', 'deaf 1 1001 The server stops.', 'nothing true']], [$deaf->closed(true), $attempts->closed(true), (static function (array $lines): array {
+        sort($lines);
+
+        return $lines;
+    })(explode("\n", rtrim($notes(3))))]);
     same("{$how}: in time", [true, true], [$until(static fn(): bool => !proc_get_status($process)['running'], 10), microtime(true) - $began < 7]);
     same("{$how}: nothing went wrong otherwise", [0, 0], [substr_count($log(), 'The time to stop is over'), substr_count($log(), 'A worker ended by itself')]);
     same("{$how}: the log has a line for each", true, substr_count($log(), 'GET /echo 101 ') > 70);
