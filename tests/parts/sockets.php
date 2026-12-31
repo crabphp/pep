@@ -313,10 +313,11 @@ $start = static function (string $end, int $checking) use ($source, $directory):
     }
     file_put_contents($file, $program);
     chmod($file, 0o700);
-    $process = proc_open(Target::command($file, []), [1 => ['file', "{$file}.log", 'a'], 2 => ['file', "{$file}.log", 'a']], $pipes);
+    // It has an input that never ends, whatever this test has.
+    $process = proc_open(Target::command($file, []), [0 => ['pipe', 'r'], 1 => ['file', "{$file}.log", 'a'], 2 => ['file', "{$file}.log", 'a']], $pipes);
     register_shutdown_function(static fn(): bool => proc_get_status($process)['running'] && proc_terminate($process, SIGKILL));
 
-    return [$process, $file];
+    return [$process, $file, $pipes];
 };
 $until = static function (callable $isSo, float $seconds = 5): bool {
     for ($end = microtime(true) + $seconds; !($is = $isSo()) && microtime(true) < $end;) {
@@ -339,7 +340,7 @@ $close = static fn(int $code, string $reason = ''): string => WebSocket::frame(0
 
 foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     $port = free_port();
-    [$process, $file] = $start("http.serve(\"127.0.0.1:{$port}\", handle, http.Settings { log: true })?", $checking);
+    [$process, $file, $input] = $start("http.serve(\"127.0.0.1:{$port}\", handle, http.Settings { log: true })?", $checking);
     $log = static fn(): string => (string) file_get_contents("{$file}.log");
     same("{$how}: the server starts", true, $until(static fn(): bool => str_contains($log(), 'http://')));
     $open = static fn(string $path, array $headers = [], string $behind = '', string $line = 'GET %s HTTP/1.1', int $room = 0): WebSocket => new WebSocket($port, $path, $headers, $behind, $line, $room);
@@ -622,7 +623,7 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
 
     // Two workers: what one hears, the sockets of the other tell.
 
-    [$process, $file] = $start("let server = http.start(handle, http.Settings {}, 2)\nprint(server.address)\nprogram.line()", $checking);
+    [$process, $file, $input] = $start("let server = http.start(handle, http.Settings {}, 2)\nprint(server.address)\nprogram.line()", $checking);
     $log = static fn(): string => (string) file_get_contents("{$file}.log");
     $until(static fn(): bool => str_ends_with($log(), "\n"));
     $port = (int) substr((string) strrchr(rtrim($log()), ':'), 1);
