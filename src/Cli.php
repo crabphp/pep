@@ -7,7 +7,7 @@ namespace Pep;
 final class Cli
 {
     /** The version of this compiler and its library. With `-dev` between two tags. */
-    public const string VERSION = '0.3.3';
+    public const string VERSION = '0.3.4';
 
     private const string USAGE = <<<'TEXT'
         pep run <file>               run a program

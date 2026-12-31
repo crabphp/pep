@@ -2,7 +2,7 @@
 
 Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
-## v0.3.4, not yet released
+## v0.3.4, 2027-01-01
 
 ### New
 
