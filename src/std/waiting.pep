@@ -18,7 +18,7 @@
 // 32 bytes for each: [task][set][how often that was changed], and 216 how many those are, 224 to 239 the bits that were taken, 248 the chance in the name, 264 how long the number that was
 // just read is kept, 240 how often its set was changed, 272 a name for Linux, 392 to 431 for its calls. A task has at 1040 its place among those that wait, + 1, or 0.
 
-// Waits until the number of this key is another one than `seen`, for so many seconds at most, and gives what it is then.
+// Waits until the number of this key, or the newest id of this channel, is another one than `seen`, for so many seconds at most, and gives what it is then.
 fn shared.wait(key: string, seen: int, seconds: int): int {
     if seconds < 0 || seconds > 86400 { @stop(@place(@word("")), @word("shared.wait takes 0 to 86400 seconds, which is a day. This was {seconds}.")) }
     let page = @get(13)
@@ -107,7 +107,7 @@ fn @shared_look(page: int, set: int, first: int, second: int, seen: int, bell: i
     @shared_lock(set)
     let mut row = set + 32
     while row < set + 512 {
-        if @load_shared(row) == first && @load_shared(row + 8) == second && @load_shared(row + 16) > now {
+        if @shared_is(row, first, second) && @load_shared(row + 16) > now {
             number = @load_shared(row + 24)
             left = @load_shared(row + 16) - now
             break

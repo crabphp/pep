@@ -7,7 +7,10 @@
 // After them come 8 parts for texts, each [lock][end][start], from 64 on an index, and then a ring. The end and the start
 // say how many bytes were ever put into the ring and taken out of it, so a place in it is one of those % its size. In it are
 // entries of [size][when it ends][length of the key][length of the text][key][text]. The index has sets of 8 rows
-// [hash][where its entry is, + 1], and a row means nothing when that is not above the start.
+// [hash][where its entry is, + 1], and a row means nothing when that is not above the start. posts.pep has entries of its own there.
+//
+// The row of a counter that is the newest id of a channel of posts.pep has the first bit of its first hash the other way round. So it lies in the same set as a
+// counter with that name would, whoever only reads or waits takes either, and shared.add and shared.post see that the name is taken for the other.
 //
 // What protects it is one lock for each set and part, and the order in which things are written. A process may be killed
 // between any two instructions, so each change becomes true with one last store: before it there is what was before, or
@@ -17,8 +20,8 @@
 // While a lock is held no task may wait and nothing may be a mistake, as that would leave it locked. Functions with @ do
 // not look at the stack, so what runs then is only those, without @scratch that could fail and without sums that could overflow.
 //
-// Each process has a page of its own, in word 13: 0 what Linux looks at when the process ends, which is [itself][0][the lock
-// that it takes or has], 24 its number, 32 word 59 when it told Linux, 40 the region, 48 its size, 56 how many sets of counters - 1,
+// Each process has a page of its own, in word 13: 0 what Linux looks at when the process ends, which is [itself, or a second
+// lock: see posts.pep][-32][the lock that it takes or has, + 32], 24 its number, 32 word 59 when it told Linux, 40 the region, 48 its size, 56 how many sets of counters - 1,
 // 64 to 95 for the two hashes, 96 the first part for texts, 104 the size of one, 112 how many sets its index has - 1, 120 where
 // its ring starts, 128 the size of that, 136 whether it was used, 144 how long to sleep at most, 160 for the time. What comes from 176 on is in waiting.pep, and
 // from 1000 on in join.pep.
@@ -99,6 +102,8 @@ fn @shared_lay(page: int, region: int, size: int) {
 // Linux forgets it for a process that is made out of this one, which has another number too. Word 59 tells those apart.
 fn @shared_register(page: int) {
     @store_shared(page, page)
+    // Where a lock is, seen from what Linux finds here: 32 bytes behind it there is room for the pointer that posts.pep needs.
+    @store_shared(page + 8, -32)
     @store_shared(page + 24, @call(39, 0, 0, 0))
     @store_shared(page + 32, @get(59))
     // set_robust_list
@@ -113,7 +118,7 @@ fn @shared_lock(lock: int) {
     if @load_shared(page + 32) != @get(59) { @shared_register(page) }
     @store_shared(page + 136, 1)
     // First, so that Linux finds it whenever this process dies.
-    @store_shared(page + 16, lock)
+    @store_shared(page + 16, lock + 32)
     if @swap_if(lock, 0, @load_shared(page + 24)) != 0 { @shared_wait(page, lock) }
 }
 
@@ -187,6 +192,9 @@ fn @shared_hash(key: int, secrets: int): int {
 
 fn @shared_set(page: int, hash: int): int { @load_shared(page + 40) + @and(hash, @load_shared(page + 56)) * 512 }
 
+// Whether this row is that of the key, be it a counter or a channel.
+fn @shared_is(row: int, first: int, second: int): bool { @load_shared(row + 8) == second && @and(@xor(@load_shared(row), first), 9223372036854775807) == 0 }
+
 fn @shared_add(key: int, amount: int, seconds: int): int {
     let page = @get(13)
     let first = @shared_hash(key, page + 64)
@@ -215,6 +223,9 @@ fn @shared_add(key: int, amount: int, seconds: int): int {
             @store_shared(row + 24, before + amount) // WAIT: @shared_take(set)
             @shared_unlock(set) // WAIT: @shared_tell()
             return before + amount
+        } else if @shared_is(row, first, second) {
+            @shared_unlock(set)
+            @stop(@place(@word("")), @word("This name is a channel of `shared.post`, and its number is the id of the newest post. Give the number of `shared.add` another name."))
         } else if ends < soonest {
             place = row
             soonest = ends
@@ -241,7 +252,7 @@ fn @shared_count(key: int): int {
     @shared_lock(set)
     let mut row = set + 32
     while row < set + 512 {
-        if @load_shared(row) == first && @load_shared(row + 8) == second && @load_shared(row + 16) > now {
+        if @shared_is(row, first, second) && @load_shared(row + 16) > now {
             number = @load_shared(row + 24)
             break
         }
@@ -261,7 +272,7 @@ fn @shared_left(key: int): int {
     @shared_lock(set)
     let mut row = set + 32
     while row < set + 512 {
-        if @load_shared(row) == first && @load_shared(row + 8) == second && @load_shared(row + 16) > now {
+        if @shared_is(row, first, second) && @load_shared(row + 16) > now {
             end = @load_shared(row + 16)
             break
         }
@@ -280,7 +291,7 @@ fn @shared_forget_number(key: int) {
     let mut row = set + 32
     while row < set + 512 {
         // Also one whose time is over: another process may have looked at the clock a moment before.
-        if @load_shared(row) == first && @load_shared(row + 8) == second { @store_shared(row + 16, 0) }
+        if @shared_is(row, first, second) { @store_shared(row + 16, 0) }
         row += 32
     }
     // WAIT: @shared_take(set)
@@ -321,24 +332,9 @@ fn @shared_make_room(page: int, part: int, end: int) {
     }
 }
 
-fn @shared_put(key: int, text: int, seconds: int): int {
-    let page = @get(13)
-    let hash = @shared_hash(key, page + 64)
-    let part = @shared_part(page, hash)
-    let end = @shared_end(@shared_now(page), seconds)
-    let keyLength = @load(key + 8)
-    let textLength = @load_shared(text + 8)
-    let toText = 32 + (keyLength + 7) / 8 * 8
-    let size = (toText + textLength + 15) / 16 * 16
+// Where in the ring a new entry of this size goes, with nothing there any more. With the lock, and the size is not above that of the ring.
+fn @shared_space(page: int, part: int, size: int): int {
     let ring = @load_shared(page + 128)
-    @shared_lock(part)
-    let mut row = @shared_row(page, part, hash, key)
-    if size > ring {
-        // What was there before is out of date.
-        if row != 0 { @store_shared(row + 8, 0) }
-        @shared_unlock(part)
-        return 0
-    }
     let mut position = @load_shared(part + 8)
     let left = ring - position % ring
     if left < size {
@@ -349,6 +345,42 @@ fn @shared_put(key: int, text: int, seconds: int): int {
         @store_shared(part + 8, position)
     }
     @shared_make_room(page, part, position + size)
+    position
+}
+
+// The entry at this place is that of this hash from now on. The row is the one it has already, or 0.
+fn @shared_index(page: int, part: int, hash: int, known: int, position: int) {
+    if known != 0 {
+        @store_shared(known + 8, position + 1)
+        return
+    }
+    // The oldest of the set. One that means nothing any more is older than all others.
+    let rows = @shared_rows(page, part, hash)
+    let mut row = rows
+    for i in 1..8 { if @load_shared(rows + i * 16 + 8) < @load_shared(row + 8) { row = rows + i * 16 } }
+    @store_shared(row + 8, 0)
+    @store_shared(row, hash)
+    @store_shared(row + 8, position + 1)
+}
+
+fn @shared_put(key: int, text: int, seconds: int): int {
+    let page = @get(13)
+    let hash = @shared_hash(key, page + 64)
+    let part = @shared_part(page, hash)
+    let end = @shared_end(@shared_now(page), seconds)
+    let keyLength = @load(key + 8)
+    let textLength = @load_shared(text + 8)
+    let toText = 32 + (keyLength + 7) / 8 * 8
+    let size = (toText + textLength + 15) / 16 * 16
+    @shared_lock(part)
+    let row = @shared_row(page, part, hash, key)
+    if size > @load_shared(page + 128) {
+        // What was there before is out of date.
+        if row != 0 { @store_shared(row + 8, 0) }
+        @shared_unlock(part)
+        return 0
+    }
+    let position = @shared_space(page, part, size)
     let entry = @shared_entry(page, part, position)
     @store_shared(entry, size)
     @store_shared(entry + 8, end)
@@ -358,15 +390,7 @@ fn @shared_put(key: int, text: int, seconds: int): int {
     @copy(entry + toText, text + 16, textLength)
     // Now it is in the ring, and no row knows it yet.
     @store_shared(part + 8, position + size)
-    if row == 0 {
-        // The oldest of the set. One that means nothing any more is older than all others.
-        let rows = @shared_rows(page, part, hash)
-        row = rows
-        for i in 1..8 { if @load_shared(rows + i * 16 + 8) < @load_shared(row + 8) { row = rows + i * 16 } }
-    }
-    @store_shared(row + 8, 0)
-    @store_shared(row, hash)
-    @store_shared(row + 8, position + 1)
+    @shared_index(page, part, hash, row, position)
     @shared_unlock(part)
     1
 }

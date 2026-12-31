@@ -36,7 +36,7 @@ print(2 > 1)         // -> true
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
 - [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`, `http.part`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.isStream`; [events](#events-for-a-browser): `http.event`, `http.eventRetry`, `http.eventComment`; [WebSockets](#websockets): `http.socket`, `http.receive`, `http.sendText`, `http.sendBytes`, `http.closeSocket`, `http.Socket`, `http.SocketSettings`, `http.Message`; [when an answer has ended](#when-an-answer-has-ended): `http.ended`, `http.End`
-- [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.wait`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`, `shared.join`
+- [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.wait`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`, `shared.join`; [messages for many](#messages-for-many): `shared.post`, `shared.posts`, `shared.posted`, `shared.Post`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.cookiesOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`
 - [A connection of your own](#a-connection-of-your-own), for mail, Redis and all that is not HTTP: `net.connect`, `net.write`, `net.readLine`, `net.read`, `net.secure`, `net.close`, `net.Connection`, `net.Failed`, `net.Reason`
@@ -2563,28 +2563,23 @@ test "each visit is told" {
 
 `http.socket(request, work, settings)` makes a WebSocket of a request, on which both sides talk whenever they like. `work` is called with the socket once the browser has its answer, and other requests go on while it waits. When only the server has something to tell, [events](#events-for-a-browser) are simpler, and the browser connects again on its own.
 
-```pep server
-struct Message { id: int, text: string }
+This is a small chat. What one says goes to all, in every worker, and who comes later sees what was said before:
 
+```pep server
 fn chat(request: http.Request): http.Response {
     http.socket(request, fn(socket) {
-        // What the page had last, when it connects again.
-        let mut last = (http.values(request.query)["after"] ?? "").toInt() ?? 0
-        // One less, so that it asks the database at once.
-        let mut seen = shared.count("messages") - 1
+        // The last post that this page has. With 0 it first gets all that are still there.
+        let mut seen = 0
         while !program.stopping() {
-            match http.receive(socket, 30, "messages", seen) {
-                Text { text } -> {
-                    mysql.run("insert into messages (text) values (?)", text)?
-                    // Once the row is there for others. Every socket in every worker goes on now.
-                    shared.add("messages", 1, 86400)
-                }
+            match http.receive(socket, 30, "chat", seen) {
+                // Every socket in every worker goes on now, this one too.
+                Text { text } -> shared.post("chat", text)
                 Changed { count } -> {
+                    let new = shared.posts("chat", seen)
                     seen = count
-                    let new: list<Message> = mysql.query("select id, text from messages where id > ? order by id", last)
-                    for message in new {
-                        http.sendText(socket, json.write(message))
-                        last = message.id
+                    for post in new {
+                        http.sendText(socket, post.text)
+                        seen = post.id
                     }
                 }
                 Bytes -> http.closeSocket(socket, 1003, "Only text, please.")
@@ -2595,7 +2590,6 @@ fn chat(request: http.Request): http.Response {
     }, http.SocketSettings { most: 10000, origins: ["https://shop.example"] })
 }
 
-mysql.use("mysql://user:password@127.0.0.1:3306/shop")
 http.serve("127.0.0.1:8080", chat)?
 ```
 
@@ -2603,15 +2597,16 @@ http.serve("127.0.0.1:8080", chat)?
 <ul id="list"></ul>
 <input id="text">
 <script>
-let socket, last = 0
+const list = document.getElementById('list')
+let socket
 function connect() {
-    socket = new WebSocket(`wss://${location.host}/chat?after=${last}`)
+    socket = new WebSocket(`wss://${location.host}/chat`)
+    // The server sends all of it anew.
+    socket.onopen = () => list.replaceChildren()
     socket.onmessage = event => {
-        const message = JSON.parse(event.data)
-        last = message.id
         const item = document.createElement('li')
-        item.textContent = message.text
-        document.getElementById('list').append(item)
+        item.textContent = event.data
+        list.append(item)
     }
     // A browser never does this by itself.
     socket.onclose = () => setTimeout(connect, 1000 + Math.random() * 2000)
@@ -2621,10 +2616,12 @@ document.getElementById('text').onchange = event => socket.send(event.target.val
 </script>
 ```
 
+[`shared.post`](#messages-for-many) keeps the newest posts only, and none when the server is started again. A chat that must last writes each message into the database before it posts it, and reads from there when a page connects.
+
 `http.receive(socket, seconds)` gives an `http.Message`, as soon as there is one:
 
 - `Text { text }` and `Bytes { bytes }` are what the client has sent, always whole. `text` is right UTF-8, and `bytes` a `string` with any bytes.
-- `Changed { count }` comes only with a `key` and what was `seen`, as in the example: the number of this key in [`shared`](#what-all-workers-share) is another one now, whichever worker changed it. **That is how one reaches many:** there is no list of sockets, and none can be given to another request. Each looks for what is new, in the database or in `shared`. When messages and changes come at the same time, they take turns.
+- `Changed { count }` comes only with a `key` and what was `seen`, as in the example: the number of this key in [`shared`](#what-all-workers-share), or the newest id of this [channel](#messages-for-many), is another one now, whichever worker changed it. **That is how one reaches many:** there is no list of sockets, and none can be given to another request. Each looks for what is new, with `shared.posts` or in the database. When messages and changes come at the same time, they take turns.
 - `Nothing`: the `seconds` are over, 0 to 86400, or the server has begun to stop. The time can be up to a second longer.
 - `Closed { code, reason }`: the socket is over, and nothing comes after it, so leave the loop. To call `http.receive` once more is a mistake. The code is that of the client, 1005 when it gave none, 1006 when it is gone without a word, or the one with which the server had to close, as below.
 
@@ -2721,7 +2718,7 @@ print(shared.text("page") ?? "none") // -> none
 ```
 
 - `shared.add(key, amount, seconds)` adds to the number of this key and gives the new one. The number is forgotten so many seconds after its *first* `add`; later ones do not change that. `shared.count(key)` only reads it, and is 0 when there is none. `shared.left(key)` is how many seconds it has left, rounded up, and 0 when there is none.
-- `shared.wait(key, seen, seconds)` waits until the number of this key is another one than `seen`, and gives the new one: at once when it is another one already, and when so many seconds are over the same one. So start with what `shared.count` gave, and go on with what this gave. Whichever process changes the number, all that wait for it go on within a millisecond or so, and until then they cost nothing: with 5,000 that waited for 10 seconds the server used 0.01 seconds of the processor, where a loop with `shared.count` and `time.sleep(0.15)` used 3. Several changes that come together can be one for who waits. A number that is forgotten has changed to 0. In a server the time can be up to a second longer than `seconds`, which can be 0 to 86400. In a program that asks [`program.stopping()`](#a-script-that-runs-until-it-is-told-to-stop) somewhere it comes back at once when that is told to stop: once for each request or piece of work, whether that has asked yet or not. One that begins later takes its time, so ask after it.
+- `shared.wait(key, seen, seconds)` waits until the number of this key, or the newest id of this [channel](#messages-for-many), is another one than `seen`, and gives the new one: at once when it is another one already, and when so many seconds are over the same one. So start with what `shared.count` gave, and go on with what this gave. Whichever process changes the number, all that wait for it go on within a millisecond or so, and until then they cost nothing: with 5,000 that waited for 10 seconds the server used 0.01 seconds of the processor, where a loop with `shared.count` and `time.sleep(0.15)` used 3. Several changes that come together can be one for who waits. A number that is forgotten has changed to 0. In a server the time can be up to a second longer than `seconds`, which can be 0 to 86400. In a program that asks [`program.stopping()`](#a-script-that-runs-until-it-is-told-to-stop) somewhere it comes back at once when that is told to stop: once for each request or piece of work, whether that has asked yet or not. One that begins later takes its time, so ask after it.
 - `shared.put(key, text, seconds)` keeps a text, in place of what the key had, and `shared.text(key)` gives a copy of it as a `string?`. A text can be any bytes, and `json.write` makes one of any value.
 - `shared.forget(key)` takes away the number and the text of this key. The two know nothing of each other.
 
@@ -2781,6 +2778,47 @@ shared.add("orders", 1, 86400)
 - Build all of them with the same version of Pep. When a program finds that another one has laid it out in another way, it says so and ends.
 - In a `test` nothing outside is there: the test has it together with the scripts that it starts with `test.run` and `test.start`, and it is empty again for the next test.
 - It is the file `/dev/shm/pep-shared-`, the number of the user, `-` and the name, which is in memory and takes as much of it as was used. The last program takes it away when it ends by itself. After a mistake or a signal that ends it at once, the file stays until the next program joins or the machine starts again. In containers the programs need the same `/dev/shm`, the same processes and the same network.
+
+### Messages for many
+
+`shared.post(channel, text)` adds a text to a channel, and every request, socket and script in every worker can read it from there. So a chat, a game or a page that shows how a job goes on needs no database for each message:
+
+```pep
+shared.post("room 5", "Hello!")
+let id = shared.post("room 5", "Is anybody there?")
+print(id)                          // -> 2
+print(shared.posted("room 5"))     // -> 2
+
+for post in shared.posts("room 5", 1) { print("{post.id}: {post.text}") } // -> 2: Is anybody there?
+
+// Work in one place, and who waits for it in another.
+let work = async.start(fn() {
+    time.sleep(0.01)
+    shared.post("room 5", "Yes.")
+})
+let mut seen = shared.posted("room 5")
+if shared.wait("room 5", seen, 10) != seen {
+    for post in shared.posts("room 5", seen) {
+        print(post.text)           // -> Yes.
+        seen = post.id
+    }
+}
+async.wait(work)
+```
+
+- `shared.post(channel, text, seconds)` gives the id of the post in its channel: 1, 2, 3 and so on, whichever worker it comes from. A text has up to 65,536 bytes, of any kind, and a longer one is a mistake. `json.write` makes one of any value.
+- `shared.posts(channel, after)` gives the posts with an id above `after` that are still there, the oldest first, as a `list<shared.Post>` with `id` and `text`. `shared.posts(channel, 0)` are all, and `shared.posts(channel, shared.posted(channel) - 50)` the last 50.
+- `shared.posted(channel)` is the id of the newest post, and 0 when there is none. **It is the number of this name**, so [`shared.wait`](#what-all-workers-share) and [`http.receive`](#websockets) wait for a post as they do for a `shared.add`, and `shared.count`, `shared.left` and `shared.forget` work too. That is why a name is either a channel or a number: `shared.add` on a channel is a mistake, and `shared.post` to a number as well.
+- **Go on from the id of the last post that you have read**, as in the example, and not from what `shared.wait` gave: another post can come between the two, and would be read twice.
+- **Who is too slow finds a gap.** The place is limited, and new posts push out the oldest ones. What is left of a channel is always its newest posts, without a hole between them. So when the first post that you get is not `seen + 1`, or the number has changed and there is no post, some are lost: then send the whole state anew, from the database or from where the program keeps it, and go on from the newest id.
+- **A channel is forgotten a day after its last post**, or after the `seconds` that this post gave. Its number is 0 then, and the next post has the id 1. After that, or when the server was started again, somebody may still ask for what comes after 57 where the newest is 3, and gets all that is there. But once there are 60 again nobody can tell, so a page that connects again is best sent the whole state.
+- A post that is there is whole, and the ids have no hole, also when a worker is killed while it posts.
+
+**How much there is room for:** a post takes its bytes and 40 more, rounded up to 16. The three quarters of the memory of `shared` that are for texts are in eight parts, and a channel lies in one of them, with other channels and texts of `shared.put`. In 16 MB a part has 1.4 MB, which are about 10,000 posts of 100 bytes, or 21 of the largest. `shared.reserve` makes it more. The newest id is one of the 120,000 numbers, and with very many names those that end soonest are forgotten first. With tens of thousands of channels the posts of the quietest are gone earlier too.
+
+It costs what is new, however much is there: 20,000 posts of 80 bytes took 13 milliseconds in one process that nobody waited for, and 20,000 times reading one that is new took 14. A post also wakes each worker in which somebody waits for it, once.
+
+Nothing of it is on a disk. What must last goes into the database first, and then `shared.post` tells the others.
 
 ### Running it for real
 

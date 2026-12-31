@@ -2,6 +2,12 @@
 
 Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
+## v0.3.1, not yet released
+
+### New
+
+- **Messages for many, across all workers**: `shared.post(channel, text)` adds a text to a channel and gives its id, and `shared.posts(channel, after)` gives what came after an id. `shared.wait` and `http.receive` wake for a channel as for a number, so a chat or a game needs no database for each message. The newest posts stay as long as there is room in `shared`, and `shared.posted(channel)` is the id of the newest one.
+
 ## v0.3.0, 2027-01-01
 
 ### New

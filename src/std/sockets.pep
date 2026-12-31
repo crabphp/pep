@@ -70,7 +70,7 @@ fn http.sendText(socket: http.Socket, text: string): bool {
 // The same for any bytes, which a page gets as a Blob or an ArrayBuffer.
 fn http.sendBytes(socket: http.Socket, bytes: string): bool { @socket_send(socket.id, "http.sendBytes", 2, @word(bytes)) }
 
-// The next message, as soon as it is there, for so many seconds at most. With a `key` it also comes back when the number of that in `shared` is another one than `seen`.
+// The next message, as soon as it is there, for so many seconds at most. With a `key` it also comes back when the number of that in `shared`, or the newest id of that channel, is another one than `seen`.
 fn http.receive(socket: http.Socket, seconds: int, key: string = "", seen: int = 0): http.Message {
     if seconds < 0 || seconds > 86400 { @socket_stop("http.receive takes 0 to 86400 seconds, which is a day. This was {seconds}.") }
     let r = @socket_of(socket.id, "http.receive")
@@ -229,7 +229,7 @@ fn @socket_end(r: int, isRight: bool) {
 
 fn @socket_of(id: int, who: string): int {
     let r = @stream_running()
-    if r == 0 || @load(r + 160) == 0 || @load(@load(r + 160)) != id { @socket_stop("This socket is not that of the function that calls `{who}`. A socket works only in the function that `http.socket` got, and in what that calls or starts. For others count in `shared`, and give `http.receive` that key.") }
+    if r == 0 || @load(r + 160) == 0 || @load(@load(r + 160)) != id { @socket_stop("This socket is not that of the function that calls `{who}`. A socket works only in the function that `http.socket` got, and in what that calls or starts. For others use `shared.post`, and give `http.receive` that channel.") }
     r
 }
 

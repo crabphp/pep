@@ -185,6 +185,29 @@ $source = <<<'PEP'
         })
     }
 
+    // The same with every message, in order and once, and what was said before.
+    fn posts(request: http.Request): http.Response {
+        http.socket(request, fn(socket) {
+            let mut seen = 0
+            http.sendText(socket, "{program.processId()}")
+            while !program.stopping() {
+                match http.receive(socket, 30, "posts", seen) {
+                    Text { text } -> shared.post("posts", text)
+                    Changed { count } -> {
+                        let new = shared.posts("posts", seen)
+                        seen = count
+                        for post in new {
+                            http.sendText(socket, "{post.id} {post.text}")
+                            seen = post.id
+                        }
+                    }
+                    Closed -> break
+                    _ -> {}
+                }
+            }
+        })
+    }
+
     fn handle(request: http.Request): http.Response {
         let path = request.path
         match path {
@@ -200,6 +223,7 @@ $source = <<<'PEP'
             "/wrong-origin" -> echo(request, http.SocketSettings { origins: ["https://shop.example/"] })
             "/ping" -> echo(request, http.SocketSettings { ping: 1 })
             "/room" -> room(request)
+            "/posts" -> posts(request)
             "/marked" -> {
                 let mut response = echo(request, http.SocketSettings {})
                 response.headers.push(http.Header { name: "X-Marked", value: "yes" })
@@ -705,7 +729,34 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
         $one->text('and back');
         same("{$how}: and the other way", [[0x81, 'and back'], [0x81, 'and back']], [$one->next(), $other->next()]);
     }
-    unset($sockets, $one, $other);
+    // Many messages at once from both, without a database.
+    $sockets = [];
+    for ($i = 0; $i < 60 && count($sockets) < 2; $i++) {
+        $one = new WebSocket($port, '/posts');
+        $sockets[$one->next()[1]] ??= $one;
+        usleep(2_000);
+    }
+    same("{$how}: posts with two workers", 2, count($sockets));
+    if (count($sockets) === 2) {
+        [$one, $other] = array_values($sockets);
+        for ($i = 0; $i < 40; $i++) {
+            $one->text("one {$i}");
+            $other->text("other {$i}");
+        }
+        $heard = [];
+        foreach ([$one, $other, new WebSocket($port, '/posts')] as $n => $socket) {
+            $n === 2 && $socket->next();
+            for ($i = 0; $i < 80; $i++) {
+                $heard[$n][] = $socket->next()[1] ?? '';
+            }
+        }
+        same("{$how}: each post once and in order", range(1, 80), array_map(static fn(string $text): int => (int) $text, $heard[0]));
+        same("{$how}: all hear the same, also one that comes later", [$heard[0], $heard[0]], [$heard[1], $heard[2]]);
+        $from = static fn(string $who): array => array_values(array_filter(array_map(static fn(string $text): string => explode(' ', $text, 2)[1], $heard[0]), static fn(string $text): bool => str_starts_with($text, "{$who} ")));
+        same("{$how}: nothing is lost", array_map(static fn(string $who): array => array_map(static fn(int $i): string => "{$who} {$i}", range(0, 39)), ['one', 'other']), [$from('one'), $from('other')]);
+        same("{$how}: and no more comes", 'nothing', $one->next(0.2));
+    }
+    unset($sockets, $one, $other, $socket);
     proc_terminate($process, SIGKILL);
 }
 
