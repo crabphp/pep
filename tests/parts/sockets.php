@@ -338,6 +338,19 @@ $source = <<<'PEP'
                 http.sendText(socket, "0123456789".repeat(600000))
                 note("slow {shown(http.receive(socket, 30))}")
             }, http.SocketSettings { ping: 1 })
+            "/burst" -> http.socket(request, fn(socket) {
+                while true { match http.receive(socket, 30) {
+                    Closed { code, reason } -> {
+                        note("burst {code} {reason}")
+                        break
+                    }
+                    Text { text } -> {
+                        http.sendText(socket, "0123456789".repeat(20000))
+                        if text == "last" { http.closeSocket(socket) }
+                    }
+                    _ -> {}
+                } }
+            }, http.SocketSettings { ping: 1 })
             "/bad-text" -> http.socket(request, fn(socket) { http.sendText(socket, [255].fromBytes()) })
             _ -> http.Response { status: 404 }
         }
@@ -588,6 +601,38 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     same("{$how}: a client that does not answer", ['end', "/ping 1006 The client did not answer a ping.\n"], [$one->next(), $notes()]);
 
     if ($checking === 0) {
+        // One whose Linux has confirmed all, with the ping at its end, just before the second for the answer is over, and which comes to read that a little later. The
+        // server counts from the whole second in which it has heard something last, on the same clock.
+        $sleep = static function (float $until): void { usleep(max(0, (int) (($until - hrtime(true) / 1e9) * 1_000_000))); };
+        $sleep($began = ceil(hrtime(true) / 1e9 + 0.1) + 0.05);
+        $one = $open('/burst', room: 16384);
+        $one->text('go');
+        // The ping is there after one second, and the time for the answer over after two.
+        $sleep($began + 1.5);
+        $got = '';
+        while (strlen($got) < 195_000 && ($piece = (string) fread($one->socket, 8192)) !== '') {
+            $got .= $piece;
+        }
+        $sleep($began + 2.5);
+        while (strlen($got) < 200_012 && ($piece = (string) fread($one->socket, 8192)) !== '') {
+            $got .= $piece;
+        }
+        $one->send($frame(0x8A));
+        same("{$how}: a client that comes late to the ping", ["\x89\0", [0x89, '']], [substr($got, 200_010), $one->next()]);
+        // And one that says nothing after it has got all of it has only one second more, whatever its Linux confirms.
+        $since = hrtime(true);
+        same("{$how}: and is not there any more", ['end', "burst 1006 The client did not answer a ping.\n", true], [$one->next(), $notes(), hrtime(true) - $since < 1_700_000_000]);
+        // The five seconds for the answer to a close are the same.
+        $one = $open('/burst', room: 16384);
+        $one->text('last');
+        $sleep($began = hrtime(true) / 1e9 + 4.5);
+        $got = '';
+        while (strlen($got) < 195_000 && ($piece = (string) fread($one->socket, 8192)) !== '') {
+            $got .= $piece;
+        }
+        $sleep($began + 1.5);
+        $one->send($close(1000));
+        same("{$how}: a client that comes late to the close", "burst 1000 \n", $notes());
         // One that reads all the time, but slowly, is there.
         $one = $open('/slow', room: 16384);
         $got = '';

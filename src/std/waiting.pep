@@ -1,7 +1,7 @@
 // Waiting until a number of shared.pep changes, whichever process changes it: shared.wait.
 //
 // A set of counters has behind its lock 16 bytes with a bit for each process that has somebody who waits for one of them, and at 24 how often one was
-// changed. Whoever changes a number takes the bits with the lock, and then rings at each of those processes: a byte for a socket that the loop of that
+// changed. Whoever changes a number rings at each of those processes and takes the bits away, all of it with the lock: a byte for a socket that the loop of that
 // process looks at like any other. That one goes through its own waiting tasks, and those whose set was changed since they looked do so again. So a task that
 // waits costs nothing, a change that nobody waits for costs a look at two words, and one with many who wait costs one call of Linux for each process.
 //
@@ -9,13 +9,13 @@
 // when it waits for the first time, and Linux gives it back when that ends. So nothing has to be made before the workers are there, and nothing is
 // left of one that was killed. Another user of the machine may see the name and ring too, but then they only look.
 //
-// One that is killed after it has changed the number and before it has rung wakes nobody. The next change does, or the end of the time.
+// One that is killed after it has changed the number and before it has rung at all of them has left their bits, so the next change wakes them, or the end of the time.
 //
 // What follows WAIT in a comment of a library file is a line of its own in a program with this file, and a comment with ASYNC WAIT only when it has
 // async.pep as well: see Library.php.
 //
 // Of the page in word 13: 176 the socket to ring with, 184 one more than that of this process, or 0, 192 word 59 when it was made, 200 its number, 208 the tasks that wait,
-// 32 bytes for each: [task][set][how often that was changed], and 216 how many those are, 224 to 239 the bits that were taken, 248 the chance in the name, 264 how long the number that was
+// 32 bytes for each: [task][set][how often that was changed], and 216 how many those are, 248 the chance in the name, 264 how long the number that was
 // just read is kept, 240 how often its set was changed, 272 a name for Linux, 392 to 431 for its calls. A task has at 1040 its place among those that wait, + 1, or 0.
 
 // Waits until the number of this key, or the newest id of this channel, is another one than `seen`, for so many seconds at most, and gives what it is then.
@@ -124,21 +124,14 @@ fn @shared_look(page: int, set: int, first: int, second: int, seen: int, bell: i
     number
 }
 
-// Something has changed in this set. With the lock.
-fn @shared_take(set: int) {
+// Something has changed in this set. Still with the lock: one that is killed in here leaves the bits of all for whoever changes something next.
+fn @shared_tell(set: int) {
     let page = @get(13)
-    for i in 1..3 {
-        @store_shared(page + 216 + i * 8, @load_shared(set + i * 8))
-        @store_shared(set + i * 8, 0)
-    }
+    // First, as this is what those who wait look at when it rings.
     @store_shared(set + 24, @load_shared(set + 24) + 1)
-}
-
-// And without it.
-fn @shared_tell() {
-    let page = @get(13)
     for i in 0..2 {
-        let mut bits = @load_shared(page + 224 + i * 8)
+        let mut bits = @load_shared(set + 8 + i * 8)
+        if bits == 0 { continue }
         let mut number = i * 63
         while bits != 0 {
             // sendto, without waiting and without a signal. One that has more of these than it has read finds out anyway, and one that is gone needs none.
@@ -146,6 +139,7 @@ fn @shared_tell() {
             bits = @shift_right(bits, 1)
             number += 1
         }
+        @store_shared(set + 8 + i * 8, 0)
     }
 }
 

@@ -26,7 +26,8 @@
 // closed it, 2 when this side has given up, 192 with which code, 200 whether the program knows, 208 how much was done since others had a
 // turn, 216 the number that has changed, 224 the mask of the frame, twice, 232 to 247 room for the next one, 248 whether the function has made a mistake, 256
 // a text with the reason, 400 to 543 a small frame to send, 544 whether the last call gave a message, 552 how many bytes the program got and gave since it waited, 560 whether a ping of the client
-// waits until there is room for the answer, 568 how much Linux had brought to the client when this was last looked at, and 576 whether http.receive has said that the server stops.
+// waits until there is room for the answer, 568 how much the client had confirmed when this was last looked at, 576 whether http.receive has said that the server stops, and 584 where
+// the last ping or close stands in all that was sent.
 
 // `id` means something only here, and the checker lets nobody else make one.
 struct http.Socket { id: int }
@@ -167,8 +168,8 @@ fn @socket_can_send(s: int, response: http.Response): bool {
 // Before the function runs: this stream is a socket.
 fn @socket_prepare(r: int, response: http.Response) {
     if !@socket_is(response) { return }
-    let k = @scratch(584)
-    @fill(k, 0, 584)
+    let k = @scratch(592)
+    @fill(k, 0, 592)
     @store(k, response.stream)
     // Neither chunks nor a length, and the end of the connection says nothing.
     @store(r + 64, 3)
@@ -395,6 +396,7 @@ fn @socket_control(r: int, k: int, kind: int, from: int, size: int) {
 }
 
 fn @socket_say_close(r: int, k: int, code: int, reason: int, size: int) {
+    @socket_marks(r, k)
     @store(k + 168, 1)
     if code == 0 {
         @socket_control(r, k, 8, k, 0)
@@ -483,7 +485,7 @@ fn @socket_waited(r: int, k: int, seconds: int, page: int, set: int, first: int,
             }
             left = left.min(@load(k + 160) + @load(k + 16) - now)
         } else if now >= @load(k + 152) + @load(k + 16) {
-            @socket_takes(r, k)
+            @socket_marks(r, k)
             @socket_control(r, k, 9, k, 0)
             @store(k + 160, now)
             left = left.min(@load(k + 16))
@@ -492,17 +494,35 @@ fn @socket_waited(r: int, k: int, seconds: int, page: int, set: int, first: int,
     }
 }
 
-// Whether the client has got some of what was sent since this was last asked, and not all of it yet. Linux alone keeps up to some MB, and a ping is behind that.
+// Whether the client has taken more of what was sent before the last ping or close since this was last asked. Linux alone keeps up to some MB, and that is all in
+// front of them. The ping itself does not count, nor what came after it, as the Linux of a client confirms those also when its program is dead.
 fn @socket_takes(r: int, k: int): bool {
-    // getsockopt: TCP_INFO, with the bytes that the other side has confirmed at 120, the segments that it has not at 24 and the bytes that are not sent yet at 144.
     let memory = @load(r + 8) + 1024
-    @fill(memory, 0, 168)
-    @store(memory, 152)
-    if @load(r + 24) == 1 || @syscall(55, @load(r + 16), 6, 11, memory + 8, memory, 0) != 0 { return false }
-    let taken = @load(memory + 128)
-    let isMore = taken > @load(k + 568) && (@and(@load(memory + 32), 4294967295) != 0 || @and(@load(memory + 152), 4294967295) != 0)
+    if !@socket_info(r, memory) { return false }
+    let taken = @load(memory + 128).min(@load(k + 584))
+    let isMore = taken > @load(k + 568)
     @store(k + 568, taken)
     isMore
+}
+
+// Right before a ping or a close is given: where in all that goes to the client it stands, and how much of that it has.
+fn @socket_marks(r: int, k: int) {
+    let s = @load(r + 8)
+    let memory = s + 1024
+    if !@socket_info(r, memory) { return }
+    let c = @http_connection(s, @load(r + 16))
+    let kept = (if @load(c + 24) == 0 { 0 } else { @load(c + 40) }) + if @load(s + 2304) == r { @load(s + 2312) } else { 0 }
+    // What was sent, without what was sent again, what Linux still has to send, and what it has not got yet.
+    @store(k + 584, @load(memory + 208) - @load(memory + 216) + @and(@load(memory + 152), 4294967295) + kept)
+    @store(k + 568, @load(memory + 128))
+}
+
+// getsockopt: TCP_INFO, from 8 on. In there are at 120 the bytes that the other side has confirmed, at 144 those that are not sent yet, at 200 those that were sent and at 208
+// how many of these again.
+fn @socket_info(r: int, memory: int): bool {
+    @fill(memory, 0, 232)
+    @store(memory, 216)
+    @load(r + 24) == 0 && @syscall(55, @load(r + 16), 6, 11, memory + 8, memory, 0) == 0
 }
 
 // Whether the number of the key is another one by now. If not, whoever changes it rings from here on.

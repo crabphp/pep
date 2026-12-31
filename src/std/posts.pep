@@ -144,14 +144,13 @@ fn @shared_post(key: int, text: int, seconds: int): int {
             // From here on it is there.
             @store_shared(place + 24, newest + 1)
         }
-        // WAIT: @shared_take(set)
+        // WAIT: @shared_tell(set)
     }
     @shared_unlock(set)
     @store_shared(page + 16, part + 32)
     @store_shared(page, page)
     @shared_unlock(part)
     if taken { @stop(@place(@word("")), @word("This name has a number of `shared.add`, and `shared.wait` could not tell that from the id of the newest post. Give the channel another name.")) }
-    // WAIT: @shared_tell()
     newest + 1
 }
 

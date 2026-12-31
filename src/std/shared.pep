@@ -220,8 +220,8 @@ fn @shared_add(key: int, amount: int, seconds: int): int {
                 @shared_unlock(set)
                 @stop(@place(@word("")), @word("A shared number does not fit in an int any more."))
             }
-            @store_shared(row + 24, before + amount) // WAIT: @shared_take(set)
-            @shared_unlock(set) // WAIT: @shared_tell()
+            @store_shared(row + 24, before + amount) // WAIT: @shared_tell(set)
+            @shared_unlock(set)
             return before + amount
         } else if @shared_is(row, first, second) {
             @shared_unlock(set)
@@ -237,8 +237,8 @@ fn @shared_add(key: int, amount: int, seconds: int): int {
     @store_shared(place + 8, second)
     @store_shared(place + 24, amount)
     // From here on it is there.
-    @store_shared(place + 16, end) // WAIT: @shared_take(set)
-    @shared_unlock(set) // WAIT: @shared_tell()
+    @store_shared(place + 16, end) // WAIT: @shared_tell(set)
+    @shared_unlock(set)
     amount
 }
 
@@ -294,8 +294,8 @@ fn @shared_forget_number(key: int) {
         if @shared_is(row, first, second) { @store_shared(row + 16, 0) }
         row += 32
     }
-    // WAIT: @shared_take(set)
-    @shared_unlock(set) // WAIT: @shared_tell()
+    // WAIT: @shared_tell(set)
+    @shared_unlock(set)
 }
 
 // Texts

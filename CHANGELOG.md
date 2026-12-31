@@ -8,6 +8,11 @@ Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --d
 
 - **Messages for many, across all workers**: `shared.post(channel, text)` adds a text to a channel and gives its id, and `shared.posts(channel, after)` gives what came after an id. `shared.wait` and `http.receive` wake for a channel as for a number, so a chat or a game needs no database for each message. The newest posts stay as long as there is room in `shared`, and `shared.posted(channel)` is the id of the newest one.
 
+### Fixed
+
+- **A slow WebSocket client was closed with 1006 although it was there**, when the last of a large message had reached it just before the time to answer a ping or a close was over. It gets that time anew now whenever it has taken more of what was sent before the ping.
+- **A process that is killed right after it has changed a number in `shared`** no longer keeps the next change from waking those who wait for it.
+
 ## v0.3.0, 2027-01-01
 
 ### New

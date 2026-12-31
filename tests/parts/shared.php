@@ -273,6 +273,37 @@ same('shared: many processes lose nothing', ["statuses 0, all 48000, own 8000 80
     print("statuses {statuses}, all {shared.count("all")}, own {own}, some {shared.count("one of 0")} {shared.count("one of 49")}, locks {left()}")
     PEP, ['shared']));
 
+// One that is killed after it has changed a number and before it has rung: the next change wakes who waits. The loops of a server and of pieces of work are not in here.
+$std = static fn(string $part): string => (string) file_get_contents(__DIR__ . "/../../src/std/{$part}.pep");
+$waits = (string) preg_replace(['~// Somebody has rung.*?(?=fn @shared_is_bell)~s', '~// Until it rings for this set.*?(?=// A script that has no loop)~s', '~@watch\(.*\)~', '~@shared_rest\(page, set.*\)~'], '', $std('waiting'));
+$waits = str_replace('let mut bits = ', "if @get(36) == 1 { @syscall(62, @syscall(39, 0, 0, 0, 0, 0, 0), 9, 0, 0, 0, 0) }\nlet mut bits = ", $waits, $count);
+same('shared: one that is killed before it has rung', [1, "statuses 0 9, count 1\nin time true, count 2\n", '', 0], [$count, ...raw($processes . <<<'PEP'
+    let page = @get(13)
+    let from = @shared_clock(page)
+    let waiting = start()
+    if waiting == 0 {
+        // The first change is told by nobody. This one waits on until the second.
+        let mut number = 0
+        while number < 2 && @shared_clock(page) - from < 4000 { number = shared.wait("bell", 0, 4) }
+        print("in time {@shared_clock(page) - from < 2000}, count {number}")
+        @flush()
+        end(0)
+    }
+    sleep(200000)
+    let killed = start()
+    if killed == 0 {
+        @set(36, 1)
+        shared.add("bell", 1, 100)
+        end(0)
+    }
+    let status = wait(killed)
+    print("statuses 0 {status}, count {shared.count("bell")}")
+    @flush()
+    sleep(200000)
+    shared.add("bell", 1, 100)
+    wait(waiting)
+    PEP . "\n" . str_replace('// WAIT: ', "\n", $std('shared')) . "\n" . $waits)]);
+
 // kill -9 at any moment, while others go on. They lose nothing and never wait for the dead.
 [$output, $held, $status] = raw($processes . <<<'PEP'
     let mut ids: list<int> = []
