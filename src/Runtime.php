@@ -513,7 +513,7 @@ final class Runtime
      */
     private function needed(array $names, int $checking): string
     {
-        $tasks = isset($this->given['@stream_send']) ? '32768' : '4096';
+        $tasks = isset($this->given['@stream_send']) || isset($this->given['@socket_begin']) ? '32768' : '4096';
         $hasWrites = isset($this->given['@writes_over']);
         $hasLimits = isset($this->given['@limit_next']);
         $key = "{$this->target->value}:{$checking}:{$tasks}:" . (int) $hasWrites . (int) $hasLimits;

@@ -3683,6 +3683,7 @@ class Checker
         'test.Process' => ['id', 'files'],
         'program.Process' => ['id', 'command', 'number'],
         'net.Connection' => ['id'],
+        'http.Socket' => ['id'],
     ];
 
     /** A struct of the library that only the library makes, also under another name: `type Mine = async.Task<int>`. */
@@ -3706,6 +3707,9 @@ class Checker
         }
         if ($kind === 'net.Connection') {
             throw new Problem($node->position, 'Only `net.connect` makes a `net.Connection`.', 'net.connect("smtp.example.com", 587)?');
+        }
+        if ($kind === 'http.Socket') {
+            throw new Problem($node->position, 'Only `http.socket` makes an `http.Socket`, and gives it to its function.', 'http.socket(request, fn(socket) { ... })');
         }
         foreach ($node->fields as [$position, $name]) {
             if (in_array($name, self::KEPT[$kind] ?? [], true)) {

@@ -1029,7 +1029,7 @@ fn @http_dismiss(s: int, c: int, socket: int, isNow: bool) {
 fn @http_ready(s: int, socket: int, events: int) {
     let c = @http_connection(s, socket)
     // It may have been closed a moment ago, for another event.
-    if @load(c) == 0 { return }
+    if @load(c) == 0 { return } // SOCKETS: if @load(c + 64) != 0 && @socket_ready(s, c, socket, events) { return }
     // Also while a task works: the answers before its own need not wait for it.
     if @load(c + 24) != 0 {
         @http_send_rest(s, c, socket)
@@ -1977,7 +1977,7 @@ fn @http_microseconds(s: int): int {
 }
 
 fn @http_reason(status: int): string {
-    if status == 200 { return "OK" }
+    if status == 200 { return "OK" } // SOCKETS: if status == 101 { return "Switching Protocols" } // SOCKETS: if status == 426 { return "Upgrade Required" }
     if status == 201 { return "Created" }
     if status == 204 { return "No Content" }
     if status == 206 { return "Partial Content" }
@@ -2009,7 +2009,7 @@ fn @http_reason(status: int): string {
 
 // False, with a message for whoever runs the server, when the response cannot be sent as it is.
 fn @http_can_send(s: int, response: http.Response): bool {
-    let status = response.status
+    let status = response.status // SOCKETS: if @socket_is(response) { return @socket_can_send(s, response) }
     if status < 200 || status > 599 { return @http_wrong("The status {status} is not one of 200 to 599.") }
     if @http_has_control(@word(response.type)) { return @http_wrong("The type of a response has a new line or another control character in it.") }
     for header in response.headers {
@@ -2044,7 +2044,7 @@ fn @http_respond(s: int, response: http.Response, isHead: bool): bool {
     to = @http_put(to, @word("\r\nDate: "))
     @copy(to, s + 512, 29)
     to += 29
-    let hasBody = status != 204 && status != 304 // STREAM: let isStream = @stream_is_wanted(response)
+    let hasBody = status != 204 && status != 304 // SOCKETS: && status != 101 // STREAM: let isStream = @stream_is_wanted(response)
     if hasBody {
         to = @http_put(to, @word("\r\nContent-Type: "))
         to = @http_put(to, @word(response.type)) // STREAM: let end = to
@@ -2058,6 +2058,11 @@ fn @http_respond(s: int, response: http.Response, isHead: bool): bool {
         to = @http_put(to, @word(header.value))
     }
     // FILES: if file > 0 { to = @files_say(file, status, to) }
+    // SOCKETS: if status == 101 {
+    // SOCKETS: to = @http_put(to, @word("\r\nConnection: Upgrade\r\n\r\n")) // ENDED: @store(s + 2344, to - start)
+    // SOCKETS: @store(s + 48, @load(s + 48) + to - start)
+    // SOCKETS: return true
+    // SOCKETS: }
     if @load(s + 240) == 0 || @load(s + 96) == 1 {
         to = @http_put(to, @word("\r\nConnection: close"))
     } else if @load(s + 256) == 0 {

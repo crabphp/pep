@@ -21,7 +21,7 @@
 // 0 whether it is one of a server (1) or is only collected (2), 8 the worker, 16 the socket, 24 whether the client is gone, 32 the first
 // task that waits in a `send`, 40 whether one is in the middle of one, 48 the response, 56 whether its head is sent, 64 how the client
 // sees the end: 0 when the connection closes, 1 by chunks, 2 by the length in the head, 72 how many bytes were given so far, 80 how
-// many there have to be, 88 the task of the request, 112 how many bytes went out since others had a turn, 168 the answer from open.pep of which it waits for a piece, or 0, 144 how long its head was. When it is
+// many there have to be, 88 the task of the request, 160 what sockets.pep has, 112 how many bytes went out since others had a turn, 168 the answer from open.pep of which it waits for a piece, or 0, 144 how long its head was. When it is
 // only collected: 120 the text so far and 128 for each piece its length and its time, 136 when it began, 152 whose owned memory that is in. A task that waits in a
 // `send` has the next one at 456.
 //
@@ -195,6 +195,7 @@ fn @stream_answer(s: int, response: http.Response): int {
     @store(r + 88, task)
     // OPEN: @store(r + 80, @open_known(response.stream))
     // OPEN: if @load(r + 80) >= 0 { @store(r + 64, 2) }
+    // SOCKETS: @socket_prepare(r, response)
     if @load(r + 64) == 0 {
         // A client with HTTP/1.0 takes the end of the connection for the end of the answer. So that must not look like one before all is
         // sent, also when this process is killed. The connection does not stay.
@@ -211,6 +212,7 @@ fn @stream_answer(s: int, response: http.Response): int {
     @set(60, 0)
     @task_settle() // ASYNC: if !@async_settle(isRight) { isRight = false } // HOLDS PROCESSES: @processes_over(task)
     // MISTAKE: if !isRight && @load(r + 24) == 0 && @load(@load(task + 416) + 8) == 0 { @said_keep(@load(task + 416)) }
+    // SOCKETS: if @load(r + 160) != 0 { @socket_end(r, isRight) }
     @store(task + 448, 0)
     // ENDED: if @load(task + 248) != 0 {
     // HOLDS: if @load(r + 24) == 1 || !isRight { @http_drop_moment(task) }
@@ -516,6 +518,7 @@ fn @stream_is_gone(r: int) {
     if @load(s + 2304) == r { @store(s + 2304, 0) }
     @stream_wake(r)
     // OPEN: @open_give_up(r)
+    // SOCKETS: @socket_gone(r)
 }
 
 // The server closes the connection of this task, which still works.
