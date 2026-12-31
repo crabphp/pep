@@ -619,7 +619,12 @@ $notes(0);
     shared.add("number", 1, 60)
     print(get("/changed"))
     shared.forget("number")
-    let before = get("/files")
+    // Its socket says goodbye for a moment after the answer, as do all that come now.
+    let mut before = get("/files")
+    for _ in 0..20 {
+        time.sleep(0.02)
+        if get("/files").toInt() != before.toInt() { before = get("/files") }
+    }
     print(get("/open"))
     let work = async.start(fn() { get("/wait") })
     time.sleep(0.1)
@@ -630,6 +635,7 @@ $notes(0);
     time.sleep(0.1)
     shared.add("number", 7, 60)
     print(async.wait(changed))
+    time.sleep(0.2)
     print(get("/mistake") == before)
     print(get("/limit"))
     let from = time.milliseconds()
