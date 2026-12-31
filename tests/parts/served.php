@@ -123,6 +123,13 @@ $source = $helpers . <<<'PEP'
                 net.readLine(connection)?
                 async.wait(other) ?? "none"
             }
+            "both" -> {
+                let hears = async.start(fn() { told(fn() { net.readLine(connection, 1000, 60)? }) })
+                let said = told(fn() { net.write(connection, "0123456789abcdef".repeat(2000000))? })
+                note("wrote {said}")
+                note("heard {async.wait(hears)}")
+                "never"
+            }
             "rest" -> {
                 // Says that this is all, and still hears what the client has.
                 net.write(connection, "all\r\n")?
@@ -331,7 +338,23 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     fwrite($one, "attempt\n");
     usleep(500_000);
     same("{$how}: the time of an attempt", 'TimeOver after it', $ask($one, 'after it'));
-    same("{$how}: two that read", ['end', 1], [$ask($connect($ports['talk']), 'readers'), substr_count($log(), 'One can read from it while another one writes')]);
+    $began = microtime(true);
+    same("{$how}: two that read, and the mistake ends both", ['end', true, 1], [$ask($connect($ports['talk']), 'readers'), microtime(true) - $began < 1, substr_count($log(), 'One can read from it while another one writes')]);
+
+    // One that reads and one that writes, and the client takes nothing any more or is gone
+    unset($one);
+    $notes(0);
+    $deaf = $connect($ports['talk'], room: 16384);
+    fwrite($deaf, "both\n");
+    $late = 'Time: The client did not take all of a text within 3 seconds.';
+    same("{$how}: both hear that it is broken", "wrote {$late}\nheard {$late}\n{$late}\n", $notes(3));
+    $deaf = $connect($ports['talk'], room: 16384);
+    fwrite($deaf, "both\n");
+    usleep(300_000);
+    $began = microtime(true);
+    fclose($deaf);
+    same("{$how}: both hear that it is gone", [1, true], [preg_match('/^wrote Connection: The client .*\nheard (?:fine|Connection: The client .*)\nConnection: /', $heard = $notes(3)) ?: $heard, microtime(true) - $began < 1]);
+    $one = $connect($ports['talk']);
 
     // What a request says reaches a connection, which hears its own client all the while
 
@@ -387,6 +410,7 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     // USR2: another version takes over at all of them. One that waits comes back, and one that works comes to its end.
 
     if (!measuringGuest()) {
+        unset($one);
         [$old] = $children($pid);
         $idle = $connect($ports['six'], '[::1]');
         $busy = $connect($ports['talk']);
@@ -407,6 +431,19 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
         same("{$how}: a third version", true, $ended($one));
         $one = $connect($ports['talk']);
         same("{$how}: which answers too", 'got third', $ask($one, 'third'));
+    }
+
+    // A version that wants another port cannot take over, and this one goes on.
+
+    if (!measuringGuest()) {
+        copy($file, "{$file}.right");
+        $wrong = (new Compiler("fn talk(connection: net.Connection) { }\nnet.serve(\"127.0.0.1:{$ports['talk']}\", talk)?", 'wrong.pep'))->compile();
+        file_put_contents("{$file}.new", $wrong);
+        chmod("{$file}.new", 0o700);
+        rename("{$file}.new", $file);
+        posix_kill($pid, SIGUSR2);
+        same("{$how}: a version with other addresses", true, $until(static fn(): bool => str_contains($log(), 'The new version ended before it served anything')));
+        same("{$how}: which says so", [1, 'got on'], [substr_count($log(), "http.CannotListen { address: 127.0.0.1:{$ports['talk']}, problem: a new version has to serve on all addresses of the old one, and on no others."), $ask($one, 'on')]);
     }
 
     // TERM, with a request and connections that are open
@@ -471,7 +508,43 @@ posix_kill($pid, SIGTERM);
 same('alone: one that never comes to its end is broken off', [true, true, true], [$ended($one), $until(static fn(): bool => !proc_get_status($process)['running'], 6), microtime(true) - $began < 3]);
 same('alone: which the log says', [1, 1, "Time\n"], [substr_count($log(), 'The time to stop is over, and not all requests and connections were finished.'), substr_count($log(), 'behind it'), $notes()]);
 
-// Two workers: both take some, also when http.serve is what the program had before
+// Another version of http.serve may have several listeners later, and first the same one with program.serve. [::] is every address, also those with four numbers.
+
+if (!measuringGuest()) {
+    $page = "fn page(request: http.Request): http.Response { http.text(\"VERSION {program.processId()}\") }\n";
+    $ports['page'] = free_port();
+    [$process, $file, $pid, $log] = $start(str_replace('VERSION', 'one', $page) . "http.serve(\"127.0.0.1:{$ports['page']}\", page)?", 0, processors());
+    $answer = static fn(): string => (string) @file_get_contents("http://127.0.0.1:{$ports['page']}/");
+    $until(static fn(): bool => $answer() !== '');
+    file_put_contents("{$file}.new", (new Compiler(str_replace('VERSION', 'two', $page) . "program.serve([http.listener(\"127.0.0.1:{$ports['page']}\", page)])?", 'two.pep'))->compile());
+    chmod("{$file}.new", 0o700);
+    rename("{$file}.new", $file);
+    same('from http.serve', 'one', strtok($answer(), ' '));
+    posix_kill($pid, SIGUSR2);
+    same('to program.serve', true, $until(static fn(): bool => str_starts_with($answer(), 'two')));
+    posix_kill($pid, SIGTERM);
+    same('which stops', true, $until(static fn(): bool => !proc_get_status($process)['running']));
+}
+$ports['any'] = free_port();
+[$process, , $pid, $log] = $start("net.serve(\"[::]:{$ports['any']}\", fn(connection) { net.write(connection, net.peer(connection).address) catch { _ -> {} } })?", 0, processors());
+$until(static fn(): bool => str_contains($log(), 'Listening'));
+same('every address', ['127.0.0.1', '::1'], [stream_get_contents($connect($ports['any'])), stream_get_contents($connect($ports['any'], '[::1]'))]);
+proc_terminate($process, SIGTERM);
+
+// The server of the guide, with the client of the same guide and words that are typed.
+
+preg_match('/^```pep store\n(.*?)^```$/ms', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $found);
+$ports['store'] = free_port();
+[$process, , $pid, $log] = $start(str_replace('127.0.0.1:7000', "127.0.0.1:{$ports['store']}", $found[1] ?? '', $count));
+$until(static fn(): bool => str_contains($log(), 'Listening'));
+$one = $connect($ports['store']);
+fwrite($one, "*1\r\n$4\r\nPING\r\n*3\r\n$3\r\nSET\r\n$1\r\na\r\n$9\r\ntwo\r\nline\r\n*2\r\n$3\r\nget\r\n$1\r\na\r\n*2\r\n$3\r\nGET\r\n$1\r\nb\r\n");
+$expected = "+PONG\r\n+OK\r\n$9\r\ntwo\r\nline\r\n$-1\r\n";
+same('the store of the guide', [1, $expected, '-ERR unknown command'], [$count, stream_get_contents($one, strlen($expected)), $ask($one, 'FLY')]);
+proc_terminate($process, SIGTERM);
+unset($one);
+
+// Two workers: both take some
 
 $ports['two'] = free_port();
 [$process, $file, $pid, $log] = $start("{$alone}net.serve(\"127.0.0.1:{$ports['two']}\", talk)?", 0, processors(2));

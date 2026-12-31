@@ -2,6 +2,15 @@
 
 Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
+## v0.3.2, not yet released
+
+### New
+
+- **A server for any protocol over TCP**: `net.serve(address, work, settings)` takes connections and calls `work` with each. It is a `net.Connection`, so `net.readLine`, `net.read` and `net.write` work on it as on one from `net.connect`, and thousands wait at the same time. `net.Settings` has the time for each call and the most connections of a worker, addresses can be IPv6, and stopping, new versions and killed workers go as with `http.serve`.
+- **Several listeners in one program**: `program.serve([http.listener(...), net.listener(...)])` serves all of them with the same workers, one reload and one stop. What is about the whole program is in `program.Serving`.
+- **One piece of work can read from a `net.Connection` while another one writes to it**, unless it goes over TLS. Before, that was a mistake.
+- `net.finish(connection)` says that nothing more comes from this side, and `net.peer(connection)` who is at the other end.
+
 ## v0.3.1, 2027-01-01
 
 ### New

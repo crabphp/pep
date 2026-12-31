@@ -2971,7 +2971,7 @@ Write: fn(string): (fn(int): int fails Lost)
 # Running programs and the script.
 let a = program.exec("ls")
 ----
-1:9 There is no such thing in `program`. It has `args`, `env`, `processId`, `keep`, `kept`, `input`, `warn`, `exit`, `wrongUse`, `line`, `Result`, `Problem`, `run`, `Process`, `start`, `nextLine`, `output`, `errors`, `signal`, `wait`, `stop`, `kill`, `Options`, `options`, `readOptions`, `stopping` and `mistake`.
+1:9 There is no such thing in `program`. It has `args`, `env`, `processId`, `keep`, `kept`, `input`, `warn`, `exit`, `wrongUse`, `line`, `Result`, `Problem`, `run`, `Process`, `start`, `nextLine`, `output`, `errors`, `signal`, `wait`, `stop`, `kill`, `Options`, `options`, `readOptions`, `stopping`, `mistake`, `Listener`, `Serving` and `serve`.
 ====
 let a = program.run("ls")
 print(a.output)
@@ -4065,3 +4065,39 @@ Write: http.socket(request, fn(socket) { ... })
 13:1 `http.socket` changes nothing, and what it gives is not used.
 Write: let other = http.socket(http.Request { }, fn(socket) { ... })
 14:15 `http.sendText` needs `http.Socket`, and this is a `string`.
+====
+# net.serve, program.serve and their listeners.
+fn page(request: http.Request): http.Response { http.text("") }
+fn talk(connection: net.Connection) { net.write(connection, "hello\r\n") }
+net.serve("127.0.0.1:7000", fn(connection) { net.write(connection, "hello\r\n")? })?
+net.serve("127.0.0.1:7000", page)?
+net.serve("127.0.0.1:7000", talk)
+net.listener("127.0.0.1:7000", talk)
+program.serve([net.listener("127.0.0.1:7000", talk), http.serve("127.0.0.1:8080", page)?])?
+program.serve(net.listener("127.0.0.1:7000", talk))?
+let mine = program.Listener { kind: 1, address: "127.0.0.1:7000", work: fn(_) {}, settings: http.Settings {}, connections: 1, seconds: 1 }
+let other = net.Connection { id: 1 }
+let settings = net.Settings { log: true }
+----
+2:39 `net.write` can fail with `net.Failed`. Handle it with `catch`. To pass it on with `?`, this function has to say `fails net.Failed`.
+Write: net.write(...) catch { net.Failed -> ... }
+3:80 Where this function goes, nothing handles `net.Failed`. Handle it here with `catch`.
+Write: net.Failed -> ...
+4:29 `net.serve` needs a `fn(net.Connection)`, and this is a `fn(http.Request): http.Response`.
+Write: fn page(connection: net.Connection) {
+5:1 `net.serve` can fail with `http.CannotListen`. Pass that on with `?`, or handle it with `catch`.
+Write: net.serve(...)?
+6:1 `net.listener` changes nothing, and what it gives is not used.
+Write: let other = net.listener("127.0.0.1:7000", talk)
+7:88 `http.serve` gives no value back.
+8:15 `program.serve` needs a `list<program.Listener>`, and this is `program.Listener`.
+9:12 Only `http.listener` and `net.listener` make a `program.Listener`.
+Write: http.listener("127.0.0.1:8080", handle)
+10:13 Only `net.connect` makes a `net.Connection`, and `net.serve` gives one to its function.
+Write: net.connect("smtp.example.com", 587)?
+11:31 `net.Settings` has no field `log`. It has `connections`, `seconds`, `stopLimit`, `ready`.
+====
+net.listen("127.0.0.1:7000", fn(connection) { })?
+----
+1:1 There is no such thing in `net`. It has `Reason`, `Failed`, `Connection`, `Peer`, `connect`, `secure`, `readLine`, `read`, `write`, `finish`, `peer`, `close`, `Settings`, `serve` and `listener`.
+Write: net.listener

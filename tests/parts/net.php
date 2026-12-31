@@ -267,7 +267,8 @@ foreach ([
     ['net.readLine(server, 0)?', 'The `limit` of `net.readLine` can be 1 to 1048576 bytes, which is 1 MB. This one is 0.'],
     ['net.read(server, 1048577)?', '`net.read` can take 1 to 1048576 bytes at once, which is 1 MB. This was 1048577.'],
     ['net.read(server, 1, 0)?', 'The `seconds` of `net.read` can be 1 to 86400, which is a day. This was 0.'],
-    ["let other = async.start(fn() { net.readLine(server) catch { _ -> none } })\nnet.write(server, \"x\")?", 'Another piece of work waits for this connection. Only one can use it at a time.'],
+    ["let other = async.start(fn() { net.readLine(server) catch { _ -> none } })\nnet.read(server)?", 'Another piece of work waits for this connection. One can read from it while another one writes, and only one at a time once it goes over TLS.'],
+    ["net.finish(server)\nnet.write(server, \"x\")?", '`net.finish` has said for this connection that nothing more comes, so `net.write` cannot send anything.'],
     ["let other = async.start(fn() { net.readLine(server, 9, 1) catch { _ -> none } })\nnet.close(server)", 'Another piece of work waits for this connection. Wait for that before `net.close`.'],
 ] as [$line, $problem]) {
     $lines = 1 + substr_count($line, "\n");
@@ -344,6 +345,27 @@ same('net: attempts and pieces of work', [[
     'first', "TimeOver: {$over}", 'Wrong: Division by zero.', "TimeOver: {$over}", '3', 'got still here', 'begun', 'begun', 'got 1 got 2 got 3', "TimeOver: {$over}",
     'Time: The time of an `async.attempt` was over in the middle of what was sent here, so this connection is closed.', '',
 ], '', 0], [explode("\n", (string) preg_replace('/^(\w+) \d+: /m', '$1: ', $output)), $errors, $status]);
+
+// One piece reads while another one writes, also in a script, and the end of one side goes through before that of the other.
+modes('net: one reads and one writes', $with(<<<'PEP'
+    let echo = net.connect("127.0.0.1", PORT(echo), 5)?
+    let hears = async.start(fn() {
+        let mut size = 0
+        while true { size += (net.readLine(echo, 1000000) catch { _ -> break } ?? break).len }
+        size
+    })
+    time.sleep(0.01)
+    for i in 0..20 { net.write(echo, "x".repeat(300000) + "\n")? }
+    net.finish(echo)
+    print(async.wait(hears))
+    PEP), "6000080\n");
+[$output, $errors, $status] = program($with(<<<'PEP'
+    let server = net.connect("localhost", PORT(tls), 1)?
+    net.secure(server, "localhost", true, "TRUST")?
+    let hears = async.start(fn() { net.readLine(server) catch { _ -> none } })
+    net.write(server, "x")?
+    PEP));
+same('net: only one at a time over TLS', [1, true], [$status, str_contains($errors, 'only one at a time once it goes over TLS')]);
 
 // TLS
 

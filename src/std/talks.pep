@@ -112,7 +112,11 @@ fn @talk_answer(n: int) {
     // STOPPING: @store(task + 368, 0)
     // MISTAKE: @store(task + 416, 0)
     // CAUSE: @store(task + 160, 0)
+    let id = @load(n + 8)
     let isRight = @guarded(@code(@talk_work), n) == 1
+    // After a mistake nobody goes on with it, and pieces of its work that still wait for the client hear that at once. It may be closed already.
+    let left = if isRight { 0 } else { @net_find(id) }
+    if left != 0 && @load(left + 1024) != 0 { @call(48, @load(left + 1024) - 1, 2, 0) }
     // What goes wrong from here on is no mistake of the last line that called the library.
     @set(60, 0)
     @task_settle() // ASYNC: @async_settle(isRight) // HOLDS PROCESSES: @processes_over(task)

@@ -37,9 +37,9 @@ print(2 > 1)         // -> true
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
 - [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`, `http.part`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.isStream`; [events](#events-for-a-browser): `http.event`, `http.eventRetry`, `http.eventComment`; [WebSockets](#websockets): `http.socket`, `http.receive`, `http.sendText`, `http.sendBytes`, `http.closeSocket`, `http.Socket`, `http.SocketSettings`, `http.Message`; [when an answer has ended](#when-an-answer-has-ended): `http.ended`, `http.End`
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.wait`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`, `shared.join`; [messages for many](#messages-for-many): `shared.post`, `shared.posts`, `shared.posted`, `shared.Post`
-- [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
+- [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers; [several listeners](#several-listeners) in one program: `program.serve`, `http.listener`, `net.listener`, `program.Listener`, `program.Serving`
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.cookiesOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`
-- [A connection of your own](#a-connection-of-your-own), for mail, Redis and all that is not HTTP: `net.connect`, `net.write`, `net.readLine`, `net.read`, `net.secure`, `net.close`, `net.Connection`, `net.Failed`, `net.Reason`
+- [A connection of your own](#a-connection-of-your-own), for mail, Redis and all that is not HTTP: `net.connect`, `net.write`, `net.readLine`, `net.read`, `net.secure`, `net.finish`, `net.peer`, `net.Peer`, `net.close`, `net.Connection`, `net.Failed`, `net.Reason`; [a server of your own](#a-server-of-your-own): `net.serve`, `net.Settings`
 - [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
 - [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`; [when a mistake must not end the rest](#work-that-may-make-a-mistake): `async.attempt`, `async.passOn`, `async.Outcome`, `async.Cause`; [a time limit](#a-time-limit-for-work): `async.Cause.TimeOver`
 - [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [a database that is not there](#a-database-that-is-not-there), [how many connections](#connections): `mysql.connections`, `mysql.Connections`, [many rows](#many-rows): `values ?`, [large results](#large-results): `mysql.each`, [transactions](#transactions): `mysql.transaction`, `mysql.inTransaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
@@ -2887,6 +2887,41 @@ The usual settings that close a service in work with a Pep server: `ProtectSyste
 - A client that sends more behind a request with `Connection: close`, or behind one in HTTP/1.0, can lose the end of the answer.
 - With `retries` a call can take `seconds` and up to `pauseLimit` again for each try, as the other server likes, and the request waits as long.
 
+### Several listeners
+
+One program can listen in several places, for requests and for [connections of your own](#a-server-of-your-own). `http.listener` and `net.listener` take what `http.serve` and `net.serve` take, and `program.serve` serves all of them:
+
+```pep server
+fn page(request: http.Request): http.Response {
+    http.text("{shared.post("orders", request.body)}")
+}
+
+fn screen(client: net.Connection) {
+    let mut seen = shared.posted("orders")
+    while !program.stopping() {
+        shared.wait("orders", seen, 20)
+        for post in shared.posts("orders", seen) {
+            seen = post.id
+            net.write(client, post.text + "\r\n") catch { _ -> return }
+        }
+        // Finds out that a client has left.
+        net.write(client, "\r\n") catch { _ -> return }
+    }
+}
+
+program.serve([
+    http.listener("127.0.0.1:8080", page, http.Settings { log: true }),
+    net.listener("0.0.0.0:7000", screen, net.Settings { connections: 100 }),
+], program.Serving { stopLimit: 20 })?
+```
+
+- **They have the same workers**, and so the same `shared`, connections to the database and `program.keep`. Each worker takes from all listeners, and shares them with the others one by one.
+- **One stop and one new version is for all.** What is said [above](#running-it-for-real) holds for each: a signal goes to the one process that was started, none of the sockets is closed when a new version comes, and what stands behind `program.serve` runs at the end.
+- **What is about the whole program is in `program.Serving`**, which is the `stopLimit` and can be left out. In the settings of a listener it is a mistake. All else there is about that listener: `log`, `bodyLimit` and `problem` of one do not touch another, and `ready` is called for each once all of them listen.
+- It fails with `http.CannotListen` when one of them cannot listen, and then none does. There can be 64.
+- A new version has to listen at the same addresses, in any order. To add or take away one, stop the server and start it again. From several listeners to `http.serve` is such a change too, but not from `http.serve` to `program.serve` with that one.
+- `http.serve` and `net.serve` are for one alone, and the program waits in there. `http.listener` has addresses with four numbers, as `http.serve`.
+
 ## Calling other services
 
 ```pep client
@@ -3136,8 +3171,116 @@ print(send("shop@example.com", "dau@example.com", "Subject: Your order\n\nIt is 
 - All but `net.close` fail with `net.Failed`. `problem` says why, for people, and `reason`, a `net.Reason`, for programs: `Call`, `Host`, `Connection`, `Time`, `Certificate`, `Answer` and `Size`, as with `http.Failed`. After `Time` in `net.readLine` and `net.read` nothing is lost, and the next call reads on. Every other failure is for good: the connection is closed, and each later call fails the same way.
 - In a server the request waits, and others go on, as with `http.send`. The time of an [`async.attempt`](#a-time-limit-for-work) ends a call too.
 - A connection belongs to the request that opened it, and is closed when that is over, however it ended. One that the script opened before `http.serve` is not for the requests. So nothing is kept from one request to the next, and each mail of a request is a connection.
-- Only one piece of [work that runs at once](#work-that-runs-at-once) can use a connection at a time, not even one to read and one to write. A second one is a mistake.
-- TLS is 1.3 and nothing older. There is no `net.listen`: a program takes connections only as a web server. And no UDP.
+- One piece of [work that runs at once](#work-that-runs-at-once) can read from a connection while another one writes to it. Two that read or two that write are a mistake, and so are any two once the connection goes over TLS.
+- `net.finish(connection)` says that nothing more comes from this side. The other one sees the end once it has read all, and what it still sends can be read. It is not for a connection that goes over TLS.
+- `net.peer(connection)` is who is at the other end, a `net.Peer` with the `address` and the `port`.
+- TLS is 1.3 and nothing older. There is no UDP.
+
+### A server of your own
+
+`net.serve(address, work, settings)` takes connections and calls `work` with each. What speaks no HTTP is served like that: devices, games, a mail server, a proxy. This keeps texts under names, for programs that speak as they do to Redis:
+
+```pep store
+// What a client asks for: `*2`, and then for each of the two words its length, as in `$3`, and the word itself.
+fn asked(client: net.Connection): list<string>? fails net.Failed {
+    let line = net.readLine(client)? ?? return none
+    // Somebody types it.
+    if !line.startsWith("*") { return line.split(" ") }
+    let mut words: list<string> = []
+    for _ in 0..(line.slice(1).toInt() ?? 0).min(100) {
+        let head = net.readLine(client)? ?? return none
+        let size = (head.slice(1).toInt() ?? 0).max(0).min(65536)
+        let mut word = ""
+        while word.len < size + 2 { word += net.read(client, size + 2 - word.len)? ?? return none }
+        words.push(word.slice(0, size))
+    }
+    words
+}
+
+fn answer(words: list<string>): string {
+    match (words.get(0) ?? "").upper() {
+        "PING" -> "+PONG\r\n"
+        "SET" if words.len == 3 -> if shared.put(words[1], words[2], 86400) { "+OK\r\n" } else { "-ERR too large\r\n" }
+        "GET" if words.len == 2 -> {
+            let text = shared.text(words[1]) ?? return "$-1\r\n"
+            "${text.len}\r\n{text}\r\n"
+        }
+        _ -> "-ERR unknown command\r\n"
+    }
+}
+
+fn talk(client: net.Connection) {
+    while !program.stopping() {
+        let words = asked(client) catch { _ -> break } ?? break
+        net.write(client, answer(words)) catch { _ -> break }
+    }
+}
+
+net.serve("127.0.0.1:7000", talk, net.Settings { seconds: 300 })?
+```
+
+- The connection is a `net.Connection` like one from `net.connect`: `net.readLine`, `net.read`, `net.write`, `net.finish`, `net.peer` and `net.close` work on it, wait, and fail in the same way. While one waits, the others go on.
+- **It belongs to its function, and is closed when that is over**, however it ends. A failure has to be handled in the function, mostly with a `break` or a `return`: that a client leaves is nothing special. After a mistake the log has the line, only this connection ends, and the worker goes on. The function waits for all [pieces of work](#work-that-runs-at-once) that it has started.
+- An address is `127.0.0.1:7000` for this machine, `0.0.0.0:7000` for all, or `[::1]:7000` and `[::]:7000` with IPv6. The last one takes clients with IPv4 as well, and `net.peer` shows their address as always, such as `203.0.113.9`. With the port 0 Linux takes a free one. One that is taken is an `http.CannotListen`, as with `http.serve`.
+- It has no TLS, so do not send secrets over a network with it. A proxy such as HAProxy or nginx (`stream`) can put that in front, and is then what `net.peer` shows.
+
+`net.Settings` has:
+
+- `seconds`, 30 unless you say so: how long a call for a connection may take that does not say another number. **A client that says nothing** makes `net.readLine` and `net.read` fail with the reason `Time`, and one that does not read makes `net.write` wait, and then fail with `Time`, which closes the connection. After a `Time` in reading the function can read on, so it decides how long a client may be silent.
+- `connections`, 10,000 unless you say so and at most 30,000: how many **each worker** has at the same time. More are not taken: they wait in Linux until one is closed or another worker has room, as a client that waits a moment is better off than one that is sent away. Each needs a file, as [there](#running-it-for-real) with `LimitNOFILE`.
+- `stopLimit` and `ready`, as in the [settings](#settings) of a web server. `ready` gets the address, such as `127.0.0.1:7000`.
+
+A line has at most the `limit` of `net.readLine`, 65536 bytes unless you say so, and a longer one fails with `Size`. For all that a client can make the function collect, as the words above, set a limit too.
+
+**What a connection costs** while it waits: 20 KB of memory in the program and 18 KB for the tables with which Linux finds that, measured with 50 connections, and what Linux needs for any socket. So 10,000 are some 400 MB. When more than 64 KB came or went, what that took goes back while it waits for the next. What the function has in its own variables stays.
+
+**When the server stops** or a [new version](#running-it-for-real) comes, `program.stopping()` is `true`, and a `net.readLine` or `net.read` that waits for its client comes back at once: it fails with `Time` and `The server stops.`, one time for each connection. So a loop that ends at a failure, or asks `program.stopping()`, ends then. What has come already is still read, and a client that has connected in the last half second can say what it wants. A function that goes on all the same is broken off after the `stopLimit`.
+
+**Both ways at once** goes with two pieces of work, one that reads and one that writes. This passes on all that comes, so it is a proxy:
+
+```pep server
+fn pass(from: net.Connection, to: net.Connection): bool {
+    while true {
+        let some = net.read(from, 65536, 3600) catch { _ -> break } ?? break
+        net.write(to, some) catch { _ -> break }
+    }
+    // The other side hears that this is all, and says what it still has to.
+    net.finish(to)
+    true
+}
+
+net.serve("0.0.0.0:7000", fn(client) {
+    let server = net.connect("127.0.0.1", 6379) catch { _ -> return }
+    let back = async.start(fn() { pass(server, client) })
+    pass(client, server)
+    async.wait(back)
+})?
+```
+
+**What others have to say** comes over [`shared`](#messages-for-many), as a connection cannot be given to another one or to a request: one piece reads, and the function waits for posts.
+
+```pep server
+fn talk(client: net.Connection) {
+    let hears = async.start(fn() {
+        while true { shared.post("chat", net.readLine(client, 1000, 3600) catch { _ -> break } ?? break) }
+        // Wakes the loop below, which finds that this is over.
+        shared.post("chat", "somebody has left")
+        true
+    })
+    let mut seen = shared.posted("chat")
+    while !program.stopping() && async.wait(hears, 0) == none {
+        shared.wait("chat", seen, 30)
+        for post in shared.posts("chat", seen) {
+            seen = post.id
+            net.write(client, post.text + "\r\n") catch { _ -> return }
+        }
+    }
+}
+
+net.serve("127.0.0.1:7000", talk)?
+```
+
+`http.client`, `http.asked` and all that is about a request is not for these functions: `net.peer` says who it is.
 ## Addresses
 
 `url.parse` takes an address of the web apart:
@@ -3774,6 +3917,7 @@ What people reach for who know other languages, and what to write instead:
 - **`...` anywhere but in a struct.** Lists are joined with `+` and maps with `merged`. An enum is not made from another one.
 - **`async` and `await` before a function or a call, and threads.** Any function can wait, and other requests go on meanwhile. For two things at once in one request there is [`async.start`](#work-that-runs-at-once). It has no way to stop a piece, to take the first of several or to give one a time limit.
 - **Timers and work after the answer.** `time.sleep` waits in the middle of a request. What has to happen every minute or later is another program, started by cron or with a [loop](#a-script-that-runs-until-it-is-told-to-stop) and `time.sleep` in it, that finds in the database what there is to do.
+- **UDP.** `net.serve` and `net.connect` are TCP.
 - **HTTP/2 and HTTPS in the server.** A proxy in front speaks them. [WebSockets](#websockets) are only in the server: a program cannot be the client of one.
 - **A handler that starts before the body of its request is there.** A large one is [in a file](#large-bodies) by then, and what is too much is refused while it comes in.
 - **JSON without a type.** `json.valid` says whether a text is any. To look into it, write a struct with the fields that you need, or a `map`. What is only passed on is a [`json.Raw`](#parts-that-stay-as-they-are).
