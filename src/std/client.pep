@@ -498,7 +498,7 @@ fn @client_request(call: http.Call, place: int, method: string, hasBody: bool, i
 //
 // `c`: 0 its file and one more, or 0, 8 until when it has time, in milliseconds, and 16 until when everything has, 24 what went wrong, or
 // 0, and 32 of which kind that is, as in @client_reason. 40 the status of the answer, 48 and 56 where its headers start and
-// end, 64 to 240 what tls.pep keeps, 248 a place with where its body is and how long, or a 1 for one of net.pep.
+// end, 64 to 240 what tls.pep keeps, 248 a place with where its body is and how long, or a 1 for one of net.pep and a 2 for one of talks.pep.
 
 // Always gives -1.
 fn @link_wrong(c: int, reason: int, problem: int): int {
@@ -522,11 +522,11 @@ fn @client_said(c: int, call: http.Call): int {
 }
 
 // Waits until there is something to read, or room to write.
-fn @link_wait(c: int, writing: int): bool {
+fn @link_wait(c: int, writing: int): bool { // TALKS: if writing == 0 && @talk_stops(c) { return false }
     let left = @load(c + 8) - @client_clock()
     // The loop alone looks at the clock once a second, and the time of the call may be over before that of an async.attempt.
-    // ASYNC: if left > 0 { @limit_arm(@load(c + 8)) }
-    if left > 0 { @wait_for(@load(c) - 1, writing, (left + 999) / 1000) }
+    // ASYNC: if left > 0 { @limit_arm(@load(c + 8)) } // NET: if left > 0 && writing == 1 { return @net_wait_for_room(c, left) } // NET: if left > 0 && (@load(c + 248) == 1 || @load(c + 248) == 2) { @net_gives_back(c - 1024) } // TALKS: @talk_rests(c, 1)
+    if left > 0 { @wait_for(@load(c) - 1, writing, (left + 999) / 1000) } // TALKS: @talk_rests(c, 0)
     // It can also be nothing at all, and then whoever asked tries again.
     !@link_is_late(c)
 }
@@ -578,7 +578,7 @@ fn @link_open(c: int, kind: int, ip: int, port: int): int {
     @fill(address, 0, 32)
     @store_byte(address, family)
     @put_two(address + 2, port)
-    @copy(address + (if family == 2 { 4 } else { 8 }), ip + 8, if family == 2 { 4 } else { 16 })
+    @copy(address + (if family == 2 { 4 } else { 8 }), ip + 8, if family == 2 { 4 } else { 16 }) // NET: if @load(c + 248) == 1 { @copy(c - 864, address, 28) }
     let started = @call(42, socket, address, if family == 2 { 16 } else { 28 })
     // Only now, as Linux says that a socket is ready when it is not even connecting.
     @watch(socket)

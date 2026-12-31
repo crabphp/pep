@@ -176,7 +176,7 @@ fn @http_end_all(listener: int, memory: int, limit: int, signal: int) {
     if @load(memory + 512) != 0 { @call(62, @load(memory + 512), 12, 0) }
     if @load(memory + 520) != 0 { @call(62, @load(memory + 520), 12, 0) }
     if @load(memory + 536) == 0 { @store(memory + 536, @http_seconds(memory) + limit + 3) }
-    @call(3, listener, 0, 0)
+    @call(3, listener, 0, 0) // SERVED: @served_shut()
 }
 
 // Starts the program from its file, with the arguments and the environment that this one had.
@@ -203,7 +203,7 @@ fn @http_start_new(listener: int, memory: int) {
     @call(157, 1, 15, 0)
     if @call(110, 0, 0, 0) != parent { @call(231, 1, 0, 0) }
     // fcntl: the socket stays open in the new program.
-    @call(72, listener, 2, 0)
+    @call(72, listener, 2, 0) // SERVED: @served_hand_over()
     @syscall(14, 2, memory + 560, 0, 8, 0, 0)
     let first = @get(9) + 16 + @load(@get(9)) * 8
     let mut count = 0
@@ -213,7 +213,7 @@ fn @http_start_new(listener: int, memory: int) {
     let given = @scratch(80)
     @fill(given, 0, 80)
     @copy(given, said + 16, @load(said + 8))
-    @store(around, given)
+    @store(around, given) // SERVED: if @load(PROGRAM + 1128) != 0 { @store(around, @served_named(parent)) }
     @copy(around + 8, first, count * 8 + 8)
     // Behind the environment Linux says more in pairs: 31 is the path that this program was started with.
     let mut at = first + count * 8 + 8

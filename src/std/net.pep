@@ -1,4 +1,5 @@
-// A connection of TCP that a program speaks on itself: net.connect, net.readLine, net.read, net.write, net.secure and net.close.
+// A connection of TCP that a program speaks on itself: net.connect, net.readLine, net.read, net.write, net.finish, net.secure, net.peer and net.close. Those that a program takes are in
+// talks.pep, and all but the first and net.secure work on them too.
 //
 // How a host is found, how a connection begins and waits, and all of TLS is that of http.send: see client.pep and tls.pep. Only what is kept between
 // two calls is here. As an answer of http.open, a connection has a memory of its own that takes the place of the scratch memory while something
@@ -6,18 +7,24 @@
 //
 // What follows NET in a comment of a library file is a line of its own in a program with this file: see Library.php.
 //
-// Such a memory: 0 the next one of the same owner, 8 its number, 16 whether somebody waits for it, 24 whether it goes over TLS, 32 whether the server has
+// Such a memory: 0 the next one of the same owner, 8 its number, 16 whether somebody reads from it now, or does what nobody else may do at the same time, 24 whether it goes over TLS, 32 whether the server has
 // said all, 40 how many seconds a call may take, 48 and 56 from where to where in the room there is something that nobody has got, 64 where its scratch
 // memory goes on, 72 the async.attempt that opened it, or 0. For the call that runs: 80 the most that it takes, 88 and 96 where in the room its
 // line starts and how long that is, 104 what came of it: 1 a line, 2 the end, 3 more than that, 112 the port or whether the certificate is looked at, 120 the host and 128 the `trust` or
 // what is written. From 1024 on is the connection as in client.pep, at 2048 what went wrong for good, at 8192 the room of 2 MB that is read into, and from 2105344 on its
 // scratch memory.
+// 136 how many bytes this memory has, 144 whether somebody writes to it now, 152 for one of talks.pep, or 0, 160 to 187 who is at the other end, as Linux writes it (see @link_open), 224 whether it is broken for good, 192 whether
+// it was told that the server stops, 200 see talks.pep, 208 how much came and went since somebody waited, 216 whether net.finish was called. At 1536 is a second connection as in client.pep, of which only the first
+// words are used: the same socket, with the time and what went wrong for the one who writes.
 //
 // It belongs to the request that opened it, or to the script, also when a piece of its work did. That one has the first of them at 960, and the script at
 // 968 how many there ever were in this process. When the request is over, @http_give closes what is left, and an async.attempt that has made a
 // mistake closes those that were opened in it.
 //
-// Two pieces of work cannot wait for the same one, not even one to read and one to write: the loop wakes one task for a file.
+// One piece of work can read from it while another one writes. The table of the files has the task that waits for something to read at 8, as for all files, and the one that waits for room at 24,
+// and the loop wakes both. Over TLS each of the two may have to do what the other one does, so there only one can use it. Two that read, or two that write, would mix what they say.
+//
+// Without TLS a call works in the scratch memory of whoever calls, as nothing of it stays.
 
 // What kind of thing went wrong, as with http.Reason: what was asked for, finding the host, the connection, the time, the certificate, something that the server
 // must not say there, or a line that is too long.
@@ -28,6 +35,9 @@ error net.Failed { reason: net.Reason, problem: string }
 // `id` means something only here, and the checker lets nobody else make one.
 struct net.Connection { id: int }
 
+// Who is at the other end. Behind a proxy that is the proxy.
+struct net.Peer { address: string, port: int }
+
 // Opens a connection. Each later call for it may take these `seconds` too, unless it says another number.
 fn net.connect(host: string, port: int, seconds: int = 30): net.Connection fails net.Failed {
     @net_time(seconds, "net.connect")
@@ -37,6 +47,8 @@ fn net.connect(host: string, port: int, seconds: int = 30): net.Connection fails
     let place = @copy_plain(@word(name))
     let n = @map_memory(33554432)
     @store(n + 40, seconds)
+    @store(n + 136, 33554432)
+    @store(n + 1024 + 248, 1)
     @store(n + 64, n + 2105344)
     @store(n + 112, port)
     @store(n + 120, place)
@@ -51,6 +63,8 @@ fn net.connect(host: string, port: int, seconds: int = 30): net.Connection fails
         // ATTEMPT: if isLimit { @limit_tell() }
         fail net.Failed { reason: @net_reason(kind), problem }
     }
+    // What it took to find the host.
+    @forget(n + 2105344, 31383552)
     let root = @net_root()
     @store(PROGRAM + 968, @load(PROGRAM + 968) + 1)
     @store(n + 8, @load(PROGRAM + 968))
@@ -62,7 +76,8 @@ fn net.connect(host: string, port: int, seconds: int = 30): net.Connection fails
 
 // TLS from here on, with a certificate that is for this host. A connection for which this fails is closed, so nothing can go on without it.
 fn net.secure(connection: net.Connection, host: string, verify: bool = true, trust: string = "") fails net.Failed {
-    let n = @net_of(connection.id)
+    let n = @net_of(connection.id, 0)
+    if @load(n + 152) != 0 { @net_stop("`net.secure` is for a connection from `net.connect`. A server of Pep has no TLS: let a proxy in front of it speak that.") }
     @net_good(n)?
     if @load(n + 24) == 1 { @net_stop("This connection goes over TLS already, and `net.secure` can only be called once for it.") }
     let name = @net_host(host)
@@ -78,60 +93,98 @@ fn net.secure(connection: net.Connection, host: string, verify: bool = true, tru
 // The next line, without its \r\n or \n, or `none` when the server has said all. One of more than `limit` bytes is a failure, and stays there for net.read.
 fn net.readLine(connection: net.Connection, limit: int = 65536, seconds: int? = none): string? fails net.Failed {
     if limit < 1 || limit > 1048576 { @net_stop("The `limit` of `net.readLine` can be 1 to 1048576 bytes, which is 1 MB. This one is {limit}.") }
-    let n = @net_of(connection.id)
+    let n = @net_of(connection.id, 1)
     let time = seconds ?? @load(n + 40)
     @net_time(time, "net.readLine")
     @net_good(n)?
     @store(n + 80, limit)
     @store(n + 104, 0)
     @net_begin(n, time)
-    @net_inside(n, @code(@net_line))
+    @net_run(n, 16, @code(@net_line))
     @net_look(n, "No whole line came from the server within {@net_seconds(time)}.", true)?
     let got = @load(n + 104)
-    if got == 3 { fail net.Failed { reason: net.Reason.Size, problem: "The server sent a line of more than {limit} bytes." } }
+    if got == 3 { fail net.Failed { reason: net.Reason.Size, problem: @net_said(n, "The server sent a line of more than {limit} bytes.") } }
     if got == 2 {
         if @load(n + 48) == @load(n + 56) { return none }
-        fail net.Failed { reason: net.Reason.Connection, problem: "The server closed the connection in the middle of a line." }
+        fail net.Failed { reason: net.Reason.Connection, problem: @net_said(n, "The server closed the connection in the middle of a line.") }
     }
+    @store(n + 208, @load(n + 208) + @load(n + 96))
     @value(@copied_text(n + 8192 + @load(n + 88), @load(n + 96)))
 }
 
 // What comes next, as soon as there is something, and at most so many bytes of it. `none` when the server has said all.
 fn net.read(connection: net.Connection, most: int = 65536, seconds: int? = none): string? fails net.Failed {
     if most < 1 || most > 1048576 { @net_stop("`net.read` can take 1 to 1048576 bytes at once, which is 1 MB. This was {most}.") }
-    let n = @net_of(connection.id)
+    let n = @net_of(connection.id, 1)
     let time = seconds ?? @load(n + 40)
     @net_time(time, "net.read")
     @net_good(n)?
     if @load(n + 48) == @load(n + 56) {
         @store(n + 80, most)
         @net_begin(n, time)
-        @net_inside(n, @code(@net_piece))
+        @net_run(n, 16, @code(@net_piece))
         @net_look(n, "Nothing came from the server within {@net_seconds(time)}.", true)?
     }
     let from = @load(n + 48)
     let size = most.min(@load(n + 56) - from)
     if size == 0 { return none }
     @store(n + 48, from + size)
+    @store(n + 208, @load(n + 208) + size)
     @value(@copied_text(n + 8192 + from, size))
 }
 
 // Sends all of it, as it is. That it is sent does not say that the server has read it.
 fn net.write(connection: net.Connection, text: string) fails net.Failed {
-    let n = @net_of(connection.id)
+    let n = @net_of(connection.id, 2)
     @net_good(n)?
+    if @load(n + 216) == 1 { @net_stop("`net.finish` has said for this connection that nothing more comes, so `net.write` cannot send anything.") }
     @store(n + 128, @word(text))
-    @net_begin(n, @load(n + 40))
-    @net_inside(n, @code(@net_send))
-    // It may have said why it closed the connection, and that can still be read.
     let c = n + 1024
-    if @load(n + 24) == 0 && @load(c + 32) == 3 {
-        let problem: string = @value(@copy_plain(@load(c + 24)))
-        @store(c + 24, 0)
-        @store(c + 32, 0)
-        fail net.Failed { reason: net.Reason.Connection, problem }
+    if @load(n + 24) == 1 { @net_begin(n, @load(n + 40)) } else {
+        let w = n + 1536
+        @store(w, @load(c))
+        @store(w + 8, @net_until(@load(n + 40)))
+        @store(w + 24, 0)
+        @store(w + 32, 0)
     }
-    @net_look(n, "The server did not take all of a text within {@net_seconds(@load(n + 40))}.", false)?
+    @net_run(n, 144, @code(@net_send))
+    @store(n + 208, @load(n + 208) + text.len)
+    if @load(n + 24) == 0 && @load(n + 224) == 0 && @load(n + 1536 + 24) != 0 {
+        // It may have said why it closed the connection, and that can still be read.
+        if @load(n + 1536 + 32) == 3 { fail net.Failed { reason: net.Reason.Connection, problem: @net_said(n, @value(@load(n + 1536 + 24))) } }
+        @store(c + 8, @load(n + 1536 + 8))
+        @store(c + 24, @load(n + 1536 + 24))
+        @store(c + 32, @load(n + 1536 + 32))
+    }
+    // Something else that whoever reads has met only now is told there.
+    if @load(n + 24) == 1 || @load(n + 224) == 1 || @load(n + 1536 + 24) != 0 { @net_look(n, "The server did not take all of a text within {@net_seconds(@load(n + 40))}.", false)? }
+}
+
+// Says that nothing more comes from here. The other side sees the end once it has read all, and what it still sends can be read.
+fn net.finish(connection: net.Connection) {
+    let n = @net_find(connection.id)
+    if n == 0 { return }
+    if @load(n + 24) == 1 { @net_stop("`net.finish` cannot be used on a connection that goes over TLS. `net.close` ends it for both sides.") }
+    if @load(n + 144) == 1 { @net_stop("Another piece of work still writes to this connection. Wait for that before `net.finish`.") }
+    if @load(n + 216) == 1 { return }
+    @store(n + 216, 1)
+    // shutdown
+    if @load(n + 1024) != 0 { @call(48, @load(n + 1024) - 1, 1, 0) }
+}
+
+// Who is at the other end, also when that has left. An address with four numbers is always written as that.
+fn net.peer(connection: net.Connection): net.Peer {
+    let n = @net_find(connection.id)
+    if n == 0 { @net_closed() }
+    let from = n + 160
+    let port = @load_byte(from + 2) * 256 + @load_byte(from + 3)
+    // ::ffff:1.2.3.4 is how a socket for both kinds shows one with four numbers.
+    let isMapped = @load_byte(from) == 10 && @load(from + 8) == 0 && @load_byte(from + 16) + @load_byte(from + 17) == 0 && @load_byte(from + 18) == 255 && @load_byte(from + 19) == 255
+    if @load_byte(from) != 10 || isMapped {
+        let at = from + if isMapped { 20 } else { 4 }
+        return net.Peer { address: "{@load_byte(at)}.{@load_byte(at + 1)}.{@load_byte(at + 2)}.{@load_byte(at + 3)}", port }
+    }
+    net.Peer { address: @net_shown_long(from + 8), port }
 }
 
 // Nothing happens when it is closed already.
@@ -139,7 +192,7 @@ fn net.close(connection: net.Connection) {
     let n = @net_find(connection.id)
     if n == 0 { return }
     // Its memory is what the other one works in.
-    if @load(n + 16) == 1 { @net_stop("Another piece of work waits for this connection. Wait for that before `net.close`.") }
+    if @net_is_used(n) { @net_stop("Another piece of work waits for this connection. Wait for that before `net.close`.") }
     @net_drop(n)
 }
 
@@ -154,6 +207,38 @@ fn @net_time(seconds: int, who: string) {
 fn @net_seconds(seconds: int): string { if seconds == 1 { "1 second" } else { "{seconds} seconds" } }
 
 fn @net_shown(host: string): string { @value(@client_shown(@word(host))) }
+
+// What went wrong, in the words for who is at the other end.
+fn @net_said(n: int, text: string): string { if @load(n + 152) == 0 { text } else { text.replace("The server", "The client").replace("the server", "the client") } }
+
+// An address of 16 bytes as RFC 5952 has it: small letters, no 0 in front, and `::` for the first of the longest rows of two or more parts that are 0.
+fn @net_shown_long(from: int): string {
+    let mut best = 8
+    let mut most = 1
+    for i in 0..8 {
+        let mut end = i
+        while end < 8 && @load_byte(from + end * 2) == 0 && @load_byte(from + end * 2 + 1) == 0 { end += 1 }
+        if end - i > most {
+            best = i
+            most = end - i
+        }
+    }
+    let mut text = ""
+    let mut i = 0
+    while i < 8 {
+        if i == best {
+            text += "::"
+            i += most
+            continue
+        }
+        if i > 0 && i != best + most { text += ":" }
+        let part = @load_byte(from + i * 2) * 256 + @load_byte(from + i * 2 + 1)
+        let digits = "0123456789abcdef"
+        for shift in [12, 8, 4, 0] { if (part >> shift) > 0 || shift == 0 { text += digits.slice((part >> shift) % 16, (part >> shift) % 16 + 1) } }
+        i += 1
+    }
+    text
+}
 
 // A host as client.pep wants it, or "". An address with colons may stand in brackets, as in a URL.
 fn @net_host(host: string): string {
@@ -170,7 +255,7 @@ fn @net_reason(kind: int): net.Reason {
     match kind {
         1 -> net.Reason.Call
         2 -> net.Reason.Host
-        4 -> net.Reason.Time
+        4 | 9 -> net.Reason.Time
         5 -> net.Reason.Certificate
         7 -> net.Reason.Size
         8 -> net.Reason.Answer
@@ -194,12 +279,18 @@ fn @net_find(id: int): int {
     n
 }
 
-fn @net_of(id: int): int {
+// For one who reads (1), who writes (2), or who does what nobody else may do at the same time (0).
+fn @net_of(id: int, how: int): int {
     let n = @net_find(id)
-    if n == 0 { @net_stop("This connection is closed, or somebody else has opened it: one of the script is not for the requests of its server, and one of a request not for the next.") }
-    if @load(n + 16) == 1 { @net_stop("Another piece of work waits for this connection. Only one can use it at a time.") }
+    if n == 0 { @net_closed() }
+    let isTaken = if how == 0 || @load(n + 24) == 1 { @net_is_used(n) } else { @load(n + if how == 1 { 16 } else { 144 }) == 1 }
+    if isTaken { @net_stop("Another piece of work waits for this connection. One can read from it while another one writes, and only one at a time once it goes over TLS.") }
     n
 }
+
+fn @net_closed() { @net_stop("This connection is closed, or somebody else has opened it: one of the script is not for the requests of its server, and one of a request not for the next.") }
+
+fn @net_is_used(n: int): bool { @load(n + 16) == 1 || @load(n + 144) == 1 }
 
 // Takes it out of the row, and gives everything back.
 fn @net_drop(n: int) {
@@ -211,10 +302,11 @@ fn @net_drop(n: int) {
 }
 
 fn @net_end(n: int) {
+    // TALKS: if @load(n + 152) != 0 { @talk_close(n) }
     let mark = @get(0)
     @client_close(n + 1024)
     @set(0, mark)
-    @call(11, n, 33554432, 0)
+    @call(11, n, @load(n + 136), 0)
 }
 
 // A request is over, with all that it has opened. The loop calls this.
@@ -236,8 +328,8 @@ fn @nets_give_back(attempt: int, isRight: bool) {
         if @load(n + 72) == attempt {
             // ATTEMPT: if isRight { @async_hand_on(n + 72) }
             // One that a piece outside of it waits for is the memory that piece works in. It stays until the request is over.
-            // ATTEMPT: if !isRight && @load(n + 16) == 1 { @async_let_go(n + 72) }
-            if !isRight && @load(n + 16) == 0 { @net_drop(n) }
+            // ATTEMPT: if !isRight && @net_is_used(n) { @async_let_go(n + 72) }
+            if !isRight && !@net_is_used(n) { @net_drop(n) }
         }
         n = next
     }
@@ -254,10 +346,15 @@ fn @nets_watch() {
 
 // Around each call
 
-// Until when it has time.
-fn @net_begin(n: int, seconds: int) {
+fn @net_until(seconds: int): int {
     let mut until = @client_clock() + seconds * 1000
     // ATTEMPT: until = @limit_first(until)
+    until
+}
+
+// Until when it has time.
+fn @net_begin(n: int, seconds: int) {
+    let until = @net_until(seconds)
     @store(n + 1024 + 8, until)
     @store(n + 1024 + 16, until)
 }
@@ -283,6 +380,40 @@ fn @net_inside(n: int, function: int) {
     // MOMENT: @store(@get(46) + 360, 0)
 }
 
+// The same for what can be done while another one uses it too. `place` is where that is written down.
+fn @net_run(n: int, place: int, function: int) {
+    if @load(n + 24) == 1 {
+        @net_inside(n, function)
+        return
+    }
+    let mark = @get(0)
+    @store(n + place, 1)
+    let isRight = @guarded(function, n) == 1
+    @set(0, mark)
+    @store(n + place, 0)
+    if !isRight { @leave() }
+}
+
+// @link_wait of one who writes. False when the time is over.
+fn @net_wait_for_room(c: int, left: int): bool {
+    let task = @get(46)
+    if task == @get(45) { @wait_for(@load(c) - 1, 1, (left + 999) / 1000) } else {
+        let place = @get(41) + (@load(c) - 1) * 128 + 24
+        @store(place, task)
+        @task_wait((left + 999) / 1000)
+        @store(place, 0)
+    }
+    !@link_is_late(c)
+}
+
+// Right before a wait for something to read. What a lot of bytes needed goes back to Linux, as this may take hours.
+fn @net_gives_back(n: int) {
+    if @load(n + 208) < 65536 { return }
+    @store(n + 208, 0)
+    if @load(n + 48) == @load(n + 56) { @forget(n + 8192, 2097152) }
+    if @get(46) != @get(45) && @load(n + 24) == 0 { @forget(@get(0), @get(48) - @get(0)) }
+}
+
 // Fails as it did before, when that was for good.
 fn @net_good(n: int) fails net.Failed {
     let c = n + 1024
@@ -294,13 +425,23 @@ fn @net_good(n: int) fails net.Failed {
 fn @net_look(n: int, late: string, isKept: bool) fails net.Failed {
     let c = n + 1024
     if @load(c + 24) == 0 { return }
+    if @load(n + 224) == 1 {
+        // The other one who uses it has met that.
+        @net_shut(n)
+        @net_good(n)?
+    }
     let kind = @load(c + 32)
-    let problem: string = if kind == 4 { late } else { @value(@copy_plain(@load(c + 24))) }
+    let mut isStopping = kind == 9
+    // TALKS: if kind == 4 && @load(n + 152) != 0 && @get(23) != 0 && @load(n + 192) == 0 && @load(c + 8) == @load(n + 200) {
+    // TALKS: @store(n + 192, 1)
+    // TALKS: isStopping = true
+    // TALKS: }
+    let problem: string = if isStopping { "The server stops." } else { @net_said(n, if kind == 4 { late } else { @value(@copy_plain(@load(c + 24))) }) }
     let mut kept = problem
     // ATTEMPT: let isLimit = kind == 4 && @limit_was(@load(c + 8))
     // ATTEMPT: if isLimit { kept = "The time of an `async.attempt` was over in the middle of what was sent here, so this connection is closed." }
     // With something in 232 it was in the middle of what TLS had to send.
-    if isKept && kind == 4 && @load(c + 232) == 0 {
+    if isKept && (kind == 4 || kind == 9) && @load(c + 232) == 0 {
         @store(c + 24, 0)
         @store(c + 32, 0)
     } else {
@@ -309,12 +450,23 @@ fn @net_look(n: int, late: string, isKept: bool) fails net.Failed {
         @store(n + 2056, size)
         @copy(n + 2064, @word(kept) + 16, size)
         @store(c + 24, n + 2048)
-        let mark = @get(0)
-        @client_close(c)
-        @set(0, mark)
+        @store(n + 224, 1)
+        @net_shut(n)
     }
     // ATTEMPT: if isLimit { @limit_tell() }
     fail net.Failed { reason: @net_reason(kind), problem }
+}
+
+// Closes one that is broken for good. While another one still uses it, that only hears of its end, and then does this itself.
+fn @net_shut(n: int) {
+    let c = n + 1024
+    if @net_is_used(n) {
+        if @load(c) != 0 { @call(48, @load(c) - 1, 2, 0) }
+        return
+    } // TALKS: if @load(n + 152) != 0 { @talk_close(n) }
+    let mark = @get(0)
+    @client_close(c)
+    @set(0, mark)
 }
 
 // Inside of its memory. Each gives 1.
@@ -331,15 +483,13 @@ fn @net_shake(n: int): int {
         @link_wrong(c, 8, @word("There is something from before TLS that was not read yet. Anybody on the way could have sent it, so this connection is not safe."))
         return 1
     }
-    // This is not HTTP, and tls.pep must not say so.
-    @store(c + 248, 1)
     if @tls_open(c, @load(n + 120), @load(n + 112) == 1, @load(n + 128)) { @store(n + 24, 1) }
     1
 }
 
 fn @net_send(n: int): int {
     let text = @load(n + 128)
-    if @load(n + 24) == 1 { @tls_send(n + 1024, text + 16, @load(text + 8)) } else { @link_write(n + 1024, text + 16, @load(text + 8)) }
+    if @load(n + 24) == 1 { @tls_send(n + 1024, text + 16, @load(text + 8)) } else { @link_write(n + 1536, text + 16, @load(text + 8)) }
     1
 }
 

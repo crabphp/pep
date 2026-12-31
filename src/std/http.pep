@@ -83,7 +83,7 @@ fn http.makeHead(headers: map<string, string>): string {
 }
 
 // Who sent the request that is being answered. Outside of a server, as in a test, it is this machine with the port 0.
-fn http.client(): http.Client { // TEST: if @get(29) != 0 && @load_shared(@get(29)) == 1 { return http.Client { address: @value(@copied_text(@get(29) + 24, @load(@get(29) + 16))), port: @load(@get(29) + 8) } } // ASYNC: if @get(21) == 1 { return http.Client {} }
+fn http.client(): http.Client { // TALKS: if @talk_is_one() { @net_stop("`http.client` is about a request, and this is a connection of `net.serve`: `net.peer(connection)` says who that is.") } // TEST: if @get(29) != 0 && @load_shared(@get(29)) == 1 { return http.Client { address: @value(@copied_text(@get(29) + 24, @load(@get(29) + 16))), port: @load(@get(29) + 8) } } // ASYNC: if @get(21) == 1 { return http.Client {} }
     let mut task = @get(46)
     if task == @get(45) { return http.Client {} } // ASYNC: if @async_is_in_request() { task = @async_request() }
     // When the client has left, its connection may be that of somebody else by now.
@@ -568,7 +568,7 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
     @set(59, @call(39, 0, 0, 0))
     // Of the signals it waits for USR1, USR2 and TERM; Ctrl+C is for the one that watches.
     @store(memory, 18944)
-    let signals = @syscall(289, -1, memory, 8, 526336, 0, 0)
+    let signals = @syscall(289, -1, memory, 8, 526336, 0, 0) // SERVED: if @load(PROGRAM + 1128) != 0 { // SERVED: @served_work(settings.stopLimit, signals, number, workers, parent) // SERVED: @flush() // SERVED: @call(231, 0, 0, 0) // SERVED: } 
     @http_work(listener, handle, settings, signals, counts, number, workers, parent)
     @flush()
     @call(231, 0, 0, 0)
@@ -604,7 +604,7 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
 //
 // 472 is whether it has begun to close idle connections, as it stops, 480 the process that says when to stop, or 0 when
 // anybody can, 488 when it looks at those next, in microseconds, or 0, 496 when stopping is over for good, in microseconds too, and 504 how many seconds it may take. The place of the
-// listener is -1 once that is closed.
+// listener is -1 once that is closed. A program with several listeners has one of these for each: see served.pep, which has the words from 2472 on.
 //
 // 384 is how far the date is ahead of the clock of the time limits, in nanoseconds, and 392 when it has its next second.
 //
@@ -615,7 +615,7 @@ fn @http_worker(listener: int, handle: int, settings: http.Settings, memory: int
 // that stays, or 2 when the head of its stream has told the client so, 152 the minor version, 200 how long its body is, 208 whether it has
 // waited, 216 the address of the client once that has left, or 0, 224 the status with which
 // a request is refused that cannot be read, 232 the request for http.asked, 240 the time for http.askedAt, 248 the functions of http.ended, 416 a text for http.mistake or 0, 496 how many files and locks
-// it has that are open: see @http_held_over, 504 whether what it writes to stays open for its stream. What is in between is for mysql.pep.
+// it has that are open: see @http_held_over, 504 whether what it writes to stays open for its stream, 1120 the state of its listener in a program with served.pep. What is in between is for mysql.pep.
 //
 // A connection has 128 bytes, at the number of its file: 0 whether it is open, 8
 // what was read of an incomplete request and 16 how much, 24 what is left to
@@ -744,7 +744,7 @@ fn @http_limits(s: int) {
     // ASYNC: }
 }
 
-fn @http_accepting(s: int, on: int) {
+fn @http_accepting(s: int, on: int) { // TALKS: if on == 1 && @talk_is_full(s) { return }
     if @load(s + 88) == on { return }
     @store(s + 88, on)
     @http_events(s, if on == 1 { 1 } else { 2 }, @load(s + 8), 268435457)
@@ -768,7 +768,7 @@ fn @http_tick(s: int) {
     @store(s + 384, @http_from_clock_to_date(memory))
     @http_write_date(s, time)
     for socket in 0..@load(s + 80) + 1 {
-        let c = @http_connection(s, socket)
+        let c = @http_connection(s, socket) // SERVED: if !@served_has(s, socket) { continue }
         if @load(c) == 1 && @load(c + 48) < now { @http_close(s, socket) }
     }
     for i in 0..@get(43) {
@@ -847,7 +847,7 @@ fn @http_accept(s: int, most: int) {
             @http_accepting(s, 0)
             @store(s + 168, @http_microseconds(s) + 1000)
             return
-        }
+        } // TALKS: if @talk_is_full(s) { // TALKS: @http_accepting(s, 0) // TALKS: return } 
         let socket = @http_take(s)
         if socket < 0 {
             // No files left: no new connections until some have closed. Asking again at once would never end.
@@ -863,7 +863,7 @@ fn @http_accept(s: int, most: int) {
 }
 
 // The next connection that waits, or an error of Linux.
-fn @http_take(s: int): int {
+fn @http_take(s: int): int { // TALKS: if @load(s + 2480) == 1 { return @talk_take(s) }
     // accept4: not blocking, closed in programs that this one starts. It writes who it is, in 16 bytes.
     let memory = s + 1024
     @store(memory + 16, 16)
@@ -875,7 +875,7 @@ fn @http_take(s: int): int {
     }
     let c = @http_connection(s, socket)
     @store(c, 1)
-    @store(c + 88, @load(memory))
+    @store(c + 88, @load(memory)) // SERVED: @served_owns(s, socket)
     @store(memory, 1)
     // TCP_NODELAY: an answer goes out whole, and never waits for more.
     @syscall(54, socket, 6, 1, memory, 4, 0)
@@ -889,7 +889,7 @@ fn @http_take(s: int): int {
 fn @http_count(s: int, change: int) {
     let open = @load(s + 64) + change
     @store(s + 64, open)
-    @store(@load(s + 144) + @load(s + 152) * 64, open)
+    @store(@load(s + 144) + @load(s + 152) * 64, open) // TALKS: if change < 0 && @load(s + 2488) != 0 && @load(s + 96) == 0 && @load(s + 168) == 0 { @http_accepting(s, 1) }
 }
 
 // Whether this worker has a quarter more connections than the average of all, and some.
@@ -947,7 +947,7 @@ fn @http_stop(s: int) {
         @store(s + 496, @http_microseconds(s) + @load(s + 504) * 1000000)
         // A server beside a program has only clients on this machine, whose packets are never on their way.
         @store(s + 488, @http_microseconds(s) + if boss == 0 { 0 } else { 200000 })
-        if signal == 10 { @http_leave(s) } else { @http_drop_new(s) }
+        if signal == 10 { @http_leave(s) } else { @http_drop_new(s) } // SERVED: @served_stop(s, signal)
     }
 }
 
@@ -991,7 +991,7 @@ fn @http_is_over(s: int): bool {
         @store(s + 488, if isLast { 0 } else { @http_microseconds(s) + 500000 })
         for socket in 0..@load(s + 80) + 1 {
             let c = @http_connection(s, socket)
-            if @load(c) != 1 { continue }
+            if @load(c) != 1 { continue } // SERVED: if !@served_has(s, socket) { continue }
             if @http_is_idle(c) {
                 if isLast || @load(c + 120) == 1 { @http_dismiss(s, c, socket, isLast) }
             } else if isLast && @load(c + 120) == 2 { @http_close(s, socket) }
@@ -1127,7 +1127,7 @@ fn @http_process(s: int, c: int, socket: int, data: int, length: int) {
             at = total
             break
         }
-        let task = @task_take()
+        let task = @task_take() // SERVED: if task != 0 { @store(task + 1120, s) }
         if task == 0 {
             @http_refuse(s, c, socket, 503, data + total)
             @store(c + 56, 2)
@@ -1201,7 +1201,7 @@ fn @http_process(s: int, c: int, socket: int, data: int, length: int) {
 
 // Something that a task waits for.
 fn @http_waited(s: int, socket: int) {
-    let place = @http_connection(s, socket)
+    let place = @http_connection(s, socket) // NET: if @load(place + 24) != 0 { // NET: @http_resume(s, @load(place + 24), 1) // NET: if @load(place) != 2 { return } // NET: } 
     let task = @load(place + 8)
     if task == 0 { @store(place + 16, 1) } else { @http_resume(s, task, 1) }
 }
@@ -1217,10 +1217,10 @@ fn @http_wake(s: int) {
 
 fn @http_resume(s: int, task: int, reason: int) {
     // It may have been made ready twice, by what it waited for and by its time.
-    if @load(task + 88) != 2 { return }
+    if @load(task + 88) != 2 { return } // SERVED: if @served_elsewhere(s, task, reason) { return }
     @store(task + 104, reason)
     @store(s + 376, 0) // ASYNC: if @async_goes_on(task) { return }
-    if @task_go(task) == 2 { return }
+    if @task_go(task) == 2 { return } // TALKS: if @load(s + 2480) == 1 { // TALKS: @http_give(s, task) // TALKS: return } 
     let socket = @load(task + 136)
     let stays = @load(task + 144)
     @http_give(s, task)
@@ -1795,7 +1795,7 @@ fn @http_refuse(s: int, c: int, socket: int, status: int, end: int) {
         @http_answer_refused(s, status, false)
         return
     }
-    @store(task + 136, socket)
+    @store(task + 136, socket) // SERVED: @store(task + 1120, s)
     @store(task + 144, 0)
     @store(task + 200, 0)
     @store(task + 208, 0)

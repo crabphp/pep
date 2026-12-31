@@ -3684,6 +3684,7 @@ class Checker
         'program.Process' => ['id', 'command', 'number'],
         'net.Connection' => ['id'],
         'http.Socket' => ['id'],
+        'program.Listener' => ['kind', 'address', 'work', 'settings', 'connections', 'seconds'],
     ];
 
     /** A struct of the library that only the library makes, also under another name: `type Mine = async.Task<int>`. */
@@ -3706,7 +3707,10 @@ class Checker
             throw new Problem($node->position, 'Only `program.start` makes a `program.Process`.', 'program.start("sort", ["-r"])?');
         }
         if ($kind === 'net.Connection') {
-            throw new Problem($node->position, 'Only `net.connect` makes a `net.Connection`.', 'net.connect("smtp.example.com", 587)?');
+            throw new Problem($node->position, 'Only `net.connect` makes a `net.Connection`, and `net.serve` gives one to its function.', 'net.connect("smtp.example.com", 587)?');
+        }
+        if ($kind === 'program.Listener') {
+            throw new Problem($node->position, 'Only `http.listener` and `net.listener` make a `program.Listener`.', 'http.listener("127.0.0.1:8080", handle)');
         }
         if ($kind === 'http.Socket') {
             throw new Problem($node->position, 'Only `http.socket` makes an `http.Socket`, and gives it to its function.', 'http.socket(request, fn(socket) { ... })');
