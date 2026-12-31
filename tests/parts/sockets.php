@@ -370,7 +370,8 @@ $start = static function (string $end, int $checking) use ($source, $directory):
     file_put_contents($file, $program);
     chmod($file, 0o700);
     // It has an input that never ends, whatever this test has.
-    $process = proc_open(Target::command($file, []), [0 => ['pipe', 'r'], 1 => ['file', "{$file}.log", 'a'], 2 => ['file', "{$file}.log", 'a']], $pipes);
+    // One processor is one worker, which some of these look at.
+    $process = proc_open(['taskset', '-c', processors(), ...Target::command($file, [])], [0 => ['pipe', 'r'], 1 => ['file', "{$file}.log", 'a'], 2 => ['file', "{$file}.log", 'a']], $pipes);
     register_shutdown_function(static fn(): bool => proc_get_status($process)['running'] && proc_terminate($process, SIGKILL));
 
     return [$process, $file, $pipes];
