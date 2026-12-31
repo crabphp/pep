@@ -675,12 +675,15 @@ final class RandomMore
             ['(1e300 * (' . $i . ' % 5 + 9)).toInt()', 'This float does not fit in an int.'],
             ["[1, 2][2 + ({$i} % 5).abs()]", 'There is no place N in this list, whose `len` is 2.'],
             ["\"ab\".byteAt(2 + ({$i} % 5).abs())", 'There is no place N in this string, whose `len` is 2.'],
+            ["\"abc\".bigEndianAt(2 + ({$i} % 5).abs() * 0, 2)", 'There is no number of 2 bytes at place 2 in this string, whose `len` is 3.'],
+            ["(256 + ({$i} % 5).abs() * 0).bigEndian(1).len", '256 does not fit into 1 byte.'],
+            ["(\"a\" + \"b\".repeat(({$i} % 5).abs() * 0)).xor(\"bc\").len", '`xor` needs two strings of the same length, and these have 1 and 2 bytes.'],
             ["(\"\" + \"a\".repeat(-1 - ({$i} % 1).abs())).len", 'A string cannot be repeated -1 times.'],
             ["[{$i}, 256].fromBytes().len", '256 is not a byte. Those go from 0 to 255.'],
             ['json.write([255].fromBytes()).len', 'JSON is UTF-8 text, and this string has other bytes in it. Write it as `.base64()`.'],
             ['json.write(0.0 / (' . $i . ' - ' . $i . ')).len', 'Division by zero.'],
             ["{$i}.min(-1).pow({$i}.min(-1))", 'The power of an `int` is not below 0. A fraction needs a `float`: write `x.toFloat().pow(y)`.'],
-        ][mt_rand(0, 13)];
+        ][mt_rand(0, 16)];
         $mark = $this->names++;
         if (mt_rand(0, 14) === 0) {
             // Shrinking a list inside an index loop must still trap on out-of-bounds access.
@@ -1103,7 +1106,7 @@ final class RandomMore
             10 => ["(\"\" + {$a}).reversed()", "implode('', array_reverse(mb_str_split({$b})))"],
             11 => mt_rand(0, 1) ? ["(\"\" + {$a}).padLeft({$y}, \"\u{e9}-\")", "mb_str_pad({$b}, max(0, {$y}), '\u{e9}-', STR_PAD_LEFT)"] : ["(\"\" + {$a}).padRight({$y}, \".\")", "mb_str_pad({$b}, max(0, {$y}), '.')"],
             12 => [["(\"\" + {$a}).base64()", "base64_encode({$b})"], ["(\"\" + {$a}).hex()", "bin2hex({$b})"], ["(\"\" + {$a}).urlEncode()", "rawurlencode({$b})"], ["(\"\" + {$a}).escapeHtml()", "htmlspecialchars({$b}, ENT_QUOTES)"]][mt_rand(0, 3)],
-            13 => [["((\"\" + {$a}).base64().fromBase64() ?? \"wrong\")", $b], ["((\"\" + {$a}).hex().fromHex() ?? \"wrong\")", $b], ["((\"\" + {$a}).urlEncode().urlDecode() ?? \"wrong\")", $b], ["(\"\" + {$a}).bytes().fromBytes()", $b]][mt_rand(0, 3)],
+            13 => [["((\"\" + {$a}).base64().fromBase64() ?? \"wrong\")", $b], ["((\"\" + {$a}).hex().fromHex() ?? \"wrong\")", $b], ["((\"\" + {$a}).urlEncode().urlDecode() ?? \"wrong\")", $b], ["(\"\" + {$a}).bytes().fromBytes()", $b], ["((\"\" + {$a}).hex().xor((\"\" + {$a}).hex()).xor((\"\" + {$a}).hex()).fromHex() ?? \"wrong\")", $b]][mt_rand(0, 4)],
             14 => ["(\" \" + {$a} + \" \").trimLeft()", "ltrim({$b} . ' ', \" \\t\\n\\r\\x0b\\x0c\")"],
             15 => ["(\" \" + {$a} + \" \").trimRight()", "rtrim(' ' . {$b}, \" \\t\\n\\r\\x0b\\x0c\")"],
             16 => ["(\"\" + {$a}).repeat(" . ($n = mt_rand(0, 2)) . ')', "str_repeat({$b}, {$n})"],
@@ -1123,7 +1126,7 @@ final class RandomMore
         }
         [$t, $u] = $this->value('string', $scope, $depth - 1);
 
-        $kind = mt_rand(0, 14);
+        $kind = mt_rand(0, 15);
         if ($kind === 6) {
             $type = ['list<int>', 'list<string>', 'list<float>', $this->type(1)][mt_rand(0, 3)];
             $type = self::isList($type) ? $type : "list<{$type}>";
@@ -1145,6 +1148,7 @@ final class RandomMore
             11 => ["((({$a} % 1000) << 3) >> 1)", "((({$b} % 1000) << 3) >> 1)"],
             12 => ["(~({$a} % 1000)).pow(2)", "(~({$b} % 1000)) ** 2"],
             13 => ["(({$a} % 1000).toString(16).toInt(16) ?? -9)", "({$b} % 1000)"],
+            15 => [["({$a} % 1000).abs().bigEndian(3).bigEndianAt(1, 2)", "abs({$b} % 1000)"], ["(({$a} % 1000).bigEndian(8).bigEndianAt(0, 8))", "({$b} % 1000)"], ["(\"12345\" + {$t}).bigEndianAt(3, 2)", "13365"]][mt_rand(0, 2)],
             14 => ["((\"\" + {$t}).indexOf(\"t\") ?? (\"\" + {$t}).charLen)", "(($" . "p = strpos({$u}, 't')) === false ? mb_strlen({$u}) : $" . "p)"],
             0 => ["({$a} % 1000 + {$c} % 1000)", "({$b} % 1000 + {$d} % 1000)"],
             1 => ["({$a} % 1000 - {$c} % 1000)", "({$b} % 1000 - {$d} % 1000)"],

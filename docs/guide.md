@@ -17,7 +17,7 @@ print(2 > 1)         // -> true
 
 - [Types](#types), [variables](#variables), [operators](#operators): `const`, `==`, `&&`, `??`; [locked and changing values](#locked-and-changing-values): `let`, `let mut`
 - [Whole numbers](#whole-numbers) and [floats](#floats): `int`, `float`, `%`, `&`, `<<`, `round`, `format`, `toInt`, `toFloat`, `math.pi`, `math.e`
-- [Text](#text): `split`, `trim`, `slice`, `indexOf`, `replace`, `lines`, `padLeft`; as [bytes](#bytes-and-the-web): `base64`, `hex`, `urlEncode`, `escapeHtml`, `isUtf8`
+- [Text](#text): `split`, `trim`, `slice`, `indexOf`, `replace`, `lines`, `padLeft`; as [bytes](#bytes-and-the-web): `base64`, `hex`, `urlEncode`, `escapeHtml`, `isUtf8`, and numbers in protocols: `bigEndianAt`, `bigEndian`, `xor`
 - [Lists](#lists) and [maps](#maps): `0..5`, `push`, `get`, `sorted`, `map`, `filter`, `find`, `has`, `merged`, `keys`
 - [Structs](#structs), [missing values](#missing-values), [enums](#enums): `...`, `?`, `none`, `if let`
 - [Match](#match), [if](#if), [loops](#loops): `match`, `for`, `while`, `break`, `continue`
@@ -37,9 +37,10 @@ print(2 > 1)         // -> true
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
 - [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`, `http.part`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.isStream`; [events](#events-for-a-browser): `http.event`, `http.eventRetry`, `http.eventComment`; [WebSockets](#websockets): `http.socket`, `http.receive`, `http.sendText`, `http.sendBytes`, `http.closeSocket`, `http.Socket`, `http.SocketSettings`, `http.Message`; [when an answer has ended](#when-an-answer-has-ended): `http.ended`, `http.End`
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.wait`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`, `shared.join`; [messages for many](#messages-for-many): `shared.post`, `shared.posts`, `shared.posted`, `shared.Post`
-- [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers; [several listeners](#several-listeners) in one program: `program.serve`, `http.listener`, `net.listener`, `program.Listener`, `program.Serving`
+- [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers; [several listeners](#several-listeners) in one program: `program.serve`, `http.listener`, `net.listener`, `net.datagramListener`, `program.Listener`, `program.Serving`
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.cookiesOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`
 - [A connection of your own](#a-connection-of-your-own), for mail, Redis and all that is not HTTP: `net.connect`, `net.write`, `net.readLine`, `net.read`, `net.secure`, `net.finish`, `net.peer`, `net.Peer`, `net.close`, `net.Connection`, `net.Failed`, `net.Reason`; [a server of your own](#a-server-of-your-own): `net.serve`, `net.Settings`
+- [Datagrams](#datagrams) of UDP: `net.bind`, `net.sendTo`, `net.receive`, `net.Socket`, `net.Datagram`, `net.local`, `net.closeSocket`, `net.addressBytes`, `net.addressText`; [a server for datagrams](#a-server-for-datagrams): `net.serveDatagrams`, `net.DatagramSettings`; [sockets that a worker opens](#sockets-that-a-worker-opens): `net.startDatagrams`, `net.named`, `net.keepFor`
 - [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
 - [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`; [when a mistake must not end the rest](#work-that-may-make-a-mistake): `async.attempt`, `async.passOn`, `async.Outcome`, `async.Cause`; [a time limit](#a-time-limit-for-work): `async.Cause.TimeOver`
 - [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [a database that is not there](#a-database-that-is-not-there), [how many connections](#connections): `mysql.connections`, `mysql.Connections`, [many rows](#many-rows): `values ?`, [large results](#large-results): `mysql.each`, [transactions](#transactions): `mysql.transaction`, `mysql.inTransaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
@@ -319,6 +320,17 @@ print("a b&c".urlEncode())                    // -> a%20b%26c
 print("a%20b%26c".urlDecode() ?? "wrong")     // -> a b&c
 print("<b>\"Dau\"</b>".escapeHtml())          // -> &lt;b&gt;&quot;Dau&quot;&lt;/b&gt;
 ```
+
+Protocols write a number in one to eight bytes, the highest first. `bigEndianAt(place, width)` reads one, `bigEndian(width)` writes one, and `xor` mixes two strings of the same length:
+
+```pep
+let head = "\r\n".repeat(2) + 3478.bigEndian(2) + 0x2112A442.bigEndian(4)
+print("{head.len} {head.bigEndianAt(4, 2)} {head.bigEndianAt(6, 4) == 0x2112A442}") // -> 10 3478 true
+print("abc".xor("   "))                       // -> ABC
+print((-2).bigEndian(8).hex())                // -> fffffffffffffffe
+```
+
+A place that is not there, a number that does not fit into so many bytes and strings of different lengths are [mistakes](#mistakes-while-running), as with `byteAt`: so look at `len` first when the bytes come from others. With 1 to 7 bytes a number is never below 0. With 8 all bits are used, and one above `int.max` comes out below 0.
 
 What reads can find something wrong, and is `none` then. `escapeHtml` makes any text safe to put into HTML, also into an attribute in quotes. `urlEncode` is for one value in an address. For all that comes after a `?` there is [`http.values`](#a-web-server), where a `+` is a space, and for a whole address [`url.parse`](#addresses).
 
@@ -2904,7 +2916,7 @@ The usual settings that close a service in work with a Pep server: `ProtectSyste
 
 ### Several listeners
 
-One program can listen in several places, for requests and for [connections of your own](#a-server-of-your-own). `http.listener` and `net.listener` take what `http.serve` and `net.serve` take, and `program.serve` serves all of them:
+One program can listen in several places, for requests, for [connections of your own](#a-server-of-your-own) and for [datagrams](#a-server-for-datagrams). `http.listener`, `net.listener` and `net.datagramListener` take what `http.serve`, `net.serve` and `net.serveDatagrams` take, and `program.serve` serves all of them:
 
 ```pep server
 fn page(request: http.Request): http.Response {
@@ -3189,7 +3201,7 @@ print(send("shop@example.com", "dau@example.com", "Subject: Your order\n\nIt is 
 - One piece of [work that runs at once](#work-that-runs-at-once) can read from a connection while another one writes to it. Two that read or two that write are a mistake, and so are any two once the connection goes over TLS.
 - `net.finish(connection)` says that nothing more comes from this side. The other one sees the end once it has read all, and what it still sends can be read. It is not for a connection that goes over TLS.
 - `net.peer(connection)` is who is at the other end, a `net.Peer` with the `address` and the `port`.
-- TLS is 1.3 and nothing older. There is no UDP.
+- TLS is 1.3 and nothing older. For UDP there are [datagrams](#datagrams).
 
 ### A server of your own
 
@@ -3301,6 +3313,108 @@ net.serve("127.0.0.1:7000", talk)?
 ```
 
 `http.client`, `http.asked` and all that is about a request is not for these functions: `net.peer` says who it is.
+## Datagrams
+
+UDP sends single datagrams: up to 65,507 bytes that arrive whole, or not at all, in any order, sometimes twice, and nobody is told. That is for sound and pictures as they happen, games, DNS and measuring, where what comes late is worth nothing.
+
+```pep
+let one = net.bind("127.0.0.1:0")?                          // the port 0: Linux takes a free one
+let two = net.bind("127.0.0.1:0")?
+
+net.sendTo(one, "127.0.0.1", net.local(two).port, "ping")?
+if let datagram = net.receive(two, 5)? {
+    print("{datagram.address} {datagram.bytes}")            // -> 127.0.0.1 ping
+    net.sendTo(two, datagram.address, datagram.port, "pong")?
+}
+if let datagram = net.receive(one, 5)? { print(datagram.bytes) } // -> pong
+```
+
+- `net.bind(address)` opens a `net.Socket` at an address of this machine: `0.0.0.0:0` for a client, `[::]:0` for one that also reaches IPv6. `net.local(socket)` is the address and port that it has, as a `net.Peer`.
+- `net.sendTo(socket, address, port, bytes)` sends one datagram. The address is written as `203.0.113.9` or `2001:db8::1`, and never the name of a host. When Linux has no room it waits, up to 30 seconds. That is rare, and says nothing about the way to the other side.
+- `net.receive(socket, seconds)` gives the next `net.Datagram` with the `address` and `port` of who has sent it and its `bytes`, or `none` when the time is over, after 30 seconds unless you say so. `0` only takes what is there. While it waits [others go on](#work-that-runs-at-once). One piece of work can wait for a socket, and any can send meanwhile. In a server that asks [`program.stopping()`](#a-script-that-runs-until-it-is-told-to-stop) somewhere it gives `none` early, once, when that stops.
+- They fail with [`net.Failed`](#a-connection-of-your-own): `Size` for more than 65,507 bytes, `Call` for what is no address or port, and `Connection` when there is no way or the socket is closed. **After a failure the socket works as before.** That nobody listens at the other end is no failure: you just hear nothing.
+- A socket belongs to the request, the connection or the script that opened it, and is closed with it, as [a connection](#a-connection-of-your-own) is. `net.closeSocket(socket)` does it earlier.
+- **Most networks lose what is larger than about 1,200 bytes** on the way more often, as they cut it in parts. A datagram that comes is never cut off: there is room for the largest.
+- **Anybody can write any address on a datagram.** So what has only sent one is not yet who it says, and an answer much larger than the question can be used to flood others. Protocols let the client send back something first that only the right one can have got.
+- `net.addressBytes("203.0.113.9")` gives the 4 or 16 bytes of an address, as protocols have them, and `net.addressText(bytes)` the other way. Both are `none` for what is no address.
+
+### A server for datagrams
+
+`net.serveDatagrams(address, work, settings)` calls `work` with each datagram that comes. This is a whole STUN server (RFC 5389), which tells browsers under which address others see them, the first step of each WebRTC call:
+
+```pep stun
+const cookie = 0x2112A442
+
+// The answer to a binding request, or `none` for all else that comes to this port.
+fn stun(datagram: net.Datagram): string? {
+    let request = datagram.bytes
+    // 0 the type, 2 how long the attributes are, 4 the cookie, and 8 the 12 bytes by which the client knows its answer.
+    if request.len < 20 || request.bigEndianAt(0, 2) != 1 || request.bigEndianAt(4, 4) != cookie { return none }
+    if request.bigEndianAt(2, 2) != request.len - 20 { return none }
+    let address = net.addressBytes(datagram.address) ?? return none
+    let family = if address.len == 4 { 1 } else { 2 }
+    // XOR-MAPPED-ADDRESS: hidden with the cookie and those 12 bytes, as some routers change every address that they see.
+    let hidden = address.xor(request.slice(4, 4 + address.len))
+    let value = family.bigEndian(2) + (datagram.port ^ (cookie >> 16)).bigEndian(2) + hidden
+    let attribute = 0x0020.bigEndian(2) + value.len.bigEndian(2) + value
+    0x0101.bigEndian(2) + attribute.len.bigEndian(2) + request.slice(4, 20) + attribute
+}
+
+net.serveDatagrams("0.0.0.0:3478", fn(socket, datagram) {
+    let answer = stun(datagram) ?? return
+    net.sendTo(socket, datagram.address, datagram.port, answer) catch { _ -> {} }
+})?
+```
+
+- The socket is for answers, also later and to others: everything that is said [above](#datagrams) about `net.sendTo` holds. A function that fails or makes a mistake ends alone, and the log has the line.
+- **Each datagram is on its own**, as a request is, and all of its memory goes back at its end. While one function waits others run, so two datagrams of one client can be answered in another order. `atOnce` of `net.DatagramSettings` is how many a worker works on at the same time, 1,000 unless you say so and at most 3,000. The next ones wait in Linux, which has room for some hundred and throws away the rest.
+- **Each worker has a socket of its own** at the same address, and Linux chooses the worker by the address and port of the sender. So all datagrams of one client come to the same worker, until a [new version](#running-it-for-real) takes over.
+- `net.datagramListener(address, work, settings)` is the same as [one of several listeners](#several-listeners), beside `http.listener` and `net.listener`: a TCP and a UDP listener can have the same port. Datagrams and WebSockets of one program reach each other over [`shared.post`](#messages-for-many).
+- **Stopping and a new version** go as for [requests](#running-it-for-real). The sockets go on to the new version with all that waits in them, and each datagram is read by one of the two. Functions that have started come to their end, for up to the `stopLimit`.
+- `ready` and `stopLimit` are as in [`net.Settings`](#a-server-of-your-own).
+
+**How fast:** on an i5-9400F one worker answered 50,000 binding requests to the program above in 1.04 seconds, from a client on the same processor that had 64 on their way at a time. The server used 0.28 seconds of that, three quarters of it in Linux. It had 220 KB of memory before and after.
+
+### Sockets that a worker opens
+
+A server that passes on datagrams for others, as TURN does, needs a socket for each of them that lives longer than one datagram. `net.startDatagrams(address, work, name, seconds)` opens one in this worker and goes on, and its datagrams go to `work` until it is closed. Here `open` gives a client a port of its own for ten minutes, `keep` makes that ten more from now, and `let` says who may send to it:
+
+```pep server
+fn relay(socket: net.Socket, datagram: net.Datagram): string fails net.Failed {
+    let client = "{datagram.address} {datagram.port}"
+    let words = datagram.bytes.split(" ")
+    if words[0] == "open" {
+        // It may have asked already, and not got the answer.
+        if let there = net.named(client) { return "port {net.local(there).port}" }
+        let opened = net.startDatagrams("0.0.0.0:0", fn(_, peer) {
+            if shared.text("{client} lets {peer.address}") == none { return }
+            net.sendTo(socket, datagram.address, datagram.port, peer.bytes) catch { _ -> {} }
+        }, client, 600)?
+        return "port {net.local(opened).port}"
+    }
+    let own = net.named(client) ?? return "open first"
+    match words[0] {
+        "keep" -> net.keepFor(own, 600)
+        "let" if words.len == 2 -> shared.put("{client} lets {words[1]}", "", 300)
+        "send" if words.len == 4 -> net.sendTo(own, words[1], words[2].toInt() ?? 0, words[3])?
+        _ -> { return "what?" }
+    }
+    "ok"
+}
+
+net.serveDatagrams("0.0.0.0:3478", fn(socket, datagram) {
+    let said = relay(socket, datagram) catch { net.Failed { problem } -> problem }
+    net.sendTo(socket, datagram.address, datagram.port, said) catch { _ -> {} }
+})?
+```
+
+- **It belongs to the worker**, not to the datagram or request that has opened it, and works with every kind of server. Its function has [copies](#functions-that-remember) of the variables that it uses, such as whom to send to.
+- **`seconds` is its time**: when that is over, it is closed. `net.keepFor(socket, seconds)` gives it so many from now, and is `false` when it was closed already. Without `seconds` it lives until `net.closeSocket`, and all are closed when the server stops or a new version comes.
+- **`net.named(name)` finds it again**, in this worker only. As all datagrams of one client come to the same worker, its address and port are a good name. A second socket with a name that is there is a mistake.
+- What has to be known from one datagram to the next, and is a text or a number, goes into [`shared`](#what-all-workers-share) with its own time, as who may send above. Other variables end with the function.
+- To use a socket that is closed is a failure and no mistake, as its time can be over at any moment.
+- Each needs a file and some 4 KB, and Linux has some 28,000 free ports for one address. For many, raise `LimitNOFILE`.
+
 ## Addresses
 
 `url.parse` takes an address of the web apart:
@@ -3937,7 +4051,7 @@ What people reach for who know other languages, and what to write instead:
 - **`...` anywhere but in a struct.** Lists are joined with `+` and maps with `merged`. An enum is not made from another one.
 - **`async` and `await` before a function or a call, and threads.** Any function can wait, and other requests go on meanwhile. For two things at once in one request there is [`async.start`](#work-that-runs-at-once). It has no way to stop a piece, to take the first of several or to give one a time limit.
 - **Timers and work after the answer.** `time.sleep` waits in the middle of a request. What has to happen every minute or later is another program, started by cron or with a [loop](#a-script-that-runs-until-it-is-told-to-stop) and `time.sleep` in it, that finds in the database what there is to do.
-- **UDP.** `net.serve` and `net.connect` are TCP.
+- **A TURN server for browsers.** [Sockets that a worker opens](#sockets-that-a-worker-opens) do the relaying, but `crypto` has no HMAC-SHA1, MD5 and CRC-32, with which a browser signs its messages. STUN needs none of them.
 - **HTTP/2 and HTTPS in the server.** A proxy in front speaks them. [WebSockets](#websockets) are only in the server: a program cannot be the client of one.
 - **A handler that starts before the body of its request is there.** A large one is [in a file](#large-bodies) by then, and what is too much is refused while it comes in.
 - **JSON without a type.** `json.valid` says whether a text is any. To look into it, write a struct with the fields that you need, or a `map`. What is only passed on is a [`json.Raw`](#parts-that-stay-as-they-are).

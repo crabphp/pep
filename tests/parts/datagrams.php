@@ -410,14 +410,18 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
         $sent = $got = [];
         for ($i = 0; $i < 300; $i++) {
             fwrite($one, $sent[] = "during {$i}");
-            usleep(3_000);
+            // Read meanwhile, as Linux keeps only some two hundred answers for a client.
+            while (($answer = $next($one, 0.003)) !== null) {
+                $got[] = $answer;
+            }
         }
         while (($answer = $next($one, 0.7)) !== null) {
             $got[] = $answer;
         }
         $waited = array_keys($got, 'waited', true);
         $got = array_values(array_diff($got, ['waited']));
-        same("{$how}: another version, and each is answered once", [1, $sent], [count($waited), $got]);
+        same("{$how}: another version, and each is answered once", [1, [], [], count($sent)], [count($waited), array_values(array_diff($sent, $got)), array_values(array_diff_assoc($got, array_unique($got))), count($got)]);
+
         same("{$how}: the old one has gone", true, $until(static fn(): bool => !in_array($old, $children($pid), true)));
         same("{$how}: the new one answers", [true, 'six', 'from a request'], [$ask($one, 'worker') !== $old, $ask($long, 'six'), file_get_contents("http://127.0.0.1:{$web}/")]);
         same("{$how}: what the old one has opened is closed", 'no relay', $ask($one, 'to 9 x'));
@@ -468,6 +472,21 @@ foreach ($many as $one) {
     $right += in_array($ask($one, 'after'), $children($pid), true) ? 1 : 0;
 }
 same('two workers: one was killed', 40, $right);
+// A new version with only one worker takes the sockets of both, as Linux goes on dealing datagrams to each.
+if (!measuringGuest() && $workers === 2) {
+    [$old] = $children($pid);
+    exec('taskset -pc ' . processors() . " {$pid}");
+    posix_kill($pid, SIGUSR2);
+    $until(static fn(): bool => !in_array($old, $children($pid), true), 8);
+    [$new] = $children($pid);
+    $said = [];
+    foreach ($many as $one) {
+        while ($next($one, 0.001) !== null) {
+        }
+        $said[(string) $ask($one, 'one for all')] = true;
+    }
+    same('one worker with two sockets', $children((int) $new), array_map(strval(...), array_keys($said)));
+}
 // Nobody else can have the same address, although these sockets share it.
 same('two workers: the address is taken', "127.0.0.1:{$port}: something else uses this port\n", program("net.serveDatagrams(\"127.0.0.1:{$port}\", fn(_, _) { }) catch { http.CannotListen { address, problem } -> print(\"{address}: {problem}\") }")[0]);
 proc_terminate($process, SIGTERM);
@@ -489,3 +508,29 @@ $opened = file_get_contents("http://127.0.0.1:{$port}/");
 same('http.serve: a request opens one', ['from the page', $opened], [$ask($client((int) $opened), 'x'), file_get_contents("http://127.0.0.1:{$port}/")]);
 proc_terminate($process, SIGTERM);
 same('http.serve: it stops', true, $until(static fn(): bool => !proc_get_status($process)['running']));
+
+// The STUN server of the guide, byte by byte.
+
+preg_match('/^```pep stun\n(.*?)^```$/ms', (string) file_get_contents(__DIR__ . '/../../docs/guide.md'), $found);
+$port = $freePort();
+[$process, , $pid, $log] = $start(str_replace('0.0.0.0:3478', "[::]:{$port}", $found[1] ?? '', $count), 0, processors());
+$until(static fn(): bool => str_contains($log(), 'Listening'));
+same('STUN: the example', 1, $count);
+$four = $client($port);
+$six = $client($port, '[::1]');
+for ($i = 0; $i < 20; $i++) {
+    $id = random_bytes(12);
+    // With attributes that say nothing here, as browsers send them.
+    $attributes = $i % 2 === 0 ? '' : pack('nn', 0x8022, 4) . 'test';
+    $request = pack('nnN', 1, strlen($attributes), 0x2112A442) . $id . $attributes;
+    $answer = pack('nnN', 0x0101, 12, 0x2112A442) . $id . pack('nnCCn', 0x0020, 8, 0, 1, $portOf($four) ^ 0x2112) . pack('N', ip2long('127.0.0.1') ^ 0x2112A442);
+    same("STUN: IPv4 {$i}", bin2hex($answer), bin2hex((string) $ask($four, $request)));
+    $answer = pack('nnN', 0x0101, 24, 0x2112A442) . $id . pack('nnCCn', 0x0020, 20, 0, 2, $portOf($six) ^ 0x2112) . ((string) inet_pton('::1') ^ (pack('N', 0x2112A442) . $id));
+    same("STUN: IPv6 {$i}", bin2hex($answer), bin2hex((string) $ask($six, $request)));
+}
+// What is no binding request gets nothing, and hurts nobody.
+foreach (['', 'x', str_repeat("\0", 20), pack('nnN', 1, 4, 0x2112A442) . $id, pack('nnN', 1, 0, 1) . $id, pack('nnN', 0x0101, 0, 0x2112A442) . $id, random_bytes(1200)] as $wrong) {
+    stream_socket_sendto($four, $wrong);
+}
+same('STUN: no answer to anything else', [null, 32, '', 0], [$next($four, 0.2), strlen((string) $ask($four, pack('nnN', 1, 0, 0x2112A442) . $id)), substr($log(), strlen("Listening on [::]:{$port}\n")), substr_count($log(), 'pep:')]);
+proc_terminate($process, SIGTERM);

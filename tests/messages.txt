@@ -4091,7 +4091,7 @@ Write: net.serve(...)?
 Write: let other = net.listener("127.0.0.1:7000", talk)
 7:88 `http.serve` gives no value back.
 8:15 `program.serve` needs a `list<program.Listener>`, and this is `program.Listener`.
-9:12 Only `http.listener` and `net.listener` make a `program.Listener`.
+9:12 Only `http.listener`, `net.listener` and `net.datagramListener` make a `program.Listener`.
 Write: http.listener("127.0.0.1:8080", handle)
 10:13 Only `net.connect` makes a `net.Connection`, and `net.serve` gives one to its function.
 Write: net.connect("smtp.example.com", 587)?
@@ -4099,5 +4099,32 @@ Write: net.connect("smtp.example.com", 587)?
 ====
 net.listen("127.0.0.1:7000", fn(connection) { })?
 ----
-1:1 There is no such thing in `net`. It has `Reason`, `Failed`, `Connection`, `Peer`, `connect`, `secure`, `readLine`, `read`, `write`, `finish`, `peer`, `close`, `Settings`, `serve` and `listener`.
+1:1 There is no such thing in `net`. It has `Reason`, `Failed`, `Connection`, `Peer`, `connect`, `secure`, `readLine`, `read`, `write`, `finish`, `peer`, `close`, `Settings`, `serve`, `listener`, `Socket`, `Datagram`, `bind`, `receive`, `sendTo`, `local`, `addressBytes`, `addressText`, `closeSocket`, `DatagramSettings`, `serveDatagrams`, `datagramListener`, `startDatagrams`, `named` and `keepFor`.
 Write: net.listener
+====
+# Sockets for datagrams.
+let first = net.bind("0.0.0.0:0")
+net.sendTo(first, "127.0.0.1", "3478", "hello")?
+net.serveDatagrams("0.0.0.0:3478", fn(socket, datagram) { net.sendTo(socket, datagram.address, datagram.port, datagram.bytes)? })?
+net.serveDatagrams("0.0.0.0:3478", fn(datagram) { })?
+let mine = net.Socket { id: 1 }
+net.datagramListener("0.0.0.0:3478", fn(_, _) { })
+let got = net.receive(net.bind("0.0.0.0:0")?)?
+print(got.bytes)
+net.close(net.bind("0.0.0.0:0")?)
+let number = "ab".bigEndianAt(0)
+----
+1:13 `net.bind` can fail with `net.Failed`. Pass that on with `?`, or handle it with `catch`.
+Write: net.bind(...)?
+3:126 Where this function goes, nothing handles `net.Failed`. Handle it here with `catch`.
+Write: net.Failed -> ...
+4:36 This function takes 1 value, and here it gets 2.
+Write: fn(datagram, b) {
+5:12 Only `net.bind` and `net.startDatagrams` make a `net.Socket`, and the function of a datagram gets one.
+Write: net.bind("0.0.0.0:0")?
+6:1 `net.datagramListener` changes nothing, and what it gives is not used.
+Write: let other = net.datagramListener("0.0.0.0:3478", fn(_, _) { ... })
+8:7 This may be missing: it is `net.Datagram?`. Use `if let`, or give another value with `??`.
+Write: if let value = got {
+9:32 `net.close` needs `net.Connection`, and this is `net.Socket`.
+10:19 `bigEndianAt` takes 2 values, and got 1.

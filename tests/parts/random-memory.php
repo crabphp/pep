@@ -1870,7 +1870,10 @@ final class RandomMemory
                 ["({$a}).padLeft(6, \"ab\")", "str_pad({$b}, 6, 'ab', STR_PAD_LEFT)"],
                 ["(({$a}).chars().first() ?? {$c})", "(({$b})[0] ?? {$d})"],
                 ["({$a}).repeat(2).slice(0, 40)", "substr(str_repeat({$b}, 2), 0, 40)"],
-            ][mt_rand(0, 6)];
+                ["({$a}).xor(\"k\".repeat(({$a}).len)).hex().slice(0, 12)", "substr(bin2hex(({$b}) ^ str_repeat('k', strlen({$b}))), 0, 12)"],
+                ["(({$a}).len * 257).bigEndian(4).hex()", "bin2hex(pack('N', strlen({$b}) * 257))"],
+                ["\"{({$a}).padLeft(4, \"-\").bigEndianAt(1, 3)}\"", "(string) (unpack('N', \"\\0\" . substr(str_pad({$b}, 4, '-', STR_PAD_LEFT), 1, 3))[1])"],
+            ][mt_rand(0, 9)];
         }
         // On its own an `if` of two lists cannot be on both sides of a `+`.
         $choices = [

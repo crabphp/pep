@@ -201,6 +201,25 @@ modes('files of bytes', str_replace('DIR', $directory, <<<'PEP'
 same('the copy', $bytes . strrev($bytes) . "\0\xFF", file_get_contents("{$directory}/copy"));
 exec('rm -rf ' . escapeshellarg($directory) . '/new-*');
 
+// Numbers as bytes, the highest first, and what `xor` makes.
+[$source, $expected] = ['', ''];
+for ($i = 0; $i < 200; $i++) {
+    $width = mt_rand(1, 8);
+    $number = $width === 8 ? random([PHP_INT_MIN, PHP_INT_MAX, -1, random_int(PHP_INT_MIN, PHP_INT_MAX)]) : random([0, (1 << $width * 8) - 1, mt_rand(0, (1 << $width * 8) - 1)]);
+    $written = substr(pack('J', $number), 8 - $width);
+    [$before, $a] = [randomBytes(), randomBytes()];
+    $b = $a === '' ? '' : random_bytes(strlen($a));
+    $source .= 'go(' . ($number === PHP_INT_MIN ? 'int.min' : $number) . ", {$width}, \"" . bin2hex($before) . '", "' . bin2hex($a) . '", "' . bin2hex($b) . "\")\n";
+    $expected .= bin2hex($written) . " {$number} " . bin2hex($a ^ $b) . "\n";
+}
+modes('numbers as bytes, and xor', <<<'PEP'
+    fn go(number: int, width: int, before: string, a: string, b: string) {
+        let bytes = (before.fromHex() ?? "") + number.bigEndian(width) + "behind"
+        print("{number.bigEndian(width).hex()} {bytes.bigEndianAt(before.len / 2, width)} {(a.fromHex() ?? "").xor(b.fromHex() ?? "").hex()}")
+    }
+
+    PEP . $source, $expected);
+
 // Mistakes while running.
 foreach ([
     'print("abc".byteAt(3))' => '1:13  There is no place 3 in this string, whose `len` is 3.',
@@ -212,6 +231,14 @@ foreach ([
     'print("a".padLeft(9000000000000000000, "bc").len)' => null,
     'print("a".padLeft(5, ""))' => '1:11  There has to be something to fill up with, such as " ".',
     'print("a".padRight(0, ""))' => '1:11  There has to be something to fill up with, such as " ".',
+    'print("abc".bigEndianAt(2, 2))' => '1:13  There is no number of 2 bytes at place 2 in this string, whose `len` is 3.',
+    'print("abc".bigEndianAt(-1, 1))' => '1:13  There is no number of 1 byte at place -1 in this string, whose `len` is 3.',
+    'print("abc".bigEndianAt(int.max, 1))' => '1:13  There is no number of 1 byte at place 9223372036854775807 in this string, whose `len` is 3.',
+    'print("abc".bigEndianAt(0, 0))' => '1:13  A number can have 1 to 8 bytes, and not 0.',
+    'print(1.bigEndian(9))' => '1:9  A number can have 1 to 8 bytes, and not 9.',
+    'print(65536.bigEndian(2))' => '1:13  65536 does not fit into 2 bytes.',
+    'print((-1).bigEndian(1))' => '1:12  -1 does not fit into 1 byte.',
+    'print("a".xor("bc"))' => '1:11  `xor` needs two strings of the same length, and these have 1 and 2 bytes.',
     'print([1, 256].fromBytes())' => '1:16  256 is not a byte. Those go from 0 to 255.',
     'print([1, -1].fromBytes())' => '1:15  -1 is not a byte. Those go from 0 to 255.',
     "struct T { m: map<string, int> }\nprint(json.write([T { m: [[255].fromBytes(): 1] }]))" => '2:7  JSON is UTF-8 text, and this string has other bytes in it. Write it as `.base64()`.',
@@ -228,6 +255,9 @@ $refused = [
     'let a = s.slice("a")' => '1:17 `slice` needs an `int`, and this is a `string`.',
     'let a = s.charLen()' => '1:11 `charLen` is not called. Write: charLen',
     'let a = s.padLeft(3)' => '1:11 `padLeft` takes 2 values, and got 1. Write: s.padLeft(3, " ")',
+    'let a = s.xor(1)' => '1:15 `xor` needs a `string`, and this is an `int`. Write: "1"',
+    'let a = s.bigEndianAt(1)' => '1:11 `bigEndianAt` takes 2 values, and got 1.',
+    'let a = s.getUint16(4)' => '1:11 A `string` has no `getUint16(...)`. Write: s.bigEndianAt(4, 2)',
     'let a = s.fromBytes()' => '1:11 A `string` has no `fromBytes(...)`.',
     'let a = ["a"].fromBytes()' => '1:15 A `list<string>` has no `fromBytes(...)`.',
     'let a = s.trim' => '1:11 `trim` is called with `( )`. As a value, write a function that calls it: `fn(x) { x.trim() }`. Write: trim()',

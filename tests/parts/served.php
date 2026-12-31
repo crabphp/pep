@@ -687,7 +687,7 @@ proc_close($process);
 
 $before = "fn talk(connection: net.Connection) { }\nfn page(request: http.Request): http.Response { http.text(\"\") }\n";
 foreach ([
-    'program.serve([])?' => '`program.serve` takes 1 to 64 listeners, and these are 0. `http.listener` and `net.listener` make them.',
+    'program.serve([])?' => '`program.serve` takes 1 to 64 listeners, and these are 0. `http.listener`, `net.listener` and `net.datagramListener` make them.',
     'program.serve([net.listener("127.0.0.1:0", talk)], program.Serving { stopLimit: 0 })?' => 'The stopLimit of `program.Serving` can be 1 to 3600 seconds. This one is 0.',
     'print([net.listener("127.0.0.1:0", talk, net.Settings { connections: 0 })].len)' => 'The `connections` of `net.Settings` can be 1 to 30000 for each worker. This was 0.',
     'print([net.listener("127.0.0.1:0", talk, net.Settings { seconds: 0 })].len)' => 'The `seconds` of `net.Settings` can be 1 to 86400, which is a day. This was 0.',

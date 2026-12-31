@@ -2,6 +2,19 @@
 
 Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
+## v0.3.4, not yet released
+
+### New
+
+- **Datagrams of UDP**: `net.bind`, `net.sendTo` and `net.receive`, with IPv4 and IPv6, up to the largest there can be, waiting as all else does.
+- **A server for datagrams**: `net.serveDatagrams(address, work)` calls `work` with each, with a socket for each worker, and `net.datagramListener` is the same as one of the listeners of `program.serve`. The guide has a whole STUN server.
+- **Sockets that live as long as the worker**: `net.startDatagrams` opens one whose datagrams go to a function, for a relay such as TURN. It has a time that `net.keepFor` makes longer, and `net.named` finds it again.
+- **Numbers in protocols**: `text.bigEndianAt(place, width)`, `number.bigEndian(width)` and `text.xor(other)`. `net.addressBytes` and `net.addressText` do the same for addresses.
+
+### Fixed
+
+- A program that names `net.serve` and also runs `http.serve` or `http.start` could write beyond a table when more than 4,096 requests waited in one worker.
+
 ## v0.3.3, 2027-01-01
 
 ### New
