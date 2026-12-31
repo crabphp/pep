@@ -18,7 +18,7 @@ final class Lexer
 
     /** @var array<string, true> */
     private const array MODULE_SET = [
-        'async' => true, 'crypto' => true, 'csv' => true, 'file' => true, 'http' => true, 'json' => true, 'math' => true, 'mysql' => true, 'program' => true, 'shared' => true, 'test' => true, 'time' => true, 'url' => true,
+        'async' => true, 'crypto' => true, 'csv' => true, 'file' => true, 'http' => true, 'json' => true, 'math' => true, 'mysql' => true, 'net' => true, 'program' => true, 'shared' => true, 'test' => true, 'time' => true, 'url' => true,
     ];
 
     private const string DIGITS = '0123456789';
@@ -53,7 +53,7 @@ final class Lexer
     private ?Doubt $doubt = null;
 
     /** The parts of the standard library. `http.serve` is one name. */
-    public const array MODULES = ['async', 'crypto', 'csv', 'file', 'http', 'json', 'math', 'mysql', 'program', 'shared', 'test', 'time', 'url'];
+    public const array MODULES = ['async', 'crypto', 'csv', 'file', 'http', 'json', 'math', 'mysql', 'net', 'program', 'shared', 'test', 'time', 'url'];
 
     private const string OVER_LINES = ' over several lines stands between `"""` at the end of a line, and `"""` on a line of its own.';
 

@@ -1244,7 +1244,7 @@ fn @http_resume(s: int, task: int, reason: int) {
 }
 
 // The task is over. It would keep up to 4 MB for the next one, and with large bodies every task would soon do so.
-fn @http_give(s: int, task: int) { // OPEN: @opens_over(task) // BODIES: if @load(task + 440) != 0 { // BODIES: @bodies_drop(s, @load(task + 440)) // BODIES: @store(task + 440, 0) // BODIES: }
+fn @http_give(s: int, task: int) { // NET: @nets_over(task) // OPEN: @opens_over(task) // BODIES: if @load(task + 440) != 0 { // BODIES: @bodies_drop(s, @load(task + 440)) // BODIES: @store(task + 440, 0) // BODIES: }
     // FILES: @files_over(s, task)
     if @load(task + 200) > 1048576 {
         @forget(@load(task + 48), 16777216)

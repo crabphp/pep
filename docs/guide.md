@@ -39,6 +39,7 @@ print(2 > 1)         // -> true
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.wait`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`, `shared.join`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.cookiesOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`
+- [A connection of your own](#a-connection-of-your-own), for mail, Redis and all that is not HTTP: `net.connect`, `net.write`, `net.readLine`, `net.read`, `net.secure`, `net.close`, `net.Connection`, `net.Failed`, `net.Reason`
 - [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
 - [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`; [when a mistake must not end the rest](#work-that-may-make-a-mistake): `async.attempt`, `async.passOn`, `async.Outcome`, `async.Cause`; [a time limit](#a-time-limit-for-work): `async.Cause.TimeOver`
 - [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [a database that is not there](#a-database-that-is-not-there), [how many connections](#connections): `mysql.connections`, `mysql.Connections`, [many rows](#many-rows): `values ?`, [large results](#large-results): `mysql.each`, [transactions](#transactions): `mysql.transaction`, `mysql.inTransaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
@@ -2948,6 +2949,59 @@ test "a request and its answer go through" {
 - The body of the request is there as a whole before the handler starts. With an [`http.Folder`](#large-bodies) in the settings a large one is in a file: add `file: request.file` to the call, and it goes on from there.
 - WebSockets do not go through.
 
+## A connection of your own
+
+What does not speak HTTP, such as a mail server, Redis or IMAP, is spoken to over a connection that the program opens itself. This sends a mail:
+
+```pep mail
+error Refused { answer: string }
+
+// An answer of SMTP can have several lines, all but the last with a `-` after its number.
+fn ask(server: net.Connection, line: string, wanted: string): string fails net.Failed, Refused {
+    if line != "" { net.write(server, line + "\r\n")? }
+    let mut last = ""
+    while true {
+        last = net.readLine(server, 2000)? ?? fail Refused { answer: "The server has closed the connection." }
+        if last.slice(3, 4) != "-" { break }
+    }
+    if !last.startsWith(wanted) { fail Refused { answer: last } }
+    last
+}
+
+fn send(from: string, to: string, text: string): string fails net.Failed, Refused {
+    let server = net.connect("smtp.example.com", 587, 10)?
+    defer { net.close(server) }
+    ask(server, "", "220")?
+    ask(server, "EHLO shop.example.com", "250")?
+    ask(server, "STARTTLS", "220")?
+    net.secure(server, "smtp.example.com")?
+    ask(server, "EHLO shop.example.com", "250")?
+    ask(server, "AUTH PLAIN " + ([0].fromBytes() + "shop" + [0].fromBytes() + "secret").base64(), "235")?
+    ask(server, "MAIL FROM:<{from}>", "250")?
+    ask(server, "RCPT TO:<{to}>", "250")?
+    ask(server, "DATA", "354")?
+    // A line that begins with a dot gets one more, as a dot alone is the end.
+    let lines = text.lines().map(fn(line) { if line.startsWith(".") { "." + line } else { line } })
+    let answer = ask(server, lines.join("\r\n") + "\r\n.", "250")?
+    ask(server, "QUIT", "221")?
+    answer
+}
+
+print(send("shop@example.com", "dau@example.com", "Subject: Your order\n\nIt is on its way.")?)     // -> 250 queued as 7
+```
+
+- `net.connect(host, port, seconds)` opens a connection and gives a `net.Connection`. `seconds`, 30 when left out, is how long this may take, and each later call for the connection too.
+- `net.write(connection, text)` sends all of the text as it is. That it is sent does not say that the server has read it.
+- `net.readLine(connection, limit, seconds)` gives the next line without its `\r\n` or `\n`, and `none` when the server has said all. `limit` is the most bytes that a line may have, 65536 when left out and at most 1 MB. A longer one fails with the reason `Size`, and stays there.
+- `net.read(connection, most, seconds)` gives what comes next as soon as there is something, at most `most` bytes of it, and `none` at the end. For so many bytes exactly, call it until they are there.
+- `net.secure(connection, host)` goes on over TLS, as after `STARTTLS`. The certificate must be for `host` and from an authority that the machine trusts, as with `http.send`. `net.secure(connection, host, false)` does not look at it, and `net.secure(connection, host, true, "ca.pem")` trusts the authorities in that file. For a port that speaks TLS from the first byte, such as 465, call it right after `net.connect`.
+- When `net.secure` fails, the connection is closed, so nothing goes on without TLS. It also fails when the server has sent more than was read before: anybody on the way could have put that behind the answer to `STARTTLS`.
+- `net.close(connection)` closes it. Closing twice does nothing.
+- All but `net.close` fail with `net.Failed`. `problem` says why, for people, and `reason`, a `net.Reason`, for programs: `Call`, `Host`, `Connection`, `Time`, `Certificate`, `Answer` and `Size`, as with `http.Failed`. After `Time` in `net.readLine` and `net.read` nothing is lost, and the next call reads on. Every other failure is for good: the connection is closed, and each later call fails the same way.
+- In a server the request waits, and others go on, as with `http.send`. The time of an [`async.attempt`](#a-time-limit-for-work) ends a call too.
+- A connection belongs to the request that opened it, and is closed when that is over, however it ended. One that the script opened before `http.serve` is not for the requests. So nothing is kept from one request to the next, and each mail of a request is a connection.
+- Only one piece of [work that runs at once](#work-that-runs-at-once) can use a connection at a time, not even one to read and one to write. A second one is a mistake.
+- TLS is 1.3 and nothing older. There is no `net.listen`: a program takes connections only as a web server. And no UDP.
 ## Addresses
 
 `url.parse` takes an address of the web apart:

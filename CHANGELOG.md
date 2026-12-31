@@ -2,6 +2,12 @@
 
 Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
+## v0.2.6, not yet released
+
+### New
+
+- **`net`: a connection of TCP that the program speaks on itself**, for mail servers, Redis and all that is not HTTP: `net.connect(host, port)`, `net.write`, `net.readLine`, `net.read`, `net.close`, and `net.secure(connection, host)` for TLS, from the start or after `STARTTLS`. It waits as `http.send` does, with the same TLS and the same look at the certificate. A connection belongs to the request that opened it and is closed with it.
+
 ## v0.2.5, 2026-12-31
 
 ### What a program has to change

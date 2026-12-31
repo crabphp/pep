@@ -111,6 +111,8 @@ fn @tls_hello(c: int, to: int, host: int, chance: int, share: int, cookie: int, 
     at = @put_hex(at, "000d0012001004030503080408050806040105010601")
     // http/1.1
     at = @put_hex(at, "0010000b000908687474702f312e31")
+    // A connection of net.pep speaks something else, and some servers refuse who says that it is HTTP.
+    // NET: if @load(c + 248) == 1 { at -= 15 }
     // TLS 1.3 and nothing else.
     at = @put_hex(at, "002b0003020304")
     if cookie != 0 {

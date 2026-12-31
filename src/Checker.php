@@ -3682,6 +3682,7 @@ class Checker
         'json.Raw' => ['text'],
         'test.Process' => ['id', 'files'],
         'program.Process' => ['id', 'command', 'number'],
+        'net.Connection' => ['id'],
     ];
 
     /** A struct of the library that only the library makes, also under another name: `type Mine = async.Task<int>`. */
@@ -3702,6 +3703,9 @@ class Checker
         }
         if ($kind === 'program.Process' && $node->from === null) {
             throw new Problem($node->position, 'Only `program.start` makes a `program.Process`.', 'program.start("sort", ["-r"])?');
+        }
+        if ($kind === 'net.Connection') {
+            throw new Problem($node->position, 'Only `net.connect` makes a `net.Connection`.', 'net.connect("smtp.example.com", 587)?');
         }
         foreach ($node->fields as [$position, $name]) {
             if (in_array($name, self::KEPT[$kind] ?? [], true)) {

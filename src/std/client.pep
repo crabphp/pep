@@ -498,7 +498,7 @@ fn @client_request(call: http.Call, place: int, method: string, hasBody: bool, i
 //
 // `c`: 0 its file and one more, or 0, 8 until when it has time, in milliseconds, and 16 until when everything has, 24 what went wrong, or
 // 0, and 32 of which kind that is, as in @client_reason. 40 the status of the answer, 48 and 56 where its headers start and
-// end, 64 to 240 what tls.pep keeps, 248 a place with where its body is and how long.
+// end, 64 to 240 what tls.pep keeps, 248 a place with where its body is and how long, or a 1 for one of net.pep.
 
 // Always gives -1.
 fn @link_wrong(c: int, reason: int, problem: int): int {
