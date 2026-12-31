@@ -22,7 +22,7 @@
 // 7 and 8 what the hashes of this process are mixed with, 57 the first task that can go on, 60 where the program called
 // the library (a text), 62 the guard.
 //
-// TASKS is how many there can be: 4096, or more in a program with streams, which may wait for hours.
+// TASKS is how many there can be: 4096, or more in a program with streams or net.serve, which may wait for hours.
 //
 // What follows WRITES in a comment is for a program with writing.pep. CHECKING is 0; or 1 to fill freed memory with junk and not use it again; or
 // 2 to fill it and use it again at once.
