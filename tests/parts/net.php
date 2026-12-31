@@ -279,6 +279,8 @@ foreach ([
 
 // Time
 
+// The servers of the programs before this may still be about to note that those have gone.
+usleep(300_000);
 @unlink($log);
 [$output, $errors, $status] = program($with($helpers . <<<'PEP'
     let before = open()
@@ -302,6 +304,8 @@ $late = 'Time: The server did not take all of a text within 1 second.';
 same('net: the time is over', ["Time: No whole line came from the server within 1 second.\nTime: Nothing came from the server within 1 second.\nTime: No whole line came from the server within 1 second.\nbegun\n{$late}\n{$late}\n2\ntrue\n", '', 0], [$output, $errors, $status]);
 same('net: the end of the script closes them', 2, $gone(2));
 
+// The servers of the programs before this may still be about to note that those have gone.
+usleep(300_000);
 @unlink($log);
 [$output, $errors, $status] = program($with($helpers . <<<'PEP'
     fn outcome(o: async.Outcome<string>): string { match o { Done { value } -> value, Mistake { message, cause, line } -> "{cause} {line}: {message}" } }
@@ -379,6 +383,8 @@ $secured = $with($helpers . <<<'PEP'
     print("{net.readLine(server)? ?? "none"} {net.readLine(server)? ?? "none"}")
     net.close(server)
     PEP);
+// The servers of the programs before this may still be about to note that those have gone.
+usleep(300_000);
 @unlink($log);
 modes('net: TLS from the start', $secured, "got hello\ngot a got b\n");
 same('net: goodbye, and a hello that is not about HTTP', [6, 6], [$gone(6), substr_count((string) file_get_contents($log), "a right hello\n")]);
@@ -428,6 +434,8 @@ same('net: TLS twice', 1, program($with("let s = net.connect(\"localhost\", PORT
 
 // STARTTLS
 
+// The servers of the programs before this may still be about to note that those have gone.
+usleep(300_000);
 @unlink($log);
 [$output, $errors, $status] = program($with($helpers . <<<'PEP'
     for port in [PORT(injected), PORT(injected later)] {
@@ -502,6 +510,8 @@ same('net: a server like Redis', ["PONG\nOK\ntwo\r\nlines\nnone\nERR unknown com
     PEP)));
 
 // A server: others are answered while a request waits, and what a request has opened is gone with it, however that ended.
+// The servers of the programs before this may still be about to note that those have gone.
+usleep(300_000);
 @unlink($log);
 $folder = files(['app.pep' => $with($helpers . <<<'PEP'
     fn text(request: http.Request, script: net.Connection): string fails net.Failed {
