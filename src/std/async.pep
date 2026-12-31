@@ -35,7 +35,7 @@
 // that the library has open for a moment, or 0. And only a piece: 288 its place for the result, 296 its
 // starter, 320 its work, 328 what that gets, 336 where async.map counts those that run, or 0, 344 the request or script it is part of,
 // 848 to 920 what it has begun in SQLite: see sqliteBridge.pep, 960 and 968 the connections of net.pep, 1056 when it has to be over, and 1096 when what it waits for now is: see @limit_arm.
-// 1120 is for served.pep, where the script has 1128 instead, and 1136 and 1144 for datagrams.pep. sockets.pep takes none of its own: what a socket has is in the memory of its stream, for which a task has 448. It waits as a stream (456) and as shared.wait (368, 376, 1040) do.
+// 1120 is for served.pep, where the script has 1128 instead, and 1136 and 1144 for datagrams.pep. 1168 of the script is what socketClient.pep remembers of closed ones. sockets.pep takes none of its own: what a socket has is in the memory of its stream, for which a task has 448. It waits as a stream (456) and as shared.wait (368, 376, 1040) do.
 
 // The piece of an async.attempt has no scratch memory of its own but goes on in that of its starter, which does nothing but wait. So what
 // it gives is where any other function would leave it, and nobody has to copy it. After a mistake the end goes back to where it was.
@@ -831,7 +831,7 @@ fn @async_loop(loop: int) {
         for i in 0..count {
             let file = @get(41) + @load(room + i * 12 + 4) * 128 // STOPPING: if @load(room + i * 12 + 4) == @get(24) { @async_wake() } // WAIT: if @shared_is_bell(@load(room + i * 12 + 4)) { @shared_ring() }
             // DATAGRAMS: if @load(file) == 4 { @datagram_ready(0, @load(file + 8), @and(@load(room + i * 12), 4294967295)) }
-            if @load(file) != 2 { continue } // NET: if @load(file + 24) != 0 { // NET: @async_resume(@load(file + 24), 1) // NET: if @load(file) != 2 { continue } // NET: } 
+            if @load(file) != 2 { continue } // CLIENTS: if @load(file + 32) != 0 { // CLIENTS: @socket_heard(@load(file + 32)) // CLIENTS: continue // CLIENTS: } // NET: if @load(file + 24) != 0 { // NET: @async_resume(@load(file + 24), 1) // NET: if @load(file) != 2 { continue } // NET: } 
             if @load(file + 8) == 0 { @store(file + 16, 1) } else { @async_resume(@load(file + 8), 1) }
         }
         let mut next = @get(57)

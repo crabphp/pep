@@ -498,7 +498,7 @@ fn @client_request(call: http.Call, place: int, method: string, hasBody: bool, i
 //
 // `c`: 0 its file and one more, or 0, 8 until when it has time, in milliseconds, and 16 until when everything has, 24 what went wrong, or
 // 0, and 32 of which kind that is, as in @client_reason. 40 the status of the answer, 48 and 56 where its headers start and
-// end, 64 to 240 what tls.pep keeps, 248 a place with where its body is and how long, or a 1 for one of net.pep and a 2 for one of talks.pep.
+// end, 64 to 240 what tls.pep keeps, 248 a place with where its body is and how long, or a 1 for one of net.pep, a 2 for one of talks.pep and a 3 for one of socketClient.pep.
 
 // Always gives -1.
 fn @link_wrong(c: int, reason: int, problem: int): int {
@@ -522,7 +522,7 @@ fn @client_said(c: int, call: http.Call): int {
 }
 
 // Waits until there is something to read, or room to write.
-fn @link_wait(c: int, writing: int): bool { // TALKS: if writing == 0 && @talk_stops(c) { return false }
+fn @link_wait(c: int, writing: int): bool { // CLIENTS: if @load(c + 248) == 3 { return @socket_comes_back(c) } // TALKS: if writing == 0 && @talk_stops(c) { return false }
     let left = @load(c + 8) - @client_clock()
     // The loop alone looks at the clock once a second, and the time of the call may be over before that of an async.attempt.
     // ASYNC: if left > 0 { @limit_arm(@load(c + 8)) } // NET: if left > 0 && writing == 1 { return @net_wait_for_room(c, left) } // NET: if left > 0 && (@load(c + 248) == 1 || @load(c + 248) == 2) { @net_gives_back(c - 1024) } // TALKS: @talk_rests(c, 1)
@@ -532,7 +532,7 @@ fn @link_wait(c: int, writing: int): bool { // TALKS: if writing == 0 && @talk_s
 }
 
 // Sends all of it, as it is.
-fn @link_write(c: int, from: int, length: int): bool {
+fn @link_write(c: int, from: int, length: int): bool { // CLIENTS: if @load(c + 248) == 3 { return @socket_out(@load(c - 776), from, length) }
     let mut at = 0
     while at < length {
         // Without a signal when the other side is gone.

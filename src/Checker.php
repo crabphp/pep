@@ -3720,7 +3720,7 @@ class Checker
             throw new Problem($node->position, 'Only `http.listener`, `net.listener` and `net.datagramListener` make a `program.Listener`.', 'http.listener("127.0.0.1:8080", handle)');
         }
         if ($kind === 'http.Socket') {
-            throw new Problem($node->position, 'Only `http.socket` makes an `http.Socket`, and gives it to its function.', 'http.socket(request, fn(socket) { ... })');
+            throw new Problem($node->position, 'Only `http.socket` and `http.openSocket` make an `http.Socket`.', 'http.socket(request, fn(socket) { ... })');
         }
         foreach ($node->fields as [$position, $name]) {
             if (in_array($name, self::KEPT[$kind] ?? [], true)) {

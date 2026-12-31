@@ -2882,7 +2882,7 @@ fn @task_turn() {
 
 // Files that tasks wait for. Each has 128 bytes at its number: 0 what it is, 2
 // for these, 8 the task that waits for it, 16 whether something came while none
-// did.
+// did, 24 one that waits for room, see net.pep, and 32 the WebSocket of a client that it is, see socketClient.pep.
 
 fn @watch(socket: int) {
     let files = @get(41)

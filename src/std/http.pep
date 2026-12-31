@@ -1201,7 +1201,7 @@ fn @http_process(s: int, c: int, socket: int, data: int, length: int) {
 
 // Something that a task waits for.
 fn @http_waited(s: int, socket: int) {
-    let place = @http_connection(s, socket) // NET: if @load(place + 24) != 0 { // NET: @http_resume(s, @load(place + 24), 1) // NET: if @load(place) != 2 { return } // NET: } 
+    let place = @http_connection(s, socket) // CLIENTS: if @load(place + 32) != 0 { // CLIENTS: @socket_heard(@load(place + 32)) // CLIENTS: return // CLIENTS: } // NET: if @load(place + 24) != 0 { // NET: @http_resume(s, @load(place + 24), 1) // NET: if @load(place) != 2 { return } // NET: } 
     let task = @load(place + 8)
     if task == 0 { @store(place + 16, 1) } else { @http_resume(s, task, 1) }
 }

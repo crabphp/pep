@@ -14,7 +14,7 @@
 // what is written. From 1024 on is the connection as in client.pep, at 2048 what went wrong for good, at 8192 the room of 2 MB that is read into, and from 2105344 on its
 // scratch memory.
 // 136 how many bytes this memory has, 144 whether somebody writes to it now, 152 for one of talks.pep, or 0, 160 to 187 who is at the other end, as Linux writes it (see @link_open), 224 whether it is broken for good, 192 whether
-// it was told that the server stops, 200 see talks.pep, 208 how much came and went since somebody waited, 216 whether net.finish was called, 232 how many calls since something was read have come back at once with nothing, 240 how much was done since others had a turn: see @net_turn. At 1536 is a second connection as in client.pep, of which only the first
+// it was told that the server stops, 200 see talks.pep, 208 how much came and went since somebody waited, 216 whether net.finish was called, 232 how many calls since something was read have come back at once with nothing, 240 how much was done since others had a turn: see @net_turn, 248 what makes it a WebSocket, see socketClient.pep, or 0. At 1536 is a second connection as in client.pep, of which only the first
 // words are used: the same socket, with the time and what went wrong for the one who writes.
 //
 // It belongs to the request that opened it, or to the script, also when a piece of its work did. That one has the first of them at 960, and the script at
@@ -386,6 +386,7 @@ fn @net_drop(n: int) {
 }
 
 fn @net_end(n: int) {
+    // CLIENTS: if @load(n + 248) != 0 { @socket_over_with(n) }
     // TALKS: if @load(n + 152) != 0 { @talk_close(n) }
     let mark = @get(0)
     @client_close(n + 1024)
@@ -424,6 +425,7 @@ fn @nets_watch() {
     let mut n = @load(PROGRAM + 960)
     while n != 0 {
         if @load(n + 1024) != 0 { @watch(@load(n + 1024) - 1) }
+        // CLIENTS: @socket_seen(n)
         n = @load(n)
     }
 }
