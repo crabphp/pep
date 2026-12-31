@@ -35,10 +35,10 @@ print(2 > 1)         // -> true
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.headers`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
 - [Testing a handler](#testing-a-handler): `http.makeRequest`, `http.makeHead`, `http.start`, `http.stop`, `http.Server`, `http.setClient`
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
-- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`, `http.part`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.isStream`; [events](#events-for-a-browser): `http.event`, `http.eventRetry`, `http.eventComment`; [WebSockets](#websockets): `http.socket`, `http.receive`, `http.sendText`, `http.sendBytes`, `http.closeSocket`, `http.Socket`, `http.SocketSettings`, `http.Message`; [when an answer has ended](#when-an-answer-has-ended): `http.ended`, `http.End`
+- [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`, `http.part`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.isStream`; [events](#events-for-a-browser): `http.event`, `http.eventRetry`, `http.eventComment`; [WebSockets](#websockets): `http.socket`, `http.receive`, `http.sendText`, `http.sendBytes`, `http.closeSocket`, `http.Socket`, `http.SocketSettings`, `http.Message`; [as a client](#websockets-of-others): `http.openSocket`; [when an answer has ended](#when-an-answer-has-ended): `http.ended`, `http.End`
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.wait`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`, `shared.join`; [messages for many](#messages-for-many): `shared.post`, `shared.posts`, `shared.posted`, `shared.Post`
 - [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers; [several listeners](#several-listeners) in one program: `program.serve`, `http.listener`, `net.listener`, `net.datagramListener`, `program.Listener`, `program.Serving`
-- [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.cookiesOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`
+- [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.cookiesOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`; a [WebSocket](#websockets-of-others)
 - [A connection of your own](#a-connection-of-your-own), for mail, Redis and all that is not HTTP: `net.connect`, `net.write`, `net.readLine`, `net.read`, `net.secure`, `net.finish`, `net.peer`, `net.Peer`, `net.close`, `net.Connection`, `net.Failed`, `net.Reason`; [a server of your own](#a-server-of-your-own): `net.serve`, `net.Settings`
 - [Datagrams](#datagrams) of UDP: `net.bind`, `net.sendTo`, `net.receive`, `net.Socket`, `net.Datagram`, `net.local`, `net.closeSocket`, `net.addressBytes`, `net.addressText`; [a server for datagrams](#a-server-for-datagrams): `net.serveDatagrams`, `net.DatagramSettings`; [sockets that a worker opens](#sockets-that-a-worker-opens): `net.startDatagrams`, `net.named`, `net.keepFor`
 - [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
@@ -2680,6 +2680,53 @@ test "only for a WebSocket" {
 }
 ```
 
+A test with a server of its own can talk to it, with the client that comes next.
+
+### WebSockets of others
+
+`http.openSocket(call, ping)` opens a WebSocket to a server. It gives an `http.Socket` like the one that `http.socket` gives to its function, so `http.sendText`, `http.sendBytes`, `http.receive` and `http.closeSocket` do the same with it. This is also how a test talks to a server of your own:
+
+```pep
+fn handle(request: http.Request): http.Response {
+    http.socket(request, fn(socket) {
+        while !program.stopping() {
+            match http.receive(socket, 30) {
+                Text { text } -> http.sendText(socket, "you said " + text)
+                Closed -> break
+                _ -> {}
+            }
+        }
+    })
+}
+
+test "it answers" {
+    let server = http.start(handle)
+    let socket = http.openSocket(http.Call { url: server.address })?
+    http.sendText(socket, "hello")
+    match http.receive(socket, 5) {
+        Text { text } -> assert text == "you said hello"
+        _ -> assert false
+    }
+    http.closeSocket(socket)
+    match http.receive(socket, 5) {
+        Closed { code } -> assert code == 1000
+        _ -> assert false
+    }
+}
+```
+
+- The `url` starts with `wss://`, which goes over TLS, or `ws://`. `https://` and `http://` mean the same, so the address of `http.start` will do. The call can also have a `query`, `headers`, a `token` or a `user`, `verify` and `trust` as in [any other](#calling-other-services), `connectSeconds`, and `seconds` for all until the server has agreed. A method, a body, `retries` or `follow` are a mistake: a redirect is not followed.
+- **`limit` is how many bytes a message of the server can have**, 10 MB unless you say so. For a larger one the socket is closed with 1009. `ping` is the second value of `http.openSocket`, and 20 seconds as in a server.
+- **It fails with `http.Failed`** when there is no server, no right certificate or no WebSocket. When the server answers with another status, such as 401, the `reason` is `http.Reason.Answer`, and the `problem` has the status and the first line of what the server says.
+- To ask for a protocol, put the header `Sec-WebSocket-Protocol` into the `headers`. `socket.protocol` is the one that the server has chosen, or `""`.
+- **`http.closeSocket` waits for the answer of the server here**, for up to 5 seconds, and throws away what still comes before it. Then the connection is closed, and `http.receive` gives `Closed` once more, with the code of the server. When another piece of work is in `http.receive`, that hears it and nobody waits.
+- **It belongs to who has opened it**, as a [`net.Connection`](#a-connection-of-your-own) does: to the request, the connection of `net.serve` or the script, and not to others. What a request leaves open is closed with it, and the server hears 1001. A script that ends just ends, so let it call `http.closeSocket`.
+- One piece of work can send while another one receives, also over TLS. `http.receive` with a `key` of [`shared`](#what-all-workers-share) comes back for a change as in a server.
+- When the program is told to stop, `http.receive` gives `Nothing` once, if the program asks `program.stopping()` somewhere. The socket stays open: to end it is up to you.
+- It does not connect again by itself. Do that in a loop with a `time.sleep` that grows, and not at once.
+- One that waits needs a file and about 12 KB of memory in the program, and 160 KB over TLS, both measured with 50.
+- There is no compression, and no way through a proxy for clients.
+
 ### When an answer has ended
 
 `http.ended(response, work)` calls `work` once when this answer is over, with how it ended and how many bytes of its body went out. It gives back the response, which can be of any kind: a file, a part of one, a stream, one of [`http.open`](#large-answers-and-files) that is passed on, or a text. So a download can be written down from its start to its end:
@@ -4057,7 +4104,7 @@ What people reach for who know other languages, and what to write instead:
 - **`async` and `await` before a function or a call, and threads.** Any function can wait, and other requests go on meanwhile. For two things at once in one request there is [`async.start`](#work-that-runs-at-once). It has no way to stop a piece, to take the first of several or to give one a time limit.
 - **Timers and work after the answer.** `time.sleep` waits in the middle of a request. What has to happen every minute or later is another program, started by cron or with a [loop](#a-script-that-runs-until-it-is-told-to-stop) and `time.sleep` in it, that finds in the database what there is to do.
 - **A TURN server for browsers.** [Sockets that a worker opens](#sockets-that-a-worker-opens) do the relaying, but `crypto` has no HMAC-SHA1, MD5 and CRC-32, with which a browser signs its messages. STUN needs none of them.
-- **HTTP/2 and HTTPS in the server.** A proxy in front speaks them. [WebSockets](#websockets) are only in the server: a program cannot be the client of one.
+- **HTTP/2 and HTTPS in the server.** A proxy in front speaks them.
 - **A handler that starts before the body of its request is there.** A large one is [in a file](#large-bodies) by then, and what is too much is refused while it comes in.
 - **JSON without a type.** `json.valid` says whether a text is any. To look into it, write a struct with the fields that you need, or a `map`. What is only passed on is a [`json.Raw`](#parts-that-stay-as-they-are).
 - **Pictures**, such as their size. Pep has only their bytes: `byteAt` and `slice`.

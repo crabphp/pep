@@ -230,6 +230,11 @@ fn @socket_leaves(r: int) {
     if @load(r + 40) != 0 { return }
     let k = @load(r + 160)
     let n = @load(r + 16)
+    if @load(k + 552) > 65536 && @load(k + 136) == 0 {
+        // As in @socket_wait: what a large message went through. Behind what nobody has looked at yet.
+        @forget(r + 2048, 71680)
+        @forget(n + 8192 + @load(k + 64), 2097152 - @load(k + 64))
+    }
     if @load(k + 200) == 1 {
         let row = @socket_row(@load(k))
         @store(row, @load(k))

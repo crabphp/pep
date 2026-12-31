@@ -2,6 +2,12 @@
 
 Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
+## v0.3.5, not yet released
+
+### New
+
+- **A program can open a WebSocket**: `http.openSocket(http.Call { url: "wss://..." })` gives an `http.Socket`, on which `http.sendText`, `http.sendBytes`, `http.receive` and `http.closeSocket` work as in a server. So a test talks to a WebSocket of its own server with `http.start`. It goes over TLS with the same look at the certificate as `http.send`, and belongs to the request or script that opened it.
+
 ## v0.3.4, 2027-01-01
 
 ### New

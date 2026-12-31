@@ -505,6 +505,35 @@ $notes(0);
 same('in the requests of a server', ["changed 1\ntext from a request\nhello true\nnothing\nchanged 7\ntrue\nTimeOver text still\ntrue\n", ''], [$output, $errors]);
 same('which say goodbye', str_repeat("closed\n", 6), $notes(6));
 
+// In the function of a connection, whose work is a task as a request is.
+
+$folder = files(['relay.pep' => $with(<<<'PEP'
+    fn ask(text: string): string {
+        let socket = open("ws://127.0.0.1:PORT(echo)") catch { http.Failed { problem } -> return problem }
+        http.sendText(socket, text)
+        shown(http.receive(socket, 5))
+    }
+    fn talk(connection: net.Connection) {
+        net.write(connection, ask(net.readLine(connection) catch { _ -> return } ?? "") + "\n") catch { _ -> {} }
+    }
+    print("ready")
+    net.serve(program.args()[0], talk)?
+    PEP)]);
+$listener = stream_socket_server('tcp://127.0.0.1:0');
+$address = (string) stream_socket_get_name($listener, false);
+fclose($listener);
+$process = proc_open([PHP_BINARY, '-n', (string) realpath(__DIR__ . '/../../bin/pep'), 'run', "{$folder}/relay.pep", $address], [['pipe', 'r'], ['file', "{$folder}/out", 'w'], ['file', "{$folder}/out", 'a']], $pipes);
+for ($end = microtime(true) + 10; ($socket = @stream_socket_client("tcp://{$address}")) === false && microtime(true) < $end;) {
+    usleep(20_000);
+}
+if ($socket !== false) {
+    stream_set_timeout($socket, 10);
+    fwrite($socket, "hello\n");
+}
+same('in a connection of net.serve', "text hello\n", $socket === false ? file_get_contents("{$folder}/out") : fgets($socket));
+proc_terminate($process);
+same('which says goodbye too', "closed\n", $notes());
+
 // In a test, which is what most need it for.
 
 $folder = files(['chat.pep' => $with(<<<'PEP'

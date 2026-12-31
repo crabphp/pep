@@ -3912,8 +3912,8 @@ fn a(b: http.Nothing): int { 1 }
 fn b(): http.requests { 1 }
 let c: http.get = 1
 ----
-1:9 There is no type `Nothing` in `http`. It has `Request`, `Header`, `Response`, `Settings`, `End`, `Upload`, `Client`, `Mistake`, `CannotListen`, `Piece`, `Folder`, `Call`, `Reason`, `Failed`, `Server`, `Socket`, `SocketSettings` and `Message`.
-2:9 There is no type `requests` in `http`. It has `Request`, `Header`, `Response`, `Settings`, `End`, `Upload`, `Client`, `Mistake`, `CannotListen`, `Piece`, `Folder`, `Call`, `Reason`, `Failed`, `Server`, `Socket`, `SocketSettings` and `Message`.
+1:9 There is no type `Nothing` in `http`. It has `Request`, `Header`, `Response`, `Settings`, `End`, `Upload`, `Client`, `Mistake`, `CannotListen`, `Piece`, `Folder`, `Call`, `Reason`, `Failed`, `Server`, `Socket`, `Message` and `SocketSettings`.
+2:9 There is no type `requests` in `http`. It has `Request`, `Header`, `Response`, `Settings`, `End`, `Upload`, `Client`, `Mistake`, `CannotListen`, `Piece`, `Folder`, `Call`, `Reason`, `Failed`, `Server`, `Socket`, `Message` and `SocketSettings`.
 Write: http.Request
 ====
 let a = file.read("a") catch { file.Wrong -> "" }
@@ -3938,7 +3938,7 @@ Write: use "money"
 ====
 let a: http.
 ----
-1:8 After `http.` comes the name of one of its types. It has `Request`, `Header`, `Response`, `Settings`, `End`, `Upload`, `Client`, `Mistake`, `CannotListen`, `Piece`, `Folder`, `Call`, `Reason`, `Failed`, `Server`, `Socket`, `SocketSettings` and `Message`.
+1:8 After `http.` comes the name of one of its types. It has `Request`, `Header`, `Response`, `Settings`, `End`, `Upload`, `Client`, `Mistake`, `CannotListen`, `Piece`, `Folder`, `Call`, `Reason`, `Failed`, `Server`, `Socket`, `Message` and `SocketSettings`.
 ====
 # A function that gives nothing where a value is wanted.
 fn same<T>(work: fn(): T): T { work() }
@@ -3960,7 +3960,7 @@ Write: json.Invalid
 ====
 let c: http.get = 1
 ----
-1:8 There is no type `get` in `http`. It has `Request`, `Header`, `Response`, `Settings`, `End`, `Upload`, `Client`, `Mistake`, `CannotListen`, `Piece`, `Folder`, `Call`, `Reason`, `Failed`, `Server`, `Socket`, `SocketSettings` and `Message`.
+1:8 There is no type `get` in `http`. It has `Request`, `Header`, `Response`, `Settings`, `End`, `Upload`, `Client`, `Mistake`, `CannotListen`, `Piece`, `Folder`, `Call`, `Reason`, `Failed`, `Server`, `Socket`, `Message` and `SocketSettings`.
 ====
 # On the left of a `??`, where neither side says it, and where they differ.
 fn first<T>(text: string): T? { json.read(text) catch { _ -> none } }
@@ -4060,7 +4060,7 @@ Write: "5"
 Write: Bytes -> ...
 8:16 `http.Socket` has no `send(...)`. What does something with it is a function that takes it, as in `send(socket)`.
 9:28 `text` is a `string`, but this is `http.Message`.
-12:12 Only `http.socket` makes an `http.Socket`, and gives it to its function.
+12:12 Only `http.socket` and `http.openSocket` make an `http.Socket`.
 Write: http.socket(request, fn(socket) { ... })
 13:1 `http.socket` changes nothing, and what it gives is not used.
 Write: let other = http.socket(http.Request { }, fn(socket) { ... })
@@ -4128,3 +4128,11 @@ Write: let other = net.datagramListener("0.0.0.0:3478", fn(_, _) { ... })
 Write: if let value = got {
 9:32 `net.close` needs `net.Connection`, and this is `net.Socket`.
 10:19 `bigEndianAt` takes 2 values, and got 1.
+====
+# http.openSocket.
+let feed = http.openSocket("wss://api.example.com/feed")?
+let other = http.openSocket(http.Call { url: "wss://api.example.com/feed" })
+----
+1:28 `http.openSocket` needs `http.Call`, and this is a `string`.
+2:13 `http.openSocket` can fail with `http.Failed`. Pass that on with `?`, or handle it with `catch`.
+Write: http.openSocket(...)?
