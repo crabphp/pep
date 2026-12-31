@@ -1,0 +1,303 @@
+// Sockets whose datagrams go to a function: net.serveDatagrams and net.datagramListener, and net.startDatagrams, which opens one while the server runs. A program gets this file when it names one of them.
+//
+// Each datagram is a task, as a request is, so its function can wait and others go on. A task is used again once it is over, and all memory of a datagram goes with that: most functions never wait, and then
+// one task does all of them. The loop reads up to 64 datagrams of a socket before others have their turn. When a socket has as many functions at work as it may, the next datagrams wait in Linux, which
+// throws away what does not fit there, as any router does.
+//
+// A listener is of the kind 2 in served.pep. It has a socket for each worker, made before these are there, all with the same address (SO_REUSEPORT): Linux chooses by the address and port of the sender, so
+// all datagrams of one client come to the same worker. A row has at 56 a list of them: how many, and then their numbers. A new version gets all of them, and its workers share them out, whatever their number is.
+//
+// A socket from net.startDatagrams belongs to the worker in which it was opened. It lives until somebody closes it, its time is over or the server stops. Its function is a copy in the owned memory of the
+// script, which each worker has for itself, as no task lives as long.
+
+// `atOnce` is how many datagrams a worker works on at the same time, for those whose function waits. `ready` gets the address once datagrams are taken. `stopLimit` is how many seconds the functions have when the server stops.
+struct net.DatagramSettings { atOnce: int = 1000, stopLimit: int = 30, ready: (fn(string))? = none }
+
+// Calls `work` with each datagram that comes to this address, until it is told to stop, with Ctrl+C or a TERM signal.
+fn net.serveDatagrams(address: string, work: fn(net.Socket, net.Datagram), settings: net.DatagramSettings = net.DatagramSettings {}) fails http.CannotListen {
+    if settings.stopLimit < 1 || settings.stopLimit > 3600 { @net_stop("The stopLimit of `net.DatagramSettings` can be 1 to 3600 seconds. This one is {settings.stopLimit}.") }
+    @served_serve([@relay_listener(address, work, settings)], settings.stopLimit)?
+}
+
+// The same as one of several, for program.serve. The `stopLimit` is that of program.Serving.
+fn net.datagramListener(address: string, work: fn(net.Socket, net.Datagram), settings: net.DatagramSettings = net.DatagramSettings {}): program.Listener {
+    @served_own_limit(settings.stopLimit, "net.DatagramSettings")
+    @relay_listener(address, work, settings)
+}
+
+fn @relay_listener(address: string, work: fn(net.Socket, net.Datagram), settings: net.DatagramSettings): program.Listener {
+    if settings.atOnce < 1 || settings.atOnce > 3000 { @net_stop("The `atOnce` of `net.DatagramSettings` can be 1 to 3000 for each worker. This was {settings.atOnce}.") }
+    program.Listener { kind: 2, address, work: @value(@word(work)), settings: http.Settings { ready: settings.ready }, connections: settings.atOnce, seconds: 0 }
+}
+
+// Opens a socket for this worker, whose datagrams go to `work`, and goes on. It outlives whoever has opened it. With a `name`, net.named finds it, and with `seconds` it is closed after that time, unless net.keepFor says another one.
+fn net.startDatagrams(address: string, work: fn(net.Socket, net.Datagram), name: string = "", seconds: int = 0): net.Socket fails net.Failed {
+    if @get(41) == 0 || @get(46) == @get(45) { @net_stop("`net.startDatagrams` works in a server, where the worker takes the datagrams. A script opens a socket with `net.bind`, and gets them with `net.receive`.") }
+    // ASYNC: if @get(21) == 1 { @net_stop("`net.startDatagrams` works in a server, where the worker takes the datagrams. A script opens a socket with `net.bind`, and gets them with `net.receive`.") }
+    if seconds != 0 { @relay_time(seconds, "net.startDatagrams") }
+    if name.len > 200 { @net_stop("The name of a socket can have 200 bytes. This one has {name.len}.") }
+    let state = @datagrams()
+    if @load(state + 32) == 0 { @store(state + 32, @map_memory(131072)) }
+    if name != "" && @relay_named(name) != 0 { @net_stop("There is a socket with the name `{name}` in this worker already. Ask `net.named` first.") }
+    if @load(state + 48) == 1 { fail net.Failed { reason: net.Reason.Connection, problem: "The server stops." } }
+    let place = @scratch(32)
+    if !@datagram_address(@word(address), place) { fail net.Failed { reason: net.Reason.Call, problem: "`{@net_shown(address)}` is no address to bind to. Write it like 127.0.0.1:3478 or [::1]:3478, or with the port 0 for a free one." } }
+    let file = @datagram_open(place, false)
+    if file < 0 { fail net.Failed { reason: net.Reason.Connection, problem: @datagram_refused(address, file) } }
+    let u = @datagram_new(file, 0)
+    @store(u, @load(state + 24))
+    @store(state + 24, u)
+    let own = @relay_memory()
+    @store(u + 88, @keep_function(@word(work)))
+    @relay_memory_back(own)
+    @store(u + 96, 1000)
+    if seconds != 0 { @store(u + 120, @get(56) + seconds) }
+    if name != "" {
+        @store(u + 2048, 0)
+        @store(u + 2056, name.len)
+        @copy(u + 2064, @word(name) + 16, name.len)
+        let row = @relay_row(name)
+        @store(u + 128, @load(row))
+        @store(row, u)
+    }
+    net.Socket { id: @load(u + 8) }
+}
+
+// The socket that net.startDatagrams has opened in this worker with this name, if it is still there.
+fn net.named(name: string): net.Socket? {
+    let u = @relay_named(name)
+    if u == 0 { return none }
+    net.Socket { id: @load(u + 8) }
+}
+
+// From now on it is closed after so many seconds, however many it had left. `false` when it is closed already.
+fn net.keepFor(socket: net.Socket, seconds: int): bool {
+    @relay_time(seconds, "net.keepFor")
+    let u = @datagram_of(socket.id)
+    if u == 0 { return false }
+    if @load(u + 16) != 0 || @load(u + 136) == 1 { @net_stop("`net.keepFor` is for a socket from `net.startDatagrams`.") }
+    @store(u + 120, @get(56) + seconds)
+    true
+}
+
+fn @relay_time(seconds: int, who: string) { if seconds < 1 || seconds > 86400 { @net_stop("The `seconds` of `{who}` can be 1 to 86400, which is a day. This was {seconds}.") } }
+
+// Those of a worker
+
+// What is made in owned memory from here to @relay_memory_back is that of the script, which nothing ever gives back as a whole.
+fn @relay_memory(): int {
+    let own = @scratch(16)
+    @store(own, @get(1))
+    @set(1, PROGRAM + 512)
+    @store(own + 8, @load(PROGRAM + 520))
+    own
+}
+
+fn @relay_memory_back(own: int) {
+    @store(PROGRAM + 520, @load(own + 8))
+    @set(1, @load(own))
+}
+
+// The place in the table of the names for this one. FNV-1a.
+fn @relay_row(name: string): int {
+    let mut hash = 2166136261
+    for i in 0..name.len { hash = @and(@xor(hash, @load_byte(@word(name) + 16 + i)) * 16777619, 4294967295) }
+    @load(@datagrams() + 32) + hash % 16384 * 8
+}
+
+fn @relay_named(name: string): int {
+    if @load(PROGRAM + 1136) == 0 || @load(@datagrams() + 32) == 0 { return 0 }
+    let mut u = @load(@relay_row(name))
+    while u != 0 && (@load(u + 2056) != name.len || @equal(u + 2064, @word(name) + 16, name.len) == 0) { u = @load(u + 128) }
+    u
+}
+
+// It is closed: out of the row of the worker and the names.
+fn @relay_leave(u: int) {
+    let mut place = @datagrams() + 24
+    while @load(place) != 0 && @load(place) != u { place = @load(place) }
+    if @load(place) == u { @store(place, @load(u)) }
+    if @load(u + 2056) != 0 {
+        place = @relay_row(@value(u + 2048))
+        while @load(place) != 0 && @load(place) != u { place = @load(place) + 128 }
+        if @load(place) == u { @store(place, @load(u + 128)) }
+    }
+    if @load(u + 104) == 0 { @relay_forget(u) }
+}
+
+// Nobody runs its function any more.
+fn @relay_forget(u: int) {
+    if @load(u + 136) == 1 || @load(u + 88) == 0 { return }
+    let own = @relay_memory()
+    @free_function(@load(u + 88))
+    @relay_memory_back(own)
+    @store(u + 88, 0)
+}
+
+// Once a second: those whose time is over, and those that had no task for the next datagram.
+fn @relays_tick(s: int, now: int) {
+    let state = @load(PROGRAM + 1136)
+    if state == 0 || @load(state + 40) == now { return }
+    @store(state + 40, now)
+    let mut u = @load(state + 24)
+    while u != 0 {
+        let next = @load(u)
+        if @load(u + 120) != 0 && @load(u + 120) <= now { @datagram_close(u) } else if @load(u + 112) == 1 && @load(u + 104) < @load(u + 96) { @relay_again(u) }
+        u = next
+    }
+}
+
+// The server stops: no more datagrams. The sockets of the listeners stay until the worker ends, as functions that still run answer there.
+fn @relays_stop() {
+    let state = @datagrams()
+    if @load(state + 48) == 1 { return }
+    @store(state + 48, 1)
+    let mut u = @load(state + 24)
+    while u != 0 {
+        let next = @load(u)
+        if @load(u + 136) == 1 {
+            @datagram_events(u, 3, 2147483648)
+            @store(u + 112, 0)
+        } else { @datagram_close(u) }
+        u = next
+    }
+}
+
+// The next datagrams
+
+// Linux says again what there is.
+fn @relay_again(u: int) {
+    @store(u + 112, 0)
+    @datagram_events(u, 3, if @load(u + 56) == 0 { 2147483649 } else { 2147483653 })
+}
+
+fn @relay_ready(s: int, u: int) {
+    let state = @datagrams()
+    let room = @load(state + 8)
+    let id = @load(u + 8)
+    for _ in 0..64 {
+        if @load(state + 48) == 1 { return }
+        let task = if @load(u + 104) >= @load(u + 96) { 0 } else { @task_take() }
+        if task == 0 {
+            // Goes on when one of its functions is over, or a second later.
+            @store(u + 112, 1)
+            return
+        }
+        let size = @datagram_read(u, room)
+        if size < 0 {
+            @task_give(task)
+            return
+        }
+        @store(state + 56, size)
+        @store(u + 104, @load(u + 104) + 1)
+        @store(task + 136, 0)
+        @store(task + 200, 0)
+        @store(task + 208, 1)
+        // SERVED: @store(task + 1120, 0)
+        @store(task + 1136, u)
+        if @task_begin(task, @code(@relay_answer), u) != 2 { @relay_over(s, task) }
+        // Its function may have closed the socket.
+        if @load(@load(state) + id % 65536 * 8) != u { return }
+    }
+    // There may be more, after others had their turn.
+    @relay_again(u)
+}
+
+// The task of a datagram.
+fn @relay_answer(u: int) {
+    let task = @get(46)
+    // What a request has in these words must not be that of the one before.
+    @store(task + 216, 0)
+    // STREAM: @store(task + 424, 0) // STREAM: @store(task + 448, 0) // OPEN: @store(task + 472, 0) // ENDED: @store(task + 248, 0)
+    // STOPPING: @store(task + 368, 0)
+    // MISTAKE: @store(task + 416, 0)
+    // CAUSE: @store(task + 160, 0)
+    let isRight = @guarded(@code(@relay_work), u) == 1
+    @set(60, 0)
+    @task_settle() // ASYNC: @async_settle(isRight) // HOLDS PROCESSES: @processes_over(task)
+    // HOLDS: @http_held_over(task, isRight)
+}
+
+fn @relay_work(u: int): int {
+    let state = @datagrams()
+    let datagram = @datagram_made(@load(state + 8), @load(state + 56))
+    let request = http.Request { method: "", path: "" }
+    @store(@get(46) + 232, @word(request))
+    let work: fn(net.Socket, net.Datagram) = @value(@load(u + 88))
+    work(net.Socket { id: @load(u + 8) }, datagram)
+    1
+}
+
+// Its function is over.
+fn @relay_over(s: int, task: int) {
+    let u = @load(task + 1136)
+    @store(task + 1136, 0)
+    @http_give(s, task)
+    @store(u + 104, @load(u + 104) - 1)
+    if @load(u + 80) == 1 {
+        if @load(u + 104) == 0 {
+            @relay_forget(u)
+            @call(11, u, 4096, 0)
+        }
+    } else if @load(u + 112) == 1 { @relay_again(u) }
+}
+
+// Whether what runs is the function of a datagram, or a piece of its work.
+fn @relay_is_one(): bool { @get(46) != @get(45) && @load(@net_root() + 1136) != 0 }
+
+// Listeners: see served.pep
+
+// Opens a socket for each worker. The first one is alone for a moment, so that an address that another program has is refused, although Linux would let it have the same.
+fn @relays_open(row: int, address: int, workers: int): int {
+    let probe = @datagram_open(address, false)
+    if probe < 0 { return probe }
+    let bound = @scratch(40)
+    @fill(bound, 0, 40)
+    @store(bound + 32, 28)
+    // getsockname: with the port 0 Linux has taken one, which all of them get.
+    @call(51, probe, bound, bound + 32)
+    @call(3, probe, 0, 0)
+    for i in 0..workers {
+        let file = @datagram_open(bound, true)
+        if file < 0 { return file }
+        @relays_add(row, file)
+    }
+    @load(row + 8)
+}
+
+fn @relays_add(row: int, file: int) {
+    if @load(row + 56) == 0 {
+        @store(row + 56, @map_memory(524288))
+        @store(row + 8, file)
+    }
+    let files = @load(row + 56)
+    @store(files, @load(files) + 1)
+    @store(files + @load(files) * 8, file)
+}
+
+// All but the first of each row, which served.pep knows: closes them (0) or leaves them open for the program that comes (1).
+fn @relays_each(rows: int, what: int) {
+    for i in 0..@load(rows) {
+        let files = @load(rows + 64 + i * 64 + 56)
+        if files != 0 { for j in 1..@load(files) { @call(if what == 0 { 3 } else { 72 }, @load(files + 8 + j * 8), 2, 0) } }
+    }
+}
+
+// The sockets of this listener that are for this worker, and none of the others.
+fn @relays_begin(row: int, number: int, workers: int) {
+    let files = @load(row + 56)
+    let state = @datagrams()
+    for i in 0..@load(files) {
+        let file = @load(files + 8 + i * 8)
+        if i % workers != number {
+            @call(3, file, 0, 0)
+            continue
+        }
+        let u = @datagram_new(file, 0)
+        @store(u, @load(state + 24))
+        @store(state + 24, u)
+        @store(u + 88, @load(row + 16))
+        @store(u + 96, @load(row + 32))
+        @store(u + 136, 1)
+    }
+}

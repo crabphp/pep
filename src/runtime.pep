@@ -590,6 +590,45 @@ fn @byte_at(text: int, at: int, where: int): int {
     @load_byte(text + 16 + at)
 }
 
+// The number in so many bytes from here on, the highest first, as the protocols of the internet have them.
+fn @big_endian_at(text: int, at: int, width: int, where: int): int {
+    @check_width(width, where)
+    let length = @load(text + 8)
+    if at < 0 || at > length - width { @stop(where, @join(@join(@word("There is no number of "), @join(@int_text(width), if width == 1 { @word(" byte at place ") } else { @word(" bytes at place ") })), @join(@int_text(at), @join(@word(" in this string, whose `len` is "), @join(@int_text(length), @word(".")))))) }
+    let mut number = 0
+    for i in 0..width { number = @or(@double(number, 8), @load_byte(text + 16 + at + i)) }
+    number
+}
+
+// With 8 bytes every int fits, as its bits. With fewer only what is not below 0.
+fn @big_endian(number: int, width: int, where: int): int {
+    @check_width(width, where)
+    if width < 8 && (number < 0 || number >= @double(1, width * 8)) { @stop(where, @join(@join(@int_text(number), @word(" does not fit into ")), @join(@int_text(width), if width == 1 { @word(" byte.") } else { @word(" bytes.") }))) }
+    let new = @new_text(width)
+    for i in 0..width { @store_byte(new + 16 + i, @and(@shift_right(number, (width - 1 - i) * 8), 255)) }
+    new
+}
+
+fn @check_width(width: int, where: int) {
+    if width < 1 || width > 8 { @stop(where, @join(@word("A number can have 1 to 8 bytes, and not "), @join(@int_text(width), @word(".")))) }
+}
+
+fn @xor_texts(a: int, b: int, where: int): int {
+    let length = @load(a + 8)
+    if @load(b + 8) != length { @stop(where, @join(@join(@word("`xor` needs two strings of the same length, and these have "), @int_text(length)), @join(@word(" and "), @join(@int_text(@load(b + 8)), @word(" bytes."))))) }
+    let new = @new_text(length)
+    let mut i = 0
+    while i + 8 <= length {
+        @store(new + 16 + i, @xor(@load(a + 16 + i), @load(b + 16 + i)))
+        i += 8
+    }
+    while i < length {
+        @store_byte(new + 16 + i, @xor(@load_byte(a + 16 + i), @load_byte(b + 16 + i)))
+        i += 1
+    }
+    new
+}
+
 fn @bytes(text: int): int {
     let length = @load(text + 8)
     let list = @scratch(16 + length * 8)

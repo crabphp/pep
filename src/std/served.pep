@@ -8,19 +8,17 @@
 // it is about, and so does all that is on top of it.
 //
 // Of the script's own task, 1128 is where the listeners are, or 0 when nobody serves here, or http.serve does: 0 how many, 8 how many connections each worker has at each, which all
-// processes see, 16 the program that this one replaces, or 0. From 64 on 64 bytes for each: 0 its kind, 8 its socket, 16 the function, 24 the http.Settings, 32 the most connections of a worker,
-// or 0, 40 the seconds of each call, and 48 its address as it was written.
+// processes see, 24 how many workers there are, 16 the program that this one replaces, or 0. From 64 on 64 bytes for each: 0 its kind, 8 its socket, 16 the function, 24 the http.Settings, 32 the most connections of a worker,
+// or 0, 40 the seconds of each call, 48 its address as it was written, and 56 see below.
 //
-// The kind is 0 for HTTP and 1 for connections that a function owns, see talks.pep. One for datagrams would be 2: its socket is no listener but one for each worker, with
-// SO_REUSEPORT, made before the workers are so that a new version gets them all, and 8 the first of them in a row of their own. In the loop its events go to a function like
-// @http_accept, which reads what has come and starts a task for each, or wakes the one that reads. @served_owns, the limits, the stop and the reload are the same.
+// The kind is 0 for HTTP, 1 for connections that a function owns, see talks.pep, and 2 for datagrams, see relays.pep: that has a socket for each worker, of which 8 is the first, and 56 a list of all.
 //
 // Of `s`, 2472 is a table with the `s` of each file by its number, or 0 with http.serve and http.start, 2480 the kind, 2488 the most connections, or 0, 2496 the seconds of a call, 2504 when stopping is over for
 // good, 2512 all of them and 2520 how many, in the first of them, 2528 the number of the first file that no connection of talks.pep may have. In the table of the files a socket that listens is a 3.
 //
 // What follows SERVED in a comment of a library file is a line of its own in a program with this file, and TALKS in one with talks.pep as well: see Library.php.
 
-// What http.listener and net.listener make. Its fields mean something only here, and the checker lets nobody else make one.
+// What http.listener, net.listener and net.datagramListener make. Its fields mean something only here, and the checker lets nobody else make one.
 struct program.Listener { kind: int, address: string, work: fn(int), settings: http.Settings, connections: int, seconds: int }
 
 // What is about the whole program. `stopLimit` is how many seconds all that has started gets when it stops.
@@ -35,7 +33,7 @@ fn http.listener(address: string, handle: fn(http.Request): http.Response, setti
 
 // Serves all of them with the same workers until it is told to stop, with Ctrl+C or a TERM signal.
 fn program.serve(listeners: list<program.Listener>, settings: program.Serving = program.Serving {}) fails http.CannotListen {
-    if listeners.len < 1 || listeners.len > 64 { @served_wrong("`program.serve` takes 1 to 64 listeners, and these are {listeners.len}. `http.listener` and `net.listener` make them.") }
+    if listeners.len < 1 || listeners.len > 64 { @served_wrong("`program.serve` takes 1 to 64 listeners, and these are {listeners.len}. `http.listener`, `net.listener` and `net.datagramListener` make them.") }
     if settings.stopLimit < 1 || settings.stopLimit > 3600 { @served_wrong("The stopLimit of `program.Serving` can be 1 to 3600 seconds. This one is {settings.stopLimit}.") }
     @served_serve(listeners, settings.stopLimit)?
 }
@@ -54,6 +52,7 @@ fn @served_serve(listeners: list<program.Listener>, limit: int) fails http.Canno
     let counts = @syscall(9, 0, count * workers * 64, 3, 33, -1, 0)
     if counts < 0 { @no_memory() }
     @store(rows + 8, counts)
+    @store(rows + 24, workers)
     // A struct is its fields, one behind the other.
     for i in 0..count {
         let one = @load(@word(listeners) + 16 + i * 8)
@@ -108,7 +107,7 @@ fn @served_open(rows: int) fails http.CannotListen {
     @store(rows + 16, first)
     for i in 0..count {
         let row = rows + 64 + i * 64
-        if first == 0 { @store(row + 8, @served_listen(addresses + i * 32)) }
+        if first == 0 { @store(row + 8, if @load(row) == 2 { @served_datagrams(row, addresses + i * 32, @load(rows + 24)) } else { @served_listen(addresses + i * 32) }) }
         let socket = @load(row + 8)
         if socket >= 0 { continue }
         let text = @load(row + 48)
@@ -122,7 +121,7 @@ fn @served_open(rows: int) fails http.CannotListen {
 
 // Writes the address as Linux wants it, in 28 bytes that are 0. False when it is none.
 fn @served_address(kind: int, text: int, to: int): bool {
-    // TALKS: if kind == 1 && @load(text + 8) > 0 && @load_byte(text + 16) == 91 { return @talk_address(text, to) }
+    // NET: if kind != 0 && @load(text + 8) > 0 && @load_byte(text + 16) == 91 { return @net_long_address(text, to) }
     let place = @http_address(text)
     if place < 0 { return false }
     @store_byte(to, 2)
@@ -171,13 +170,14 @@ fn @served_given(rows: int, addresses: int): int {
     while @load(at) != 0 && @equal(@load(at), name + 16, 13) == 0 { at += 8 }
     if @load(at) == 0 { return 0 }
     let from = @load(at) + 13
-    let size = @find_byte(from, 0, 1024)
+    let size = @find_byte(from, 0, 1048576)
     let mut place = @find_byte(from, 32, size)
     let parent = @call(110, 0, 0, 0)
     // Programs that the new one starts have the same environment, but not this parent.
     if @http_number(from, place) != parent { return 0 }
     let count = @load(rows)
     let bound = @scratch(40)
+    let kind = @scratch(8)
     let mut taken = 0
     let mut isOther = false
     while place < size {
@@ -191,20 +191,28 @@ fn @served_given(rows: int, addresses: int): int {
         if socket < 0 || @call(51, socket, bound, bound + 32) < 0 { return 0 }
         // fcntl: closed again in programs that this one starts.
         @call(72, socket, 2, 1)
+        // SO_TYPE: 1 a stream, 2 datagrams. Both can have the same address.
+        @store(bound + 32, 4)
+        @store(kind, 0)
+        @syscall(55, socket, 1, 3, kind, bound + 32, 0)
         let mut found = 0
         for isAny in 0..2 {
             for i in 0..count {
                 let row = rows + 64 + i * 64
-                if found == 0 && @load(row + 8) < 0 && @served_is_same(addresses + i * 32, bound, isAny == 1) { found = row }
+                if found != 0 || (@load(row) == 2) != (@load(kind) == 2) { continue }
+                // Of datagrams there are more with the same address, also when that was one with the port 0.
+                if @load(row + 8) >= 0 && (@load(row) != 2 || !@served_is_beside(@load(row + 8), bound)) { continue }
+                if @load(row + 8) >= 0 || @served_is_same(addresses + i * 32, bound, isAny == 1) { found = row }
             }
         }
         if found == 0 {
             isOther = true
             continue
         }
+        if @load(found + 8) < 0 { taken += 1 }
+        // RELAYS: if @load(found) == 2 { // RELAYS: @relays_add(found, socket) // RELAYS: continue // RELAYS: }
         @store(found + 8, socket)
         @served_segments(socket, bound)
-        taken += 1
     }
     if isOther || taken != count { return -1 }
     // prctl: it ends with the one that watches over it.
@@ -218,8 +226,25 @@ fn @served_is_same(wanted: int, bound: int, isAny: bool): bool {
     @load_byte(wanted) == @load_byte(bound) && (isAny || @equal(wanted + 2, bound + 2, 2) == 1) && @equal(wanted + 4, bound + 4, 24) == 1
 }
 
+// Whether this socket has the same address as the other one.
+fn @served_is_beside(socket: int, bound: int): bool {
+    let own = @scratch(40)
+    @fill(own, 0, 40)
+    @store(own + 32, 28)
+    // getsockname
+    @call(51, socket, own, own + 32)
+    @equal(own, bound, 28) == 1
+}
+
+// A socket for each worker. Without relays.pep there is no such listener.
+fn @served_datagrams(row: int, address: int, workers: int): int {
+    let mut first = -1
+    // RELAYS: first = @relays_open(row, address, workers)
+    first
+}
+
 // Closes those that are open, from this one on.
-fn @served_close(rows: int, from: int) {
+fn @served_close(rows: int, from: int) { // RELAYS: @relays_each(rows, 0)
     for i in from..@load(rows) { if @load(rows + 72 + i * 64) >= 0 { @call(3, @load(rows + 72 + i * 64), 0, 0) } }
 }
 
@@ -243,15 +268,19 @@ fn @served_shut() {
 // In the process that becomes the new version: the sockets stay open there.
 fn @served_hand_over() {
     let rows = @load(PROGRAM + 1128)
-    if rows != 0 { for i in 1..@load(rows) { @call(72, @load(rows + 72 + i * 64), 2, 0) } }
+    if rows != 0 { for i in 1..@load(rows) { @call(72, @load(rows + 72 + i * 64), 2, 0) } } // RELAYS: if rows != 0 { @relays_each(rows, 1) }
 }
 
 fn @served_named(parent: int): int {
     let rows = @load(PROGRAM + 1128)
     let mut said = "PEP_LISTENER={parent}"
-    for i in 0..@load(rows) { said += " {@load(rows + 72 + i * 64)}" }
-    let given = @scratch(1024)
-    @fill(given, 0, 1024)
+    for i in 0..@load(rows) {
+        said += " {@load(rows + 72 + i * 64)}"
+        let files = @load(rows + 120 + i * 64)
+        if files != 0 { for j in 1..@load(files) { said += " {@load(files + 8 + j * 8)}" } }
+    }
+    let given = @scratch(said.len + 1)
+    @store_byte(given + said.len, 0)
     @copy(given, @word(said) + 16, said.len)
     given
 }
@@ -281,7 +310,8 @@ fn @served_work(limit: int, signals: int, number: int, workers: int, parent: int
         let s = @map_memory(8192)
         @store(all + i * 8, s)
         @store(s, epoll)
-        @store(s + 8, @load(row + 8))
+        // Nobody comes to a socket for datagrams.
+        @store(s + 8, if @load(row) == 2 { -1 } else { @load(row + 8) })
         @store(s + 16, @load(row + 16))
         @store(s + 24, events)
         @store(s + 32, @map_memory(1114112))
@@ -302,9 +332,11 @@ fn @served_work(limit: int, signals: int, number: int, workers: int, parent: int
         if @load(row) == 0 { @served_http(s, @value(@load(row + 24))) }
         // The one before it may have ended with some.
         @http_count(s, 0)
-        @served_owns(s, @load(s + 8))
-        @store(@http_connection(s, @load(s + 8)), 3)
-        @http_accepting(s, 1)
+        if @load(row) != 2 {
+            @served_owns(s, @load(s + 8))
+            @store(@http_connection(s, @load(s + 8)), 3)
+            @http_accepting(s, 1)
+        } // RELAYS: if @load(row) == 2 { @relays_begin(row, number, workers) }
         @http_tick(s)
     }
     // What is there once is in the first.
@@ -346,6 +378,10 @@ fn @served_work(limit: int, signals: int, number: int, workers: int, parent: int
                 @http_waited(first, socket)
                 continue
             }
+            // DATAGRAMS: if kind == 4 {
+            // DATAGRAMS: @http_ready(first, socket, @and(@load(event), 4294967295))
+            // DATAGRAMS: continue
+            // DATAGRAMS: }
             let s = @load(owners + socket * 8)
             if kind == 3 { @http_accept(s, 1 + came / 16) } else if s != 0 { @http_ready(s, socket, @and(@load(event), 4294967295)) }
         }

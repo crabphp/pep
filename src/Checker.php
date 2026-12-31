@@ -3069,6 +3069,7 @@ class Checker
                 'toFloat' => [[], Type::float()],
                 'abs' => [[], $object],
                 'min', 'max', 'pow' => [[$object], $object],
+                'bigEndian' => [[$object], $string],
                 'toString' => [$node->arguments === [] ? [] : [$object], $string],
                 default => [null, null],
             },
@@ -3093,6 +3094,8 @@ class Checker
                 'slice' => [$from, $string],
                 'indexOf', 'lastIndexOf' => [[$string], Type::maybe(Type::int())],
                 'byteAt' => [[Type::int()], Type::int()],
+                'bigEndianAt' => [[Type::int(), Type::int()], Type::int()],
+                'xor' => [[$string], $string],
                 'bytes' => [[], Type::list(Type::int())],
                 'chars', 'lines' => [[], Type::list($string)],
                 'isUtf8' => [[], Type::bool()],
@@ -3683,6 +3686,7 @@ class Checker
         'test.Process' => ['id', 'files'],
         'program.Process' => ['id', 'command', 'number'],
         'net.Connection' => ['id'],
+        'net.Socket' => ['id'],
         'http.Socket' => ['id'],
         'program.Listener' => ['kind', 'address', 'work', 'settings', 'connections', 'seconds'],
     ];
@@ -3709,8 +3713,11 @@ class Checker
         if ($kind === 'net.Connection') {
             throw new Problem($node->position, 'Only `net.connect` makes a `net.Connection`, and `net.serve` gives one to its function.', 'net.connect("smtp.example.com", 587)?');
         }
+        if ($kind === 'net.Socket') {
+            throw new Problem($node->position, 'Only `net.bind` and `net.startDatagrams` make a `net.Socket`, and the function of a datagram gets one.', 'net.bind("0.0.0.0:0")?');
+        }
         if ($kind === 'program.Listener') {
-            throw new Problem($node->position, 'Only `http.listener` and `net.listener` make a `program.Listener`.', 'http.listener("127.0.0.1:8080", handle)');
+            throw new Problem($node->position, 'Only `http.listener`, `net.listener` and `net.datagramListener` make a `program.Listener`.', 'http.listener("127.0.0.1:8080", handle)');
         }
         if ($kind === 'http.Socket') {
             throw new Problem($node->position, 'Only `http.socket` makes an `http.Socket`, and gives it to its function.', 'http.socket(request, fn(socket) { ... })');

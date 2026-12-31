@@ -34,22 +34,6 @@ fn @talk_listener(address: string, work: fn(net.Connection), settings: net.Setti
     program.Listener { kind: 1, address, work: @value(@word(work)), settings: http.Settings { ready: settings.ready }, connections: settings.connections, seconds: settings.seconds }
 }
 
-// `[::1]:7000`, as in @served_address.
-fn @talk_address(text: int, to: int): bool {
-    let from = text + 16
-    let length = @load(text + 8)
-    let end = @find_byte(from, 93, length)
-    if end + 2 >= length || @load_byte(from + end + 1) != 58 || length - end > 7 { return false }
-    let port = @http_number(from + end + 2, length - end - 2)
-    let ip = @client_ip(@copied_text(from + 1, end - 1))
-    if port < 0 || port > 65535 || ip == 0 || @load(ip) != 10 { return false }
-    @store_byte(to, 10)
-    @store_byte(to + 2, port / 256)
-    @store_byte(to + 3, port % 256)
-    @copy(to + 8, ip + 8, 16)
-    true
-}
-
 // Taking
 
 // As many as it may have, unless it stops: then it takes those that are there already.

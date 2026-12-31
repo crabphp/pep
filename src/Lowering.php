@@ -107,11 +107,11 @@ final class Lowering
         'startsWith' => '@starts_with', 'endsWith' => '@ends_with', 'toInt' => '@to_int', 'toFloat' => '@to_float', 'isUtf8' => '@is_text',
         'indexOf' => '@index_of', 'lastIndexOf' => '@last_index_of', 'reversed' => '@reversed_text', 'trimLeft' => '@trim_left', 'trimRight' => '@trim_right',
         'fromBase64' => '@from_base64', 'fromHex' => '@from_hex', 'urlEncode' => '@url_encode', 'urlDecode' => '@url_decode', 'escapeHtml' => '@escape_html',
-        'padLeft' => '@padded', 'padRight' => '@padded', 'byteAt' => '@byte_at',
+        'padLeft' => '@padded', 'padRight' => '@padded', 'byteAt' => '@byte_at', 'bigEndianAt' => '@big_endian_at', 'xor' => '@xor_texts',
     ];
 
     /** Those that can be used wrongly, and have to say where. */
-    private const array NEED_PLACE = ['byteAt', 'repeat', 'padLeft', 'padRight', 'fromBytes'];
+    private const array NEED_PLACE = ['byteAt', 'bigEndianAt', 'xor', 'repeat', 'padLeft', 'padRight', 'fromBytes'];
 
     private Routine $routine;
 
@@ -1771,6 +1771,9 @@ final class Lowering
                 break;
             case 'int pow':
                 $this->add(new Ir\Call($result, '@int_pow', [...$values, $this->placeText($node->position)]));
+                break;
+            case 'int bigEndian':
+                $this->add(new Ir\Call($result, '@big_endian', [...$values, $this->placeText($node->position)]));
                 break;
             case 'isNan':
                 $this->add(new Ir\Compare($result, Comparison::NotEqual, $values[0], $values[0]));

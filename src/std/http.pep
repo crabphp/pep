@@ -83,7 +83,7 @@ fn http.makeHead(headers: map<string, string>): string {
 }
 
 // Who sent the request that is being answered. Outside of a server, as in a test, it is this machine with the port 0.
-fn http.client(): http.Client { // TALKS: if @talk_is_one() { @net_stop("`http.client` is about a request, and this is a connection of `net.serve`: `net.peer(connection)` says who that is.") } // TEST: if @get(29) != 0 && @load_shared(@get(29)) == 1 { return http.Client { address: @value(@copied_text(@get(29) + 24, @load(@get(29) + 16))), port: @load(@get(29) + 8) } } // ASYNC: if @get(21) == 1 { return http.Client {} }
+fn http.client(): http.Client { // RELAYS: if @relay_is_one() { @net_stop("`http.client` is about a request, and this is a datagram: its `address` and `port` say who has sent it.") } // TALKS: if @talk_is_one() { @net_stop("`http.client` is about a request, and this is a connection of `net.serve`: `net.peer(connection)` says who that is.") } // TEST: if @get(29) != 0 && @load_shared(@get(29)) == 1 { return http.Client { address: @value(@copied_text(@get(29) + 24, @load(@get(29) + 16))), port: @load(@get(29) + 8) } } // ASYNC: if @get(21) == 1 { return http.Client {} }
     let mut task = @get(46)
     if task == @get(45) { return http.Client {} } // ASYNC: if @async_is_in_request() { task = @async_request() }
     // When the client has left, its connection may be that of somebody else by now.
@@ -669,7 +669,7 @@ fn @http_work(listener: int, handle: int, settings: http.Settings, signals: int,
     @store(s, epoll)
     @set(40, epoll)
     @set(41, @load(s + 56))
-    @set(42, @map_memory(32768)) // STREAM: @set(42, @map_memory(262144))
+    @set(42, @map_memory(32768)) // TALKS: @set(42, @map_memory(262144)) // STREAM: @set(42, @map_memory(262144))
     // STREAM: if settings.ended != none { @store(s + 2328, @word(settings)) } // ENDED: @store(s + 2336, @map_memory(524288))
     if settings.problem != none {
         @store(s + 400, @word(settings))
@@ -775,7 +775,7 @@ fn @http_tick(s: int) {
         let task = @load(@get(42) + i * 8)
         if @load(task + 88) == 2 && @load(task + 96) < now { @http_resume(s, task, 0) }
     }
-    @http_rest(s, now)
+    @http_rest(s, now) // RELAYS: @relays_tick(s, now)
     if @load(s + 96) == 0 { @http_accepting(s, 1) }
 }
 
@@ -947,7 +947,7 @@ fn @http_stop(s: int) {
         @store(s + 496, @http_microseconds(s) + @load(s + 504) * 1000000)
         // A server beside a program has only clients on this machine, whose packets are never on their way.
         @store(s + 488, @http_microseconds(s) + if boss == 0 { 0 } else { 200000 })
-        if signal == 10 { @http_leave(s) } else { @http_drop_new(s) } // SERVED: @served_stop(s, signal)
+        if signal == 10 { @http_leave(s) } else { @http_drop_new(s) } // SERVED: @served_stop(s, signal) // RELAYS: @relays_stop()
     }
 }
 
@@ -1027,7 +1027,7 @@ fn @http_dismiss(s: int, c: int, socket: int, isNow: bool) {
     @store(c + 48, @load(s + 72) + 1)
 }
 fn @http_ready(s: int, socket: int, events: int) {
-    let c = @http_connection(s, socket)
+    let c = @http_connection(s, socket) // DATAGRAMS: if @load(c) == 4 { // DATAGRAMS: @datagram_ready(s, @load(c + 8), events) // DATAGRAMS: return } 
     // It may have been closed a moment ago, for another event.
     if @load(c) == 0 { return } // SOCKETS: if @load(c + 64) != 0 && @socket_ready(s, c, socket, events) { return }
     // Also while a task works: the answers before its own need not wait for it.
@@ -1220,7 +1220,7 @@ fn @http_resume(s: int, task: int, reason: int) {
     if @load(task + 88) != 2 { return } // SERVED: if @served_elsewhere(s, task, reason) { return }
     @store(task + 104, reason)
     @store(s + 376, 0) // ASYNC: if @async_goes_on(task) { return }
-    if @task_go(task) == 2 { return } // TALKS: if @load(s + 2480) == 1 { // TALKS: @http_give(s, task) // TALKS: return } 
+    if @task_go(task) == 2 { return } // RELAYS: if @load(task + 1136) != 0 { // RELAYS: @relay_over(s, task) // RELAYS: return } // TALKS: if @load(s + 2480) == 1 { // TALKS: @http_give(s, task) // TALKS: return } 
     let socket = @load(task + 136)
     let stays = @load(task + 144)
     @http_give(s, task)
@@ -1244,7 +1244,7 @@ fn @http_resume(s: int, task: int, reason: int) {
 }
 
 // The task is over. It would keep up to 4 MB for the next one, and with large bodies every task would soon do so.
-fn @http_give(s: int, task: int) { // NET: @nets_over(task) // OPEN: @opens_over(task) // BODIES: if @load(task + 440) != 0 { // BODIES: @bodies_drop(s, @load(task + 440)) // BODIES: @store(task + 440, 0) // BODIES: }
+fn @http_give(s: int, task: int) { // NET: @nets_over(task) // DATAGRAMS: @datagrams_over(task) // OPEN: @opens_over(task) // BODIES: if @load(task + 440) != 0 { // BODIES: @bodies_drop(s, @load(task + 440)) // BODIES: @store(task + 440, 0) // BODIES: }
     // FILES: @files_over(s, task)
     if @load(task + 200) > 1048576 {
         @forget(@load(task + 48), 16777216)

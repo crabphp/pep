@@ -187,15 +187,7 @@ fn net.finish(connection: net.Connection) {
 fn net.peer(connection: net.Connection): net.Peer {
     let n = @net_find(connection.id)
     if n == 0 { @net_closed() }
-    let from = n + 160
-    let port = @load_byte(from + 2) * 256 + @load_byte(from + 3)
-    // ::ffff:1.2.3.4 is how a socket for both kinds shows one with four numbers.
-    let isMapped = @load_byte(from) == 10 && @load(from + 8) == 0 && @load_byte(from + 16) + @load_byte(from + 17) == 0 && @load_byte(from + 18) == 255 && @load_byte(from + 19) == 255
-    if @load_byte(from) != 10 || isMapped {
-        let at = from + if isMapped { 20 } else { 4 }
-        return net.Peer { address: "{@load_byte(at)}.{@load_byte(at + 1)}.{@load_byte(at + 2)}.{@load_byte(at + 3)}", port }
-    }
-    net.Peer { address: @net_shown_long(from + 8), port }
+    @net_who(n + 160)
 }
 
 // Nothing happens when it is closed already.
@@ -221,6 +213,33 @@ fn @net_shown(host: string): string { @value(@client_shown(@word(host))) }
 
 // What went wrong, in the words for who is at the other end.
 fn @net_said(n: int, text: string): string { if @load(n + 152) == 0 { text } else { text.replace("The server", "The client").replace("the server", "the client") } }
+
+// `[::1]:7000` as Linux wants it, in 28 bytes that are 0. False when it is none.
+fn @net_long_address(text: int, to: int): bool {
+    let from = text + 16
+    let length = @load(text + 8)
+    let end = @find_byte(from, 93, length)
+    if end + 2 >= length || @load_byte(from + end + 1) != 58 || length - end > 7 { return false }
+    let port = @http_number(from + end + 2, length - end - 2)
+    let ip = @client_ip(@copied_text(from + 1, end - 1))
+    if port < 0 || port > 65535 || ip == 0 || @load(ip) != 10 { return false }
+    @store_byte(to, 10)
+    @store_byte(to + 2, port / 256)
+    @store_byte(to + 3, port % 256)
+    @copy(to + 8, ip + 8, 16)
+    true
+}
+
+// Who that is, in 28 bytes as Linux writes them. ::ffff:1.2.3.4 is how a socket for both kinds shows one with four numbers.
+fn @net_who(from: int): net.Peer {
+    let port = @load_byte(from + 2) * 256 + @load_byte(from + 3)
+    let isMapped = @load_byte(from) == 10 && @load(from + 8) == 0 && @load_byte(from + 16) + @load_byte(from + 17) == 0 && @load_byte(from + 18) == 255 && @load_byte(from + 19) == 255
+    if @load_byte(from) != 10 || isMapped {
+        let at = from + if isMapped { 20 } else { 4 }
+        return net.Peer { address: "{@load_byte(at)}.{@load_byte(at + 1)}.{@load_byte(at + 2)}.{@load_byte(at + 3)}", port }
+    }
+    net.Peer { address: @net_shown_long(from + 8), port }
+}
 
 // An address of 16 bytes as RFC 5952 has it: small letters, no 0 in front, and `::` for the first of the longest rows of two or more parts that are 0.
 fn @net_shown_long(from: int): string {
