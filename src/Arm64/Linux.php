@@ -22,11 +22,19 @@ final class Linux
         319 => 279, 424 => 424, 434 => 434, 436 => 436, 437 => 437,
     ];
 
+    /** Only in the table of a program that names them, so that all others stay as they are: sendmsg and recvmsg. */
+    private const array MESSAGES = [46 => 211, 47 => 212];
+
     private const array ADAPTED = [2, 4, 5, 6, 7, 9, 21, 22, 28, 33, 37, 57, 82, 83, 84, 87, 89, 90, 232, 233, 257];
 
     public static function known(int $number): bool
     {
-        return isset(self::DIRECT[$number]) || in_array($number, self::ADAPTED, true);
+        return isset(self::DIRECT[$number]) || self::isMessage($number) || in_array($number, self::ADAPTED, true);
+    }
+
+    public static function isMessage(int $number): bool
+    {
+        return isset(self::MESSAGES[$number]);
     }
 
     /** Translate x86 open flags to their AArch64 values. */
@@ -161,7 +169,7 @@ final class Linux
         $a->label('ordinary');
     }
 
-    public static function write(Assembler $a, ?string $emulator): void
+    public static function write(Assembler $a, ?string $emulator, bool $hasMessages): void
     {
         $a->label('@syscall');
         $a->mov(8, 0);
@@ -172,7 +180,7 @@ final class Linux
             self::testExec($a, $emulator);
         }
         $table = array_fill(0, 438, 0);
-        foreach (self::DIRECT as $from => $to) {
+        foreach (self::DIRECT + ($hasMessages ? self::MESSAGES : []) as $from => $to) {
             $table[$from] = $to;
         }
         $a->test(8, count($table));

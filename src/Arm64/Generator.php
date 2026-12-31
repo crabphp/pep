@@ -305,6 +305,9 @@ final class Generator
                 if ($number !== null && isset($this->constants[$number]) && !Linux::known($this->constants[$number])) {
                     throw new \LogicException("Linux call {$this->constants[$number]} has no ARM64 translation in {$this->routine->name}.");
                 }
+                if ($number !== null && Linux::isMessage($this->constants[$number] ?? -1)) {
+                    $this->used['messages'] = true;
+                }
             }
             foreach ($s->arguments as $i => $id) {
                 if ($s instanceof Ir\Call && (Runtime::WITH_OFFSET[$s->function] ?? null) === $i) {

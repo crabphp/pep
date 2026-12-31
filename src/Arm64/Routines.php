@@ -122,7 +122,7 @@ final class Routines
             $a->syscall(139);
         }
         if (isset($used['@syscall'])) {
-            Linux::write($a, $used['emulator'] ?? null);
+            Linux::write($a, $used['emulator'] ?? null, isset($used['messages']));
         }
         if (isset($used['@divide'])) {
             // Unsigned (x0:x1) / x2 with x0 < x2. Shift the dividend out

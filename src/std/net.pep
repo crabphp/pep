@@ -294,6 +294,35 @@ fn @net_reason(kind: int): net.Reason {
     }
 }
 
+// Whether less than three quarters of the files that this process may have are open. The rest is for requests, the database and what the functions open. Linux always gives the lowest number
+// that is free, so one more file tells.
+fn @net_has_files(most: int): bool {
+    // dup
+    let next = @call(32, @get(40), 0, 0)
+    if next < 0 { return false }
+    @call(3, next, 0, 0)
+    next < most
+}
+
+// How many of them connections and sockets for datagrams may take, out of /proc/self/limits, or of the usual 1024.
+fn @net_files(): int {
+    let mark = @get(0)
+    let text = @scratch(4112)
+    let length = @read_into(@word("/proc/self/limits"), text + 16, 4096)
+    @store(text, 0)
+    @store(text + 8, if length < 0 { 0 } else { length })
+    let name = "Max open files"
+    let mut at = @find(text, @word(name), 0) + name.len
+    let mut files = 0
+    while at < length && @load_byte(text + 16 + at) == 32 { at += 1 }
+    while at < length && @load_byte(text + 16 + at) >= 48 && @load_byte(text + 16 + at) <= 57 {
+        files = (files * 10 + @load_byte(text + 16 + at) - 48).min(65536)
+        at += 1
+    }
+    @set(0, mark)
+    (if files == 0 { 1024 } else { files }) * 3 / 4
+}
+
 // Whose they are
 
 fn @net_root(): int {

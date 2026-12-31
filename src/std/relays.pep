@@ -31,15 +31,20 @@ fn @relay_listener(address: string, work: fn(net.Socket, net.Datagram), settings
 }
 
 // Opens a socket for this worker, whose datagrams go to `work`, and goes on. It outlives whoever has opened it. With a `name`, net.named finds it, and with `seconds` it is closed after that time, unless net.keepFor says another one.
-fn net.startDatagrams(address: string, work: fn(net.Socket, net.Datagram), name: string = "", seconds: int = 0): net.Socket fails net.Failed {
+// It fails when the worker has `most` of them already, or three quarters of its files are open: whoever sends a datagram can make a program open one, and the rest is for all others.
+fn net.startDatagrams(address: string, work: fn(net.Socket, net.Datagram), name: string = "", seconds: int = 0, most: int = 1000): net.Socket fails net.Failed {
     if @get(41) == 0 || @get(46) == @get(45) { @net_stop("`net.startDatagrams` works in a server, where the worker takes the datagrams. A script opens a socket with `net.bind`, and gets them with `net.receive`.") }
     // ASYNC: if @get(21) == 1 { @net_stop("`net.startDatagrams` works in a server, where the worker takes the datagrams. A script opens a socket with `net.bind`, and gets them with `net.receive`.") }
     if seconds != 0 { @relay_time(seconds, "net.startDatagrams") }
+    if most < 1 || most > 30000 { @net_stop("The `most` of `net.startDatagrams` can be 1 to 30000 for each worker. This was {most}.") }
     if name.len > 200 { @net_stop("The name of a socket can have 200 bytes. This one has {name.len}.") }
     let state = @datagrams()
     if @load(state + 32) == 0 { @store(state + 32, @map_memory(131072)) }
     if name != "" && @relay_named(name) != 0 { @net_stop("There is a socket with the name `{name}` in this worker already. Ask `net.named` first.") }
     if @load(state + 48) == 1 { fail net.Failed { reason: net.Reason.Connection, problem: "The server stops." } }
+    if @load(state + 88) >= most { fail net.Failed { reason: net.Reason.Connection, problem: "This worker has {@load(state + 88)} sockets from `net.startDatagrams` already." } }
+    if @load(state + 80) == 0 { @store(state + 80, @net_files()) }
+    if !@net_has_files(@load(state + 80)) { fail net.Failed { reason: net.Reason.Connection, problem: "Three quarters of the files of this worker are open, and the rest is not for sockets like this one." } }
     let place = @scratch(32)
     if !@datagram_address(@word(address), place) { fail net.Failed { reason: net.Reason.Call, problem: "`{@net_shown(address)}` is no address to bind to. Write it like 127.0.0.1:3478 or [::1]:3478, or with the port 0 for a free one." } }
     let file = @datagram_open(place, false)
@@ -47,6 +52,7 @@ fn net.startDatagrams(address: string, work: fn(net.Socket, net.Datagram), name:
     let u = @datagram_new(file, 0)
     @store(u, @load(state + 24))
     @store(state + 24, u)
+    @store(state + 88, @load(state + 88) + 1)
     @relay_memory()
     @store(u + 88, @keep_function(@word(work)))
     @relay_memory_back()
@@ -114,6 +120,7 @@ fn @relay_named(name: string): int {
 
 // It is closed: out of the row of the worker and the names.
 fn @relay_leave(u: int) {
+    @store(@datagrams() + 88, @load(@datagrams() + 88) - 1)
     let mut place = @datagrams() + 24
     while @load(place) != 0 && @load(place) != u { place = @load(place) }
     if @load(place) == u { @store(place, @load(u)) }
@@ -197,7 +204,7 @@ fn @relay_ready(s: int, u: int) {
         @store(task + 1136, u)
         if @task_begin(task, @code(@relay_answer), u) != 2 { @relay_over(s, task) }
         // Its function may have closed the socket.
-        if @load(@load(state) + id % 65536 * 8) != u { return }
+        if @load(@load(state) + id % 65536 * 8) != u || @load(u + 8) != id { return }
     }
     // There may be more, after others had their turn.
     @relay_again(u)
@@ -212,6 +219,8 @@ fn @relay_answer(u: int) {
     // STOPPING: @store(task + 368, 0)
     // MISTAKE: @store(task + 416, 0)
     // CAUSE: @store(task + 160, 0)
+    // SINCE: @call(228, 1, task + 1024, 0)
+    // SINCE: @store(task + 240, @load(task + 1024) * 1000000 + @load(task + 1032) / 1000)
     let isRight = @guarded(@code(@relay_work), u) == 1
     @set(60, 0)
     @task_settle() // ASYNC: @async_settle(isRight) // HOLDS PROCESSES: @processes_over(task)
@@ -220,7 +229,10 @@ fn @relay_answer(u: int) {
 
 fn @relay_work(u: int): int {
     let state = @datagrams()
-    let datagram = @datagram_made(@load(state + 8), @load(state + 56))
+    let about = @scratch(64)
+    @datagram_about(u, @load(state + 8), about)
+    @store(@get(46) + 1152, about)
+    let datagram = @datagram_made(u, @load(state + 8), @load(state + 56))
     let request = http.Request { method: "", path: "" }
     @store(@get(46) + 232, @word(request))
     let work: fn(net.Socket, net.Datagram) = @value(@load(u + 88))
@@ -243,7 +255,7 @@ fn @relay_over(s: int, task: int) {
 }
 
 // Whether what runs is the function of a datagram, or a piece of its work.
-fn @relay_is_one(): bool { @get(46) != @get(45) && @load(@net_root() + 1136) != 0 }
+fn @relay_is_one(): bool { @net_root() != PROGRAM && @load(@net_root() + 1136) != 0 }
 
 // Listeners: see served.pep
 

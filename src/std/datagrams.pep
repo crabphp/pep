@@ -5,12 +5,12 @@
 //
 // Of the script's own task, 1136 is where the state of this process is, or 0: 0 a table with the `u` of each file by its number, 8 the place to read into, with 64 bytes for who has sent it behind its 65536, 16
 // how many sockets there ever were, and for relays.pep 24 the first one that belongs to the worker, 32 the table of their names, 40 the second in which it was last looked for those whose time is over, and
-// 48 whether they are closed for good, and 56 how long the datagram in that place is for the function that starts now, 64 and 72 what @relay_memory puts back. A task has at 1144 the first of the sockets that belong to it, and at 1136 the socket whose datagram it works on, or 0.
+// 48 whether they are closed for good, and 56 how long the datagram in that place is for the function that starts now, 64 and 72 what @relay_memory puts back, 80 how many files may be open when net.startDatagrams opens one more, or 0, and 88 how many of its sockets there are. A task has at 1144 the first of the sockets that belong to it, and at 1136 the socket whose datagram it works on, or 0, and at 1152 then who has sent that: see @datagram_about.
 //
 // Of `u`: 0 the next one of the same owner, 8 its number, 16 the request or script it belongs to, or 0 for the worker, 24 its file, 32 the kind of its address, 2 or 10, 40 the async.attempt that opened it, or 0, 48 the
 // task that waits in net.receive, or 0, 56 the first one that waits for room to send, 64 how many datagrams since others had a turn, 72 whether it was told that the server stops, 80 whether it is closed. For
 // relays.pep: 88 its function, or 0, 96 how many of these may run, 104 how many do, 112 whether it waits until one of them is over, 120 the second in which its time is over, or 0, 128 the next one with
-// the same place in the table of the names, 136 whether it is one of a listener. From 1024 on is an address for Linux, and at 2048 its name.
+// the same place in the table of the names, 136 whether it is one of a listener, 144 whether it takes what is sent to any address of this machine. At 1088 is who has sent the last datagram that net.receive gave. From 1024 on is an address for Linux, and at 2048 its name.
 //
 // In the table of the files it is a 4, with `u` at 8. Linux says once for all that has come that there is something. A task that waits for room to send has the next one at 456, as in streams.pep:
 // it never waits in both.
@@ -20,8 +20,8 @@
 // `id` means something only here, and the checker lets nobody else make one.
 struct net.Socket { id: int }
 
-// What has come, and from whom. `bytes` are any bytes, and can be none.
-struct net.Datagram { address: string, port: int, bytes: string }
+// What has come, and from whom. `bytes` are any bytes, and can be none. `to` is the address of this machine that it was sent to.
+struct net.Datagram { address: string, port: int, bytes: string, to: string = "" }
 
 // Opens a socket for datagrams at an address of this machine, such as `0.0.0.0:0`, where Linux takes a free port. It belongs to the request or the script, as what net.connect opens.
 fn net.bind(address: string): net.Socket fails net.Failed {
@@ -53,12 +53,16 @@ fn net.receive(socket: net.Socket, seconds: int = 30): net.Datagram? fails net.F
         // One that always has something, or asks again and again, lets the others go first.
         @datagram_pause(0)
         if @datagram_of(socket.id) != u { fail net.Failed { reason: net.Reason.Connection, problem: "This socket is closed." } }
+        if @load(u + 48) != 0 { @net_stop("Another piece of work waits in `net.receive` for this socket already. Only one can.") }
     }
     let end = @client_clock() + seconds * 1000
     let room = @load(@datagrams() + 8)
     while true {
         let size = @datagram_read(u, room)
-        if size >= 0 { return @datagram_made(room, size) }
+        if size >= 0 {
+            @datagram_about(u, room, u + 1088)
+            return @datagram_made(u, room, size)
+        }
         if size != -11 { fail net.Failed { reason: net.Reason.Connection, problem: "Linux gives nothing from this socket, with error {-size}." } }
         // STOPPING: if @get(23) != 0 && @load(u + 72) == 0 {
         // STOPPING: @store(u + 72, 1)
@@ -71,16 +75,20 @@ fn net.receive(socket: net.Socket, seconds: int = 30): net.Datagram? fails net.F
     }
 }
 
-// Sends one datagram. That it is sent does not say that it arrives, and nobody is told when it does not.
-fn net.sendTo(socket: net.Socket, address: string, port: int, bytes: string) fails net.Failed {
+// Sends one datagram. That it is sent does not say that it arrives, and nobody is told when it does not. On a machine with several addresses `from` says which one it leaves from, for a socket at 0.0.0.0 or
+// [::]. Without it an answer to the datagram that the function works on, or to the last one that net.receive gave, leaves from where that came to, and Linux chooses for all others.
+fn net.sendTo(socket: net.Socket, address: string, port: int, bytes: string, from: string = "") fails net.Failed {
     let mut u = @datagram_of(socket.id)
     let mut end = 0
     let kept = @scratch(32)
     let mut size = 0
+    let mut letter = 0
     while u != 0 {
         if size == 0 {
             size = @datagram_to(@word(address), port, @load(u + 32), kept)
             if size < 0 { fail net.Failed { reason: net.Reason.Call, problem: @datagram_no_address(address, port, size) } }
+            letter = @datagram_letter(u, kept, @word(from), @word(bytes))
+            if letter < 0 { fail net.Failed { reason: net.Reason.Call, problem: "`{@net_shown(from)}` is no address to send from through this socket." } }
             @store(u + 64, @load(u + 64) + 1)
             if @load(u + 64) > 256 {
                 @store(u + 64, 0)
@@ -89,11 +97,12 @@ fn net.sendTo(socket: net.Socket, address: string, port: int, bytes: string) fai
                 continue
             }
         }
-        // sendto, without waiting and without a signal.
-        let sent = @syscall(44, @load(u + 24), @word(bytes) + 16, bytes.len, 16448, kept, size)
+        // sendto or sendmsg, without waiting and without a signal.
+        let sent = if letter == 0 { @syscall(44, @load(u + 24), @word(bytes) + 16, bytes.len, 16448, kept, size) } else { @syscall(46, @load(u + 24), letter, 16448, 0, 0, 0) }
         if sent >= 0 { return }
         if sent == -4 { continue }
         if sent == -90 { fail net.Failed { reason: net.Reason.Size, problem: "A datagram can have 65507 bytes, and this one has {bytes.len}." } }
+        if letter != 0 && (sent == -22 || sent == -99 || sent == -101) { fail net.Failed { reason: net.Reason.Connection, problem: if from == "" { "There is no way back to {address} from the address that it has sent to." } else { "There is no way to {address} from {from}, which has to be an address of this machine." } } }
         // Linux has no room in the socket, or none at all just now.
         if sent != -11 && sent != -105 { fail net.Failed { reason: net.Reason.Connection, problem: @datagram_no_way(address, sent) } }
         if end == 0 { end = @client_clock() + 30000 }
@@ -228,8 +237,13 @@ fn @datagram_open(address: int, isShared: bool): int {
         @call(3, file, 0, 0)
         return bound
     }
+    // IP_PKTINFO or IPV6_RECVPKTINFO: Linux says of each datagram where it was sent to.
+    if @datagram_is_wide(address) { if @load_byte(address) == 2 { @syscall(54, file, 0, 8, memory, 4, 0) } else { @syscall(54, file, 41, 49, memory, 4, 0) } }
     file
 }
+
+// Whether this is 0.0.0.0 or [::].
+fn @datagram_is_wide(address: int): bool { if @load_byte(address) == 2 { @load_byte(address + 4) + @load_byte(address + 5) + @load_byte(address + 6) + @load_byte(address + 7) == 0 } else { @load(address + 8) == 0 && @load(address + 16) == 0 } }
 
 // The state of this process.
 fn @datagrams(): int {
@@ -253,6 +267,7 @@ fn @datagram_new(file: int, owner: int): int {
     // getsockname
     @call(51, file, u + 1024, u + 1056)
     @store(u + 32, @load_byte(u + 1024))
+    @store(u + 144, if @datagram_is_wide(u + 1024) { 1 } else { 0 })
     @store(@load(state) + file * 8, u)
     @datagram_watch(u)
     u
@@ -383,11 +398,11 @@ fn @datagram_wait(u: int, end: int, writing: int) {
     @store(u + 48, task)
     // STOPPING: @store(task + 376, 1)
     // ASYNC: @limit_arm(@limit_first(end))
-    // One that was closed meanwhile is not there any more.
+    // One that was closed meanwhile is not there any more, and another one may have its file and its memory.
     let id = @load(u + 8)
     @task_wait(seconds)
     // STOPPING: @store(task + 376, 0)
-    if @load(@load(@datagrams()) + id % 65536 * 8) == u { @store(u + 48, 0) }
+    if @datagram_of(id) == u && @load(u + 48) == task { @store(u + 48, 0) }
 }
 
 // All who wait for room to send go on.
@@ -410,22 +425,113 @@ fn @datagram_ready(s: int, u: int, events: int) {
     if @load(u + 48) != 0 && @and(events, 1) != 0 {
         let task = @load(u + 48)
         @store(u + 48, 0)
+        // Or the stop would go on with it as well, in the same round.
+        // STOPPING: @store(task + 376, 0)
         @task_ready(task)
     } // RELAYS: if @load(u + 88) != 0 { @relay_ready(s, u) }
 }
 
-// Reads the next datagram into the room, with who has sent it behind it. How long it is, or what Linux says, below 0. There is always room for the largest that there can be.
+// Reads the next datagram into the room, with who has sent it at 65536 behind it, and at 65920 the address of this machine that it was sent to, with a 1 before that when it is known. How long it is, or what
+// Linux says, below 0. There is always room for the largest that there can be.
 fn @datagram_read(u: int, room: int): int {
+    @store(room + 65920, 0)
     while true {
-        @store(room + 65600, 28)
-        // recvfrom, without waiting.
-        let size = @syscall(45, @load(u + 24), room, 65536, 64, room + 65536, room + 65600)
+        let mut size = 0
+        if @load(u + 144) == 0 {
+            @store(room + 65600, 28)
+            // recvfrom, without waiting.
+            size = @syscall(45, @load(u + 24), room, 65536, 64, room + 65536, room + 65600)
+        } else {
+            // A message for Linux: the address and its size, one piece of memory, and room for what Linux says besides it. The same on x86-64 and ARM64.
+            let message = room + 65664
+            @store(message, room + 65536)
+            @store(message + 8, 28)
+            @store(message + 16, room + 65728)
+            @store(message + 24, 1)
+            @store(message + 32, room + 65792)
+            @store(message + 40, 64)
+            @store(message + 48, 0)
+            @store(room + 65728, room)
+            @store(room + 65736, 65536)
+            // recvmsg
+            size = @syscall(47, @load(u + 24), message, 64, 0, 0, 0)
+            if size >= 0 && @load(message + 40) >= 28 { @datagram_told(room) }
+        }
         // Interrupted, or somebody has said that an earlier one did not arrive: that is no reason to stop.
         if size != -4 && size != -111 && size != -113 && size != -101 { return size }
     }
 }
 
-fn @datagram_made(room: int, size: int): net.Datagram {
-    let from = @net_who(room + 65536)
-    net.Datagram { address: from.address, port: from.port, bytes: @value(@copied_text(room, size)) }
+// What Linux says besides: its length, then in four bytes each the protocol and what it is. For IPv4 the number of the network card, the address to answer from and the one in the datagram, for IPv6 only the last.
+fn @datagram_told(room: int) {
+    let said = room + 65792
+    let kind = @load(said + 8)
+    if kind == 34359738368 {
+        @copy(room + 65928, said + 20, 4)
+        // 0.0.0.0 is none.
+        if @load_byte(said + 20) != 0 { @store(room + 65920, 1) }
+    }
+    if kind == 214748364841 {
+        @copy(room + 65928, said + 16, 16)
+        // Nobody can answer from an address of many.
+        if @load_byte(said + 16) != 255 { @store(room + 65920, 1) }
+    }
+}
+
+// Puts away, in 64 bytes, who has sent the datagram in the room, and from 32 on what is at 65920 there.
+fn @datagram_about(u: int, room: int, to: int) {
+    @copy(to, room + 65536, 32)
+    @copy(to + 32, room + 65920, 24)
+}
+
+// The message for sendmsg when this has to leave from a certain address, 0 when Linux can choose, and -1 when `from` is no address for this socket.
+fn @datagram_letter(u: int, kept: int, from: int, bytes: int): int {
+    let isFour = @load(u + 32) == 2
+    let mut address = 0
+    if @load(from + 8) != 0 {
+        let own = @scratch(32)
+        if @datagram_to(from, 1, @load(u + 32), own) < 0 { return -1 }
+        address = own + if isFour { 4 } else { 8 }
+    } else if @load(u + 144) == 1 {
+        let root = @net_root()
+        let about = if root != PROGRAM && @load(root + 1136) == u { @load(root + 1152) } else { u + 1088 }
+        let isSame = @load_byte(about) == @load_byte(kept) && @equal(about + 2, kept + 2, 2) == 1 && if isFour { @equal(about + 4, kept + 4, 4) == 1 } else { @equal(about + 8, kept + 8, 16) == 1 }
+        if !isSame { return 0 }
+        // An address that is only right in one network comes with the number of that.
+        if !isFour { @copy(kept + 24, about + 24, 4) }
+        if @load(about + 32) != 1 { return 0 }
+        address = about + 40
+    }
+    if address == 0 { return 0 }
+    let message = @scratch(128)
+    @fill(message, 0, 128)
+    @store(message, kept)
+    @store(message + 8, if isFour { 16 } else { 28 })
+    @store(message + 16, message + 56)
+    @store(message + 24, 1)
+    @store(message + 32, message + 80)
+    @store(message + 40, if isFour { 32 } else { 40 })
+    @store(message + 56, bytes + 16)
+    @store(message + 64, @load(bytes + 8))
+    // As @datagram_told reads it.
+    @store(message + 80, if isFour { 28 } else { 36 })
+    @store(message + 88, if isFour { 34359738368 } else { 214748364841 })
+    @copy(message + 96 + if isFour { 4 } else { 0 }, address, if isFour { 4 } else { 16 })
+    message
+}
+
+fn @datagram_made(u: int, room: int, size: int): net.Datagram {
+    let who = @net_who(room + 65536)
+    net.Datagram { address: who.address, port: who.port, bytes: @value(@copied_text(room, size)), to: @datagram_own(u, room) }
+}
+
+// The address of this machine that it was sent to, or "" when nobody knows.
+fn @datagram_own(u: int, room: int): string {
+    if @load(u + 144) == 0 { return @net_who(u + 1024).address }
+    if @load(room + 65920) != 1 { return "" }
+    let place = room + 65984
+    @fill(place, 0, 32)
+    @store_byte(place, @load(u + 32))
+    @copy(place + if @load(u + 32) == 2 { 4 } else { 8 }, room + 65928, if @load(u + 32) == 2 { 4 } else { 16 })
+    @net_who(place).address
 }

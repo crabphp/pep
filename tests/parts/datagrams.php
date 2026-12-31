@@ -12,7 +12,7 @@ require __DIR__ . '/../support.php';
 require __DIR__ . '/../ports.php';
 
 /** Builds a server and starts it. */
-$start = static function (string $source, int $checking = 0, string $processors = '') use ($directory): array {
+$start = static function (string $source, int $checking = 0, string $processors = '', int $files = 0) use ($directory): array {
     static $number = 0;
     $file = "{$directory}/server-" . ++$number;
     $program = (new Compiler($source, 'datagrams.pep'))->with($checking, false)->compile();
@@ -22,7 +22,8 @@ $start = static function (string $source, int $checking = 0, string $processors 
     }
     file_put_contents($file, $program);
     chmod($file, 0o700);
-    $command = [...$processors === '' ? [] : ['taskset', '-c', $processors], ...Target::command($file, [])];
+    // Only ever fewer files than this test may have.
+    $command = [...$files === 0 ? [] : ['sh', '-c', "ulimit -n {$files}; exec \"\$@\"", 'sh'], ...$processors === '' ? [] : ['taskset', '-c', $processors], ...Target::command($file, [])];
     $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['file', "{$file}.log", 'a'], 2 => ['file', "{$file}.log", 'a']], $pipes);
     register_shutdown_function(static fn(): bool => is_resource($process) && proc_get_status($process)['running'] && proc_terminate($process, SIGKILL));
 
@@ -520,6 +521,190 @@ $opened = file_get_contents("http://127.0.0.1:{$port}/");
 same('http.serve: a request opens one', ['from the page', $opened], [$ask($client((int) $opened), 'x'), file_get_contents("http://127.0.0.1:{$port}/")]);
 proc_terminate($process, SIGTERM);
 same('http.serve: it stops', true, $until(static fn(): bool => !proc_get_status($process)['running']));
+
+// The server stops in the same round of the loop in which a datagram comes for one who waits: that one goes on once, and all others too.
+
+$port = $freePort();
+[$process, , $pid, $log] = $start(<<<PEP
+    net.serveDatagrams("127.0.0.1:{$port}", fn(socket, datagram) {
+        let say = fn(text: string) { net.sendTo(socket, datagram.address, datagram.port, text) catch { _ -> {} } }
+        if datagram.bytes == "other" {
+            time.sleep(0.2)
+            time.sleep(0.2)
+            say("other is done")
+            return
+        }
+        let own = net.bind("127.0.0.1:0") catch { _ -> return }
+        say("{net.local(own).port} {program.processId()}")
+        let _ = net.receive(own, 20) catch { _ -> none }
+        // Lets the others go first, which put it into the list of those that are ready once more.
+        let _ = net.receive(own, 0) catch { _ -> none }
+        let _ = net.receive(own, 2) catch { _ -> none }
+        let _ = net.receive(own, 2) catch { _ -> none }
+        print("stopping {program.stopping()}")
+    })?
+    PEP, 0, processors());
+$until(static fn(): bool => str_contains($log(), 'Listening'));
+[$one, $two] = [$client($port), $client($port)];
+[$own, $worker] = explode(' ', (string) $ask($one, 'go'));
+fwrite($two, 'other');
+usleep(20_000);
+posix_kill((int) $worker, SIGSTOP);
+$three = $client((int) $own);
+fwrite($three, 'x');
+posix_kill($pid, SIGTERM);
+usleep(100_000);
+$used = static fn(): int => array_sum(array_slice(explode(' ', (string) strrchr((string) @file_get_contents("/proc/{$worker}/stat"), ')')), 12, 2));
+$before = $used();
+$began = microtime(true);
+posix_kill((int) $worker, SIGCONT);
+same('stop in the same round: another one is done', ['other is done', true], [$next($two), microtime(true) - $began < 1]);
+usleep(500_000);
+same('stop in the same round: the worker rests', true, $used() - $before < 20 ?: $used() - $before);
+same('stop in the same round: it ends', [true, 1], [$until(static fn(): bool => !proc_get_status($process)['running'], 12), substr_count($log(), 'stopping true')]);
+
+// Whoever sends datagrams cannot take all files of the worker, nor more sockets than the program wants.
+
+// A program that PHP starts has all sockets that this test has open.
+unset($many, $one, $two, $three, $peer, $long, $socket, $tcp);
+[$port, $web] = [$freePort(), free_port()];
+[$process, , $pid, $log] = $start(<<<PEP
+    program.serve([
+        net.datagramListener("127.0.0.1:{$port}", fn(socket, datagram) {
+            let few = datagram.bytes.startsWith("few")
+            let opened = fn(): string fails net.Failed { "port {net.local(net.startDatagrams("127.0.0.1:0", fn(_, _) { }, datagram.bytes, 60, if few { 5 } else { 30000 })?).port}" }
+            net.sendTo(socket, datagram.address, datagram.port, if datagram.bytes == "close" {
+                for i in 0..5 { if let one = net.named("few {i}") { net.closeSocket(one) } }
+                "closed"
+            } else { opened() catch { net.Failed { reason, problem } -> "{reason}: {problem}" } }) catch { _ -> {} }
+        }),
+        http.listener("127.0.0.1:{$web}", fn(_) { http.text("web") }),
+    ])?
+    PEP, 0, processors(), 60);
+$until(static fn(): bool => substr_count($log(), 'Listening') === 2);
+$one = $client($port);
+$answers = [];
+for ($i = 0; $i < 7; $i++) {
+    $answers[] = strtok((string) $ask($one, "few {$i}"), '0123456789');
+}
+same('sockets: not more than the program wants', [...array_fill(0, 5, 'port '), ...array_fill(0, 2, 'Connection: This worker has ')], $answers);
+same('sockets: closed ones do not count', ['closed', 'port '], [$ask($one, 'close'), strtok((string) $ask($one, 'few again'), '0123456789')]);
+$opened = 0;
+for ($i = 0; $i < 100 && str_starts_with($answer = (string) $ask($one, "n{$i}"), 'port'); $i++) {
+    $opened++;
+}
+[$worker] = $children($pid);
+same('sockets: a quarter of the files is left', ['Connection: Three quarters of the files of this worker are open, and the rest is not for sockets like this one.', 45, true], [$answer, count(scandir("/proc/{$worker}/fd")) - 2, $opened > 20]);
+same('sockets: a request is still answered', 'web', @file_get_contents("http://127.0.0.1:{$web}/"));
+proc_terminate($process, SIGTERM);
+
+// A socket in the place of one that was closed while somebody waited for it.
+
+$source = <<<'PEP'
+    let sender = net.bind("127.0.0.1:0")?
+    let old = net.bind("127.0.0.1:0")?
+    let piece = async.start(fn() { net.receive(old, 20) catch { _ -> none } })
+    time.sleep(0.05)
+    net.closeSocket(old)
+    let new = net.bind("127.0.0.1:0")?
+    let port = net.local(new).port
+    let send = async.start(fn() {
+        time.sleep(0.3)
+        net.sendTo(sender, "127.0.0.1", port, "hello") catch { _ -> {} }
+        true
+    })
+    let start = time.milliseconds()
+    let got = net.receive(new, 4)?
+    print("{got != none} {time.milliseconds() - start < 1500}")
+    PEP;
+same('one that waits for a socket in the place of another', ["true true\n", '', 0], program($source));
+
+// Several addresses: an answer leaves from the one that was asked. A connected socket hears nothing from any other.
+
+[$port, $six] = [$freePort(), $freePort()];
+[$process, , , $log] = $start($helpers . <<<PEP
+    fn answer(socket: net.Socket, datagram: net.Datagram) {
+        let said = if datagram.bytes == "wrong" {
+            told(fn() { net.sendTo(socket, datagram.address, datagram.port, "x", "203.0.113.9")? }) + " " + told(fn() { net.sendTo(socket, datagram.address, datagram.port, "x", "here")? })
+        } else { "{datagram.address} to {datagram.to}" }
+        if datagram.bytes == "piece" {
+            // Also from a piece of its work, and after a wait.
+            async.wait(async.start(fn() {
+                time.sleep(0.02)
+                net.sendTo(socket, datagram.address, datagram.port, said) catch { _ -> {} }
+                true
+            }))
+            return
+        }
+        if datagram.bytes == "from" {
+            net.sendTo(socket, datagram.address, datagram.port, "other", if datagram.to == "127.0.0.2" { "127.0.0.3" } else { "127.0.0.2" }) catch { _ -> {} }
+            return
+        }
+        net.sendTo(socket, datagram.address, datagram.port, said) catch { _ -> {} }
+    }
+    program.serve([net.datagramListener("0.0.0.0:{$port}", answer), net.datagramListener("[::]:{$six}", answer)])?
+    PEP, 0, processors());
+$until(static fn(): bool => substr_count($log(), 'Listening') === 2);
+foreach ([$port, $six] as $at) {
+    foreach (['127.0.0.2', '127.0.0.1', '127.0.0.3'] as $host) {
+        $one = $client($at, $host);
+        $own = (string) strtok((string) stream_socket_get_name($one, false), ':');
+        same("the answer of {$host}", ["{$own} to {$host}", "{$own} to {$host}"], [$ask($one, 'x'), $ask($one, 'piece')]);
+    }
+}
+same('the answer of ::1', '::1 to ::1', $ask($client($six, '[::1]'), 'x'));
+foreach ([$port, $six] as $at) {
+    // One that is not connected hears all, and from whom.
+    $open = stream_socket_server('udp://0.0.0.0:0', $code, $problem, STREAM_SERVER_BIND);
+    $heard = [];
+    foreach (['127.0.0.2', '127.0.0.1'] as $host) {
+        stream_socket_sendto($open, 'from', 0, "{$host}:{$at}");
+        [$read, $write, $except] = [[$open], null, null];
+        stream_select($read, $write, $except, 5);
+        $heard[] = stream_socket_recvfrom($open, 100, 0, $from) . strtok((string) $from, ':');
+    }
+    same('from an address that the program chooses', ['other127.0.0.3', 'other127.0.0.2'], $heard);
+}
+same('from an address that there is not', 'Connection: There is no way to 127.0.0.1 from 203.0.113.9, which has to be an address of this machine. Call: `here` is no address to send from through this socket.', $ask($client($port), 'wrong'));
+proc_terminate($process, SIGTERM);
+modes('a socket of a script at every address', <<<'PEP'
+    let all = net.bind("0.0.0.0:0")?
+    let both = net.bind("[::]:0")?
+    let one = net.bind("127.0.0.1:0")?
+    for socket in [all, both] {
+        for host in ["127.0.0.2", "127.0.0.1"] {
+            net.sendTo(one, host, net.local(socket).port, "x")?
+            let datagram = net.receive(socket, 5)? ?? break
+            net.sendTo(socket, datagram.address, datagram.port, "back")?
+            print("{datagram.to} {(net.receive(one, 5)? ?? break).address}")
+        }
+    }
+    PEP, str_repeat("127.0.0.2 127.0.0.2\n127.0.0.1 127.0.0.1\n", 2));
+
+// What is about requests, in the function of a datagram and in a script.
+
+[$port, $web] = [$freePort(), free_port()];
+[$process, , , $log] = $start(<<<PEP
+    program.serve([
+        net.datagramListener("127.0.0.1:{$port}", fn(socket, datagram) {
+            time.sleep(0.01)
+            let ago = time.microseconds() - http.askedAt()
+            net.sendTo(socket, datagram.address, datagram.port, "{ago >= 10000 && ago < 400000}") catch { _ -> {} }
+        }),
+        http.listener("127.0.0.1:{$web}", fn(_) { http.text("web") }),
+    ])?
+    PEP, 0, processors());
+$until(static fn(): bool => substr_count($log(), 'Listening') === 2);
+file_get_contents("http://127.0.0.1:{$web}/");
+usleep(500_000);
+same('http.askedAt is when the datagram came', 'true', $ask($client($port), 'x'));
+proc_terminate($process, SIGTERM);
+same('http.client in a piece of a script', ["127.0.0.1\n", '', 0], program(<<<'PEP'
+    fn relay() fails net.Failed { net.startDatagrams("127.0.0.1:0", fn(_, _) { })? }
+    let one = net.bind("127.0.0.1:0")?
+    print(async.wait(async.start(fn() { http.client().address })))
+    if net.local(one).port == 0 { relay()? }
+    PEP));
 
 // The STUN server of the guide, byte by byte.
 

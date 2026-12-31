@@ -326,7 +326,7 @@ fn @served_work(limit: int, signals: int, number: int, workers: int, parent: int
         @store(s + 2472, owners)
         @store(s + 2480, @load(row))
         @store(s + 2488, @load(row + 32))
-        @store(s + 2496, @load(row + 40)) // TALKS: @store(s + 2528, @talk_files())
+        @store(s + 2496, @load(row + 40)) // TALKS: @store(s + 2528, @net_files())
         // What a connection that is closing still sends is read as that of a request.
         @store(s + 136, 1114112 + 131072)
         if @load(row) == 0 { @served_http(s, @value(@load(row + 24))) }
