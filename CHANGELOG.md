@@ -2,6 +2,12 @@
 
 Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
+## v0.2.8, 2026-12-31
+
+### Fixed
+
+- **`pep add` and `pep install` take what a package needs at the commits of the `pep.lock` that the package brings**, and no longer whatever its tag or `HEAD` leads to today. So an app gets what the package was tested with. What the `pep.json` of the app names itself still counts first, and a lock file of a package that names a commit with other files is refused.
+
 ## v0.2.7, 2026-12-31
 
 ### Fixed

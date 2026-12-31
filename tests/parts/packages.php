@@ -451,3 +451,28 @@ $commit("{$folder}/caps", 'v1');
 same('add: a file with a name that is no word', "caps v1 is in packages/caps\nA file uses it with `use \"@caps/Big-one\" as capsBigOne`, and `pep guide @caps` says what it has.\n", $said);
 file_put_contents("{$folder}/app/main.pep", "use \"@caps/Big-one\" as capsBigOne\nprint(capsBigOne.x())\n");
 same('and that line works', ["7\n", '', 0], execute("cd {$folder}/app && HOME={$folder} {$pep} run main.pep"));
+
+// What a package was tested with is in the lock file that it brings, and whoever adds it gets that, also when the name of the version has moved on.
+$put($folder, ['leaf/pep.json' => '{"name": "leaf"}', 'leaf/leaf.pep' => 'pub fn x(): int { 1 }', 'parent/pep.json' => '{"name": "parent", "packages": {"leaf": "../leaf@HEAD"}}', 'parent/parent.pep' => "use \"@leaf/leaf\"\npub fn x(): int { leaf.x() }", 'user/main.pep' => "use \"@parent/parent\"\nprint(parent.x())"]);
+$tested = $commit("{$folder}/leaf");
+execute("cd {$folder}/parent && HOME={$folder} {$pep} install");
+$commit("{$folder}/parent");
+$put($folder, ['leaf/leaf.pep' => 'pub fn x(): int { 2 }']);
+$newer = $commit("{$folder}/leaf");
+[$said] = execute("cd {$folder}/user && HOME={$folder} {$pep} add ../parent@HEAD && HOME={$folder} {$pep} verify && HOME={$folder} {$pep} run main.pep");
+$lock = json_decode((string) file_get_contents("{$folder}/user/pep.lock"), true);
+same('add: what a package needs is as its own lock file says', [true, $tested, '../leaf@HEAD', false, "2 packages are what `pep.lock` says.\n1\n"], [$tested !== $newer, $lock['leaf']['commit'], $lock['leaf']['from'], str_contains($said, 'such as `pep.lock`') || str_contains($said, ': `pep.lock`'), substr($said, (int) strpos($said, '2 packages'))]);
+// The project still says what it wants itself, and `pep update` of the package brings what that has now.
+same('add: what the project names itself counts before that', $newer, (static function () use ($folder, $pep): string {
+    execute("cd {$folder}/user && HOME={$folder} {$pep} add ../leaf@HEAD");
+
+    return json_decode((string) file_get_contents("{$folder}/user/pep.lock"), true)['leaf']['commit'];
+})());
+// A lock file that names a commit with other files is not believed.
+$put($folder, ['parent/pep.lock' => str_replace(substr($tested, 0, 40), $newer, (string) file_get_contents("{$folder}/parent/pep.lock")), 'other/main.pep' => '']);
+$commit("{$folder}/parent");
+same('add: a lock file of a package that is not true', ['', true, 1], (static function () use ($folder, $pep, $newer): array {
+    [$output, $errors, $status] = execute("cd {$folder}/other && HOME={$folder} {$pep} add ../parent@HEAD");
+
+    return [$output, str_contains($errors, "The commit {$newer} of ../leaf has other files than the `pep.lock` of parent says for leaf."), $status];
+})());

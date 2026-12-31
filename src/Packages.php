@@ -84,7 +84,7 @@ final class Packages
             $lines[] = $files === []
                 ? "It has no file that others can use."
                 : 'A file uses it with `use "@' . $name . '/' . ($file = in_array($name, $files, true) ? $name : $files[0]) . '"' . self::called(basename($file), $name) . '`, and `pep guide @' . $name . '` says what it has.';
-            $others = array_values(array_filter(array_keys(self::sums("{$this->packages}/{$name}")), static fn(int|string $path): bool => !str_ends_with((string) $path, '.pep') && $path !== 'pep.json' && $path !== 'README.md'));
+            $others = array_values(array_filter(array_keys(self::sums("{$this->packages}/{$name}")), static fn(int|string $path): bool => !str_ends_with((string) $path, '.pep') && $path !== 'pep.json' && $path !== Project::LOCK && $path !== 'README.md'));
             if ($others !== []) {
                 $lines[] = (count($others) === 1 ? "1 file of it is no Pep file: `{$others[0]}`." : count($others) . " files of it are no Pep files, such as `{$others[0]}`.") . " Pep has put that into packages/{$name} too, and does nothing with it.";
             }
@@ -292,9 +292,9 @@ final class Packages
     {
         $this->notes = [];
         $lock = $by = [];
-        $open = array_map(static fn(string $name): array => [$name, $wishes[$name], null], array_keys($wishes));
+        $open = array_map(static fn(string $name): array => [$name, $wishes[$name], null, []], array_keys($wishes));
         while ($open !== []) {
-            [$name, $from, $user] = array_shift($open);
+            [$name, $from, $user, $tested] = array_shift($open);
             if (isset($lock[$name])) {
                 if (!self::isSame($lock[$name]['from'], $from)) {
                     if (!isset($wishes[$name])) {
@@ -304,9 +304,12 @@ final class Packages
                 }
                 continue;
             }
-            [$lock[$name], $manifest] = $this->get($name, $from, $user);
+            $with = isset($tested[$name]) && self::isSame($tested[$name]['from'], $from) ? $tested[$name] : null;
+            [$lock[$name], $manifest] = $this->get($name, $from, $user, $with);
             $by[$name] = $user;
             [$address] = Git::parts($from);
+            // What the package that the project names was tested with counts before what those that it needs say.
+            $tested += $this->shipped($name, $lock[$name], $address);
             foreach ($manifest->packages as $needed => $needs) {
                 [$path, $version] = Git::parts($needs);
                 if (Git::isPath($path)) {
@@ -315,7 +318,7 @@ final class Packages
                     }
                     $path = self::under($address, $path);
                 }
-                $open[] = [$needed, "{$path}@{$version}", $name];
+                $open[] = [$needed, "{$path}@{$version}", $name, $tested];
             }
         }
         ksort($lock);
@@ -328,10 +331,11 @@ final class Packages
      *
      * @return array{array{from: string, commit: string, content: string}, Manifest}
      */
-    private function get(string $name, string $from, ?string $user): array
+    private function get(string $name, string $from, ?string $user, ?array $tested = null): array
     {
         $locked = $this->locked[$name] ?? null;
-        $locked = $locked !== null && self::isSame($locked['from'], $from) ? $locked : null;
+        // The lock file of the project first. Without it, the one that came with the package that needs this one: what that was tested with.
+        $locked = $locked !== null && self::isSame($locked['from'], $from) ? $locked : ($tested === null ? null : ['from' => $from] + $tested);
         $from = $locked['from'] ?? $from;
         $folder = "{$this->packages}/{$name}";
         if (is_link($folder) || file_exists($folder)) {
@@ -347,10 +351,35 @@ final class Packages
             throw new \RuntimeException(($user === null ? '`pep.json`' : $user) . " calls the package at {$address} `{$name}`, and its own name is `{$manifest->name}`.");
         }
         if ($locked !== null && $content !== $locked['content']) {
-            throw new \RuntimeException("The commit {$commit} of {$address} has other files than `pep.lock` says for {$name}.");
+            throw new \RuntimeException("The commit {$commit} of {$address} has other files than " . (isset($this->locked[$name]) && $tested === null || $user === null ? '`pep.lock`' : "the `pep.lock` of {$user}") . " says for {$name}.");
         }
 
         return [['from' => $from, 'commit' => $commit, 'content' => $content], $manifest];
+    }
+
+    /**
+     * The lock file that came with a package, with each address as it is from here. One that is not as `pep` writes it says nothing.
+     *
+     * @param array{from: string, commit: string, content: string} $one
+     * @return array<string, array{from: string, commit: string, content: string}>
+     */
+    private function shipped(string $name, array $one, string $address): array
+    {
+        $folder = $this->fetched["{$address} {$one['commit']}"][0] ?? "{$this->packages}/{$name}";
+        $all = json_decode((string) @file_get_contents("{$folder}/" . Project::LOCK), true);
+        $tested = [];
+        foreach (is_array($all) ? $all : [] as $needed => $locked) {
+            if (preg_match('/^' . Manifest::NAME . '$/D', (string) $needed) !== 1 || !is_array($locked) || array_keys($locked) !== ['from', 'commit', 'content'] || $locked !== array_filter($locked, is_string(...)) || !Git::isCommit($locked['commit'])) {
+                return [];
+            }
+            [$path, $version] = Git::parts($locked['from']);
+            if ($version === null || (Git::isPath($path) && !Git::isPath($address))) {
+                continue;
+            }
+            $tested[(string) $needed] = ['from' => (Git::isPath($path) ? self::under($address, $path) : $path) . "@{$version}"] + $locked;
+        }
+
+        return $tested;
     }
 
     /** Nobody loses what they have written into a package. */
