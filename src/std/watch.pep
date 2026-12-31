@@ -239,6 +239,8 @@ fn @http_given(place: int): int {
     let space = @find_byte(from, 32, size)
     // Programs that the new one starts have the same environment, but not this parent.
     if @http_number(from, space) != @call(110, 0, 0, 0) { return 0 }
+    // The old one has several listeners: see served.pep.
+    if space + 1 + @find_byte(from + space + 1, 32, size - space - 1) < size { return -1 }
     let listener = @http_number(from + space + 1, size - space - 1)
     let memory = @scratch(32)
     @store(memory + 16, 16)

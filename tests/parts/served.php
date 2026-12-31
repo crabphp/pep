@@ -12,7 +12,7 @@ require __DIR__ . '/../support.php';
 require __DIR__ . '/../ports.php';
 
 /** Builds a server and starts it. Its program has PORT and the like already filled in. */
-$start = static function (string $source, int $checking = 0, string $processors = '') use ($directory): array {
+$start = static function (string $source, int $checking = 0, string $processors = '', int $files = 0) use ($directory): array {
     static $number = 0;
     $file = "{$directory}/server-" . ++$number;
     $program = (new Compiler(str_replace('DIRECTORY', $directory, $source), 'served.pep'))->with($checking, false)->compile();
@@ -22,7 +22,8 @@ $start = static function (string $source, int $checking = 0, string $processors 
     }
     file_put_contents($file, $program);
     chmod($file, 0o700);
-    $command = [...$processors === '' ? [] : ['taskset', '-c', $processors], ...Target::command($file, [])];
+    // Only ever fewer files than this test may have.
+    $command = [...$files === 0 ? [] : ['sh', '-c', "ulimit -n {$files}; exec \"\$@\"", 'sh'], ...$processors === '' ? [] : ['taskset', '-c', $processors], ...Target::command($file, [])];
     $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['file', "{$file}.log", 'a'], 2 => ['file', "{$file}.log", 'a']], $pipes);
     register_shutdown_function(static fn(): bool => is_resource($process) && proc_get_status($process)['running'] && proc_terminate($process, SIGKILL));
 
@@ -543,6 +544,101 @@ $expected = "+PONG\r\n+OK\r\n$9\r\ntwo\r\nline\r\n$-1\r\n";
 same('the store of the guide', [1, $expected, '-ERR unknown command'], [$count, stream_get_contents($one, strlen($expected)), $ask($one, 'FLY')]);
 proc_terminate($process, SIGTERM);
 unset($one);
+
+// Loops that go on whatever a call says. They hold up nobody, need little of the processor, and end when the server stops.
+
+$ports['loop'] = free_port();
+$ports['web'] = free_port();
+$closed = free_port();
+[$process, , $pid, $log] = $start(<<<PEP
+    fn talk(connection: net.Connection) {
+        let mut kind = ""
+        while !program.stopping() {
+            if kind == "connect" { net.close(net.connect("127.0.0.1", {$closed}) catch { _ -> continue }) }
+            if kind == "write" { net.write(connection, "x") catch { _ -> continue } }
+            if kind == "end" { let _ = net.read(connection) catch { _ -> continue } ?? continue }
+            if kind == "attempt" {
+                let outcome = async.attempt(fn() { while true { let _ = net.read(connection) catch { _ -> continue } ?? continue } }, 0.3)
+                match outcome { Done -> {}, Mistake { cause } -> print("ended {cause}") }
+                kind = "end"
+            }
+            kind = net.readLine(connection, 100) catch { _ -> continue } ?? continue
+        }
+    }
+    fn page(request: http.Request): http.Response {
+        // The same with a connection of a request.
+        if request.path == "/loop" {
+            let server = net.connect("127.0.0.1", {$ports['web']}) catch { _ -> return http.text("no") }
+            net.write(server, "no HTTP\\r\\n") catch { _ -> {} }
+            while !program.stopping() { let _ = net.readLine(server) catch { _ -> continue } ?? continue }
+        }
+        http.text("web")
+    }
+    program.serve([http.listener("127.0.0.1:{$ports['web']}", page), net.listener("127.0.0.1:{$ports['loop']}", talk)], program.Serving { stopLimit: 3 })?
+    PEP, 0, processors());
+$until(static fn(): bool => substr_count($log(), 'Listening') === 2);
+foreach ([str_repeat('x', 300), "write\n", "end\n", "attempt\n", 'half'] as $said) {
+    $one = $connect($ports['loop']);
+    fwrite($one, $said);
+    usleep(20_000);
+    fclose($one);
+}
+$loop = $connect($ports['web']);
+fwrite($loop, "GET /loop HTTP/1.1\r\nHost: a\r\n\r\n");
+$web = static function () use ($connect, &$ports): string {
+    $socket = $connect($ports['web']);
+    fwrite($socket, "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n");
+
+    return substr((string) stream_get_contents($socket), -3);
+};
+same('loops: requests are answered', 'web', $web());
+$until(static fn(): bool => str_contains($log(), 'ended TimeOver'));
+same('loops: a time limit ends one', 1, substr_count($log(), 'ended TimeOver'));
+[$worker] = $children($pid);
+$used = static fn(): int => array_sum(array_slice(explode(' ', (string) strrchr((string) file_get_contents("/proc/{$worker}/stat"), ')')), 12, 2));
+usleep(300_000);
+$before = $used();
+usleep(1_500_000);
+same('loops: they hardly work', true, ($more = $used() - $before) < 20 ?: "{$more} of 150 hundredths of a second");
+$one = $connect($ports['loop']);
+fwrite($one, "connect\n");
+usleep(100_000);
+same('loops: also while one connects again and again', ['web', 'web'], [$web(), $web()]);
+$began = microtime(true);
+posix_kill($pid, SIGTERM);
+same('loops: all end when the server stops', [true, true, 0], [$until(static fn(): bool => !proc_get_status($process)['running'], 8), microtime(true) - $began < 2.5, substr_count($log(), 'The time to stop is over')]);
+unset($one, $loop);
+
+// A flood takes not all files, whatever `connections` says: a request is still answered.
+
+$ports['many'] = free_port();
+$ports['web'] = free_port();
+[$process, , $pid, $log] = $start("fn talk(connection: net.Connection) { let _ = net.readLine(connection) catch { _ -> none } }\nprogram.serve([http.listener(\"127.0.0.1:{$ports['web']}\", fn(_) { http.text(\"web\") }), net.listener(\"127.0.0.1:{$ports['many']}\", talk)])?", 0, processors(), 40);
+$until(static fn(): bool => substr_count($log(), 'Listening') === 2);
+$many = [];
+for ($i = 0; $i < 50; $i++) {
+    $many[] = $connect($ports['many']);
+}
+usleep(100_000);
+[$worker] = $children($pid);
+same('a flood: a quarter of the files is left', [30, 'web'], [count(scandir("/proc/{$worker}/fd")) - 2, $web()]);
+unset($many);
+same('a flood: and then there is room', true, $until(static fn(): bool => count(scandir("/proc/{$worker}/fd")) - 2 < 15));
+proc_terminate($process, SIGTERM);
+
+// From several listeners to http.serve is refused, also at another address.
+
+if (!measuringGuest()) {
+    [$ports['web'], $ports['many'], $other] = [free_port(), free_port(), free_port()];
+    [$process, $file, $pid, $log] = $start("program.serve([http.listener(\"127.0.0.1:{$ports['web']}\", fn(_) { http.text(\"web\") }), net.listener(\"127.0.0.1:{$ports['many']}\", fn(_) { })])?", 0, processors());
+    $until(static fn(): bool => substr_count($log(), 'Listening') === 2);
+    file_put_contents("{$file}.new", (new Compiler("http.serve(\"127.0.0.1:{$other}\", fn(_) { http.text(\"new\") })?", 'new.pep'))->compile());
+    chmod("{$file}.new", 0o700);
+    rename("{$file}.new", $file);
+    posix_kill($pid, SIGUSR2);
+    same('from several listeners to one', [true, 1, 1, 'web'], [$until(static fn(): bool => str_contains($log(), 'The new version ended before it served anything')), substr_count($log(), 'a new version has to serve on the address of the old one'), count($children($pid)), $web()]);
+    proc_terminate($process, SIGTERM);
+}
 
 // Two workers: both take some
 

@@ -12,9 +12,9 @@
 //
 // What follows TALKS in a comment of a library file is a line of its own in a program with this file: see Library.php.
 
-// `connections` is how many a worker has at the same time. More wait in Linux until one of these is closed, or another worker takes them. `seconds` is what each call for a connection
+// `connections` is how many a worker has at the same time, if there are files for them: see @talk_has_files. More wait in Linux until one of these is closed, or another worker takes them. `seconds` is what each call for a connection
 // may take, unless it says another number. `ready` gets the address, such as `127.0.0.1:7000`, once clients can connect. `stopLimit` is how many seconds the functions have when the server stops.
-struct net.Settings { connections: int = 10000, seconds: int = 30, stopLimit: int = 30, ready: (fn(string))? = none }
+struct net.Settings { connections: int = 1000, seconds: int = 30, stopLimit: int = 30, ready: (fn(string))? = none }
 
 // Takes connections and calls `work` with each, until it is told to stop, with Ctrl+C or a TERM signal.
 fn net.serve(address: string, work: fn(net.Connection), settings: net.Settings = net.Settings {}) fails http.CannotListen {
@@ -53,7 +53,36 @@ fn @talk_address(text: int, to: int): bool {
 // Taking
 
 // As many as it may have, unless it stops: then it takes those that are there already.
-fn @talk_is_full(s: int): bool { @load(s + 2488) != 0 && @load(s + 64) >= @load(s + 2488) && @load(s + 96) == 0 }
+fn @talk_is_full(s: int): bool { @load(s + 2488) != 0 && @load(s + 96) == 0 && (@load(s + 64) >= @load(s + 2488) || !@talk_has_files(s)) }
+
+// Whether less than three quarters of the files that this process may have are open. The rest is for requests, the database and what the functions open. Linux always gives the lowest number
+// that is free, so one more file tells.
+fn @talk_has_files(s: int): bool {
+    // dup
+    let next = @call(32, @load(s), 0, 0)
+    if next < 0 { return false }
+    @call(3, next, 0, 0)
+    next < @load(s + 2528)
+}
+
+// How many of them connections may take, out of /proc/self/limits, or of the usual 1024.
+fn @talk_files(): int {
+    let mark = @get(0)
+    let text = @scratch(4112)
+    let length = @read_into(@word("/proc/self/limits"), text + 16, 4096)
+    @store(text, 0)
+    @store(text + 8, if length < 0 { 0 } else { length })
+    let name = "Max open files"
+    let mut at = @find(text, @word(name), 0) + name.len
+    let mut files = 0
+    while at < length && @load_byte(text + 16 + at) == 32 { at += 1 }
+    while at < length && @load_byte(text + 16 + at) >= 48 && @load_byte(text + 16 + at) <= 57 {
+        files = (files * 10 + @load_byte(text + 16 + at) - 48).min(65536)
+        at += 1
+    }
+    @set(0, mark)
+    (if files == 0 { 1024 } else { files }) * 3 / 4
+}
 
 // The next connection that waits, whose function starts at once, or an error of Linux. In place of @http_take.
 fn @talk_take(s: int): int {

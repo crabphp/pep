@@ -206,7 +206,16 @@ ARM builds use two 32 GiB arenas at `2^35` and `2^36`, below the 39-bit
 stack range. The list-of-1,000-texts check in
 `tests/arm-generator/addresses.php` passes under
 `qemu-aarch64-static -R 0x8000000000` and on the 4 KiB Raspberry Pi berry.
-The user's constants near 2^44 and 2^45 remain unchanged. x86 keeps its original
+With 39 bits a process has 512 GB of addresses, and about 416 GB of them are above
+the arenas. A task takes 512 MB, so there is room for about 800 in a worker:
+requests at work, WebSockets, streams, connections of `net.serve` and pieces of
+work together. This is computed, not measured on such a kernel. Beyond it
+`@task_take` gives 0: a request is answered with 503, a new connection of
+`net.serve` waits until the next second, and one more piece of work is a mistake
+of who starts it. Tasks with less would need a size of their own in `@task_take`,
+`@task_rest` and `@async_close` and a row of free ones for each size, as requests
+and connections share the one there is, and a limit for a function's memory that
+is lower than that of a request. The user's constants near 2^44 and 2^45 remain unchanged. x86 keeps its original
 addresses. Its bytes are the same for programs without tasks; a program with
 tasks is 61 bytes larger, as `@task_take` now refuses memory that Linux gives
 below the program on both targets. The answers are the same.

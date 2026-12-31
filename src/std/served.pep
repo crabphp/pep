@@ -16,7 +16,7 @@
 // @http_accept, which reads what has come and starts a task for each, or wakes the one that reads. @served_owns, the limits, the stop and the reload are the same.
 //
 // Of `s`, 2472 is a table with the `s` of each file by its number, or 0 with http.serve and http.start, 2480 the kind, 2488 the most connections, or 0, 2496 the seconds of a call, 2504 when stopping is over for
-// good, in the first of them. In the table of the files a socket that listens is a 3.
+// good, 2512 all of them and 2520 how many, in the first of them, 2528 the number of the first file that no connection of talks.pep may have. In the table of the files a socket that listens is a 3.
 //
 // What follows SERVED in a comment of a library file is a line of its own in a program with this file, and TALKS in one with talks.pep as well: see Library.php.
 
@@ -296,7 +296,7 @@ fn @served_work(limit: int, signals: int, number: int, workers: int, parent: int
         @store(s + 2472, owners)
         @store(s + 2480, @load(row))
         @store(s + 2488, @load(row + 32))
-        @store(s + 2496, @load(row + 40))
+        @store(s + 2496, @load(row + 40)) // TALKS: @store(s + 2528, @talk_files())
         // What a connection that is closing still sends is read as that of a request.
         @store(s + 136, 1114112 + 131072)
         if @load(row) == 0 { @served_http(s, @value(@load(row + 24))) }

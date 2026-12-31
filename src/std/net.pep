@@ -14,7 +14,7 @@
 // what is written. From 1024 on is the connection as in client.pep, at 2048 what went wrong for good, at 8192 the room of 2 MB that is read into, and from 2105344 on its
 // scratch memory.
 // 136 how many bytes this memory has, 144 whether somebody writes to it now, 152 for one of talks.pep, or 0, 160 to 187 who is at the other end, as Linux writes it (see @link_open), 224 whether it is broken for good, 192 whether
-// it was told that the server stops, 200 see talks.pep, 208 how much came and went since somebody waited, 216 whether net.finish was called. At 1536 is a second connection as in client.pep, of which only the first
+// it was told that the server stops, 200 see talks.pep, 208 how much came and went since somebody waited, 216 whether net.finish was called, 232 how many calls since something was read have come back at once with nothing, 240 how much was done since others had a turn: see @net_turn. At 1536 is a second connection as in client.pep, of which only the first
 // words are used: the same socket, with the time and what went wrong for the one who writes.
 //
 // It belongs to the request that opened it, or to the script, also when a piece of its work did. That one has the first of them at 960, and the script at
@@ -45,6 +45,9 @@ fn net.connect(host: string, port: int, seconds: int = 30): net.Connection fails
     if name == "" { fail net.Failed { reason: net.Reason.Call, problem: "`{@net_shown(host)}` cannot be the name of a host." } }
     if port < 1 || port > 65535 { fail net.Failed { reason: net.Reason.Call, problem: "A port is one of 1 to 65535, and this one is {port}." } }
     let place = @copy_plain(@word(name))
+    // Whether it is there can be known at once, and a loop that tries until it is must not keep the others waiting.
+    @task_turn()
+    // ATTEMPT: @limit_look()
     let n = @map_memory(33554432)
     @store(n + 40, seconds)
     @store(n + 136, 33554432)
@@ -103,12 +106,13 @@ fn net.readLine(connection: net.Connection, limit: int = 65536, seconds: int? = 
     @net_run(n, 16, @code(@net_line))
     @net_look(n, "No whole line came from the server within {@net_seconds(time)}.", true)?
     let got = @load(n + 104)
+    if got != 1 { @store(n + 232, @load(n + 232) + 1) }
     if got == 3 { fail net.Failed { reason: net.Reason.Size, problem: @net_said(n, "The server sent a line of more than {limit} bytes.") } }
     if got == 2 {
         if @load(n + 48) == @load(n + 56) { return none }
         fail net.Failed { reason: net.Reason.Connection, problem: @net_said(n, "The server closed the connection in the middle of a line.") }
     }
-    @store(n + 208, @load(n + 208) + @load(n + 96))
+    @net_has_read(n, @load(n + 96))
     @value(@copied_text(n + 8192 + @load(n + 88), @load(n + 96)))
 }
 
@@ -127,9 +131,12 @@ fn net.read(connection: net.Connection, most: int = 65536, seconds: int? = none)
     }
     let from = @load(n + 48)
     let size = most.min(@load(n + 56) - from)
-    if size == 0 { return none }
+    if size == 0 {
+        @store(n + 232, @load(n + 232) + 1)
+        return none
+    }
     @store(n + 48, from + size)
-    @store(n + 208, @load(n + 208) + size)
+    @net_has_read(n, size)
     @value(@copied_text(n + 8192 + from, size))
 }
 
@@ -149,9 +156,13 @@ fn net.write(connection: net.Connection, text: string) fails net.Failed {
     }
     @net_run(n, 144, @code(@net_send))
     @store(n + 208, @load(n + 208) + text.len)
+    @store(n + 240, @load(n + 240) + text.len + 500)
     if @load(n + 24) == 0 && @load(n + 224) == 0 && @load(n + 1536 + 24) != 0 {
         // It may have said why it closed the connection, and that can still be read.
-        if @load(n + 1536 + 32) == 3 { fail net.Failed { reason: net.Reason.Connection, problem: @net_said(n, @value(@load(n + 1536 + 24))) } }
+        if @load(n + 1536 + 32) == 3 {
+            @store(n + 232, @load(n + 232) + 1)
+            fail net.Failed { reason: net.Reason.Connection, problem: @net_said(n, @value(@load(n + 1536 + 24))) }
+        }
         @store(c + 8, @load(n + 1536 + 8))
         @store(c + 24, @load(n + 1536 + 24))
         @store(c + 32, @load(n + 1536 + 32))
@@ -281,11 +292,36 @@ fn @net_find(id: int): int {
 
 // For one who reads (1), who writes (2), or who does what nobody else may do at the same time (0).
 fn @net_of(id: int, how: int): int {
+    let known = @net_find(id)
+    if known != 0 && (@load(known + 232) != 0 || @load(known + 240) >= 262144) { @net_turn(known) }
+    // Another piece of work may have closed it meanwhile.
     let n = @net_find(id)
     if n == 0 { @net_closed() }
     let isTaken = if how == 0 || @load(n + 24) == 1 { @net_is_used(n) } else { @load(n + if how == 1 { 16 } else { 144 }) == 1 }
     if isTaken { @net_stop("Another piece of work waits for this connection. One can read from it while another one writes, and only one at a time once it goes over TLS.") }
     n
+}
+
+// A loop that calls again and again for a connection that has nothing more to give never waits, and would keep the worker from all others, and from hearing that the server stops. So
+// before each such call the others have their turn, and from the tenth on it takes a second. One that always has something to do lets them go first now and then.
+fn @net_turn(n: int) {
+    let task = @get(46)
+    if task == @get(45) { return }
+    @store(n + 240, 0)
+    if @load(n + 232) < 10 { @task_turn() } else {
+        // ATTEMPT: @limit_here()
+        // As in time.sleep: it goes on when the server stops.
+        @store(task + 376, 1)
+        @task_wait(1)
+        @store(task + 376, 0)
+    }
+    // ATTEMPT: @limit_look()
+}
+
+fn @net_has_read(n: int, size: int) {
+    @store(n + 208, @load(n + 208) + size)
+    @store(n + 232, 0)
+    @store(n + 240, @load(n + 240) + size + 500)
 }
 
 fn @net_closed() { @net_stop("This connection is closed, or somebody else has opened it: one of the script is not for the requests of its server, and one of a request not for the next.") }
@@ -417,7 +453,10 @@ fn @net_gives_back(n: int) {
 // Fails as it did before, when that was for good.
 fn @net_good(n: int) fails net.Failed {
     let c = n + 1024
-    if @load(c + 24) != 0 { fail net.Failed { reason: @net_reason(@load(c + 32)), problem: @value(@copy_plain(@load(c + 24))) } }
+    if @load(c + 24) != 0 {
+        @store(n + 232, @load(n + 232) + 1)
+        fail net.Failed { reason: @net_reason(@load(c + 32)), problem: @value(@copy_plain(@load(c + 24))) }
+    }
 }
 
 // Fails when something went wrong. `late` is what is said when it was the time. With `isKept` nothing is lost then, as what came is only used in whole
