@@ -3375,7 +3375,7 @@ net.serveDatagrams("0.0.0.0:3478", fn(socket, datagram) {
 - **Stopping and a new version** go as for [requests](#running-it-for-real). The sockets go on to the new version with all that waits in them, and each datagram is read by one of the two. Functions that have started come to their end, for up to the `stopLimit`.
 - `ready` and `stopLimit` are as in [`net.Settings`](#a-server-of-your-own).
 
-**How fast:** on an i5-9400F one worker answered 50,000 binding requests to the program above in 1.04 seconds, from a client on the same processor that had 64 on their way at a time. The server used 0.28 seconds of that, three quarters of it in Linux. It had 220 KB of memory before and after.
+**How fast:** on an i5-9400F one worker answered 50,000 binding requests to the program above in 1.0 seconds, from a client on the same processor that had 64 on their way at a time. The server used 0.39 seconds of that, more than four fifths of it in Linux, and 0.28 when it listened on one address in place of `0.0.0.0`. It had 224 KB of memory before and after.
 
 ### Sockets that a worker opens
 
