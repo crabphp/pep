@@ -29,7 +29,7 @@ print(2 > 1)         // -> true
 - [Files](#reading-and-writing-files): `file.read`, `file.part`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [taken along](#files-that-the-program-takes-along): `file.embedded`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; [piece by piece](#piece-by-piece): `file.create`, `file.put`, `file.finish`, `file.Writer`; `file.lock`, `file.unlock`
 - [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.asText`, `csv.Invalid`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`; [time zones](#time-zones): `time.offset`, `time.local`, `time.Local`, `time.fromLocal`, `time.NoZone`, `time.NoMoment`
-- [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.code`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
+- [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.code`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`; [for old protocols](#for-old-protocols): `crypto.oldMd5`, `crypto.oldHmacSha1`, `crypto.crc32`
 - [The program itself](#the-program-itself): `program.args`, `program.env`, `program.processId`, `program.input`, `program.line`, `program.warn`, `program.exit`; [what the whole program needs](#what-the-whole-program-needs): `program.keep`, `program.kept`; [stopping](#a-script-that-runs-until-it-is-told-to-stop): `program.stopping`; [options](#options-of-a-command): `program.options`, `program.readOptions`, `program.Options`, `program.wrongUse`; [other programs](#other-programs): `program.run`, `program.Result`, `program.Problem`; [that run beside this one](#a-program-that-runs-beside-this-one): `program.start`, `program.nextLine`, `program.output`, `program.errors`, `program.signal`, `program.wait`, `program.stop`, `program.kill`, `program.Process`
 - [JSON](#json): `json.write`, `json.read`, `json.Invalid`, `json.Problem`, `json.readAll`, `json.Read`, `json.valid`, `json.Field`, `json.changed`, `json.isThere`, `json.valueOf`; [strict](#names-that-nobody-knows): `json.Mode`; [parts as they are](#parts-that-stay-as-they-are): `json.Raw`, `json.rawOf`
 - [A web server](#a-web-server): `http.serve`, `http.CannotListen`, `http.Request`, `http.Response`, `http.Header`, `http.text`, `http.json`, `http.redirect`, `http.header`, `http.headers`, `http.cookie`, `http.setCookie`, `http.client`, `http.Client`, `http.values`, `http.allValues`
@@ -1668,6 +1668,20 @@ print((signature.fromHex() ?? "").base64().slice(0, 8)) // -> UVquEztD
 ```
 
 [examples/login.pep](../examples/login.pep) puts these together.
+
+### For old protocols
+
+Some protocols were made long ago and cannot change what they sign with: STUN and TURN, old mail servers, zip. For those only:
+
+```pep
+print(crypto.oldMd5("user:realm:password"))            // -> ebbc0ff9a121dbb6789bbe5f82174fa0
+print(crypto.oldHmacSha1("message", "key").len)        // -> 40
+print(crypto.crc32("123456789"))                       // -> 3421780262
+```
+
+- `crypto.oldMd5(text)` is the MD5 of a text, 32 digits in hexadecimal, and `crypto.oldHmacSha1(text, key)` an HMAC with SHA-1, 40 digits. `.fromHex()` makes the bytes of them, as above.
+- **Build nothing new on them.** Two texts with the same MD5 are easy to make, and SHA-1 is on the same way. For something new there are `crypto.sha256` and `crypto.sign`, and for passwords `crypto.hashPassword`.
+- `crypto.crc32(text)` is the CRC-32 of zip and PNG, a number from 0 to 4294967295. It finds bytes that were damaged on the way, and keeps nothing safe from somebody who changes them on purpose.
 
 ## The program itself
 

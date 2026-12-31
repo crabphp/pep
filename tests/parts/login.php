@@ -84,6 +84,22 @@ for ($length = 0; $length < 200; $length++) {
 }
 same('SHA-256 and HMAC', [$expected, '', 0], program($source));
 
+// What old protocols need: at each length around the blocks of 64 bytes, with any bytes, and a key that is longer than a block.
+$source = $expected = '';
+foreach ([0, 1, 54, 55, 56, 57, 63, 64, 65, 119, 120, 128, 1000, 70_000] as $length) {
+    $text = $length === 0 ? '' : substr(str_repeat(hash('sha512', "t{$length}", true), intdiv($length, 64) + 1), 0, $length);
+    $key = substr(str_repeat(hash('sha256', "k{$length}", true), 4), 0, $length % 130);
+    $source .= "let t{$length} = \"" . bin2hex($text) . "\".fromHex() ?? \"-\"\nlet k{$length} = \"" . bin2hex($key) . "\".fromHex() ?? \"-\"\nprint(\"{crypto.oldMd5(t{$length})} {crypto.oldHmacSha1(t{$length}, k{$length})} {crypto.crc32(t{$length})}\")\n";
+    $expected .= md5($text) . ' ' . hash_hmac('sha1', $text, $key) . ' ' . crc32($text) . "\n";
+}
+same('MD5, HMAC-SHA1 and CRC-32', [$expected, '', 0], program($source));
+// The key of TURN for a user, and what a STUN message is signed and marked with.
+same('as STUN uses them', [md5('user:realm:pass') . ' ' . hash_hmac('sha1', "\x00\x01\x00\x00", md5('user:realm:pass', true)) . ' ' . (crc32("\x00\x01") ^ 0x5354554e) . "\n", '', 0], program(<<<'PEP'
+    let key = crypto.oldMd5("user:realm:pass")
+    let message = [0, 1, 0, 0].fromBytes()
+    print("{key} {crypto.oldHmacSha1(message, key.fromHex() ?? "")} {crypto.crc32([0, 1].fromBytes()).bigEndian(4).xor("STUN").bigEndianAt(0, 4)}")
+    PEP));
+
 // bcrypt, both ways, with the lowest cost so that there can be many.
 $source = $expected = '';
 foreach (['', 'a', 'é', str_repeat('x', 71), str_repeat('x', 72), str_repeat('x', 73), str_repeat('long ', 30), ...array_map(static fn(): string => bin2hex(random_bytes(mt_rand(1, 30))), range(1, 25))] as $password) {
@@ -176,7 +192,7 @@ same('names of modules', ["3 a 5 {\"file\":\"x\"}\n", '', 0], program(<<<'PEP'
     print("{length(" a ", 2)} {crypto[0]} {time} {json}")
     PEP));
 foreach ([
-    'file.raed("x")' => '1:1 There is no such thing in `file`. It has `Problem`, `read`, `part`, `write`, `replace`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `changed`, `mode`, `setMode`, `list`, `lock`, `unlock`, `Reader`, `open`, `line`, `close`, `Writer`, `create`, `put` and `finish`. Write: file.read',
+    'file.raed("x")' => '1:1 There is no such thing in `file`. It has `Problem`, `read`, `part`, `write`, `replace`, `append`, `delete`, `deleteFolder`, `makeFolder`, `rename`, `exists`, `isFolder`, `isLink`, `size`, `changed`, `mode`, `setMode`, `list`, `lock`, `unlock`, `embedded`, `Reader`, `open`, `line`, `close`, `Writer`, `create`, `put` and `finish`. Write: file.read',
     'enum E { A = "x", B = "x" }' => '1:19 Two variants would be the same text: `x`.',
     'enum E { A = "B", B }' => '1:19 Two variants would be the same text: `B`.',
     'enum E { A = "x", B { n: int } }' => '1:10 Only an enum without data is a text.',

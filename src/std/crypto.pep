@@ -204,3 +204,92 @@ fn @crypto_hash(password: string, cost: int): string {
     let letters = @word("./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
     @bcrypt(password, "$2y$" + if cost < 10 { "0" } else { "" } + "{cost}$" + @crypto_letters(@crypto_bytes(16), 16, letters))
 }
+
+// For protocols that were made long ago and cannot change: STUN and TURN, old mail servers. Nothing new should be built on SHA-1 or MD5.
+
+// HMAC-SHA1 of a text, 40 digits in hexadecimal. A new design takes crypto.sign.
+fn crypto.oldHmacSha1(text: string, key: string): string {
+    let block = @scratch(64)
+    @fill(block, 0, 64)
+    if key.len > 64 { @copy(block, @sha1(@word(key) + 16, key.len), 20) } else { @copy(block, @word(key) + 16, key.len) }
+    let inner = @scratch(64 + text.len)
+    let outer = @scratch(84)
+    for i in 0..64 {
+        @store_byte(inner + i, @xor(@load_byte(block + i), 54))
+        @store_byte(outer + i, @xor(@load_byte(block + i), 92))
+    }
+    @copy(inner + 64, @word(text) + 16, text.len)
+    @copy(outer + 64, @sha1(inner, 64 + text.len), 20)
+    @crypto_hex(@sha1(outer, 84), 20)
+}
+
+// The MD5 of a text, 32 digits in hexadecimal. It keeps nothing safe: two texts with the same one are easy to make. A new design takes crypto.sha256.
+fn crypto.oldMd5(text: string): string {
+    let length = text.len
+    let size = (length + 72) / 64 * 64
+    let blocks = @scratch(size)
+    @fill(blocks, 0, size)
+    @copy(blocks, @word(text) + 16, length)
+    @store_byte(blocks + length, 128)
+    @md5_store(blocks + size - 8, @and(length * 8, 4294967295))
+    @md5_store(blocks + size - 4, @shift_right(length * 8, 32))
+    // The whole part of 2^32 times the sine of 1 to 64.
+    let sines = @from_hex(@word("d76aa478e8c7b756242070dbc1bdceeef57c0faf4787c62aa8304613fd469501698098d88b44f7afffff5bb1895cd7be6b901122fd987193a679438e49b40821f61e2562c040b340265e5a51e9b6c7aad62f105d02441453d8a1e681e7d3fbc821e1cde6c33707d6f4d50d87455a14eda9e3e905fcefa3f8676f02d98d2a4c8afffa39428771f6816d9d6122fde5380ca4beea444bdecfa9f6bb4b60bebfbc70289b7ec6eaa127fad4ef308504881d05d9d4d039e6db99e51fa27cf8c4ac5665f4292244432aff97ab9423a7fc93a039655b59c38f0ccc92ffeff47d85845dd16fa87e4ffe2ce6e0a30143144e0811a1f7537e82bd3af2352ad7d2bbeb86d391")) + 16
+    // By how much each of the four rounds turns, for its steps in turn.
+    let turns = @from_hex(@word("070c111605090e14040b1017060a0f15")) + 16
+    let mut h0 = 1732584193
+    let mut h1 = 4023233417
+    let mut h2 = 2562383102
+    let mut h3 = 271733878
+    for block in 0..size / 64 {
+        let words = blocks + block * 64
+        let mut a = h0
+        let mut b = h1
+        let mut c = h2
+        let mut d = h3
+        for i in 0..64 {
+            let round = i / 16
+            let f = if round == 0 { @or(@and(b, c), @and(4294967295 - b, d)) } else if round == 1 { @or(@and(d, b), @and(4294967295 - d, c)) } else if round == 2 { @xor(@xor(b, c), d) } else { @xor(c, @or(b, 4294967295 - d)) }
+            let g = if round == 0 { i } else if round == 1 { (5 * i + 1) % 16 } else if round == 2 { (3 * i + 5) % 16 } else { 7 * i % 16 }
+            let sum = @and(f + a + @load_four(sines + i * 4) + @md5_load(words + g * 4), 4294967295)
+            a = d
+            d = c
+            c = b
+            // To the left by so many is to the right by the rest of 32.
+            b = @and(b + @rotate(sum, 32 - @load_byte(turns + round * 4 + i % 4)), 4294967295)
+        }
+        h0 = @and(h0 + a, 4294967295)
+        h1 = @and(h1 + b, 4294967295)
+        h2 = @and(h2 + c, 4294967295)
+        h3 = @and(h3 + d, 4294967295)
+    }
+    let hash = @scratch(16)
+    @md5_store(hash, h0)
+    @md5_store(hash + 4, h1)
+    @md5_store(hash + 8, h2)
+    @md5_store(hash + 12, h3)
+    @crypto_hex(hash, 16)
+}
+
+// MD5 has the low byte of a number first.
+fn @md5_load(at: int): int { @load_byte(at) + @load_byte(at + 1) * 256 + @load_byte(at + 2) * 65536 + @load_byte(at + 3) * 16777216 }
+
+fn @md5_store(at: int, value: int) {
+    for i in 0..4 { @store_byte(at + i, @shift_right(value, i * 8) % 256) }
+}
+
+// The CRC-32 of a text, as zip, PNG and the FINGERPRINT of STUN have it: a number of 0 to 4294967295. It finds bytes that were damaged on the way, and keeps
+// nothing safe from somebody who wants to change them.
+fn crypto.crc32(text: string): int {
+    // What each byte does to the sum.
+    let table = @scratch(2048)
+    for n in 0..256 {
+        let mut c = n
+        for _ in 0..8 { c = if c % 2 == 1 { @xor(3988292384, @shift_right(c, 1)) } else { @shift_right(c, 1) } }
+        @store(table + n * 8, c)
+    }
+    let mut sum = 4294967295
+    let from = @word(text) + 16
+    for i in 0..text.len { sum = @xor(@load(table + @xor(sum % 256, @load_byte(from + i)) * 8), @shift_right(sum, 8)) }
+    4294967295 - sum
+}

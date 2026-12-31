@@ -2,6 +2,12 @@
 
 Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
+## v0.3.5, 2027-01-01
+
+### New
+
+- **`crypto.oldMd5(text)`, `crypto.oldHmacSha1(text, key)` and `crypto.crc32(text)`** for protocols that cannot change, such as STUN and TURN: the key of a user, MESSAGE-INTEGRITY and FINGERPRINT. Nothing new should be built on MD5 or SHA-1, which is why they are called old.
+
 ## v0.3.4, 2027-01-01
 
 ### New
