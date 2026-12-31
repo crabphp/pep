@@ -62,6 +62,51 @@ final class Program
         }
     }
 
+    /** @var array<string, string> What is in the files that the program takes along, by their full paths. */
+    private array $embedded = [];
+
+    /** The most that one file which a program takes along can have: 16 MB. */
+    private const int EMBEDDED = 16777216;
+
+    /**
+     * What is in a file that `file.embedded` names, from the folder of the file that says so. It cannot leave the project, and one of a
+     * package not that package.
+     */
+    public function embedded(Position $position, string $path): string
+    {
+        $file = $this->at($position);
+        $example = 'file.embedded("page.html")';
+        if ($file === null) {
+            throw new Problem($position, '`file.embedded` is for the files of a program.', $example);
+        }
+        if ($path === '' || $path[0] === '/' || str_contains($path, "\0")) {
+            throw new Problem($position, '`file.embedded` takes the path of a file from the folder of this one, such as `page.html` or `../pages/page.html`' . ($path === '' ? '.' : ", and not `{$path}`."), $example);
+        }
+        $from = dirname(realpath($file->path) ?: $file->path);
+        $full = realpath("{$from}/{$path}");
+        if ($full === false || !is_file($full)) {
+            throw new Problem($position, "There is no file `{$path}` in {$from}. `file.embedded` reads it when the program is built, from the folder of the file that names it.");
+        }
+        $top = $this->project->top($file->package) ?? $this->project->folder ?? dirname(realpath($this->files[0]->path) ?: $this->files[0]->path);
+        $top = realpath($top) ?: $top;
+        if (!str_starts_with($full, rtrim($top, '/') . '/')) {
+            throw new Problem($position, "`{$path}` is outside of " . ($file->package === null ? 'the project' : "the package `{$file->package}`") . ", which is in {$top}. A program takes along only files from in there.");
+        }
+        if (!isset($this->embedded[$full])) {
+            $size = filesize($full);
+            if ($size > self::EMBEDDED) {
+                throw new Problem($position, "`{$path}` has {$size} bytes, and a file that a program takes along can have 16 MB. Read a larger one with `file.read` when the program runs.");
+            }
+            $text = @file_get_contents($full);
+            if ($text === false) {
+                throw new Problem($position, "`{$path}` cannot be read. Does this user have the right to?");
+            }
+            $this->embedded[$full] = $text;
+        }
+
+        return $this->embedded[$full];
+    }
+
     /** @return list<string> */
     public function paths(): array
     {

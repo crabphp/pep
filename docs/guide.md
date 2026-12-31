@@ -26,7 +26,7 @@ print(2 > 1)         // -> true
 - [Tests](#tests): `test`, `assert`, `pep test`; [of commands](#testing-a-command): `test.run`, `test.start`, `test.output`, `test.wait`, `test.stop`, `test.kill`, `test.Process`; [waiting](#waiting-in-a-test): `test.until`; [the time](#the-time-in-a-test): `test.setTime`, `test.forward`
 - [More than one file](#more-than-one-file): `use`, `pub`
 - [Packages](#packages), files of other projects: `pep add`, `pep install`, `pep update`, `pep remove`, `pep verify`, `pep guide @money`, `pep.json`, `pep.lock`; [making one](#making-a-package)
-- [Files](#reading-and-writing-files): `file.read`, `file.part`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; [piece by piece](#piece-by-piece): `file.create`, `file.put`, `file.finish`, `file.Writer`; `file.lock`, `file.unlock`
+- [Files](#reading-and-writing-files): `file.read`, `file.part`, `file.write`, `file.append`, `file.exists`, `file.list`, `file.size`, `file.rename`, `file.delete`, `file.makeFolder`, `file.deleteFolder`, `file.isFolder`, `file.isLink`, `file.Problem`; [taken along](#files-that-the-program-takes-along): `file.embedded`; [`file.replace`](#private-files-and-whole-ones), `file.changed`, `file.mode`, `file.setMode`; [line by line](#line-by-line): `file.open`, `file.line`, `file.close`, `file.Reader`; [piece by piece](#piece-by-piece): `file.create`, `file.put`, `file.finish`, `file.Writer`; `file.lock`, `file.unlock`
 - [CSV](#csv): `csv.fields`, `csv.read`, `csv.line`, `csv.asText`, `csv.Invalid`
 - [Time](#time): `time.now`, `time.sleep`, `time.date`, `time.from`, `time.Date`, `time.text`, `time.iso`, `time.read`, `time.milliseconds`, `time.microseconds`; [time zones](#time-zones): `time.offset`, `time.local`, `time.Local`, `time.fromLocal`, `time.NoZone`, `time.NoMoment`
 - [Passwords and tokens](#passwords-and-tokens): `crypto.hashPassword`, `crypto.checkPassword`, `crypto.token`, `crypto.code`, `crypto.random`, `crypto.sha256`, `crypto.sign`, `crypto.same`
@@ -1486,6 +1486,21 @@ file.delete(path)?
 - To lock a file twice without giving it back is a mistake.
 - It is for commands and for short moments. In a [server](#a-web-server) the whole worker waits meanwhile, with all its requests, until `file.unlock` or the [end of the request](#a-web-server) that has the lock. There use the database or [`shared`](#what-all-workers-share).
 
+### Files that the program takes along
+
+A page, a script for the browser or a statement of SQL is easier to write in a file of its own. `file.embedded` puts what is in such a file into the program when it is built, so the program is still one file on the server:
+
+```pep page
+fn page(): string { file.embedded("pages/hello.html") }
+
+print(page().len)
+```
+
+- The path is from the folder of the file that says it, as with `use`, and is one text that is written out: the compiler reads the file, and says at this line when it is not there. For a path that is only known while the program runs there is `file.read`.
+- It gives a `string` with the bytes as they are, so a picture works too. Nothing in it is a `{value}`.
+- What is in the file when the program is built counts. After a change, build again.
+- A program takes along only files of its own project, and a package only files of that package, also when a link leads elsewhere. One file can have 16 MB.
+- A constant cannot be made of it, as of no call. A function that gives it costs nothing: the text is in the program once and is not copied.
 ## CSV
 
 `csv.fields` takes a line of comma-separated values apart, and `csv.read` makes a struct of it, by the names of the columns. Both work on one line, so with `file.line` or `program.line` a file of any size needs only little memory:

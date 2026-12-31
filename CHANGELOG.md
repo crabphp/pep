@@ -2,6 +2,12 @@
 
 Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
+## v0.3.2, 2027-01-01
+
+### New
+
+- **`file.embedded("pages/hello.html")`** is what is in a file of the project, read when the program is built: a page, a script for the browser, SQL. The path is from the folder of the file that says it, also in a package, which can take along only its own files. So a program with its pages is still one file.
+
 ## v0.3.1, 2027-01-01
 
 ### New
