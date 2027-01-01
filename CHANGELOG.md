@@ -2,6 +2,19 @@
 
 Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --depth 1 https://github.com/crabphp/pep`, and `bin/pep --version` says which it is. Fixes come as v0.2.1, v0.2.2 and so on.
 
+## v0.3.7, not yet released
+
+### What a program has to change
+
+- **`http.serve`, `net.serve` and all other servers print no `Listening on ...` any more when they have a `ready` function.** That gets the address, and prints what it likes. Without `ready` the line is as before.
+
+### New
+
+- **The end of a socket from `net.startDatagrams`** is told to a function, the last value of it, with the name and why: its time was over, it was closed or the server stops. So what was counted for a socket is given back in one place. `net.names()` lists those that a worker has.
+- **A datagram that nobody may cut in parts**: `net.sendTo(socket, address, port, bytes, "", true)` fails with `Size` when it is too large for the way.
+- **What did not arrive**: `net.hearUndelivered(socket, work)` hears what the network says about the datagrams of a socket from `net.startDatagrams`.
+- The guide lists [every line that a server writes by itself](docs/guide.md#what-the-server-writes-by-itself), and how to switch it off.
+
 ## v0.3.6, 2027-01-01
 
 ### New

@@ -37,10 +37,10 @@ print(2 > 1)         // -> true
 - [Settings](#settings) of a server: `http.Settings`, `http.asked`, `http.askedAt`, `http.mistake`, `http.Mistake`
 - [Forms and uploads](#forms-and-uploads): `http.readValues`, `http.fields`, `http.uploads`, `http.Upload`; [large bodies](#large-bodies): `http.Folder`, `http.saveUpload`, `http.saveBody`, `http.part`; [files](#files) for browsers: `http.file`, `http.static`; [answers piece by piece](#answers-piece-by-piece): `http.stream`, `http.pieces`, `http.Piece`, `http.isStream`; [events](#events-for-a-browser): `http.event`, `http.eventRetry`, `http.eventComment`; [WebSockets](#websockets): `http.socket`, `http.receive`, `http.sendText`, `http.sendBytes`, `http.closeSocket`, `http.Socket`, `http.SocketSettings`, `http.Message`; [as a client](#websockets-of-others): `http.openSocket`; [when an answer has ended](#when-an-answer-has-ended): `http.ended`, `http.End`
 - [What all workers share](#what-all-workers-share): `shared.add`, `shared.count`, `shared.left`, `shared.wait`, `shared.put`, `shared.text`, `shared.forget`, `shared.reserve`, `shared.join`; [messages for many](#messages-for-many): `shared.post`, `shared.posts`, `shared.posted`, `shared.Post`
-- [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers; [several listeners](#several-listeners) in one program: `program.serve`, `http.listener`, `net.listener`, `net.datagramListener`, `program.Listener`, `program.Serving`
+- [Running it for real](#running-it-for-real): stopping, a new version, systemd, the log, how many workers; [what the server writes by itself](#what-the-server-writes-by-itself); [several listeners](#several-listeners) in one program: `program.serve`, `http.listener`, `net.listener`, `net.datagramListener`, `program.Listener`, `program.Serving`
 - [Calling other services](#calling-other-services): `http.get`, `http.post`, `http.postForm`, `http.send`, `http.Call`, `http.isOk`, `http.headerOf`, `http.cookiesOf`, `http.Failed`, `http.Reason`; [large answers and files](#large-answers-and-files): `http.open`, `http.read`, `http.close`, `http.download`; [a gateway](#a-gateway): `http.passOn`; a [WebSocket](#websockets-of-others)
 - [A connection of your own](#a-connection-of-your-own), for mail, Redis and all that is not HTTP: `net.connect`, `net.write`, `net.readLine`, `net.read`, `net.secure`, `net.finish`, `net.peer`, `net.Peer`, `net.close`, `net.Connection`, `net.Failed`, `net.Reason`; [a server of your own](#a-server-of-your-own): `net.serve`, `net.Settings`
-- [Datagrams](#datagrams) of UDP: `net.bind`, `net.sendTo`, `net.receive`, `net.Socket`, `net.Datagram`, `net.local`, `net.closeSocket`, `net.addressBytes`, `net.addressText`; [a server for datagrams](#a-server-for-datagrams): `net.serveDatagrams`, `net.DatagramSettings`; [sockets that a worker opens](#sockets-that-a-worker-opens): `net.startDatagrams`, `net.named`, `net.keepFor`
+- [Datagrams](#datagrams) of UDP: `net.bind`, `net.sendTo`, `net.receive`, `net.Socket`, `net.Datagram`, `net.local`, `net.closeSocket`, `net.addressBytes`, `net.addressText`; [a server for datagrams](#a-server-for-datagrams): `net.serveDatagrams`, `net.DatagramSettings`; [sockets that a worker opens](#sockets-that-a-worker-opens): `net.startDatagrams`, `net.named`, `net.names`, `net.keepFor`, `net.End`, `net.hearUndelivered`, `net.Undelivered`
 - [Addresses](#addresses): `url.parse`, `url.Parts`, `url.Invalid`, `url.origin`, `url.sameOrigin`, `url.text`, `url.query`
 - [Work that runs at once](#work-that-runs-at-once): `async.start`, `async.wait`, `async.map`, `async.Task`; [when a mistake must not end the rest](#work-that-may-make-a-mistake): `async.attempt`, `async.passOn`, `async.Outcome`, `async.Cause`; [a time limit](#a-time-limit-for-work): `async.Cause.TimeOver`
 - [MySQL](#mysql): `mysql.use`, `mysql.query`, `mysql.one`, `mysql.run`, `mysql.Done`, `mysql.NoRow`, `mysql.Duplicate`, [a database that is not there](#a-database-that-is-not-there), [how many connections](#connections): `mysql.connections`, `mysql.Connections`, [many rows](#many-rows): `values ?`, [large results](#large-results): `mysql.each`, [transactions](#transactions): `mysql.transaction`, `mysql.inTransaction`, `mysql.Level`, [`mysql.Sql`](#statements-in-parts), `mysql.raw`, [`mysql.Value`](#values-that-are-chosen)
@@ -2238,7 +2238,7 @@ http.serve("127.0.0.1:8080", handle, http.Settings { bodyLimit: 20 * 1048576, lo
 - `bodyLimit` is how many bytes a body may have, up to 100 MB. A larger one is refused with the status 413. All of a body is in memory while its request is answered. With a `folder`, [large ones go there](#large-bodies) and can have up to 1 TB.
 - `log: true` prints a line for each answer: the time in UTC, the method, the path, the status, the bytes sent and the milliseconds it took, as in `2026-12-25T05:06:07Z GET /todos 200 312 0.42`. The query is left out, as it may have secrets. A request that could not be read has `-` for what is not known.
 - `stopLimit` is how many seconds requests that have started get when the server [stops](#running-it-for-real): 30, or 1 to 3600.
-- `ready` is a function that gets the address, such as `http://127.0.0.1:8080`, once clients can connect. With the port 0, as in `http.serve("127.0.0.1:0", ...)`, Linux takes a free one, and this and the line that is printed say which: `http.Settings { ready: fn(address) { print(address) } }`. The requests are answered when it is over, so it cannot ask the server itself. `http.start` does not call it, as it gives the address.
+- `ready` is a function that gets the address, such as `http://127.0.0.1:8080`, once clients can connect. Without it the server prints `Listening on http://127.0.0.1:8080`, and with it nothing, so that a program can say it in its own way. With the port 0, as in `http.serve("127.0.0.1:0", ...)`, Linux takes a free one, and the address says which: `http.Settings { ready: fn(address) { print(address) } }`. The requests are answered when it is over, so it cannot ask the server itself. `http.start` does not call it, as it gives the address.
 - `ended` is a function that hears of the [end of each `http.stream`](#answers-piece-by-piece), as the handler is over long before. For one answer, of any kind, there is [`http.ended`](#when-an-answer-has-ended).
 - `problem` is a function that gives the answer where the server has to make one itself:
 
@@ -2960,7 +2960,7 @@ The usual settings that close a service in work with a Pep server: `ProtectSyste
 
 `systemctl enable --now shop` starts it, `systemctl reload shop` puts a new version in its place, and `systemctl restart shop` waits until the old one has stopped. `KillMode=mixed` sends the signal only to the server, and not also to programs that a request has started. `TimeoutStopSec` has to be longer than the `stopLimit`.
 
-**The log.** `print`, and the line for each answer with `log: true`, go to standard output, and mistakes and `program.warn` to standard error. The server writes no files. With systemd both are in `journalctl -u shop`. When whoever reads the log does not read, as a collector that hangs, the pipe gets full and the server waits for it, and answers nothing meanwhile. When the reader has ended, the lines are lost and the server answers on.
+**The log.** `print`, and the line for each answer with `log: true`, go to standard output, and mistakes and `program.warn` to standard error. The server writes no files. With systemd both are in `journalctl -u shop`. When whoever reads the log does not read, as a collector that hangs, the pipe gets full and the server waits for it, and answers nothing meanwhile. When the reader has ended, the lines are lost and the server answers on. [What the server writes by itself](#what-the-server-writes-by-itself) has every line that is not yours.
 
 **Workers.** There is one for each processor that the program may use, and no setting: `taskset -c 0,1 ./shop`, or `CPUAffinity=0 1` in the unit, gives two. One that dies is replaced.
 
@@ -2976,6 +2976,28 @@ The usual settings that close a service in work with a Pep server: `ProtectSyste
 - Headers such as `X-Forwarded-For` come from whoever sends them. Let the proxy replace them, and not add to them.
 - A client that sends more behind a request with `Connection: close`, or behind one in HTTP/1.0, can lose the end of the answer.
 - With `retries` a call can take `seconds` and up to `pauseLimit` again for each try, as the other server likes, and the request waits as long.
+
+### What the server writes by itself
+
+For a log in which every line is JSON, or another form that a program reads, these are all the lines that do not come from your own `print` and `program.warn`.
+
+To standard output:
+
+| The line | When | To switch it off |
+|---|---|---|
+| `Listening on http://127.0.0.1:8080` | once clients can connect, for each [listener](#several-listeners) | give that one a [`ready`](#settings) function |
+| `2026-12-25T05:06:07Z GET /todos 200 312 0.42` | for each answer with `log: true` | leave `log` out, and write a line of your own in the handler, with [`http.askedAt`](#settings) and [`http.ended`](#when-an-answer-has-ended) |
+| `A worker ended by itself, and another takes its place.` and `Linux gives no process for another worker, so the server goes on with one less.` | when a worker was killed | no |
+| `A worker cannot start: Linux gives it no file to wait with. Too many files may be open.` | when Linux has none left | no |
+| `The new version ended before it served anything, so the old one goes on.`, `Too many old versions still work, so no new one starts.` and `Linux does not start PATH, with error 2.` | after USR2 | no |
+| `The time to stop is over, and not all requests were finished.`, or `... not all requests and connections were finished.` | after the `stopLimit` | no |
+| What is wrong with a response that cannot be sent, such as `The status 99 is not one of 200 to 599.` | the client gets a 500 | no. `http.mistake()` in `problem` has the same text |
+| `A file became shorter while it was sent, so its answer was broken off.` | with [files](#files) as answers | no |
+| `The body of a request could not be written: ...` | with a [folder](#large-bodies), when the disk is full | no |
+
+To standard error goes one line for each [mistake](#mistakes-while-running), and nothing else: `shop.pep:12:5  Division by zero.`, which is the file, the line, the column, two spaces and the message. Without a place, as when memory is used up, only the file and two spaces stand before the message, or nothing. No setting changes this form, but a function that runs its work in [`async.attempt`](#work-that-may-make-a-mistake) gets the mistake as a value, and nothing is written. So it can write the line itself. A handler that does this makes its own answer with the status 500.
+
+So whoever reads the log has to take a line that is no JSON for a message of the server, most simply by looking whether it starts with a brace. Programs that yours starts with `program.run` give their output to you, and not to the log.
 
 ### Several listeners
 
@@ -3007,7 +3029,7 @@ program.serve([
 
 - **They have the same workers**, and so the same `shared`, connections to the database and `program.keep`. Each worker takes from all listeners, and shares them with the others one by one.
 - **One stop and one new version is for all.** What is said [above](#running-it-for-real) holds for each: a signal goes to the one process that was started, none of the sockets is closed when a new version comes, and what stands behind `program.serve` runs at the end.
-- **What is about the whole program is in `program.Serving`**, which is the `stopLimit` and can be left out. In the settings of a listener it is a mistake. All else there is about that listener: `log`, `bodyLimit` and `problem` of one do not touch another, and `ready` is called for each once all of them listen.
+- **What is about the whole program is in `program.Serving`**, which is the `stopLimit` and can be left out. In the settings of a listener it is a mistake. All else there is about that listener: `log`, `bodyLimit` and `problem` of one do not touch another, and `ready` is called for each once all of them listen. Those without one print the line with their address.
 - It fails with `http.CannotListen` when one of them cannot listen, and then none does. There can be 64.
 - A new version has to listen at the same addresses, in any order. To add or take away one, stop the server and start it again. From several listeners to `http.serve` alone is such a change too, and is refused at any address, but not from `http.serve` to `program.serve` with that one.
 - `http.serve` and `net.serve` are for one alone, and the program waits in there. `http.listener` has addresses with four numbers, as `http.serve`.
@@ -3323,7 +3345,7 @@ net.serve("127.0.0.1:7000", talk, net.Settings { seconds: 300 })?
   - **Pieces of work.** A worker has [3,000 at once](#work-that-runs-at-once), and one more is a mistake that ends its connection. With one piece for each connection, as in the two examples below, `connections` can be 3,000 at most, and with two 1,500.
   - **Connections, requests and pieces together** are at most 32,768. When there is no room, new connections wait and requests get the status 503.
   - **Addresses.** Each connection, request and piece takes 512 MB of addresses, of which only the few pages that it uses are real memory. x86-64 has room for all of them. On ARM64 it depends on how Linux was built: with 48 bits as well, but with 39, as on some small machines, for about 800 together.
-- `stopLimit` and `ready`, as in the [settings](#settings) of a web server. `ready` gets the address, such as `127.0.0.1:7000`.
+- `stopLimit` and `ready`, as in the [settings](#settings) of a web server. `ready` gets the address, such as `127.0.0.1:7000`, and then no line is printed for it.
 
 A line has at most the `limit` of `net.readLine`, 65536 bytes unless you say so, and a longer one fails with `Size`. For all that a client can make the function collect, as the words above, set a limit too.
 
@@ -3395,6 +3417,7 @@ if let datagram = net.receive(one, 5)? { print(datagram.bytes) } // -> pong
 - `net.bind(address)` opens a `net.Socket` at an address of this machine: `0.0.0.0:0` for a client, `[::]:0` for one that also reaches IPv6. `net.local(socket)` is the address and port that it has, as a `net.Peer`.
 - `net.sendTo(socket, address, port, bytes)` sends one datagram. The address is written as `203.0.113.9` or `2001:db8::1`, and never the name of a host. When Linux has no room it waits, up to 30 seconds. That is rare, and says nothing about the way to the other side.
 - **On a machine with several addresses** an answer has to leave from the one that was asked, or the other side throws it away. A socket at `0.0.0.0` or `[::]` does that by itself for whoever has sent the last datagram that `net.receive` gave, or the one that a [function](#a-server-for-datagrams) works on. For all else Linux chooses, unless `net.sendTo` gets the address of this machine as a last value: `net.sendTo(socket, address, port, bytes, datagram.to)`. `to` of a `net.Datagram` is where it was sent to.
+- **In one piece or not at all:** `net.sendTo(socket, address, port, bytes, "", true)`. Linux and the routers cut a datagram in parts when it is too large for a network on the way. With `true` as the last value they may not (DON'T FRAGMENT). One that is larger than Linux knows to fit fails with `Size`. What a network further on lets through Linux only learns when a datagram is lost there and somebody says so, so the first one can be lost and the next one fails. That is how a program finds the largest size.
 - `net.receive(socket, seconds)` gives the next `net.Datagram` with the `address` and `port` of who has sent it and its `bytes`, or `none` when the time is over, after 30 seconds unless you say so. `0` only takes what is there. While it waits [others go on](#work-that-runs-at-once). One piece of work can wait for a socket, and any can send meanwhile. In a server that asks [`program.stopping()`](#a-script-that-runs-until-it-is-told-to-stop) somewhere it gives `none` early, once, when that stops.
 - They fail with [`net.Failed`](#a-connection-of-your-own): `Size` for more than 65,507 bytes, `Call` for what is no address or port, and `Connection` when there is no way or the socket is closed. **After a failure the socket works as before.** That nobody listens at the other end is no failure: you just hear nothing.
 - A socket belongs to the request, the connection or the script that opened it, and is closed with it, as [a connection](#a-connection-of-your-own) is. `net.closeSocket(socket)` does it earlier.
@@ -3479,6 +3502,34 @@ net.serveDatagrams("0.0.0.0:3478", fn(socket, datagram) {
 - **`net.named(name)` finds it again**, in this worker only. As all datagrams of one client come to the same worker, its address and port are a good name. A second socket with a name that is there is a mistake.
 - What has to be known from one datagram to the next, and is a text or a number, goes into [`shared`](#what-all-workers-share) with its own time, as who may send above. Other variables end with the function.
 - **A stranger decides how many there are**, so there are limits. `net.startDatagrams` fails when the worker has 1,000 of them, or as many as its last value says, up to 30,000: `net.startDatagrams(address, work, name, seconds, 5000)`. It also fails when three quarters of the files that the worker may have are open, as with [`connections`](#a-server-of-your-own), so that requests and the database have the rest. Above, `relay(...) catch` says that to the client. Count for each address too, as above, so that one cannot take all, but know that an address on a datagram can be a wrong one.
+- **`net.names()`** gives the names of all that are there in this worker, for a look at whether what you have written down is still right.
+- **A function for its end** is the last value: `net.startDatagrams(address, work, name, seconds, most, fn(name, end) { ... })`. It is called once the socket is closed, with its name and a `net.End`: `Time` when its seconds were over, `Closed` after `net.closeSocket`, and `Stop` when the server stops or makes room for a new version. So what was counted for it is given back in one place, as below. It runs by itself, as the function of a datagram does, and may do the same: use `shared`, wait, or open another socket. Functions for datagrams that came before can still run then, and a new socket can have the same name already. When the server stops, all of these functions have together the time of the `stopLimit`.
+- **A worker that is killed calls nothing**, with `kill -9` or when the machine has no memory left. Linux closes its sockets, and the worker that comes in its place knows none of them: `net.names()` is empty there. So what stands in `shared` about a socket needs a time of its own that is not longer than that of the socket, and that is made longer together with it. Then the function for the end is what gives it back at once in all usual cases, and the time does it after the worst one:
+
+```pep server
+fn open(socket: net.Socket, datagram: net.Datagram): bool {
+    let client = "{datagram.address} {datagram.port}"
+    if net.named(client) != none { return true }
+    let opened = net.startDatagrams("0.0.0.0:0", fn(_, peer) {
+        net.sendTo(socket, datagram.address, datagram.port, peer.bytes, datagram.to) catch { _ -> {} }
+    }, client, 600, 1000, fn(name, _) { shared.forget("port of {name}") }) catch { _ -> return false }
+    shared.put("port of {client}", "{net.local(opened).port}", 600)
+}
+
+fn keep(client: string): bool {
+    let socket = net.named(client) ?? return false
+    // Gone for the others as well when this worker is killed: then nobody makes it longer.
+    shared.put("port of {client}", "{net.local(socket).port}", 600)
+    net.keepFor(socket, 600)
+}
+
+net.serveDatagrams("0.0.0.0:3478", fn(socket, datagram) {
+    let isRight = if datagram.bytes == "keep" { keep("{datagram.address} {datagram.port}") } else { open(socket, datagram) }
+    net.sendTo(socket, datagram.address, datagram.port, if isRight { "yes" } else { "no" }) catch { _ -> {} }
+})?
+```
+
+- **What did not arrive:** `net.hearUndelivered(socket, fn(one) { ... })` calls the function for each datagram of this socket of which a machine or a router says that it did not arrive (ICMP). It gets a `net.Undelivered` with the `address` and `port` that it was sent to, the `problem` in words, the `type` and `code` of the message as numbers, and the `mtu` when it was too large for a network. Most that are lost are lost without a word, many firewalls swallow these messages, and a stranger can make up a wrong one: so take it for a hint, and never as the only reason to end something. It is `false` when the socket is closed already. The socket goes on as before.
 - To use a socket that is closed is a failure and no mistake, as its time can be over at any moment.
 - Each needs a file and some 4 KB, and Linux has some 28,000 free ports for one address. For many, raise `LimitNOFILE`.
 

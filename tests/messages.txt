@@ -4099,7 +4099,7 @@ Write: net.connect("smtp.example.com", 587)?
 ====
 net.listen("127.0.0.1:7000", fn(connection) { })?
 ----
-1:1 There is no such thing in `net`. It has `Reason`, `Failed`, `Connection`, `Peer`, `connect`, `secure`, `readLine`, `read`, `write`, `finish`, `peer`, `close`, `Settings`, `serve`, `listener`, `Socket`, `Datagram`, `bind`, `receive`, `sendTo`, `local`, `addressBytes`, `addressText`, `closeSocket`, `DatagramSettings`, `serveDatagrams`, `datagramListener`, `startDatagrams`, `named` and `keepFor`.
+1:1 There is no such thing in `net`. It has `Reason`, `Failed`, `Connection`, `Peer`, `connect`, `secure`, `readLine`, `read`, `write`, `finish`, `peer`, `close`, `Settings`, `serve`, `listener`, `Socket`, `Datagram`, `bind`, `receive`, `sendTo`, `local`, `addressBytes`, `addressText`, `closeSocket`, `DatagramSettings`, `End`, `Undelivered`, `serveDatagrams`, `datagramListener`, `startDatagrams`, `named`, `names`, `hearUndelivered` and `keepFor`.
 Write: net.listener
 ====
 # Sockets for datagrams.
@@ -4136,3 +4136,22 @@ let other = http.openSocket(http.Call { url: "wss://api.example.com/feed" })
 1:28 `http.openSocket` needs `http.Call`, and this is a `string`.
 2:13 `http.openSocket` can fail with `http.Failed`. Pass that on with `?`, or handle it with `catch`.
 Write: http.openSocket(...)?
+====
+# The end of a socket, and what did not arrive.
+fn open(one: net.Socket) fails net.Failed {
+    net.startDatagrams("127.0.0.1:0", fn(_, _) { }, "a", 60, 1000, fn(name) { print(name) })?
+    net.startDatagrams("127.0.0.1:0", fn(_, _) { }, "b", 60, 1000, fn(name, end) { print("{name} {match end { Time -> 1, Stop -> 2 }}") })?
+    net.hearUndelivered(one, fn(socket, lost) { print(lost.problem) })
+    net.names()
+    net.sendTo(one, "127.0.0.1", 9, "x", true)?
+}
+----
+2:68 This function takes 1 value, and here it gets 2.
+Write: fn(name, b) {
+3:99 This `match` does not handle `Closed`.
+Write: Closed -> ...
+4:30 This function takes 2 values, and here it gets 1.
+Write: fn(socket) {
+5:5 `net.names` changes nothing, and what it gives is not used.
+Write: let other = net.names()
+6:42 `net.sendTo` needs a `string`, and this is a `bool`.
