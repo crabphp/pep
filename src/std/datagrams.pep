@@ -438,7 +438,8 @@ fn @datagram_in_one(u: int, isOn: bool) {
             @store(memory, 0)
             @store(memory + 8, 4)
             @syscall(55, @load(u + 24), level, option, memory, memory + 8, 0)
-            @store(u + 176 + i * 8, @load(memory) + 1)
+            // A 2 is what another process of this program has set for one of its own right now, and not how the socket is.
+            @store(u + 176 + i * 8, (if @load(memory) == 2 { 1 } else { @load(memory) }) + 1)
         }
         @store(memory, if isOn { 2 } else { @load(u + 176 + i * 8) - 1 })
         @syscall(54, @load(u + 24), level, option, memory, 4, 0)
