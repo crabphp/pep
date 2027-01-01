@@ -487,10 +487,11 @@ foreach ($many as $one) {
 same('two workers: one was killed', 40, $right);
 // A new version with only one worker takes the sockets of both, as Linux goes on dealing datagrams to each.
 if (!measuringGuest() && $workers === 2) {
-    [$old] = $children($pid);
+    // Both of the old ones have to be gone, or one of them is taken for the new version.
+    $old = $children($pid);
     exec('taskset -pc ' . processors() . " {$pid}");
     posix_kill($pid, SIGUSR2);
-    $until(static fn(): bool => !in_array($old, $children($pid), true), 8);
+    $until(static fn(): bool => array_intersect($old, $children($pid)) === [] && $children($pid) !== [], 8);
     [$new] = $children($pid);
     $said = [];
     foreach ($many as $one) {
