@@ -486,7 +486,7 @@ $alone = $helpers . <<<'PEP'
     PEP;
 [$process, $file, $pid, $log] = $start("{$alone}net.serve(\"0.0.0.0:{$ports['alone']}\", talk, net.Settings { connections: 2, stopLimit: 1, ready: fn(address) { print(\"ready {address}\") } })?\nprint(\"behind it\")", 0, processors());
 $until(static fn(): bool => str_contains($log(), 'ready'));
-same('alone: it says where', "Listening on 0.0.0.0:{$ports['alone']}\nready 0.0.0.0:{$ports['alone']}\n", $log());
+same('alone: it says where', "ready 0.0.0.0:{$ports['alone']}\n", $log());
 [$one, $two, $three] = [$connect($ports['alone']), $connect($ports['alone']), $connect($ports['alone'])];
 [$worker] = $children($pid);
 same('alone: two are taken', ["{$worker} one", "{$worker} two"], [$ask($one, 'one'), $ask($two, 'two')]);
@@ -653,6 +653,20 @@ for ($i = 0; $i < 40; $i++) {
 same('two workers', substr_count(processors(2), ',') + 1, count($workers));
 $began = microtime(true);
 unset($sockets, $one);
+
+// Whoever has a function for the address says it alone, each listener for itself.
+
+foreach ([
+    'http.serve("127.0.0.1:0", fn(_) { http.text("") }, http.Settings { ready: say })?' => 1,
+    'let settings = http.Settings { bodyLimit: 5, ready: say }' . "\n" . 'program.serve([http.listener("127.0.0.1:0", fn(_) { http.text("") }, settings), net.listener("127.0.0.1:0", fn(_) { }, net.Settings { ready: say })])?' => 2,
+    'http.serve("127.0.0.1:0", fn(_) { http.text("") }, http.Settings { bodyLimit: 5 })?' . "\n" . 'if false { say("") }' => 0,
+] as $source => $count) {
+    [$process, , $pid, $log] = $start("fn say(address: string) { print(json.write([\"at\": address])) }\n{$source}", 0, processors());
+    $until(static fn(): bool => substr_count($log(), "\n") >= max(1, $count));
+    usleep(50_000);
+    same("lines of {$source}", [$count, $count === 0 ? 1 : 0], [preg_match_all('~^\{"at":"[^"]+:\d+"\}$~m', $log()), substr_count($log(), 'Listening')]);
+    proc_terminate($process, SIGTERM);
+}
 
 // A port that is taken. All are given back when one of them is not there.
 

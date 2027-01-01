@@ -72,7 +72,11 @@ fn @served_serve(listeners: list<program.Listener>, limit: int) fails http.Canno
             fail http.CannotListen { address, problem }
         }
     }
-    for i in 0..count { print("Listening on {@served_shown(rows + 64 + i * 64)}") }
+    // Whoever has a function for it says it in its own way.
+    for i in 0..count {
+        let own: http.Settings = @value(@load(rows + 64 + i * 64 + 24))
+        if own.ready == none { print("Listening on {@served_shown(rows + 64 + i * 64)}") }
+    }
     for i in 0..count {
         let row = rows + 64 + i * 64
         let own: http.Settings = @value(@load(row + 24))

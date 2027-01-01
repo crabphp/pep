@@ -688,6 +688,189 @@ modes('a socket of a script at every address', <<<'PEP'
     }
     PEP, str_repeat("127.0.0.2 127.0.0.2\n127.0.0.1 127.0.0.1\n", 2));
 
+// The end of a socket that a worker has opened, whatever the reason.
+
+$notes = static function (int $wanted) use ($directory, $until): array {
+    $read = static fn(): string => (string) @file_get_contents("{$directory}/ends");
+    $until(static fn(): bool => substr_count($read(), "\n") >= $wanted, 8);
+    $lines = explode("\n", rtrim($read(), "\n"));
+    @unlink("{$directory}/ends");
+    sort($lines);
+
+    return $lines === [''] ? [] : $lines;
+};
+$source = <<<'PEP'
+    fn answer(socket: net.Socket, datagram: net.Datagram): string fails net.Failed {
+        let words = datagram.bytes.split(" ")
+        match words[0] {
+            "open" -> {
+                let to = "{datagram.address} {datagram.port}"
+                let kept = "kept by the function of {words[1]}"
+                let opened = net.startDatagrams("127.0.0.1:0", fn(_, peer) { time.sleep(peer.bytes.toFloat() ?? 0.0) }, words[1], words[2].toInt() ?? 0, 1000, fn(name, end) {
+                    if name == "mistake" { print(1 / (name.len - 7)) }
+                    if name == "waits" && end == net.End.Stop { time.sleep(0.3) }
+                    if name == "forever" { time.sleep(60) }
+                    let isGone = net.named(name) == none
+                    file.append("DIRECTORY/ends", "{name} {end} {isGone} {shared.add("ends", 1, 60) > 0} {kept.slice(24)} {to.len > 9}\n") catch { _ -> {} }
+                    // It may open another one.
+                    if name == "again" && end == net.End.Time { net.startDatagrams("127.0.0.1:0", fn(_, _) { }, "another", 60) catch { _ -> return } }
+                })?
+                "{net.local(opened).port}"
+            }
+            "close" -> {
+                if let one = net.named(words[1]) { net.closeSocket(one) }
+                "closed"
+            }
+            "names" -> "[{net.names().sorted().join(",")}]"
+            "many" -> {
+                for i in 0..250 { net.startDatagrams("127.0.0.1:0", fn(_, _) { }, "many {i}", 0, 1000, fn(name, end) { file.append("DIRECTORY/ends", "{name} {end}\n") catch { _ -> {} } })? }
+                "{net.names().len}"
+            }
+            "without" -> "{net.local(net.startDatagrams("127.0.0.1:0", fn(_, _) { })?).port > 0}"
+            _ -> "{program.processId()}"
+        }
+    }
+    net.serveDatagrams("127.0.0.1:PORT", fn(socket, datagram) {
+        let said = answer(socket, datagram) catch { net.Failed { problem } -> problem }
+        net.sendTo(socket, datagram.address, datagram.port, said) catch { _ -> {} }
+    }, net.DatagramSettings { stopLimit: 2 })?
+    PEP;
+foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
+    $port = $freePort();
+    [$process, , $pid, $log] = $start(strtr($source, ['PORT' => (string) $port, 'DIRECTORY' => $directory]), $checking, processors());
+    $until(static fn(): bool => str_contains($log(), 'Listening'));
+    $one = $client($port);
+    $said = static fn(string $name, string $end): string => "{$name} {$end} true true {$name} true";
+    same("{$how}: no names", '[]', $ask($one, 'names'));
+    $busy = $client((int) $ask($one, 'open closed 60'));
+    foreach (['open time 1', 'open again 1', 'open other 60', 'without'] as $line) {
+        $ask($one, $line);
+    }
+    same("{$how}: the names", '[again,closed,other,time]', $ask($one, 'names'));
+    // Told at once, although one of its functions still runs.
+    fwrite($busy, '0.5');
+    usleep(20_000);
+    $ask($one, 'close closed');
+    same("{$how}: closed", [$said('closed', 'Closed')], $notes(1));
+    same("{$how}: the time was over", [$said('again', 'Time'), $said('time', 'Time')], $notes(2));
+    same("{$how}: what is left, and one that was opened at the end of another", '[another,other]', $ask($one, 'names'));
+    $ask($one, 'open mistake 60');
+    $ask($one, 'close mistake');
+    same("{$how}: a mistake at the end", [true, '[another,other]'], [$until(static fn(): bool => str_contains($log(), 'Division by zero.')), $ask($one, 'names')]);
+    if (!measuringGuest()) {
+        // Another version: all of them end, also more than can be told at once, and one that takes its time.
+        $ask($one, 'open waits 60');
+        $ask($one, 'close another');
+        same("{$how}: many", '252', $ask($one, 'many'));
+        $expected = [$said('other', 'Stop'), $said('waits', 'Stop'), ...array_map(static fn(int $i): string => "many {$i} Stop", range(0, 249))];
+        sort($expected);
+        $notes(0);
+        posix_kill($pid, SIGUSR2);
+        same("{$how}: another version", $expected, $notes(252));
+        same("{$how}: which has none of them", true, $until(static fn(): bool => $ask($one, 'names') === '[]'));
+    }
+    // The server stops, and one of them does not come to its end.
+    $ask($one, 'open last 60');
+    $ask($one, 'open forever 60');
+    $notes(0);
+    $began = microtime(true);
+    posix_kill($pid, SIGTERM);
+    same("{$how}: the server stops", [$said('last', 'Stop')], $notes(1));
+    same("{$how}: in its time", [true, true, 1], [$until(static fn(): bool => !proc_get_status($process)['running'], 8), microtime(true) - $began < 4.5, substr_count($log(), 'The time to stop is over')]);
+}
+
+// What did not arrive
+
+$port = $freePort();
+[$process, , $pid, $log] = $start(<<<PEP
+    net.serveDatagrams("127.0.0.1:{$port}", fn(socket, datagram) {
+        let say = fn(text: string) { net.sendTo(socket, datagram.address, datagram.port, text) catch { _ -> {} } }
+        let words = datagram.bytes.split(" ")
+        if words[0] == "open" {
+            let own = net.startDatagrams(words[2], fn(_, peer) { say("got {peer.bytes}") }, words[1], 60) catch { _ -> return }
+            if words[1] != "deaf" { net.hearUndelivered(own, fn(one) { say("{one.address} {one.port} {one.type} {one.code} {one.mtu} {one.problem}") }) }
+            say("{net.local(own).port}")
+        } else if words[0] == "twice" {
+            if let own = net.named("four") { net.hearUndelivered(own, fn(_) { }) }
+        } else if words[0] == "own" {
+            net.hearUndelivered(socket, fn(_) { })
+        } else {
+            let own = net.named(words[0]) ?? return
+            net.sendTo(own, words[1], words[2].toInt() ?? 0, words[3]) catch { net.Failed { problem } -> say(problem) }
+        }
+    })?
+    PEP, 0, processors());
+$until(static fn(): bool => str_contains($log(), 'Listening'));
+$one = $client($port);
+$closed = $freePort();
+$peer = stream_socket_server('udp://127.0.0.1:0', $code, $problem, STREAM_SERVER_BIND);
+foreach (['four' => ['127.0.0.1:0', '127.0.0.1', '3 3'], 'mapped' => ['[::]:0', '127.0.0.1', '3 3'], 'six' => ['[::1]:0', '::1', '1 4']] as $name => [$at, $host, $numbers]) {
+    $own = (int) $ask($one, "open {$name} {$at}");
+    for ($i = 0; $i < 3; $i++) {
+        same("did not arrive: {$name} {$i}", "{$host} {$closed} {$numbers} 0 Nothing listens there on this port.", $ask($one, "{$name} {$host} {$closed} x"));
+    }
+    if ($name !== 'six') {
+        // The next one to somebody else goes out, and what comes is heard.
+        for ($i = 0; $i < 20; $i++) {
+            fwrite($one, "{$name} 127.0.0.1 {$closed} x");
+            fwrite($one, "{$name} 127.0.0.1 " . $portOf($peer) . " to-{$i}");
+        }
+        $got = [];
+        for ($i = 0; $i < 20; $i++) {
+            $got[] = $next($peer);
+        }
+        same("did not arrive: {$name}, all others do", array_map(static fn(int $i): string => "to-{$i}", range(0, 19)), $got);
+        while (($answer = $next($one, 0.1)) !== null) {
+            same("did not arrive: {$name}, one of many", true, str_ends_with($answer, 'Nothing listens there on this port.'));
+        }
+    }
+    fwrite($client($own, $name === 'six' ? '[::1]' : '127.0.0.1'), 'hello');
+    same("did not arrive: {$name} goes on", 'got hello', $next($one));
+}
+$ask($one, 'open deaf 127.0.0.1:0');
+same('did not arrive: nobody asked', null, (static function () use ($one, $closed, $next): ?string {
+    fwrite($one, "deaf 127.0.0.1 {$closed} x");
+
+    return $next($one, 0.2);
+})());
+foreach (['twice' => 'This socket has a function for what did not arrive already.', 'own' => '`net.hearUndelivered` is for a socket from `net.startDatagrams`.'] as $say => $problem) {
+    fwrite($one, $say);
+    same("did not arrive: {$say}", true, $until(static fn(): bool => str_contains($log(), $problem)));
+}
+proc_terminate($process, SIGTERM);
+
+// In one piece, or not at all. On one machine all but the largest of IPv6 fit, and with a network of its own, if this user may have one, the limit is that of a usual one.
+
+$source = $helpers . <<<'PEP'
+    let one = net.bind("ADDRESS:0")?
+    let two = net.bind("ADDRESS:0")?
+    let to = net.local(two)
+    for size in [FITS, LARGE] {
+        let bytes = "x".repeat(size)
+        for whole in [false, true, false] {
+            let said = told(fn() { net.sendTo(one, to.address, to.port, bytes, "", whole)? })
+            print("{size} {whole} {said} {(net.receive(two, if said == "fine" { 5 } else { 0 })? ?? net.Datagram { address: "", port: 0, bytes: "" }).bytes.len}")
+        }
+    }
+    print(told(fn() { net.sendTo(one, to.address, to.port, "x".repeat(65508), "", true)? }))
+    PEP;
+$expected = static fn(int $fits, int $large, string $host): string => "{$fits} false fine {$fits}\n{$fits} true fine {$fits}\n{$fits} false fine {$fits}\n{$large} false fine {$large}\n"
+    . "{$large} true Size: This datagram of {$large} bytes is too large for the way to {$host} in one piece. 0\n{$large} false fine {$large}\nSize: A datagram can have 65507 bytes, and this one has 65508.\n";
+modes('in one piece', strtr($source, ['ADDRESS' => '[::1]', 'FITS' => '65000', 'LARGE' => '65507']), $expected(65000, 65507, '::1'));
+if (execute(['unshare', '-rn', 'ip', 'link', 'set', 'lo', 'up', 'mtu', '1500'])[2] === 0) {
+    foreach (['127.0.0.1' => ['127.0.0.1', 1472], '[::1]' => ['::1', 1452]] as $at => [$host, $fits]) {
+        file_put_contents("{$directory}/one-piece", (new Compiler(strtr($source, ['ADDRESS' => $at, 'FITS' => (string) $fits, 'LARGE' => (string) ($fits + 1)]), 'test.pep'))->compile());
+        chmod("{$directory}/one-piece", 0o700);
+        same("in one piece with an MTU of 1500, {$host}", [$expected($fits, $fits + 1, $host), '', 0], execute(['unshare', '-rn', 'sh', '-c', "ip link set lo up mtu 1500 && timeout 10 {$directory}/one-piece"]));
+    }
+    // IPv4 through a socket of IPv6
+    $mapped = strtr($source, ['"ADDRESS:0"' => '"[::]:0"', 'to.address' => '"127.0.0.1"', 'FITS' => '1472', 'LARGE' => '1473']);
+    file_put_contents("{$directory}/one-piece", (new Compiler($mapped, 'test.pep'))->compile());
+    same('in one piece, IPv4 through IPv6', [$expected(1472, 1473, '127.0.0.1'), '', 0], execute(['unshare', '-rn', 'sh', '-c', "ip link set lo up mtu 1500 && timeout 10 {$directory}/one-piece"]));
+} else {
+    echo "no network of its own for this user, so the usual MTU was not tried\n";
+}
+
 // What is about requests, in the function of a datagram and in a script.
 
 [$port, $web] = [$freePort(), free_port()];

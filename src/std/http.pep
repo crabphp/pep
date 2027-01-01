@@ -28,7 +28,7 @@ struct http.Response {
 // `bodyLimit` is the most bytes that a body may have, up to 100 MB. With `log` there is a line for every answer.
 // `problem` gives the answer where the server has to make one itself: it gets the status, which stays as it is, and its
 // name, such as 413 and `Content Too Large`; http.asked and http.mistake say more. `stopLimit` is how many seconds the requests that have started get when it stops.
-// http.serve calls `ready` with its address, such as `http://127.0.0.1:8080`, once clients can connect. `ended` hears of the end of each
+// http.serve calls `ready` with its address, such as `http://127.0.0.1:8080`, once clients can connect, and prints that address when there is none. `ended` hears of the end of each
 // answer from http.stream, with its status: http.asked and http.askedAt say which one it was and since when.
 struct http.Settings { bodyLimit: int = 1048576, log: bool = false, problem: (fn(int, string): http.Response)? = none, stopLimit: int = 30, ready: (fn(string))? = none, ended: (fn(int, http.End))? = none // BODIES: folder: http.Folder? = none
 }
@@ -461,8 +461,8 @@ fn @http_serve(address: string, handle: int, settings: http.Settings) fails http
     @store(memory + 16, 16)
     // getsockname: for the port 0 Linux has taken a free one.
     @call(51, listener, memory, memory + 16)
-    let open = "http://" + address.slice(0, address.lastIndexOf(":") ?? 0) + ":{@load_byte(memory + 2) * 256 + @load_byte(memory + 3)}"
-    print("Listening on {open}")
+    let open = "http://" + address.slice(0, address.lastIndexOf(":") ?? 0) + ":{@load_byte(memory + 2) * 256 + @load_byte(memory + 3)}" // READY: if settings.ready == none {
+    print("Listening on {open}") // READY: }
     if let ready = settings.ready { ready(open) } // ASYNC: @async_finish()
     @http_watch(listener, handle, settings, if given > 0 { @call(110, 0, 0, 0) } else { 0 })
 }
@@ -1001,7 +1001,7 @@ fn @http_is_over(s: int): bool {
         print("The time to stop is over, and not all requests were finished.")
         return true
     }
-    if @load(s + 488) != 0 || @load(s + 64) != 0 || @get(57) != 0 { return false }
+    if @load(s + 488) != 0 || @load(s + 64) != 0 || @get(57) != 0 { return false } // RELAYS: if @load(@datagrams() + 96) != 0 { return false }
     // Those whose client has left are finished too.
     for i in 0..@get(43) { if @load(@load(@get(42) + i * 8) + 88) == 2 { return false } }
     true

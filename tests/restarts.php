@@ -603,7 +603,7 @@ $first = $answer($ask('/'));
 put('http.serve("127.0.0.1:0", fn(request) { http.text("two") }, http.Settings { ready: fn(address) { print("at {address}") } })?', $file);
 proc_terminate($server, SIGUSR2);
 usleep(700_000);
-same('a server on any port, and its new version', ['200 one', '200 two', 2, 2], [$first, $answer($ask('/')), $lines($log, "at http://127.0.0.1:{$port}"), $lines($log, "Listening on http://127.0.0.1:{$port}")]);
+same('a server on any port, and its new version', ['200 one', '200 two', 2, 0], [$first, $answer($ask('/')), $lines($log, "at http://127.0.0.1:{$port}"), $lines($log, "Listening on http://127.0.0.1:{$port}")]);
 proc_terminate($server);
 same('and it ends', [true, 0], [$ends($server) !== null, proc_get_status($server)['exitcode']]);
 

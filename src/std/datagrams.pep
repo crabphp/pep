@@ -5,12 +5,13 @@
 //
 // Of the script's own task, 1136 is where the state of this process is, or 0: 0 a table with the `u` of each file by its number, 8 the place to read into, with 64 bytes for who has sent it behind its 65536, 16
 // how many sockets there ever were, and for relays.pep 24 the first one that belongs to the worker, 32 the table of their names, 40 the second in which it was last looked for those whose time is over, and
-// 48 whether they are closed for good, and 56 how long the datagram in that place is for the function that starts now, 64 and 72 what @relay_memory puts back, 80 how many files may be open when net.startDatagrams opens one more, or 0, and 88 how many of its sockets there are. A task has at 1144 the first of the sockets that belong to it, and at 1136 the socket whose datagram it works on, or 0, and at 1152 then who has sent that: see @datagram_about.
+// 48 whether they are closed for good, and 56 how long the datagram in that place is for the function that starts now, 64 and 72 what @relay_memory puts back, 80 how many files may be open when net.startDatagrams opens one more, or 0, 88 how many of its sockets there are, 96 and 104 the first and the last of those whose end has to be told, and 112 how many are told now. A task has at 1144 the first of the sockets that belong to it, and at 1136 the socket whose datagram it works on, or 0, at 1152 then who has sent that: see @datagram_about, and at 1160 whether that is one of its own that did not arrive (1), or the end of the socket (2).
 //
 // Of `u`: 0 the next one of the same owner, 8 its number, 16 the request or script it belongs to, or 0 for the worker, 24 its file, 32 the kind of its address, 2 or 10, 40 the async.attempt that opened it, or 0, 48 the
 // task that waits in net.receive, or 0, 56 the first one that waits for room to send, 64 how many datagrams since others had a turn, 72 whether it was told that the server stops, 80 whether it is closed. For
 // relays.pep: 88 its function, or 0, 96 how many of these may run, 104 how many do, 112 whether it waits until one of them is over, 120 the second in which its time is over, or 0, 128 the next one with
-// the same place in the table of the names, 136 whether it is one of a listener, 144 whether it takes what is sent to any address of this machine. At 1088 is who has sent the last datagram that net.receive gave. From 1024 on is an address for Linux, and at 2048 its name.
+// the same place in the table of the names, 136 whether it is one of a listener, 144 whether it takes what is sent to any address of this machine, 152 the function for its end, or 0, 160 why that is: 1 its time, 2 the server
+// stops, or else 0, 168 the function for what did not arrive, or 0, and 176 and 184 what Linux does with datagrams that are too large when nobody says anything, and one more: see @datagram_in_one. At 1088 is who has sent the last datagram that net.receive gave. From 1024 on is an address for Linux, and at 2048 its name.
 //
 // In the table of the files it is a 4, with `u` at 8. Linux says once for all that has come that there is something. A task that waits for room to send has the next one at 456, as in streams.pep:
 // it never waits in both.
@@ -76,13 +77,14 @@ fn net.receive(socket: net.Socket, seconds: int = 30): net.Datagram? fails net.F
 }
 
 // Sends one datagram. That it is sent does not say that it arrives, and nobody is told when it does not. On a machine with several addresses `from` says which one it leaves from, for a socket at 0.0.0.0 or
-// [::]. Without it an answer to the datagram that the function works on, or to the last one that net.receive gave, leaves from where that came to, and Linux chooses for all others.
-fn net.sendTo(socket: net.Socket, address: string, port: int, bytes: string, from: string = "") fails net.Failed {
+// [::]. Without it an answer to the datagram that the function works on, or to the last one that net.receive gave, leaves from where that came to, and Linux chooses for all others. With `whole` nobody on the way may cut it in parts, and one that is too large for the way is a failure.
+fn net.sendTo(socket: net.Socket, address: string, port: int, bytes: string, from: string = "", whole: bool = false) fails net.Failed {
     let mut u = @datagram_of(socket.id)
     let mut end = 0
     let kept = @scratch(32)
     let mut size = 0
     let mut letter = 0
+    let mut tries = 0
     while u != 0 {
         if size == 0 {
             size = @datagram_to(@word(address), port, @load(u + 32), kept)
@@ -97,10 +99,18 @@ fn net.sendTo(socket: net.Socket, address: string, port: int, bytes: string, fro
                 continue
             }
         }
+        if whole { @datagram_in_one(u, true) }
         // sendto or sendmsg, without waiting and without a signal.
         let sent = if letter == 0 { @syscall(44, @load(u + 24), @word(bytes) + 16, bytes.len, 16448, kept, size) } else { @syscall(46, @load(u + 24), letter, 16448, 0, 0, 0) }
+        if whole { @datagram_in_one(u, false) }
         if sent >= 0 { return }
         if sent == -4 { continue }
+        if @load(u + 168) != 0 && sent != -11 && sent != -105 && tries < 3 {
+            // Of a socket that hears what did not arrive, Linux says that here too, once, whatever is sent now.
+            tries += 1
+            continue
+        }
+        if sent == -90 && whole && bytes.len <= 65507 { fail net.Failed { reason: net.Reason.Size, problem: "This datagram of {bytes.len} bytes is too large for the way to {address} in one piece." } }
         if sent == -90 { fail net.Failed { reason: net.Reason.Size, problem: "A datagram can have 65507 bytes, and this one has {bytes.len}." } }
         if letter != 0 && (sent == -22 || sent == -99 || sent == -101) { fail net.Failed { reason: net.Reason.Connection, problem: if from == "" { "There is no way back to {address} from the address that it has sent to." } else { "There is no way to {address} from {from}, which has to be an address of this machine." } } }
         // Linux has no room in the socket, or none at all just now.
@@ -416,6 +426,26 @@ fn @datagram_room(u: int) {
     }
 }
 
+// Whether datagrams of this socket may be cut in parts from here on. Another process can have the same socket, so that is only so around one that is sent.
+fn @datagram_in_one(u: int, isOn: bool) {
+    let mark = @get(0)
+    let memory = @scratch(16)
+    // IP_MTU_DISCOVER, also for IPv4 through a socket of IPv6, and IPV6_MTU_DISCOVER. 2 is never to cut, whatever Linux knows of the way.
+    for i in 0..(if @load(u + 32) == 2 { 1 } else { 2 }) {
+        let level = i * 41
+        let option = 10 + i * 13
+        if @load(u + 176 + i * 8) == 0 {
+            @store(memory, 0)
+            @store(memory + 8, 4)
+            @syscall(55, @load(u + 24), level, option, memory, memory + 8, 0)
+            @store(u + 176 + i * 8, @load(memory) + 1)
+        }
+        @store(memory, if isOn { 2 } else { @load(u + 176 + i * 8) - 1 })
+        @syscall(54, @load(u + 24), level, option, memory, 4, 0)
+    }
+    @set(0, mark)
+}
+
 // The loop has heard of this one.
 fn @datagram_ready(s: int, u: int, events: int) {
     if @load(u + 56) != 0 && @and(events, 4) != 0 {
@@ -428,7 +458,7 @@ fn @datagram_ready(s: int, u: int, events: int) {
         // Or the stop would go on with it as well, in the same round.
         // STOPPING: @store(task + 376, 0)
         @task_ready(task)
-    } // RELAYS: if @load(u + 88) != 0 { @relay_ready(s, u) }
+    } // RELAYS: if @load(u + 88) != 0 { @relay_ready(s, u, events) }
 }
 
 // Reads the next datagram into the room, with who has sent it at 65536 behind it, and at 65920 the address of this machine that it was sent to, with a 1 before that when it is known. How long it is, or what
@@ -458,7 +488,8 @@ fn @datagram_read(u: int, room: int): int {
             if size >= 0 && @load(message + 40) >= 28 { @datagram_told(room) }
         }
         // Interrupted, or somebody has said that an earlier one did not arrive: that is no reason to stop.
-        if size != -4 && size != -111 && size != -113 && size != -101 { return size }
+        if size >= 0 || size == -11 { return size }
+        if size != -4 && size != -111 && size != -113 && size != -101 && @load(u + 168) == 0 { return size }
     }
 }
 
