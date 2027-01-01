@@ -153,8 +153,37 @@ fn @socket_end(r: int, isRight: bool) {
     @store(@get(46) + 144, 0)
 }
 
-// The client is gone, and http.receive says so.
-fn @socket_gone(r: int) { if @load(r + 160) != 0 { @socket_wake(r) } }
+// The client is gone, or a send has failed. http.receive gives what has come before that, and then the end.
+fn @socket_gone(r: int) {
+    if @load(r + 160) == 0 { return }
+    @socket_saves(r, @load(r + 160))
+    @socket_wake(r)
+}
+
+// Takes what Linux still has of this client, as its connection is closed next. More than 16 MB there never is, unless somebody has set Linux up for that.
+fn @socket_saves(r: int, k: int) {
+    let socket = @load(r + 16)
+    // recvfrom: looks without taking, and without waiting.
+    if @load(k + 184) != 0 || @syscall(45, socket, @load(r + 8) + 1024, 1, 66, 0, 0) < 1 { return }
+    let rest = @load(k + 64) - @load(k + 56)
+    let size = rest + 16842752
+    // Not with @map_memory: without memory it is lost, but this can be the loop, which must go on.
+    let room = @syscall(9, 0, size, 3, 16418, -1, 0)
+    if room < 0 { return }
+    @copy(room, @load(k + 48) + @load(k + 56), rest)
+    let mut total = rest
+    while total < rest + 16777216 {
+        let count = @syscall(45, socket, room + total, 65536, 64, 0, 0)
+        if count == -4 { continue }
+        if count < 1 { break }
+        total += count
+    }
+    @socket_give_room(k)
+    @store(k + 48, room)
+    @store(k + 64, total)
+    @store(k + 72, room)
+    @store(k + 80, size)
+}
 
 // The loop has heard of this connection. False when it has no socket.
 fn @socket_ready(s: int, c: int, socket: int, events: int): bool {

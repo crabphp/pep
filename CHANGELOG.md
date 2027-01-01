@@ -10,6 +10,7 @@ Versions are tags of this repository. To use one: `git clone --branch v0.2.4 --d
 
 ### Fixed
 
+- **What a WebSocket client had said before it left was lost** when `http.socket` was just sending, or did not receive at that moment. `http.receive` gives it now, in its order, and then `Closed` with the code of the client.
 - **A server that sends messages of TLS without end, and no data**, fails the call after 32 of them in a row, in `http.send`, `http.open` and `net.secure` too. It could keep the worker from all others until the time of the call was over, or until its memory was full.
 
 ## v0.3.5, 2027-01-01

@@ -569,13 +569,13 @@ fn @socket_closes(r: int, k: int, at: int, size: int): int {
     let code = if size < 2 { 0 } else { @load_byte(at) * 256 + @load_byte(at + 1) }
     if size == 1 || (size > 1 && !@socket_is_code(code)) { return @socket_refuse(r, k, 1002, @word("A close has a wrong code.")) }
     if size > 2 && !@is_utf8(at + 2, size - 2) { return @socket_refuse(r, k, 1007, @word("The reason of a close is not UTF-8.")) }
-    // The same code back, unless this is the answer to ours.
-    if @load(k + 168) == 0 { @socket_say_close(r, k, code, at, 0) }
     @store(k + 184, 1)
     @store(k + 192, if size == 0 { 1005 } else { code })
     @store(k + 256, 0)
     @store(k + 264, (size - 2).max(0))
     @copy(k + 272, at + 2, (size - 2).max(0))
+    // The same code back, unless this is the answer to ours. Last, as nothing of what has come may be needed after a send that fails: see @socket_saves.
+    if @load(k + 168) == 0 { @socket_say_close(r, k, code, k, 0) }
     3
 }
 

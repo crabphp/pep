@@ -315,6 +315,23 @@ $source = <<<'PEP'
                 })
                 note(async.wait(first))
             })
+            // Sends until it hears that the client has left, and only then asks what that has said.
+            "/late-reader" -> http.socket(request, fn(socket) {
+                time.sleep(0.1)
+                for _ in 0..100 {
+                    if !http.sendText(socket, "a") { break }
+                    time.sleep(0.02)
+                }
+                let mut all: list<string> = []
+                while true { match http.receive(socket, 5) {
+                    Closed { code, reason } -> {
+                        note("{all.join(", ")}, {code} {reason}")
+                        break
+                    }
+                    Text { text } -> all.push("{text.slice(0, 5)} {text.len}")
+                    _ -> all.push("other")
+                } }
+            })
             // Two messages are there at once, and the number changes between them.
             "/turns" -> http.socket(request, fn(socket) {
                 let seen = shared.count("turns")
@@ -400,10 +417,10 @@ $until = static function (callable $isSo, float $seconds = 5): bool {
 
     return $is;
 };
-/** What the functions have written down so far, once there are so many lines. */
+/** What the functions have written down so far, once there are so many lines. The answer to a close can take twice five seconds, when the client had not confirmed what came before it. */
 $notes = static function (int $wanted = 1) use ($directory, $until): string {
     $read = static fn(): string => (string) @file_get_contents("{$directory}/notes");
-    $until(static fn(): bool => substr_count($read(), "\n") >= $wanted, 8);
+    $until(static fn(): bool => substr_count($read(), "\n") >= $wanted, 12);
     $text = $read();
     @unlink("{$directory}/notes");
 
@@ -693,6 +710,12 @@ foreach (['as it is' => 0, 'with junk' => 2] as $how => $checking) {
     }
     same("{$how}: which leaves no half message", [[0x81, 'the end'], true, [1048576]], [$got, count($sizes) < 64, array_values(array_unique($sizes))]);
     $one->closed(true);
+    foreach ([[$close(4001, 'too late'), '4001 too late'], ['', '1006 ']] as [$last, $end]) {
+        $one = $open('/late-reader');
+        $one->send($frame(0x81, 'one') . $frame(0x81, str_repeat('two', 10000)) . $frame(0x01, 'thr') . $frame(0x80, 'ee') . $last);
+        fclose($one->socket);
+        same("{$how}: what a client said before it left, {$end}", "one 3, twotw 30000, three 5, {$end}\n", $notes());
+    }
     $one = $open('/one', room: 16384);
     $noted = $notes();
     $one->send($frame(0x81, 'now'));
